@@ -291,45 +291,6 @@ fn pending_list_event_is_session_less_and_seq_less() {
 }
 
 #[test]
-fn mcp_list_and_changed_events_roundtrip() {
-    let list_ev = OutEvent::McpList {
-        correlation_id: "c1".into(),
-        servers: vec![McpServerStatus {
-            name: "everything".into(),
-            transport: "stdio".into(),
-            connected: true,
-            tools: vec!["mcp__everything__echo".into()],
-            error: None,
-            auth: None,
-        }],
-    };
-    assert_eq!(list_ev.seq(), None);
-    assert_eq!(list_ev.session(), None);
-    let json = serde_json::to_string(&list_ev).unwrap();
-    assert_eq!(serde_json::from_str::<OutEvent>(&json).unwrap(), list_ev);
-
-    let changed_ev = OutEvent::McpChanged {
-        name: "everything".into(),
-        action: McpAction::Added,
-        error: None,
-    };
-    assert_eq!(changed_ev.seq(), None);
-    assert_eq!(changed_ev.session(), None);
-    let json = serde_json::to_string(&changed_ev).unwrap();
-    assert_eq!(serde_json::from_str::<OutEvent>(&json).unwrap(), changed_ev);
-    assert!(json.contains(r#""action":"added""#), "{json}");
-    assert!(!json.contains("error"), "{json}");
-    // A failed op carries its reason; an older frame without `error` parses.
-    let failed = OutEvent::McpChanged {
-        name: "everything".into(),
-        action: McpAction::Added,
-        error: Some("refused".into()),
-    };
-    let json = serde_json::to_string(&failed).unwrap();
-    assert_eq!(serde_json::from_str::<OutEvent>(&json).unwrap(), failed);
-}
-
-#[test]
 fn compacted_event_roundtrips_and_carries_seq() {
     let ev = OutEvent::Compacted {
         session: SessionId::new("s1"),
@@ -378,30 +339,6 @@ fn compacted_event_auto_flag_roundtrips() {
         OutEvent::Compacted { auto, .. } => assert!(auto),
         other => panic!("expected Compacted, got {other:?}"),
     }
-}
-
-#[test]
-fn history_event_roundtrips_and_carries_no_seq() {
-    let ev = OutEvent::History {
-        correlation_id: "c1".into(),
-        session: SessionId::new("s1"),
-        events: vec![
-            OutEvent::TextDelta {
-                session: SessionId::new("s1"),
-                seq: 3,
-                text: "hi".into(),
-            },
-            OutEvent::Done {
-                session: SessionId::new("s1"),
-                seq: 4,
-            },
-        ],
-    };
-    assert_eq!(ev.seq(), None, "History is a query reply, no seq");
-    assert_eq!(ev.session(), Some(&SessionId::new("s1")));
-    let json = serde_json::to_string(&ev).unwrap();
-    let back: OutEvent = serde_json::from_str(&json).unwrap();
-    assert_eq!(ev, back);
 }
 
 #[test]

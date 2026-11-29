@@ -141,6 +141,8 @@ pub struct App {
     // The MCP roster handles the `/tools` view lists servers and connected
     // tools from. `None` in tests.
     mcp_handles: Option<crate::mcp::McpHandles>,
+    // The coding protocol's bus (#939) the `/mcp` commands send on.
+    coding: crate::protocol::CodingBus,
 
     // The shared advertising state (ADR-0226): read-only here — `/tools`'
     // status column (advertised/hidden) is the only consumer. `None` in

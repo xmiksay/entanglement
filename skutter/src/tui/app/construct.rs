@@ -138,6 +138,7 @@ impl App {
             key_dialog: crate::tui::key_dialog::KeyDialog::new(key_providers),
             mcp_panel: crate::tui::mcp_panel::McpPanel::default(),
             mcp_handles: None,
+            coding: Default::default(),
             advertising: None,
             tools_view: crate::tui::tools_view::ToolsView::new(),
             model_info: ModelInfo {

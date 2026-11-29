@@ -52,32 +52,6 @@ pub(crate) fn render_text<W: Write>(
         OutEvent::OperationList { .. } => {}
         // `ListPending` reply (#726): same session-less snapshot shape.
         OutEvent::PendingList { .. } => {}
-        // MCP ops (#375) are engine-global queries/commands; the one-shot
-        // head never issues them, so nothing to render.
-        OutEvent::McpList { .. } => {}
-        OutEvent::McpChanged { .. } => {}
-        // MCP OAuth progress (ADR-0153). The authorize URL is always printed —
-        // a one-shot/headless run may have no browser to open, and the URL is
-        // the only way to complete the flow there.
-        OutEvent::McpAuthChanged { status } => {
-            if let Some(url) = &status.authorize_url {
-                match &status.user_code {
-                    Some(code) => writeln!(
-                        out,
-                        "→ {} · open {url} and enter code {code} to authorize",
-                        status.name
-                    )?,
-                    None => writeln!(out, "→ {} · open to authorize: {url}", status.name)?,
-                }
-            } else if let Some(err) = &status.error {
-                writeln!(out, "✗ {} · {err}", status.name)?
-            } else if let Some(state) = &status.state {
-                writeln!(out, "✓ {} · {state}", status.name)?
-            }
-        }
-        // History is a late-subscriber query reply (#160); the one-shot head
-        // never issues `ReplayFrom`, so nothing to render.
-        OutEvent::History { .. } => {}
         OutEvent::Status { state, .. } => match state {
             AgentState::Thinking => writeln!(out, "… thinking")?,
             AgentState::Working => writeln!(out, "… working")?,

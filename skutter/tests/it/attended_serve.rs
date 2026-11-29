@@ -7,6 +7,7 @@ use std::time::Duration;
 use entanglement_core::{Holly, InMsg, OutEvent, SessionId};
 use entanglement_runtime::attendance::Attendance;
 use futures::{SinkExt, StreamExt};
+use skutter::protocol::CodingBus;
 use skutter::serve::router;
 use tokio::net::TcpListener;
 use tokio_tungstenite::tungstenite::Message;
@@ -22,7 +23,11 @@ async fn serve(holly: Holly, attendance: Attendance) -> u16 {
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("bind");
     let port = listener.local_addr().expect("addr").port();
     tokio::spawn(async move {
-        let _ = axum::serve(listener, router(holly, None, attendance, None)).await;
+        let _ = axum::serve(
+            listener,
+            router(holly, CodingBus::default(), None, attendance, None),
+        )
+        .await;
     });
     port
 }

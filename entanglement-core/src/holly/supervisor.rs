@@ -202,16 +202,11 @@ impl Supervisor {
     /// Handle one inbound (or fork-channel) message.
     async fn handle(&mut self, msg: InMsg) {
         // Runtime-consumed off the inbound fan-out above, never routed to a
-        // session task: approval decisions (`Approve`/`Reject`, #59),
-        // `AnswerQuestion` for `ask_user` (ADR-0027), and the `ReplayFrom`
-        // history query answered by the embedder's log-owning responder
-        // (`skutter`'s, #160, #932).
+        // session task: approval decisions (`Approve`/`Reject`, #59) and
+        // `AnswerQuestion` for `ask_user` (ADR-0027).
         if matches!(
             msg,
-            InMsg::Approve { .. }
-                | InMsg::Reject { .. }
-                | InMsg::AnswerQuestion { .. }
-                | InMsg::ReplayFrom { .. }
+            InMsg::Approve { .. } | InMsg::Reject { .. } | InMsg::AnswerQuestion { .. }
         ) {
             return;
         }
@@ -228,10 +223,8 @@ impl Supervisor {
         }
 
         // Every remaining variant is session-scoped except `ListSessions`
-        // (handled above), `ListQuestions` (#515), `ListOperations` (#607),
-        // `ListPending` (#726),
-        // and the MCP ops `McpList`/`McpAdd`/`McpRemove` (#375): each carries
-        // no session either (`ListQuestions`/`ListOperations`'s optional
+        // (handled above), `ListQuestions` (#515), `ListOperations` (#607) and
+        // `ListPending` (#726): each carries no session either (the optional
         // filter is a data field, not a routing target) — they are answered
         // by a runtime service off the `inbound` fan-out above, never routed
         // here, so they simply fall through to this `return`.

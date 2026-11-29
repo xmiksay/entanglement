@@ -50,28 +50,6 @@ impl App {
             self.clear_pending_model_persist_on_error(session);
             self.clear_pending_generation_persist_on_error(session);
         }
-        // MCP ops (#375) are engine-global, not per-session — folded here
-        // rather than routed through `sessions.handle_out_event` below (which
-        // never sees them, since `event.session()` is `None` for both).
-        if let OutEvent::McpList {
-            correlation_id,
-            servers,
-        } = &event
-        {
-            self.handle_mcp_list(correlation_id, servers.clone());
-        }
-        if let OutEvent::McpChanged {
-            name,
-            action,
-            error,
-        } = &event
-        {
-            self.handle_mcp_changed(name, *action, error.as_deref());
-        }
-        // MCP OAuth progress (ADR-0153) — engine-global like `McpChanged`.
-        if let OutEvent::McpAuthChanged { status } = &event {
-            self.handle_mcp_auth_changed(status);
-        }
         // Session-log outage transitions (#767) — engine-global, folded into
         // the status-line badge.
         self.handle_persistence(&event);

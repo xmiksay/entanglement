@@ -1,11 +1,14 @@
 //! WebSocket `serve` head (#153, [ADR-0048]) — the browser twin of the TUI.
 //!
 //! A **local, single-user, loopback-bound** axum HTTP server exposing the
-//! `InMsg`/`OutEvent` wire protocol over `GET /ws`. Each socket is a thin,
-//! equal adapter over the ABI (ADR-0001): one [`Holly::subscribe`] fan-out per
-//! connection relayed out as JSON text frames, each inbound frame parsed into an
-//! [`InMsg`] and routed through the **untrusted** [`Holly::send_from_wire`] path
-//! (#155) so a forged `ToolResult`/`Spawn`/`Resume` is refused, not executed.
+//! `InMsg`/`OutEvent` wire protocol — plus `skutter`'s coding extension (#939)
+//! — over `GET /ws`. Each socket is a thin, equal adapter over the ABI
+//! (ADR-0001): one [`Holly::subscribe`] fan-out (and one [`CodingBus`] one) per
+//! connection relayed out as JSON text frames, each inbound frame parsed by
+//! [`Frame::parse`]; an engine frame is routed through the **untrusted**
+//! [`Holly::send_from_wire`] path (#155) so a forged `ToolResult`/`Spawn`/
+//! `Resume` is refused, not executed, and a coding frame must be
+//! [`wire_allowed`][crate::protocol::CodingMsg::wire_allowed].
 //!
 //! The WS is a **general protocol interface**, not SPA-coupled: the Vue SPA is
 //! the primary but not exclusive client, so a raw local script/CLI/plugin can
@@ -36,10 +39,9 @@
 //! [ADR-0107]: ../../docs/adr/archive/0107-ws-per-connection-approval-ownership.md
 //! [ADR-0247]: ../../docs/adr/archive/0247-attended-sessions-wait-for-their-approver.md
 
-use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -57,58 +59,24 @@ use entanglement_core::{mint_id, Holly, IdKind, InMsg, SessionId, WireError};
 use futures::{SinkExt, StreamExt};
 
 use crate::attendance::{Attendance, Watcher};
+use crate::protocol::{CodingBus, CodingMsg, Frame};
 
+mod owners;
 mod rejoin;
 mod sleepers;
+use owners::{ConnId, SessionOwners};
 pub use rejoin::Rejoin;
 use tokio::sync::broadcast::error::RecvError;
 
 /// Keep an idle socket (and any NAT/proxy in front of a raw client) alive.
 const PING_INTERVAL: Duration = Duration::from_secs(30);
 
-/// Identifies one WS connection for the lifetime of the process; minted from
-/// `ServeState::next_conn_id`.
-type ConnId = u64;
-
-/// Tracks which WS connection "owns" each session's approvals (#402,
-/// [ADR-0107]): the first connection to send any frame referencing a session
-/// claims it — first-writer-wins among cooperating local clients, per
-/// [ADR-0069]'s deferred design intent. Only `Approve`/`Reject`/
-/// `AnswerQuestion` are gated on ownership (checked in [`handle_socket`]);
-/// every other `InMsg` variant passes through regardless, so ownership never
-/// blocks a `Prompt`/`Stop`/etc. from a second client. Released wholesale when
-/// the owning connection disconnects ([`SessionOwners::release`]), so a
-/// still-parked approval doesn't deadlock behind a client that went away —
-/// robustness among cooperating clients (ADR-0048), not a security boundary.
-///
-/// [ADR-0107]: ../../docs/adr/archive/0107-ws-per-connection-approval-ownership.md
-/// [ADR-0069]: ../../docs/adr/archive/0069-trusted-untrusted-wire-frame-split.md
-#[derive(Default)]
-struct SessionOwners {
-    owners: Mutex<HashMap<SessionId, ConnId>>,
-}
-
-impl SessionOwners {
-    /// Claim `session` for `conn` if unowned; return whether `conn` is (now,
-    /// or already) the owner.
-    fn touch(&self, session: &SessionId, conn: ConnId) -> bool {
-        let mut owners = self.owners.lock().expect("session owners mutex poisoned");
-        *owners.entry(session.clone()).or_insert(conn) == conn
-    }
-
-    /// Release every session `conn` owned (its connection just closed).
-    fn release(&self, conn: ConnId) {
-        self.owners
-            .lock()
-            .expect("session owners mutex poisoned")
-            .retain(|_, owner| *owner != conn);
-    }
-}
-
 /// Shared handler state: the engine handle every socket subscribes to and sends
 /// into, plus the opt-in `Origin` allowlist and per-session approval ownership.
 struct ServeState {
     holly: Holly,
+    /// `skutter`'s own frames and replies (#939).
+    coding: CodingBus,
     /// `Some` → only browsers presenting this exact `Origin` may connect; `None`
     /// → accept every origin (raw clients send none). Opt-in per ADR-0048.
     allowed_origin: Option<String>,
@@ -128,6 +96,7 @@ struct ServeState {
 /// is offered.
 pub async fn serve(
     holly: Holly,
+    coding: CodingBus,
     port: u16,
     allowed_origin: Option<String>,
     attendance: Attendance,
@@ -141,10 +110,13 @@ pub async fn serve(
     tracing::info!(%local, "serve head listening (ws: /ws)");
     eprintln!("skutter serve: http://{local}  (WebSocket: ws://{local}/ws)");
 
-    axum::serve(listener, router(holly, allowed_origin, attendance, rejoin))
-        .with_graceful_shutdown(shutdown_signal())
-        .await
-        .context("serve head")
+    axum::serve(
+        listener,
+        router(holly, coding, allowed_origin, attendance, rejoin),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await
+    .context("serve head")
 }
 
 /// Build the axum router. Split from [`serve`] so tests can drive the handlers
@@ -153,6 +125,7 @@ pub async fn serve(
 /// lets a filtered listing wake a session this process hibernated.
 pub fn router(
     holly: Holly,
+    coding: CodingBus,
     allowed_origin: Option<String>,
     attendance: Attendance,
     rejoin: Option<Rejoin>,
@@ -162,6 +135,7 @@ pub fn router(
     }
     let state = Arc::new(ServeState {
         holly,
+        coding,
         allowed_origin,
         next_conn_id: AtomicU64::new(0),
         session_owners: SessionOwners::default(),
@@ -227,6 +201,7 @@ async fn ws_upgrade(
 async fn handle_socket(socket: WebSocket, state: Arc<ServeState>) {
     let (mut sink, mut stream) = socket.split();
     let mut sub = state.holly.subscribe();
+    let mut coding_sub = state.coding.subscribe();
     // A per-connection default session lets a bare-text frame become a `Prompt`,
     // matching the stdio `pipe` head's scripting affordance.
     let default_session = SessionId::new(mint_id(IdKind::Session, None));
@@ -245,14 +220,7 @@ async fn handle_socket(socket: WebSocket, state: Arc<ServeState>) {
             tokio::select! {
                 ev = sub.recv() => match ev {
                     Ok(ev) => {
-                        let json = match serde_json::to_string(&ev) {
-                            Ok(j) => j,
-                            Err(e) => {
-                                tracing::warn!("serve: unserializable OutEvent dropped: {e}");
-                                continue;
-                            }
-                        };
-                        if sink.send(Message::Text(json.into())).await.is_err() {
+                        if !relay(&mut sink, &ev).await {
                             break; // client hung up
                         }
                     }
@@ -268,6 +236,13 @@ async fn handle_socket(socket: WebSocket, state: Arc<ServeState>) {
                         break;
                     }
                 },
+                // A lagged coding reply is skipped; the engine's close ends
+                // the connection.
+                Ok(ev) = coding_sub.recv() => {
+                    if !relay(&mut sink, &ev).await {
+                        break;
+                    }
+                }
                 _ = ping.tick() => {
                     if sink.send(Message::Ping(Vec::new().into())).await.is_err() {
                         break;
@@ -277,8 +252,8 @@ async fn handle_socket(socket: WebSocket, state: Arc<ServeState>) {
         }
     });
 
-    // Inbound pump: parse each text frame as an `InMsg` and route it through the
-    // untrusted wire path (#155). A non-JSON line falls back to a `Prompt` on this
+    // Inbound pump: parse each text frame as either protocol and route it
+    // through the untrusted wire path (#155). A non-JSON line falls back to a `Prompt` on this
     // connection's default session (pipe parity). Ping/pong/binary are ignored
     // (axum answers pings itself). The loop also ends when the outbound pump
     // does — the client hung up, or the engine shut down (#699).
@@ -296,8 +271,9 @@ async fn handle_socket(socket: WebSocket, state: Arc<ServeState>) {
                 if trimmed.is_empty() {
                     continue;
                 }
-                match serde_json::from_str::<InMsg>(trimmed) {
-                    Ok(mut m) => {
+                match Frame::parse(trimmed) {
+                    Ok(Frame::Coding(m)) => route_coding(&state, &watcher, conn_id, m),
+                    Ok(Frame::Engine(mut m)) => {
                         // Claim/verify ownership on every session-bearing frame so a
                         // session gets an owner as early as possible (typically the
                         // initiating `Prompt`); only the decision variants are
@@ -337,7 +313,7 @@ async fn handle_socket(socket: WebSocket, state: Arc<ServeState>) {
                         }
                     }
                     Err(e) => {
-                        tracing::debug!("serve: non-InMsg frame treated as prompt ({e})");
+                        tracing::debug!("serve: unparseable frame treated as prompt ({e})");
                         claim(&state, &watcher, &default_session, conn_id);
                         if state
                             .holly
@@ -359,6 +335,33 @@ async fn handle_socket(socket: WebSocket, state: Arc<ServeState>) {
     state.session_owners.release(conn_id);
     drop(watcher);
     out.abort();
+}
+
+/// Relay one event as a JSON text frame; `false` once the client hung up.
+async fn relay(
+    sink: &mut futures::stream::SplitSink<WebSocket, Message>,
+    ev: &impl serde::Serialize,
+) -> bool {
+    match serde_json::to_string(ev) {
+        Ok(json) => sink.send(Message::Text(json.into())).await.is_ok(),
+        Err(e) => {
+            tracing::warn!("serve: unserializable event dropped: {e}");
+            true
+        }
+    }
+}
+
+/// Route a coding-extension frame (#939): only a read-only query crosses the
+/// wire (ADR-0124); a `ReplayFrom` claims its session like any engine frame.
+fn route_coding(state: &ServeState, watcher: &Watcher, conn: ConnId, m: CodingMsg) {
+    if !m.wire_allowed() {
+        tracing::warn!("serve: wire frame `{}` is trusted-only; refused", m.kind());
+        return;
+    }
+    if let CodingMsg::ReplayFrom { session, .. } = &m {
+        claim(state, watcher, session, conn);
+    }
+    state.coding.send(m);
 }
 
 /// The session a frame claims for its connection: its routing session, or
@@ -390,47 +393,8 @@ fn claim(state: &ServeState, watcher: &Watcher, session: &SessionId, conn: ConnI
 
 #[cfg(test)]
 mod tests {
-    use super::{claimed, origin_allowed, SessionOwners};
+    use super::{claimed, origin_allowed};
     use entanglement_core::SessionId;
-
-    #[test]
-    fn first_connection_claims_an_unowned_session() {
-        let owners = SessionOwners::default();
-        let sid = SessionId::new("s1");
-        assert!(owners.touch(&sid, 1));
-    }
-
-    #[test]
-    fn second_connection_does_not_own_an_already_claimed_session() {
-        let owners = SessionOwners::default();
-        let sid = SessionId::new("s1");
-        assert!(owners.touch(&sid, 1));
-        assert!(!owners.touch(&sid, 2));
-        // The original owner still checks out as owner on a repeat touch.
-        assert!(owners.touch(&sid, 1));
-    }
-
-    #[test]
-    fn release_frees_the_session_for_reclaiming() {
-        let owners = SessionOwners::default();
-        let sid = SessionId::new("s1");
-        assert!(owners.touch(&sid, 1));
-        owners.release(1);
-        assert!(owners.touch(&sid, 2));
-    }
-
-    #[test]
-    fn release_only_affects_its_own_connection() {
-        let owners = SessionOwners::default();
-        let sid_a = SessionId::new("a");
-        let sid_b = SessionId::new("b");
-        assert!(owners.touch(&sid_a, 1));
-        assert!(owners.touch(&sid_b, 2));
-        owners.release(1);
-        // Session B's owner (conn 2) is untouched by conn 1's release.
-        assert!(owners.touch(&sid_b, 2));
-        assert!(!owners.touch(&sid_b, 3));
-    }
 
     /// ADR-0247: a reconnecting client's listing claims (so attends) the
     /// session it filters on; an unfiltered listing claims nothing.

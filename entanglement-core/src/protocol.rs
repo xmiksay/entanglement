@@ -30,7 +30,6 @@ use serde::{Deserialize, Serialize};
 
 mod approvals;
 mod in_msg;
-mod mcp;
 mod model_choice;
 mod out_event;
 mod permission;
@@ -40,7 +39,6 @@ mod revert;
 
 pub use approvals::{ApprovalKind, ApprovalOutcome, CardReason, PendingApproval};
 pub use in_msg::InMsg;
-pub use mcp::{McpAction, McpAuthAction, McpAuthStatus, McpServerSpec, McpServerStatus};
 pub use model_choice::ModelChoice;
 pub use out_event::{CompactionMode, OutEvent, ToolEnvelope, UsagePurpose};
 pub use permission::{ApprovalScope, Permission, PermissionProfile};

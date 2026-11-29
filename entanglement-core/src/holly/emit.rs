@@ -110,24 +110,9 @@ impl Holly {
         });
     }
 
-    /// Broadcast an embedder-authored [`OutEvent::History`] reply to an
-    /// [`InMsg::ReplayFrom`] query (#160, ADR-0072). Like
-    /// [`emit_status`][Self::emit_status] it carries no `seq` — a supervisor-global
-    /// query reply, not session content — so no counter is touched. The sanctioned
-    /// way for a log-owning history responder (`skutter`'s; the library ships
-    /// none, #932) to answer a late subscriber without the raw outbound sender
-    /// being exposed.
-    pub fn emit_history(&self, correlation_id: String, session: SessionId, events: Vec<OutEvent>) {
-        self.outlets.emit(OutEvent::History {
-            correlation_id,
-            session,
-            events,
-        });
-    }
-
     /// Broadcast a runtime-authored [`OutEvent::QuestionList`] reply to an
-    /// [`InMsg::ListQuestions`] query (#515). Engine-global like
-    /// [`emit_mcp_list`][Self::emit_mcp_list]: no `seq`, no counter touched.
+    /// [`InMsg::ListQuestions`] query (#515). Engine-global: no `seq`, no
+    /// counter touched.
     pub fn emit_question_list(
         &self,
         correlation_id: String,
@@ -169,61 +154,9 @@ impl Holly {
         });
     }
 
-    /// Broadcast an embedder-authored [`OutEvent::McpList`] reply to an
-    /// [`InMsg::McpList`] query (#375). Engine-global like
-    /// [`emit_history`][Self::emit_history]: no `seq`, no counter touched.
-    pub fn emit_mcp_list(
-        &self,
-        correlation_id: String,
-        servers: Vec<crate::protocol::McpServerStatus>,
-    ) {
-        self.outlets.emit(OutEvent::McpList {
-            correlation_id,
-            servers,
-        });
-    }
-
-    /// Broadcast an embedder-authored [`OutEvent::McpChanged`] reply to
-    /// [`InMsg::McpAdd`]/[`InMsg::McpRemove`] (#375) — `skutter`'s MCP responder
-    /// is one such author; the library ships none (#932). No `seq` — a point-in-time
-    /// engine-global lifecycle event, not session content.
-    pub fn emit_mcp_changed(&self, name: String, action: crate::protocol::McpAction) {
-        self.outlets.emit(OutEvent::McpChanged {
-            name,
-            action,
-            error: None,
-        });
-    }
-
-    /// Broadcast an [`OutEvent::McpChanged`] reporting that `action` on `name`
-    /// was refused or failed — nothing changed — or, after the success, that a
-    /// head could not persist it. A head waiting on its `/mcp add`/`remove`
-    /// learns why instead of hearing nothing.
-    pub fn emit_mcp_change_failed(
-        &self,
-        name: String,
-        action: crate::protocol::McpAction,
-        error: String,
-    ) {
-        self.outlets.emit(OutEvent::McpChanged {
-            name,
-            action,
-            error: Some(error),
-        });
-    }
-
-    /// Broadcast an embedder-authored [`OutEvent::McpAuthChanged`] reply to
-    /// [`InMsg::McpAuth`] (ADR-0153). No `seq` — a point-in-time engine-global
-    /// lifecycle event, not session content. A `Connect` emits twice: an interim
-    /// event carrying the authorize URL, then the terminal outcome.
-    pub fn emit_mcp_auth_changed(&self, status: crate::protocol::McpAuthStatus) {
-        self.outlets.emit(OutEvent::McpAuthChanged { status });
-    }
-
     /// Broadcast a runtime-authored [`OutEvent::Throttle`] transition (#517,
     /// ADR-0141; `waiters`/`shared_leases` added #552). No `seq` — a
-    /// point-in-time engine-global lifecycle event, not session content,
-    /// exactly like [`emit_mcp_changed`][Self::emit_mcp_changed].
+    /// point-in-time engine-global lifecycle event, not session content.
     #[allow(clippy::too_many_arguments)]
     pub fn emit_throttle(
         &self,

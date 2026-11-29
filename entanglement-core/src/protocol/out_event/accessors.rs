@@ -5,16 +5,12 @@ use crate::protocol::{OutEvent, SessionId};
 impl OutEvent {
     /// The session this event belongs to, or `None` for a supervisor-global query
     /// reply that names no single session — [`SessionList`][OutEvent::SessionList]
-    /// (#160), [`McpList`][OutEvent::McpList] and
-    /// [`McpChanged`][OutEvent::McpChanged] (#375; MCP config is engine-global).
-    /// [`History`][OutEvent::History] does name a session (the one whose
-    /// history it carries), so it returns `Some`.
+    /// (#160) and its sibling listings — or an engine-global transition.
     pub fn session(&self) -> Option<&SessionId> {
         match self {
             OutEvent::SessionStarted { session, .. }
             | OutEvent::SessionEnded { session, .. }
             | OutEvent::SessionHibernated { session, .. }
-            | OutEvent::History { session, .. }
             | OutEvent::Status { session, .. }
             | OutEvent::AgentChanged { session, .. }
             | OutEvent::ModeChanged { session, .. }
@@ -51,9 +47,6 @@ impl OutEvent {
             | OutEvent::QuestionList { .. }
             | OutEvent::OperationList { .. }
             | OutEvent::PendingList { .. }
-            | OutEvent::McpList { .. }
-            | OutEvent::McpChanged { .. }
-            | OutEvent::McpAuthChanged { .. }
             | OutEvent::Throttle { .. }
             // `root` is payload, not routing (#767): engine-global, never persisted.
             | OutEvent::PersistenceDegraded { .. }
@@ -64,7 +57,7 @@ impl OutEvent {
     /// The monotonic per-session sequence number for a **content** event, or
     /// `None` for a point-in-time lifecycle/query event that carries no `seq`
     /// (`SessionStarted`, `SessionEnded`, `SessionList`, `QuestionList`,
-    /// `OperationList`, `PendingList`, `History`, `Status`, `AgentChanged`, `ModelChanged`,
+    /// `OperationList`, `PendingList`, `Status`, `AgentChanged`, `ModelChanged`,
     /// `GenerationChanged`, `SessionMetaChanged`, `ModeChanged`, `WorkdirChanged`,
     /// `ParentChanged`). Returning `Option`
     /// instead of a fake `0`
@@ -80,13 +73,9 @@ impl OutEvent {
             | OutEvent::QuestionList { .. }
             | OutEvent::OperationList { .. }
             | OutEvent::PendingList { .. }
-            | OutEvent::McpList { .. }
-            | OutEvent::McpChanged { .. }
-            | OutEvent::McpAuthChanged { .. }
             | OutEvent::Throttle { .. }
             | OutEvent::PersistenceDegraded { .. }
             | OutEvent::PersistenceRecovered { .. }
-            | OutEvent::History { .. }
             | OutEvent::Status { .. }
             | OutEvent::AgentChanged { .. }
             | OutEvent::ModeChanged { .. }

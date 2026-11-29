@@ -99,14 +99,6 @@ impl SessionView {
             | OutEvent::QuestionList { .. }
             | OutEvent::OperationList { .. }
             | OutEvent::PendingList { .. } => false,
-            // MCP ops (#375) are engine-global — never routed to a per-session
-            // view (`handle_out_event` filters them out, same as SessionList).
-            OutEvent::McpList { .. } => false,
-            OutEvent::McpChanged { .. } => false,
-            // MCP OAuth progress (ADR-0153) is engine-global like `McpChanged`;
-            // the TUI renders it as a toast/status line from the event loop, not
-            // through this per-session fold.
-            OutEvent::McpAuthChanged { .. } => false,
             // LLM endpoint throttle transitions (#517) are engine-global too —
             // the TUI already renders them directly via `HttpClient::throttle_status()`
             // polling (`input_panel.rs`), never through this per-session fold.
@@ -114,7 +106,6 @@ impl SessionView {
             // Session-log outage transitions (#767) are engine-global: the
             // App folds them into the status-line badge, not a session view.
             OutEvent::PersistenceDegraded { .. } | OutEvent::PersistenceRecovered { .. } => false,
-            OutEvent::History { .. } => false,
             OutEvent::Status { state, .. } => {
                 // Known cosmetic flap (#273): with two parked Asks, resolving
                 // the first flips Status WaitingApproval→Thinking while the

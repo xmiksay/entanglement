@@ -3,7 +3,7 @@
 //!
 //! The library changes only its in-memory server set (#966);
 //! [`spawn_mcp_config_writer`] writes that set back here when a successful
-//! `OutEvent::McpChanged` changed it. Unlike the managed state files — kept *outside*
+//! `CodingEvent::McpChanged` changed it. Unlike the managed state files — kept *outside*
 //! `config.yml` so they can be rewritten freely — MCP servers stay part of the
 //! primary `config.yml`: a live change mirrors into the same file a user would
 //! otherwise hand-edit, without clobbering whatever else (`permissions`,
@@ -25,8 +25,8 @@ use std::path::{Path, PathBuf};
 use crate::config::atomic::atomic_write;
 use crate::config::lock;
 use crate::mcp::ServerConfigs;
+use crate::protocol::{CodingBus, CodingEvent};
 use anyhow::{Context, Result};
-use entanglement_core::{Holly, OutEvent};
 use entanglement_runtime::mcp::McpServerConfig;
 use serde_yaml::Value;
 use tokio::sync::broadcast::error::RecvError;
@@ -38,12 +38,12 @@ use tokio::sync::broadcast::error::RecvError;
 /// failed write is reported as an `McpChanged` error naming the server: the
 /// change already holds for this process, but will be gone after a restart.
 pub fn spawn_mcp_config_writer(
-    holly: &Holly,
+    bus: &CodingBus,
     configs: ServerConfigs,
     path: Option<PathBuf>,
 ) -> tokio::task::JoinHandle<()> {
-    let mut events = holly.subscribe();
-    let mut writer = ConfigWriter::new(holly.clone(), configs, path);
+    let mut events = bus.subscribe();
+    let mut writer = ConfigWriter::new(bus.clone(), configs, path);
     tokio::spawn(async move {
         loop {
             match events.recv().await {
@@ -57,26 +57,26 @@ pub fn spawn_mcp_config_writer(
 /// The writer task's state: what `config.yml`'s `mcp:` section holds as far
 /// as this process knows — seeded with the set it was loaded from.
 struct ConfigWriter {
-    holly: Holly,
+    bus: CodingBus,
     configs: ServerConfigs,
     path: Option<PathBuf>,
     saved: HashMap<String, McpServerConfig>,
 }
 
 impl ConfigWriter {
-    fn new(holly: Holly, configs: ServerConfigs, path: Option<PathBuf>) -> Self {
+    fn new(bus: CodingBus, configs: ServerConfigs, path: Option<PathBuf>) -> Self {
         let saved = snapshot(&configs);
         Self {
-            holly,
+            bus,
             configs,
             path,
             saved,
         }
     }
 
-    async fn on_event(&mut self, event: Result<OutEvent, RecvError>) {
+    async fn on_event(&mut self, event: Result<CodingEvent, RecvError>) {
         let change = match event {
-            Ok(OutEvent::McpChanged {
+            Ok(CodingEvent::McpChanged {
                 name,
                 action,
                 error: None,
@@ -97,7 +97,11 @@ impl ConfigWriter {
                 if let Some((name, action)) = change {
                     let why =
                         format!("applied to this process only — saving config.yml failed: {e:#}");
-                    self.holly.emit_mcp_change_failed(name, action, why);
+                    self.bus.emit(CodingEvent::McpChanged {
+                        name,
+                        action,
+                        error: Some(why),
+                    });
                 }
             }
         }
@@ -162,8 +166,16 @@ fn read_doc(path: &Path) -> Result<Value> {
 mod tests {
     use super::*;
     use crate::config::Config;
-    use entanglement_core::McpAction;
+    use crate::protocol::McpAction;
     use std::sync::{Arc, Mutex};
+
+    fn changed(error: Option<&str>) -> CodingEvent {
+        CodingEvent::McpChanged {
+            name: "srv".into(),
+            action: McpAction::Added,
+            error: error.map(str::to_string),
+        }
+    }
 
     fn stdio_cfg(command: &str) -> McpServerConfig {
         McpServerConfig {
@@ -257,16 +269,16 @@ mod tests {
     async fn the_writer_saves_the_set_on_a_successful_change() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.yml");
-        let holly = Holly::spawn(entanglement_core::EngineConfig::default());
+        let bus = CodingBus::default();
         let configs: ServerConfigs = Arc::new(Mutex::new(HashMap::new()));
-        let writer = spawn_mcp_config_writer(&holly, configs.clone(), Some(path.clone()));
+        let writer = spawn_mcp_config_writer(&bus, configs.clone(), Some(path.clone()));
 
-        holly.emit_mcp_change_failed("srv".into(), McpAction::Added, "nope".into());
+        bus.emit(changed(Some("nope")));
         configs
             .lock()
             .unwrap()
             .insert("srv".to_string(), stdio_cfg("my-server"));
-        holly.emit_mcp_changed("srv".into(), McpAction::Added);
+        bus.emit(changed(None));
 
         let mut saved = false;
         for _ in 0..100 {
@@ -293,17 +305,11 @@ mod tests {
         std::fs::write(&path, original).unwrap();
         let loaded = Config::load_with(dir.path(), Some(&path)).unwrap().mcp;
         let configs: ServerConfigs = Arc::new(Mutex::new(loaded));
-        let holly = Holly::spawn(entanglement_core::EngineConfig::default());
-        let mut writer = ConfigWriter::new(holly, configs.clone(), Some(path.clone()));
+        let mut writer =
+            ConfigWriter::new(CodingBus::default(), configs.clone(), Some(path.clone()));
 
         writer.on_event(Err(RecvError::Lagged(7))).await;
-        writer
-            .on_event(Ok(OutEvent::McpChanged {
-                name: "srv".into(),
-                action: McpAction::Added,
-                error: None,
-            }))
-            .await;
+        writer.on_event(Ok(changed(None))).await;
         assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
 
         configs
@@ -326,20 +332,20 @@ mod tests {
         let blocker = dir.path().join("not-a-dir");
         std::fs::write(&blocker, "").unwrap();
         let path = blocker.join("config.yml");
-        let holly = Holly::spawn(entanglement_core::EngineConfig::default());
-        let mut events = holly.subscribe();
+        let bus = CodingBus::default();
+        let mut events = bus.subscribe();
         let configs: ServerConfigs = Arc::new(Mutex::new(HashMap::new()));
-        let writer = spawn_mcp_config_writer(&holly, configs.clone(), Some(path));
+        let writer = spawn_mcp_config_writer(&bus, configs.clone(), Some(path));
 
         configs
             .lock()
             .unwrap()
             .insert("srv".to_string(), stdio_cfg("my-server"));
-        holly.emit_mcp_changed("srv".into(), McpAction::Added);
+        bus.emit(changed(None));
 
         let error = tokio::time::timeout(std::time::Duration::from_secs(5), async {
             loop {
-                if let Ok(OutEvent::McpChanged {
+                if let Ok(CodingEvent::McpChanged {
                     error: Some(error), ..
                 }) = events.recv().await
                 {

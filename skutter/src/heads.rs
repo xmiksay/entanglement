@@ -92,7 +92,7 @@ pub(crate) async fn dispatch(
         Some(Cmd::Pipe { session }) => {
             let session_id =
                 SessionId::new(session.unwrap_or_else(|| mint_id(IdKind::Session, None)));
-            pipe(holly, &session_id).await
+            pipe(holly, &head.coding, &session_id).await
         }
         Some(Cmd::Serve { port, allow_origin }) => {
             // Runs until Ctrl-C; the executor/persistence teardown in `main`
@@ -104,6 +104,7 @@ pub(crate) async fn dispatch(
             );
             crate::serve::serve(
                 holly.clone(),
+                head.coding,
                 port,
                 allow_origin,
                 head.attendance,
@@ -304,6 +305,7 @@ async fn launch_tui(
             user_config.editor.clone(),
             user_config.tui.clone(),
             head.mcp,
+            head.coding,
             head.advertising_state,
             launch,
             head.live_commands,

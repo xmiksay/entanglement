@@ -1,5 +1,6 @@
 //! `skutter`'s MCP layer over the library's `entanglement_runtime::mcp`: the global
-//! server roster answering `McpList`/`McpAdd`/`McpRemove`/`McpAuth`, live
+//! server roster answering the coding protocol's `McpList`/`McpAdd`/
+//! `McpRemove`/`McpAuth` (#939), live
 //! add/remove and the OAuth browser/device flows (#375, ADR-0153, #932).
 //! The library keeps the transports, the lazy connect, the per-user scopes
 //! and the `TokenStore` seam.

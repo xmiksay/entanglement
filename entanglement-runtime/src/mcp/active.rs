@@ -75,26 +75,6 @@ pub fn drop_server(registry: &SharedRegistry, active: &ActiveServers, name: &str
     }
 }
 
-/// Enumerate every currently-connected server, sorted by name for stable
-/// output.
-pub fn mcp_list(active: &ActiveServers) -> Vec<entanglement_core::McpServerStatus> {
-    let active = active.lock().expect("MCP active-server mutex poisoned");
-    let mut list: Vec<entanglement_core::McpServerStatus> = active
-        .iter()
-        .map(|(name, server)| entanglement_core::McpServerStatus {
-            name: name.clone(),
-            transport: server.transport.clone(),
-            connected: true,
-            tools: server.tools.clone(),
-            error: None,
-            // Filled by the head's responder, which holds the token store.
-            auth: None,
-        })
-        .collect();
-    list.sort_by(|a, b| a.name.cmp(&b.name));
-    list
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -118,42 +98,6 @@ mod tests {
             oauth: None,
             description: None,
         }
-    }
-
-    #[test]
-    fn mcp_list_is_empty_with_no_active_servers() {
-        let active: ActiveServers = Arc::new(Mutex::new(HashMap::new()));
-        assert!(mcp_list(&active).is_empty());
-    }
-
-    // `fake_client` spawns the reader task via `tokio::spawn`, which needs a
-    // live runtime — `#[tokio::test]`, not a plain `#[test]`.
-    #[tokio::test]
-    async fn mcp_list_sorts_by_name() {
-        let mut map = HashMap::new();
-        map.insert(
-            "zeta".to_string(),
-            ActiveServer {
-                client: Arc::new(fake_client()),
-                tools: vec!["mcp__zeta__a".into()],
-                transport: "stdio".into(),
-            },
-        );
-        map.insert(
-            "alpha".to_string(),
-            ActiveServer {
-                client: Arc::new(fake_client()),
-                tools: vec!["mcp__alpha__a".into()],
-                transport: "http".into(),
-            },
-        );
-        let active: ActiveServers = Arc::new(Mutex::new(map));
-        let list = mcp_list(&active);
-        assert_eq!(list.len(), 2);
-        assert_eq!(list[0].name, "alpha");
-        assert_eq!(list[1].name, "zeta");
-        assert!(list[0].connected);
-        assert_eq!(list[0].tools, vec!["mcp__alpha__a".to_string()]);
     }
 
     fn defs(names: &[&str]) -> Vec<crate::mcp::McpToolDef> {

@@ -5,18 +5,19 @@
 //! `commands.rs` once it crossed the cap (#376). Issue 2: the `list`/`add`/
 //! `remove` subcommand grammar is now clap-derived
 //! ([`crate::tui::command_args::parse_mcp_via_clap`]); this module maps the
-//! parsed `McpSub` onto the [`McpCommand`] + `McpServerSpec` the wire path
-//! needs.
+//! parsed `McpSub` onto the [`McpCommand`] + `McpServerSpec` the coding
+//! protocol's frames (#939) need.
 
 use std::collections::HashMap;
 
-use entanglement_core::{mint_id, Holly, IdKind, InMsg, McpAuthAction, McpServerSpec};
+use entanglement_core::{mint_id, IdKind};
 
 use super::app::App;
 use super::command_args::{parse_mcp_via_clap, McpSub};
+use crate::protocol::{CodingMsg, McpAuthAction, McpServerSpec};
 
-/// One parsed `/mcp` subcommand: `List` needs no further wire data; `Add`/
-/// `Remove` carry exactly what `InMsg::McpAdd`/`McpRemove` need.
+/// One parsed `/mcp` subcommand: `List` needs no further data; `Add`/
+/// `Remove` carry exactly what `CodingMsg::McpAdd`/`McpRemove` need.
 #[derive(Debug, Clone, PartialEq)]
 pub enum McpCommand {
     List,
@@ -28,7 +29,7 @@ pub enum McpCommand {
         name: String,
     },
     /// OAuth management (ADR-0153) — `connect`/`check`/`disconnect`, all three
-    /// carried by the single trusted-only `InMsg::McpAuth`.
+    /// carried by the single trusted-only `CodingMsg::McpAuth`.
     Auth {
         name: String,
         action: McpAuthAction,
@@ -143,39 +144,32 @@ fn parse_headers_from_remaining(tokens: &[String]) -> Result<HashMap<String, Str
 
 /// Send `/mcp list|add|remove ...`: `list` records the query's correlation id
 /// (so only its own reply opens the panel, `App::handle_mcp_list`) and sends
-/// `InMsg::McpList`; `add`/`remove` send `InMsg::McpAdd`/`McpRemove` directly —
-/// their confirmation arrives as `OutEvent::McpChanged`, rendered as a status
-/// line by `App::handle_mcp_changed`. A parse error (unknown subcommand,
-/// malformed add/remove) is rendered as a status line instead of hitting the
-/// engine, mirroring `event_loop::send_set`.
-pub(super) async fn send_mcp(app: &mut App, holly: &Holly, text: &str) {
+/// `CodingMsg::McpList`; `add`/`remove` send `CodingMsg::McpAdd`/`McpRemove`
+/// directly — their confirmation arrives as `CodingEvent::McpChanged`,
+/// rendered as a status line by `App::handle_mcp_changed`. A parse error
+/// (unknown subcommand, malformed add/remove) is rendered as a status line
+/// instead of sending anything, mirroring `event_loop::send_set`.
+pub(super) fn send_mcp(app: &mut App, text: &str) {
     match parse_mcp_args(text) {
-        Ok(McpCommand::List) => send_mcp_list(app, holly).await,
+        Ok(McpCommand::List) => send_mcp_list(app),
         Ok(McpCommand::Add { name, spec }) => {
-            let _ = holly.send(InMsg::McpAdd { name, config: spec }).await;
+            app.coding().send(CodingMsg::McpAdd { name, config: spec });
         }
-        Ok(McpCommand::Remove { name }) => {
-            let _ = holly.send(InMsg::McpRemove { name }).await;
-        }
-        Ok(McpCommand::Auth { name, action }) => send_mcp_auth(app, holly, name, action).await,
+        Ok(McpCommand::Remove { name }) => app.coding().send(CodingMsg::McpRemove { name }),
+        Ok(McpCommand::Auth { name, action }) => send_mcp_auth(app, name, action),
         Err(message) => app.record_mcp_error(message),
     }
 }
 
-/// Send an `InMsg::McpAuth` (ADR-0153) over the **privileged** `Holly::send` —
-/// the variant is wire-refused, and the TUI is in-process/trusted exactly like
-/// the existing `/mcp add`/`remove` path.
+/// Send a `CodingMsg::McpAuth` (ADR-0153) on the in-process coding bus — the
+/// frame is wire-refused, and the TUI is in-process/trusted exactly like the
+/// `/mcp add`/`remove` path.
 ///
 /// A `connect` renders an immediate "opening browser…" line: discovery and
 /// dynamic client registration happen before the authorize URL exists, so
 /// several seconds can pass before the first `McpAuthChanged` arrives, and
 /// silence would read as a hang. Every later update comes from the event.
-pub(super) async fn send_mcp_auth(
-    app: &mut App,
-    holly: &Holly,
-    name: String,
-    action: McpAuthAction,
-) {
+pub(super) fn send_mcp_auth(app: &mut App, name: String, action: McpAuthAction) {
     match action {
         McpAuthAction::Connect => {
             app.record_mcp_status(format!("mcp: authorizing `{name}` — opening your browser…"));
@@ -187,18 +181,18 @@ pub(super) async fn send_mcp_auth(
         }
         McpAuthAction::Check | McpAuthAction::Disconnect => {}
     }
-    let _ = holly.send(InMsg::McpAuth { name, action }).await;
+    app.coding().send(CodingMsg::McpAuth { name, action });
 }
 
-/// Send an `InMsg::McpList` query. Shared by the typed `/mcp list` path above
+/// Send a `CodingMsg::McpList` query. Shared by the typed `/mcp list` path above
 /// and the command-palette pick
 /// (`modal_events::handle_command_palette_event`), which carries no trailing
 /// text and so always runs `list`.
-pub(super) async fn send_mcp_list(app: &mut App, holly: &Holly) {
+pub(super) fn send_mcp_list(app: &mut App) {
     // A correlation id, not a session id (ADR-0164).
     let correlation_id = mint_id(IdKind::Request, None);
     app.record_pending_mcp_list(correlation_id.clone());
-    let _ = holly.send(InMsg::McpList { correlation_id }).await;
+    app.coding().send(CodingMsg::McpList { correlation_id });
 }
 
 #[cfg(test)]

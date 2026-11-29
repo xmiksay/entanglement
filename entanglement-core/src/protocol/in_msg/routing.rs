@@ -5,16 +5,11 @@ use crate::protocol::{InMsg, SessionId};
 impl InMsg {
     /// The session this message targets, or `None` for a supervisor-global query
     /// that names no session — [`ListSessions`][InMsg::ListSessions],
-    /// [`ListQuestions`][InMsg::ListQuestions] (#515) and
-    /// [`ListOperations`][InMsg::ListOperations] (#607), and
+    /// [`ListQuestions`][InMsg::ListQuestions] (#515),
+    /// [`ListOperations`][InMsg::ListOperations] (#607) and
     /// [`ListPending`][InMsg::ListPending] (#726; all three carry an optional
     /// `session`/`root` that is a result *filter*, not a routing target — a `None`
-    /// filter spans every session), and the MCP
-    /// ops [`McpList`][InMsg::McpList]/[`McpAdd`][InMsg::McpAdd]/
-    /// [`McpRemove`][InMsg::McpRemove] (#375; MCP config is engine-global, not
-    /// per-session). Every other
-    /// variant, including the session-scoped [`ReplayFrom`][InMsg::ReplayFrom]
-    /// query, carries one.
+    /// filter spans every session). Every other variant carries one.
     pub fn session(&self) -> Option<&SessionId> {
         match self {
             InMsg::Prompt { session, .. }
@@ -23,7 +18,6 @@ impl InMsg {
             | InMsg::ToolResult { session, .. }
             | InMsg::AnswerQuestion { session, .. }
             | InMsg::Stop { session }
-            | InMsg::ReplayFrom { session, .. }
             | InMsg::CloseSession { session }
             | InMsg::HibernateSession { session }
             | InMsg::SetMode { session, .. }
@@ -39,11 +33,7 @@ impl InMsg {
             InMsg::ListSessions { .. }
             | InMsg::ListQuestions { .. }
             | InMsg::ListOperations { .. }
-            | InMsg::ListPending { .. }
-            | InMsg::McpList { .. }
-            | InMsg::McpAdd { .. }
-            | InMsg::McpRemove { .. }
-            | InMsg::McpAuth { .. } => None,
+            | InMsg::ListPending { .. } => None,
         }
     }
 
@@ -65,14 +55,6 @@ impl InMsg {
     /// - [`HibernateSession`][InMsg::HibernateSession] is an embedder memory-eviction
     ///   control (#318) — a wire head must not be able to evict another session's
     ///   in-memory state;
-    /// - [`McpAdd`][InMsg::McpAdd]/[`McpRemove`][InMsg::McpRemove] (#472,
-    ///   ADR-0124, reversing #375's wire tier): an unapproved `McpAdd` spawns an
-    ///   arbitrary local subprocess, and the `serve` head's origin gate is
-    ///   opt-in — a hostile web page could otherwise drive it cross-origin over
-    ///   the local WebSocket. ADR-0047's "config is consent" covers the *config
-    ///   file*, not an unauthenticated wire frame. Trusted heads (the TUI
-    ///   `/mcp` command) keep both via [`Holly::send`][crate::Holly::send];
-    ///   `McpList` is read-only and stays wire-allowed.
     /// - [`SetMode`][InMsg::SetMode] (ADR-0207): a mode *is* the session's
     ///   authority — unlike the agent, which is identity fixed at session
     ///   start and carries no live switch message at all (ADR-0207 §9). A
@@ -93,7 +75,7 @@ impl InMsg {
     ///   trusted head may give.
     ///
     /// [`ListQuestions`][InMsg::ListQuestions] (#515) is wire-allowed: it is a
-    /// read-only snapshot query, exactly like `ListSessions`/`McpList`. [`ListOperations`][InMsg::ListOperations]
+    /// read-only snapshot query, exactly like `ListSessions`. [`ListOperations`][InMsg::ListOperations]
     /// (#607, ADR-0161 §6) is wire-allowed for the same reason: it only reads
     /// the caller's own outstanding background jobs/sub-agents, mutating
     /// nothing; [`ListPending`][InMsg::ListPending] (#726) likewise only reads
@@ -120,8 +102,6 @@ impl InMsg {
             | InMsg::ListQuestions { .. }
             | InMsg::ListOperations { .. }
             | InMsg::ListPending { .. }
-            | InMsg::McpList { .. }
-            | InMsg::ReplayFrom { .. }
             | InMsg::CloseSession { .. }
             | InMsg::SetModel { .. }
             | InMsg::SetGeneration { .. }
@@ -131,9 +111,6 @@ impl InMsg {
             | InMsg::Spawn { .. }
             | InMsg::Resume { .. }
             | InMsg::HibernateSession { .. }
-            | InMsg::McpAdd { .. }
-            | InMsg::McpRemove { .. }
-            | InMsg::McpAuth { .. }
             | InMsg::SetMode { .. }
             | InMsg::RevertFiles { .. }
             | InMsg::ForkSession { .. }
@@ -155,11 +132,6 @@ impl InMsg {
             InMsg::ListQuestions { .. } => "list_questions",
             InMsg::ListOperations { .. } => "list_operations",
             InMsg::ListPending { .. } => "list_pending",
-            InMsg::McpList { .. } => "mcp_list",
-            InMsg::McpAdd { .. } => "mcp_add",
-            InMsg::McpRemove { .. } => "mcp_remove",
-            InMsg::McpAuth { .. } => "mcp_auth",
-            InMsg::ReplayFrom { .. } => "replay_from",
             InMsg::CloseSession { .. } => "close_session",
             InMsg::HibernateSession { .. } => "hibernate_session",
             InMsg::SetMode { .. } => "set_mode",

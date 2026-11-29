@@ -6,10 +6,8 @@
 # This list must only shrink: split a file below the cap, delete its row in
 # the same change — the gate fails loudly if a listed file is no longer over
 # the cap and forgot to be removed. Do not add new entries for files that
-# grew past the cap after this change; split them instead. The one
-# exception: a single serde-tagged wire enum (`InMsg`, `OutEvent`) can't be
-# split across files without macros, so it may stay over the cap — but only
-# in its own file that holds nothing else (#737).
+# grew past the cap after this change; split them instead. The wire enums
+# (`InMsg`, `OutEvent`) were the last entries; #939 brought both under.
 #
 # Split guidance from issue #451 (natural seams to split along, once
 # attempted): tool_runner.rs was split ladder vs executor (#712). The
@@ -21,5 +19,3 @@
 # drift in the interim. `host/call.rs` and `skills/mod.rs` from the original
 # table are deliberately absent: both were split below the cap in the same
 # change that added this gate.
-entanglement-core/src/protocol/in_msg.rs
-entanglement-core/src/protocol/out_event.rs

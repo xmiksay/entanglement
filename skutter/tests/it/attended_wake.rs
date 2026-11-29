@@ -15,6 +15,7 @@ use entanglement_runtime::policy::{Grade, PermissionResolver, ResolveCtx};
 use entanglement_runtime::session_store::LogPayload;
 use entanglement_runtime::ToolRegistry;
 use skutter::persistence::spawn_persistence_subscriber;
+use skutter::protocol::CodingBus;
 use skutter::serve::{router, Rejoin};
 use skutter::session_store::SessionStore;
 use tokio::net::TcpListener;
@@ -70,7 +71,13 @@ pub(crate) async fn served_with(slow: bool, calls: Vec<entanglement_core::LlmRes
     let rejoin = Rejoin::new(store.clone(), agents);
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("bind");
     let port = listener.local_addr().expect("addr").port();
-    let app = router(holly.clone(), None, attendance, Some(rejoin));
+    let app = router(
+        holly.clone(),
+        CodingBus::default(),
+        None,
+        attendance,
+        Some(rejoin),
+    );
     tokio::spawn(async move {
         let _ = axum::serve(listener, app).await;
     });

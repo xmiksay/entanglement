@@ -1,12 +1,14 @@
-//! `App` surface for the `/mcp` command (#373): folds the
-//! `OutEvent::McpList`/`McpChanged` replies to the wire ops `event_loop`/
-//! `modal_events` send. `list` opens the read-only panel
+//! `App` surface for the `/mcp` command (#373): folds the coding protocol's
+//! `McpList`/`McpChanged`/`McpAuthChanged` replies (#939) to the frames
+//! `event_loop`/`modal_events` send. `list` opens the read-only panel
 //! ([`crate::tui::mcp_panel::McpPanel`]); `add`/`remove` confirmations render as
 //! a transcript status line, mirroring `/key`'s save notice.
 
-use entanglement_core::{McpAction, McpAuthAction, McpAuthStatus, McpServerStatus};
-
 use entanglement_runtime::ToolRegistry;
+
+use crate::protocol::{
+    CodingBus, CodingEvent, McpAction, McpAuthAction, McpAuthStatus, McpServerStatus,
+};
 
 use super::App;
 
@@ -15,6 +17,42 @@ impl App {
     /// startup, `None` in tests.
     pub fn set_mcp_handles(&mut self, handles: crate::mcp::McpHandles) {
         self.mcp_handles = Some(handles);
+    }
+
+    /// Wire the coding protocol's bus (#939) the `/mcp` commands send on —
+    /// set once at TUI startup; a test's default bus has no responder.
+    /// Returns the replies to fold with [`handle_coding_event`][Self::handle_coding_event];
+    /// a lagged one is only a missed `/mcp` line, so the loop skips it.
+    pub fn set_coding(
+        &mut self,
+        coding: CodingBus,
+    ) -> tokio::sync::broadcast::Receiver<CodingEvent> {
+        let replies = coding.subscribe();
+        self.coding = coding;
+        replies
+    }
+
+    /// The bus the `/mcp` commands send on.
+    pub(in crate::tui) fn coding(&self) -> &CodingBus {
+        &self.coding
+    }
+
+    /// Fold one coding-protocol reply (#939). They are process-wide, never
+    /// one session's; the TUI never asks for a `History`.
+    pub fn handle_coding_event(&mut self, event: CodingEvent) {
+        match event {
+            CodingEvent::McpList {
+                correlation_id,
+                servers,
+            } => self.handle_mcp_list(&correlation_id, servers),
+            CodingEvent::McpChanged {
+                name,
+                action,
+                error,
+            } => self.handle_mcp_changed(&name, action, error.as_deref()),
+            CodingEvent::McpAuthChanged { status } => self.handle_mcp_auth_changed(&status),
+            CodingEvent::History { .. } => {}
+        }
     }
 
     /// The MCP roster handles.
@@ -78,7 +116,7 @@ impl App {
     }
 
     /// Records the correlation id of a just-sent `/mcp list` query so the
-    /// matching (and only the matching) `OutEvent::McpList` opens the panel.
+    /// matching (and only the matching) `McpList` reply opens the panel.
     pub fn record_pending_mcp_list(&mut self, correlation_id: String) {
         self.mcp_panel.request(correlation_id);
     }
@@ -93,7 +131,7 @@ impl App {
         self.mark_dirty();
     }
 
-    /// Folds an `OutEvent::McpList` reply (#375): only opens the panel when it
+    /// Folds an `McpList` reply (#375): only opens the panel when it
     /// answers our own outstanding query.
     pub(super) fn handle_mcp_list(&mut self, correlation_id: &str, servers: Vec<McpServerStatus>) {
         if self.mcp_panel.apply_list(correlation_id, servers) {
@@ -102,7 +140,7 @@ impl App {
         }
     }
 
-    /// Folds an `OutEvent::McpChanged` reply (#375): a success is a transient
+    /// Folds an `McpChanged` reply (#375): a success is a transient
     /// toast; a refused/failed op persists as a transcript status line, since
     /// the user has to read why their `/mcp add`/`remove` did nothing.
     pub(super) fn handle_mcp_changed(
@@ -133,7 +171,7 @@ impl App {
         self.mark_dirty();
     }
 
-    /// Fold an `OutEvent::McpAuthChanged` (ADR-0153). A `Connect` produces two:
+    /// Fold an `McpAuthChanged` (ADR-0153). A `Connect` produces two:
     /// the interim one carrying `authorize_url`, then the terminal outcome.
     pub(super) fn handle_mcp_auth_changed(&mut self, status: &McpAuthStatus) {
         let name = &status.name;
@@ -184,7 +222,6 @@ pub(in crate::tui) fn with_registry<R>(
 #[cfg(test)]
 mod tests {
     use entanglement_core::SessionId;
-    use entanglement_core::{McpAuthAction, McpAuthStatus};
 
     use super::*;
 

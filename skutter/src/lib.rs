@@ -48,6 +48,9 @@ pub mod inspect;
 // library's MCP layer (#932).
 pub mod logging;
 pub mod mcp;
+// The coding protocol extension (#939): MCP admin and history frames, and
+// the bus that carries them beside the engine's inbox/outbox.
+pub mod protocol;
 pub mod serve;
 // User-defined slash commands — layered prompt templates (#733): pure
 // discovery + text expansion, consumed by the TUI and the `run` head.

@@ -3,14 +3,14 @@
 //! show/hide shape. Selectable since #539: `Up`/`Down` move a server
 //! selection so `c`/`t` can run the OAuth connect/check for it.
 
-use entanglement_core::McpServerStatus;
+use crate::protocol::McpServerStatus;
 
 #[derive(Default)]
 pub struct McpPanel {
     visible: bool,
     servers: Vec<McpServerStatus>,
     /// Correlation id of the outstanding `McpList` query, if any (#375): guards
-    /// against a stale/foreign `OutEvent::McpList` opening the panel with the
+    /// against a stale/foreign `McpList` reply opening the panel with the
     /// wrong snapshot (e.g. a reply to another head sharing the same engine).
     pending: Option<String>,
     /// The highlighted server row (#539) the `e`/`d` keys act on.
@@ -59,7 +59,7 @@ impl McpPanel {
         self.pending = Some(correlation_id);
     }
 
-    /// Applies an `OutEvent::McpList` reply. Opens the panel with the snapshot
+    /// Applies an `McpList` reply. Opens the panel with the snapshot
     /// only when it answers our own outstanding query; returns whether it did.
     pub fn apply_list(&mut self, correlation_id: &str, servers: Vec<McpServerStatus>) -> bool {
         if self.pending.as_deref() != Some(correlation_id) {

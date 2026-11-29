@@ -154,15 +154,14 @@ pub(super) fn msg_to_cmd(msg: InMsg) -> Option<SessionCmd> {
         InMsg::ForkSession { at_turn, .. } => SessionCmd::Fork(at_turn),
         // Already validated (and `dir` made absolute) by the supervisor.
         InMsg::SetWorkdir { dir, .. } => SessionCmd::SetWorkdir(dir),
-        // Approve/Reject/AnswerQuestion and the ListSessions/ReplayFrom/
-        // CloseSession/HibernateSession queries are filtered out before routing
-        // (see supervisor); Resume and Spawn are handled specially. The MCP ops
-        // (#375) and the ask_user ListQuestions (#515) are engine-global like
-        // ListSessions — a runtime service answers them off the inbound
-        // fan-out, never a session task. ListOperations (#607)
-        // is the same shape: answered by the runtime's job/agent registries,
-        // never routed; so is ListPending (#726, the parked-decision
-        // registry). None reach here.
+        // Approve/Reject/AnswerQuestion and the ListSessions/CloseSession/
+        // HibernateSession queries are filtered out before routing (see
+        // supervisor); Resume and Spawn are handled specially. The ask_user
+        // ListQuestions (#515) is engine-global like ListSessions — a runtime
+        // service answers it off the inbound fan-out, never a session task.
+        // ListOperations (#607) is the same shape: answered by the runtime's
+        // job/agent registries, never routed; so is ListPending (#726, the
+        // parked-decision registry). None reach here.
         InMsg::Approve { .. }
         | InMsg::Reject { .. }
         | InMsg::AnswerQuestion { .. }
@@ -170,11 +169,6 @@ pub(super) fn msg_to_cmd(msg: InMsg) -> Option<SessionCmd> {
         | InMsg::ListQuestions { .. }
         | InMsg::ListOperations { .. }
         | InMsg::ListPending { .. }
-        | InMsg::McpList { .. }
-        | InMsg::McpAdd { .. }
-        | InMsg::McpRemove { .. }
-        | InMsg::McpAuth { .. }
-        | InMsg::ReplayFrom { .. }
         | InMsg::CloseSession { .. }
         | InMsg::HibernateSession { .. }
         | InMsg::Resume { .. }

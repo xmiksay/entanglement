@@ -33,8 +33,8 @@ use entanglement_runtime::{
 };
 use skutter::{
     agents, aux_llm, config, file_backup, history, hooks, host, inspect, layers, logging, mcp,
-    narrate, persistence, serve, session_store, session_title, skills, slash_commands, state,
-    system_prompt, watch,
+    narrate, persistence, protocol, serve, session_store, session_title, skills, slash_commands,
+    state, system_prompt, watch,
 };
 
 use anyhow::{Context, Result};

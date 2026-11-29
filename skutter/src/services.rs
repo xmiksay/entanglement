@@ -13,6 +13,7 @@ use tokio::task::JoinHandle;
 use crate::boot::Engine;
 use crate::hooks::{HookResolver, Hooks};
 use crate::policy::{ModeResolver, PermissionResolver};
+use crate::protocol::CodingBus;
 use crate::tool_runner::DiscoverySurface;
 use crate::{
     capability, config, history, logging, mcp, mode, persistence, plan_files, plan_watch, throttle,
@@ -36,6 +37,9 @@ pub(crate) struct Head {
     pub(crate) reload_rx: tokio::sync::mpsc::UnboundedReceiver<watch::ReloadNotice>,
     pub(crate) http_client: HttpClient,
     pub(crate) mcp: mcp::McpHandles,
+    /// The coding protocol's transport (#939): the MCP admin and history
+    /// frames a head sends, and their replies.
+    pub(crate) coding: CodingBus,
     pub(crate) advertising_state: Arc<tool_advertising::AdvertisingState>,
     /// The registry the tool executor reads: a watching head registers here
     /// so its sessions' cards wait for it (ADR-0247).
@@ -231,19 +235,21 @@ pub(crate) fn start(
         });
     let (tool_executor, _) = spawn_then_check_scopes(tool_executor, &tools, user_config);
 
-    // Live MCP server management (#375): a runtime service answering
-    // `McpList`/`McpAdd`/`McpRemove` off the inbound fan-out, since it alone
-    // holds `tools` + `mcp_active` + `mcp_configs` — mirrors
+    // `skutter`'s own frames (#939) ride their own bus, never the engine's.
+    let coding = CodingBus::default();
+    // Live MCP server management (#375): answers `McpList`/`McpAdd`/
+    // `McpRemove`/`McpAuth` off the coding bus, since it alone holds `tools` +
+    // `mcp_active` + `mcp_configs` — mirrors
     // `history::spawn_history_responder`'s answer to `ReplayFrom`.
     // The library changes only its in-memory server set (#966); this writes
     // it back to `config.yml` after each successful live add/remove.
     let mcp_config_writer = crate::state::spawn_mcp_config_writer(
-        &holly,
+        &coding,
         mcp_configs.clone(),
         config::user_config_path(),
     );
     let mcp_responder_handle = mcp::spawn_mcp_responder(
-        &holly,
+        &coding,
         tools.clone(),
         mcp_active.clone(),
         mcp_configs,
@@ -276,12 +282,9 @@ pub(crate) fn start(
     let sessions = crate::user_dirs::session_store(cwd);
     let persistence_handle = persistence::spawn_persistence_subscriber(&holly, sessions.clone());
     // Answer `ReplayFrom` late-subscriber history queries from that same log
-    // (#160). The handle is kept so it can be aborted at shutdown — like the
-    // tool executor and watcher, it holds a `Holly` clone (an inbound
-    // subscriber + event emitter) that keeps the broadcast channels open until
-    // every clone is dropped. Aborting it is what lets the persistence
-    // subscriber see `RecvError::Closed` and flush.
-    let history_handle = history::spawn_history_responder(&holly, sessions);
+    // (#160), off the coding bus. The handle is kept so it is aborted at
+    // shutdown with the other responders.
+    let history_handle = history::spawn_history_responder(&coding, sessions);
 
     // Live definitions watcher (#329, ADR-0084): inotify on the resolved
     // agent/skill dirs + managed files, debounced, reloading straight into the
@@ -335,6 +338,7 @@ pub(crate) fn start(
             registry: tools,
             active: mcp_active,
         },
+        coding,
         advertising_state: advertising_state_for_tui,
         attendance,
     };

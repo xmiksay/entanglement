@@ -1,5 +1,5 @@
 //! One row per registered MCP server (ADR-0226: registered = available) —
-//! the shared view behind the `McpList` wire snapshot (`/mcp`) and the
+//! the shared view behind `skutter`'s `McpList` snapshot (`/mcp`) and the
 //! model-facing `list_mcp`. Pure reads of the roster and the connected set:
 //! listing never connects anything.
 

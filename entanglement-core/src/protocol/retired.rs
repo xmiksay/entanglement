@@ -15,17 +15,31 @@ use super::{InMsg, OutEvent};
 /// `InMsg` kinds retired since 0.6.0: the live persona switch (`set_agent`,
 /// ADR-0207 §9 — an agent is fixed for a session's life), the session-less
 /// bash toggles and the per-session tool overlay that replaced them (#923 —
-/// the permission mode is the one path).
+/// the permission mode is the one path), and the MCP admin and history
+/// queries that moved to `skutter`'s own protocol (#939).
 pub const RETIRED_IN_MSG_KINDS: &[&str] = &[
     "set_agent",
     "bash_enable",
     "bash_disable",
     "set_tool_overlay",
+    "mcp_list",
+    "mcp_add",
+    "mcp_remove",
+    "mcp_auth",
+    "replay_from",
 ];
 
 /// `OutEvent` kinds retired since 0.6.0: the bash toggle's and the tool
-/// overlay's acknowledgements.
-pub const RETIRED_OUT_EVENT_KINDS: &[&str] = &["bash_changed", "tool_overlay_changed"];
+/// overlay's acknowledgements, and the replies that moved to `skutter`'s own
+/// protocol with their queries (#939) — a 0.7 tap persisted `history`.
+pub const RETIRED_OUT_EVENT_KINDS: &[&str] = &[
+    "bash_changed",
+    "tool_overlay_changed",
+    "mcp_list",
+    "mcp_changed",
+    "mcp_auth_changed",
+    "history",
+];
 
 #[cfg(test)]
 mod tests {

@@ -130,10 +130,9 @@ fn record_gap(
 /// framed the child's first turn, not just the assistant's eventual reply. The
 /// cache entry is consumed on first use, so a resumed child's re-announced
 /// `SessionStarted` (no matching cache entry — resume never re-sends `Spawn`)
-/// never re-synthesizes or duplicates the record. The supervisor-global queries
-/// `InMsg::ListSessions` / `InMsg::ReplayFrom` and their session-less replies
-/// `OutEvent::SessionList` / `OutEvent::History` carry no durable state, so they
-/// are skipped too (#160).
+/// never re-synthesizes or duplicates the record. The supervisor-global query
+/// `InMsg::ListSessions` and its session-less reply `OutEvent::SessionList`
+/// carry no durable state, so they are skipped too (#160).
 ///
 /// A `roots` map, folded from `SessionStarted { root, parent }`, routes every
 /// record (root + spawned children) to the **root's** log. Before
@@ -201,14 +200,9 @@ pub fn spawn_persistence_subscriber_with_sink(
                             continue;
                         }
                         // Resume is skipped (recursion/bloat); the
-                        // supervisor-global queries carry no durable state, so
-                        // ListSessions/ReplayFrom are skipped too (#160).
-                        if matches!(
-                            msg,
-                            InMsg::Resume { .. }
-                                | InMsg::ListSessions { .. }
-                                | InMsg::ReplayFrom { .. }
-                        ) {
+                        // supervisor-global ListSessions carries no durable
+                        // state (#160).
+                        if matches!(msg, InMsg::Resume { .. } | InMsg::ListSessions { .. }) {
                             continue;
                         }
                         let Some(session_id) = msg.session().cloned() else {

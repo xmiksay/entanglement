@@ -203,11 +203,9 @@ async fn handle_key(app: &mut App, holly: &Holly, key: KeyEvent) -> Result<bool>
                     app.close_mcp_panel();
                     crate::tui::mcp_command::send_mcp_auth(
                         app,
-                        holly,
                         name,
-                        entanglement_core::McpAuthAction::Connect,
-                    )
-                    .await;
+                        crate::protocol::McpAuthAction::Connect,
+                    );
                 }
             }
             KeyCode::Char('t') => {
@@ -216,11 +214,9 @@ async fn handle_key(app: &mut App, holly: &Holly, key: KeyEvent) -> Result<bool>
                     app.close_mcp_panel();
                     crate::tui::mcp_command::send_mcp_auth(
                         app,
-                        holly,
                         name,
-                        entanglement_core::McpAuthAction::Check,
-                    )
-                    .await;
+                        crate::protocol::McpAuthAction::Check,
+                    );
                 }
             }
             KeyCode::PageUp => {

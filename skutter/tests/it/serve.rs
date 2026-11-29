@@ -21,6 +21,7 @@ use entanglement_runtime::tool_names::ASK_USER_TOOL;
 use entanglement_runtime::tool_runner::ToolExecutor;
 use entanglement_runtime::ToolRegistry;
 use futures::{SinkExt, StreamExt};
+use skutter::protocol::CodingBus;
 use skutter::serve::router;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -33,7 +34,13 @@ async fn spawn_server(holly: Holly, allow_origin: Option<String>) -> u16 {
     tokio::spawn(async move {
         let _ = axum::serve(
             listener,
-            router(holly, allow_origin, Attendance::new(), None),
+            router(
+                holly,
+                CodingBus::default(),
+                allow_origin,
+                Attendance::new(),
+                None,
+            ),
         )
         .await;
     });

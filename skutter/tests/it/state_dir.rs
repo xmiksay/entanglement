@@ -3,7 +3,7 @@
 //! `<dir>/<managed file name>` through their injection seams, then a real
 //! `skutter` child — with only the env var pointing at `<dir>`, set on the
 //! child alone (#773) — must see them: `inspect mcp` reads the stores
-//! directly, and the `pipe` head's `McpList` reply comes from the engine's
+//! directly, and the `pipe` head's `McpList` reply comes from the running
 //! roster, so an in-memory default wired in by mistake reports `needs auth`.
 
 use std::io::{BufRead, BufReader, Write};

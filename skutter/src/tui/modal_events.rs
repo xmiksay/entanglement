@@ -119,7 +119,7 @@ pub(super) async fn handle_command_palette_event(
                     // The palette carries no trailing `add`/`remove` args
                     // (#373), so a picked `/mcp` always runs `list` — the same
                     // default a bare typed `/mcp` falls back to.
-                    super::mcp_command::send_mcp_list(app, holly).await;
+                    super::mcp_command::send_mcp_list(app);
                 } else if cmd == crate::tui::commands::Command::Stop {
                     // Lifecycle commands (#6): the palette carries no `--all`
                     // flag, so a picked `/stop` acts on the active session only

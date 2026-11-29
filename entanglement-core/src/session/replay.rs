@@ -126,7 +126,7 @@ impl Session {
             }
             // Skip any record belonging to a sibling/child session (#275): the
             // whole fold below stays scoped to `target`. A session-less query
-            // reply (SessionList/History, #160) never appears in a log.
+            // reply (SessionList, #160) never appears in a log.
             if out_event.session().is_some_and(|s| !is_target(s)) {
                 continue;
             }

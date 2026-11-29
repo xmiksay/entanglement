@@ -2,16 +2,17 @@
 //!
 //! A head that subscribed late asks for a session's content history from a seq
 //! cursor; the runtime's history responder reads the persisted log and answers
-//! with a single [`OutEvent::History`] snapshot — content events past the cursor,
-//! `correlation_id` echoed. Drives the responder end-to-end against a pre-written
-//! log so the wiring (inbound fan-out → log read → `emit_history`) is exercised,
+//! with a single `CodingEvent::History` snapshot — content events past the
+//! cursor, `correlation_id` echoed. Drives the responder end-to-end against a
+//! pre-written log so the wiring (coding bus → log read → reply) is exercised,
 //! not just the pure filter.
 
 use std::time::Duration;
 
-use entanglement_core::{EngineConfig, Holly, InMsg, OutEvent, SessionId};
+use entanglement_core::{OutEvent, SessionId};
 use entanglement_runtime::session_store::{LogPayload, LogRecord};
 use skutter::history::spawn_history_responder;
+use skutter::protocol::{CodingBus, CodingEvent, CodingMsg};
 use skutter::session_store::SessionStore;
 
 fn out(sid: &SessionId, ev: OutEvent) -> LogRecord {
@@ -68,18 +69,15 @@ async fn replay_from_answers_with_content_after_cursor() {
         store.append(&sid, &r).expect("append record");
     }
 
-    let holly = Holly::spawn(EngineConfig::default());
-    let mut sub = holly.subscribe();
-    spawn_history_responder(&holly, store.clone());
+    let bus = CodingBus::default();
+    let mut sub = bus.subscribe();
+    let responder = spawn_history_responder(&bus, store.clone());
 
-    holly
-        .send(InMsg::ReplayFrom {
-            session: sid.clone(),
-            correlation_id: "corr-1".into(),
-            after_seq: 1,
-        })
-        .await
-        .expect("send ReplayFrom");
+    bus.send(CodingMsg::ReplayFrom {
+        session: sid.clone(),
+        correlation_id: "corr-1".into(),
+        after_seq: 1,
+    });
 
     let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
     loop {
@@ -87,7 +85,7 @@ async fn replay_from_answers_with_content_after_cursor() {
             .await
             .expect("timed out waiting for History")
             .expect("broadcast closed");
-        if let OutEvent::History {
+        if let CodingEvent::History {
             correlation_id,
             session,
             events,
@@ -103,4 +101,5 @@ async fn replay_from_answers_with_content_after_cursor() {
             break;
         }
     }
+    responder.abort();
 }

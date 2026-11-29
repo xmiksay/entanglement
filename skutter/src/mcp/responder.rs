@@ -1,37 +1,38 @@
-//! Runtime service answering the global MCP wire ops (#375) —
-//! `InMsg::McpList`/`McpAdd`/`McpRemove`/`McpAuth` — off the inbound fan-out.
+//! The service answering `skutter`'s MCP admin frames (#375, #939) —
+//! `CodingMsg::McpList`/`McpAdd`/`McpRemove`/`McpAuth` — off the
+//! [`CodingBus`].
 //!
-//! MCP config is engine-global, not one session's, so core routes none of
-//! these to a session task (`msg_to_cmd` → `None`, mirroring
-//! `InMsg::ListSessions`). This mirrors
-//! [`crate::history::spawn_history_responder`]'s answer to `ReplayFrom`: a
-//! head-side subscriber is the sole answerer, since it alone holds the
+//! MCP config is process-wide, not one session's, and the engine never sees
+//! these frames: like [`crate::history::spawn_history_responder`]'s answer to
+//! `ReplayFrom`, this subscriber is the sole answerer, since it alone holds the
 //! `SharedRegistry` + `ActiveServers` + live server-config map these ops read
 //! and mutate.
 //!
-//! A refused or failed `McpAdd`/`McpRemove` is logged and reported as an
-//! `OutEvent::McpChanged` carrying `error` — engine-global like the success
-//! reply, since there is no session to attach an `Error` to — so the head that
-//! asked learns why nothing changed.
+//! A refused or failed `McpAdd`/`McpRemove` is logged and reported as a
+//! `CodingEvent::McpChanged` carrying `error` — there is no session to attach
+//! an `Error` to — so the head that asked learns why nothing changed.
 
 use std::sync::Arc;
 
-use entanglement_core::{Holly, InMsg, McpAction, McpAuthAction, McpAuthStatus, McpServerStatus};
 use tokio::sync::broadcast::error::RecvError;
+
+use crate::protocol::{
+    CodingBus, CodingEvent, CodingMsg, McpAction, McpAuthAction, McpAuthStatus, McpServerStatus,
+};
 
 use crate::tools::SharedRegistry;
 
 use super::live::{mcp_add, mcp_remove, ServerConfigs};
 use super::{ActiveServers, AvailableMcp};
 
-/// Spawns a subscriber that answers `InMsg::McpList`/`McpAdd`/`McpRemove`.
+/// Spawns a subscriber that answers `CodingMsg::McpList`/`McpAdd`/`McpRemove`/`McpAuth`.
 /// `secret_env` (the catalog's provider API-key env vars, #164) is scrubbed
 /// from any stdio server a live add spawns. `avail` is the server roster
 /// (ADR-0226): `McpList` lists every registered server, a live add/remove
 /// keeps it in step. `http` (#559) is the shared endpoint pool every live
 /// add/reconnect rides.
 pub fn spawn_mcp_responder(
-    holly: &Holly,
+    bus: &CodingBus,
     registry: SharedRegistry,
     active: ActiveServers,
     configs: ServerConfigs,
@@ -39,12 +40,12 @@ pub fn spawn_mcp_responder(
     secret_env: Vec<String>,
     http: entanglement_core::HttpClient,
 ) -> tokio::task::JoinHandle<()> {
-    let emitter = holly.clone();
-    let mut inbound = holly.subscribe_inbound();
+    let emitter = bus.clone();
+    let mut inbound = bus.subscribe_inbound();
 
     tokio::spawn(async move {
         // Tracks the detached `McpAuth` ops below so they're reachable at
-        // shutdown (#545): a `Connect` can hold its own `Holly` clone (`emitter`)
+        // shutdown (#545): a `Connect` can hold its own bus clone (`emitter`)
         // for up to five minutes waiting on the user's browser, and aborting
         // *this* task never reaches a child it already spawned via a bare
         // `tokio::spawn` — only dropping this `JoinSet` does. Each task
@@ -68,18 +69,18 @@ pub fn spawn_mcp_responder(
                 }
                 msg = inbound.recv() => {
                     match msg {
-                        Ok(InMsg::McpList { correlation_id }) => {
+                        Ok(CodingMsg::McpList { correlation_id }) => {
                             let servers = full_list(&active, &avail);
-                            emitter.emit_mcp_list(correlation_id, servers);
+                            emitter.emit(CodingEvent::McpList { correlation_id, servers });
                         }
-                        Ok(InMsg::McpAdd { name, config }) => {
+                        Ok(CodingMsg::McpAdd { name, config }) => {
                             if let Some(other) = avail.clashing_name(&name) {
                                 let why = format!(
                                     "its tool names would collide with server `{other}`'s \
                                      — rename one"
                                 );
                                 tracing::warn!(server = %name, "MCP add refused: {why}");
-                                emitter.emit_mcp_change_failed(name, McpAction::Added, why);
+                                emitter.emit(changed(name, McpAction::Added, Some(why)));
                                 continue;
                             }
                             let config: super::McpServerConfig = config.into();
@@ -105,29 +106,29 @@ pub fn spawn_mcp_responder(
                                     .await;
                                     avail.insert_user(&name, config);
                                     tracing::info!(server = %name, tools = tools.len(), "MCP: live-added");
-                                    emitter.emit_mcp_changed(name, McpAction::Added);
+                                    emitter.emit(changed(name, McpAction::Added, None));
                                 }
                                 Err(e) => {
                                     tracing::warn!(server = %name, "MCP add failed: {e:#}");
                                     let why = format!("{e:#}");
-                                    emitter.emit_mcp_change_failed(name, McpAction::Added, why);
+                                    emitter.emit(changed(name, McpAction::Added, Some(why)));
                                 }
                             }
                         }
-                        Ok(InMsg::McpRemove { name }) => {
+                        Ok(CodingMsg::McpRemove { name }) => {
                             match mcp_remove(&name, &registry, &active, &configs) {
                                 Ok(()) => {
                                     avail.remove(&name);
-                                    emitter.emit_mcp_changed(name, McpAction::Removed)
+                                    emitter.emit(changed(name, McpAction::Removed, None))
                                 }
                                 Err(e) => {
                                     tracing::warn!(server = %name, "MCP remove failed: {e:#}");
                                     let why = format!("{e:#}");
-                                    emitter.emit_mcp_change_failed(name, McpAction::Removed, why);
+                                    emitter.emit(changed(name, McpAction::Removed, Some(why)));
                                 }
                             }
                         }
-                        Ok(InMsg::McpAuth { name, action }) => {
+                        Ok(CodingMsg::McpAuth { name, action }) => {
                             // In-flight dedupe (#556): a second `McpAuth` for a
                             // server already mid-op is dropped rather than
                             // racing it — two loopback listeners/DCRs/browser
@@ -147,7 +148,7 @@ pub fn spawn_mcp_responder(
                             // every later `/mcp` op (and every other MCP frame)
                             // behind it. Each op is independent, so concurrency
                             // is safe; `auth_ops` keeps it reachable for abort
-                            // at shutdown instead of leaking its `Holly` clone.
+                            // at shutdown instead of leaking its bus clone.
                             let emitter = emitter.clone();
                             let (registry, active, configs, avail) =
                                 (registry.clone(), active.clone(), configs.clone(), avail.clone());
@@ -197,7 +198,7 @@ pub fn spawn_mcp_responder(
 /// user is *waiting* on this one, and silence would read as a hang.
 #[allow(clippy::too_many_arguments)]
 async fn run_auth_op(
-    emitter: &Holly,
+    emitter: &CodingBus,
     name: String,
     action: McpAuthAction,
     registry: &SharedRegistry,
@@ -207,7 +208,7 @@ async fn run_auth_op(
     secret_env: &[String],
     http: &entanglement_core::HttpClient,
 ) {
-    let report = |status| emitter.emit_mcp_auth_changed(status);
+    let report = |status| emitter.emit(CodingEvent::McpAuthChanged { status });
     let interim_name = name.clone();
     let interim_emitter = emitter.clone();
     let result = super::oauth_ops::run(
@@ -235,13 +236,15 @@ async fn run_auth_op(
                     ),
                 }
             }
-            interim_emitter.emit_mcp_auth_changed(McpAuthStatus {
-                name: interim_name,
-                action,
-                state: None,
-                error: None,
-                authorize_url: Some(pending.url),
-                user_code: pending.user_code.clone(),
+            interim_emitter.emit(CodingEvent::McpAuthChanged {
+                status: McpAuthStatus {
+                    name: interim_name,
+                    action,
+                    state: None,
+                    error: None,
+                    authorize_url: Some(pending.url),
+                    user_code: pending.user_code.clone(),
+                },
             });
         },
     )
@@ -286,6 +289,15 @@ async fn run_auth_op(
     }
 }
 
+/// The `McpChanged` reply to an add/remove; `error` set = nothing changed.
+fn changed(name: String, action: McpAction, error: Option<String>) -> CodingEvent {
+    CodingEvent::McpChanged {
+        name,
+        action,
+        error,
+    }
+}
+
 /// The `McpList` snapshot: every registered server (ADR-0226), connected or
 /// not, with its OAuth posture (ADR-0153) — an unauthenticated server is
 /// listed `needs auth` so the user learns `/mcp connect` is what's missing.
@@ -314,14 +326,9 @@ mod tests {
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex, RwLock};
 
-    use entanglement_core::{EngineConfig, McpServerSpec, OutEvent};
-
     use super::*;
+    use crate::protocol::McpServerSpec;
     use crate::tools::ToolRegistry;
-
-    fn empty_engine() -> Holly {
-        Holly::spawn(EngineConfig::default())
-    }
 
     fn http_cfg(oauth: bool) -> crate::mcp::McpServerConfig {
         crate::mcp::McpServerConfig {
@@ -369,13 +376,13 @@ mod tests {
 
     #[tokio::test]
     async fn mcp_list_replies_with_an_empty_snapshot() {
-        let holly = empty_engine();
-        let mut sub = holly.subscribe();
+        let bus = CodingBus::default();
+        let mut sub = bus.subscribe();
         let registry: SharedRegistry = Arc::new(RwLock::new(ToolRegistry::new()));
         let active: ActiveServers = Arc::new(Mutex::new(HashMap::new()));
         let configs: ServerConfigs = Arc::new(Mutex::new(HashMap::new()));
         let handle = spawn_mcp_responder(
-            &holly,
+            &bus,
             registry,
             active,
             configs,
@@ -384,19 +391,16 @@ mod tests {
             crate::test_http_client(),
         );
 
-        holly
-            .send(InMsg::McpList {
-                correlation_id: "c1".into(),
-            })
-            .await
-            .unwrap();
+        bus.send(CodingMsg::McpList {
+            correlation_id: "c1".into(),
+        });
 
         let ev = tokio::time::timeout(std::time::Duration::from_secs(2), sub.recv())
             .await
             .expect("timed out waiting for McpList reply")
             .unwrap();
         match ev {
-            OutEvent::McpList {
+            CodingEvent::McpList {
                 correlation_id,
                 servers,
             } => {
@@ -410,7 +414,7 @@ mod tests {
 
     /// The next `McpChanged` the responder emits, as `(name, error)`.
     async fn next_change(
-        sub: &mut tokio::sync::broadcast::Receiver<OutEvent>,
+        sub: &mut tokio::sync::broadcast::Receiver<CodingEvent>,
     ) -> (String, Option<String>) {
         loop {
             match tokio::time::timeout(std::time::Duration::from_secs(5), sub.recv())
@@ -418,7 +422,7 @@ mod tests {
                 .expect("timed out waiting for McpChanged")
                 .unwrap()
             {
-                OutEvent::McpChanged { name, error, .. } => return (name, error),
+                CodingEvent::McpChanged { name, error, .. } => return (name, error),
                 _ => continue,
             }
         }
@@ -439,13 +443,13 @@ mod tests {
     /// reason, and nothing lands.
     #[tokio::test]
     async fn a_refused_mcp_add_replies_with_its_error() {
-        let holly = empty_engine();
-        let mut sub = holly.subscribe();
+        let bus = CodingBus::default();
+        let mut sub = bus.subscribe();
         let registry: SharedRegistry = Arc::new(RwLock::new(ToolRegistry::new()));
         let active: ActiveServers = Arc::new(Mutex::new(HashMap::new()));
         let configs: ServerConfigs = Arc::new(Mutex::new(HashMap::new()));
         let handle = spawn_mcp_responder(
-            &holly,
+            &bus,
             registry.clone(),
             active.clone(),
             configs,
@@ -453,13 +457,10 @@ mod tests {
             Vec::new(),
             crate::test_http_client(),
         );
-        holly
-            .send(InMsg::McpAdd {
-                name: "srv".into(),
-                config: spec(true),
-            })
-            .await
-            .unwrap();
+        bus.send(CodingMsg::McpAdd {
+            name: "srv".into(),
+            config: spec(true),
+        });
         let (name, error) = next_change(&mut sub).await;
         assert_eq!(name, "srv");
         assert!(
@@ -476,8 +477,8 @@ mod tests {
     /// on the wire.
     #[tokio::test]
     async fn a_clashing_mcp_add_is_refused_on_the_wire() {
-        let holly = empty_engine();
-        let mut sub = holly.subscribe();
+        let bus = CodingBus::default();
+        let mut sub = bus.subscribe();
         let avail = AvailableMcp::default();
         avail.insert_user(
             "my.docs",
@@ -488,7 +489,7 @@ mod tests {
             },
         );
         let handle = spawn_mcp_responder(
-            &holly,
+            &bus,
             Arc::new(RwLock::new(ToolRegistry::new())),
             Arc::new(Mutex::new(HashMap::new())),
             Arc::new(Mutex::new(HashMap::new())),
@@ -496,13 +497,10 @@ mod tests {
             Vec::new(),
             crate::test_http_client(),
         );
-        holly
-            .send(InMsg::McpAdd {
-                name: "my_docs".into(),
-                config: spec(false),
-            })
-            .await
-            .unwrap();
+        bus.send(CodingMsg::McpAdd {
+            name: "my_docs".into(),
+            config: spec(false),
+        });
         let (name, error) = next_change(&mut sub).await;
         assert_eq!(name, "my_docs");
         assert!(

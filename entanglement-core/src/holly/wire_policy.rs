@@ -13,9 +13,6 @@ const OPT_IN: &[&str] = &[
     "tool_result",
     "spawn",
     "hibernate_session",
-    "mcp_add",
-    "mcp_remove",
-    "mcp_auth",
     "set_mode",
     "revert_files",
     "fork_session",
@@ -70,10 +67,8 @@ impl WirePolicy {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
     use super::*;
-    use crate::protocol::{McpAuthAction, McpServerSpec, SessionId};
+    use crate::protocol::SessionId;
 
     /// Every variant the default refuses, except the internal `Resume`.
     fn trusted_only(s: &SessionId) -> Vec<InMsg> {
@@ -91,22 +86,6 @@ mod tests {
                 workdir: None,
             },
             InMsg::HibernateSession { session: s.clone() },
-            InMsg::McpAdd {
-                name: "srv".into(),
-                config: McpServerSpec {
-                    command: Some("srv".into()),
-                    args: vec![],
-                    env: HashMap::new(),
-                    url: None,
-                    headers: HashMap::new(),
-                    disabled: false,
-                },
-            },
-            InMsg::McpRemove { name: "srv".into() },
-            InMsg::McpAuth {
-                name: "srv".into(),
-                action: McpAuthAction::Check,
-            },
             InMsg::SetMode {
                 session: s.clone(),
                 mode: "auto".into(),

@@ -92,6 +92,7 @@ pub async fn tui(
     configured_editor: Option<String>,
     tui_config: crate::config::TuiConfig,
     mcp_handles: crate::mcp::McpHandles,
+    coding: crate::protocol::CodingBus, // `/mcp`'s frames + replies (#939)
     // The shared ADR-0196 §2-3 pinned-mode/discovered-tool-set handle (#560
     // P9, ADR-0199 part 3) — the same `Arc` the tool executor and the
     // resolver closures in `boot.rs` read/write. `/tools`' status column
@@ -162,6 +163,7 @@ pub async fn tui(
     app.set_configured_editor(configured_editor);
     app.set_launch_mode(launch_mode);
     app.set_mcp_handles(mcp_handles);
+    let mut coding_sub = app.set_coding(coding);
     app.set_advertising_state(advertising_state);
     app.slash_mut().set_user_commands(user_commands.clone());
     app.init_head_context(root.clone());
@@ -227,6 +229,7 @@ pub async fn tui(
                 Ok(Err(tokio::sync::broadcast::error::RecvError::Closed)) => break,
                 Err(_) => {}
             },
+            Ok(event) = coding_sub.recv() => app.handle_coding_event(event),
             // The definitions watcher (#329) reloaded: refresh the `/agent`
             // picker + Tab-cycle roster from the fresh registry and surface a
             // status line, matching the `/key`/`/model` status pattern.

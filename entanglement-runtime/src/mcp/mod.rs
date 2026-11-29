@@ -69,7 +69,7 @@ pub use scoped::{McpScope, McpScopeResolver, McpScopes};
 // The streamable-HTTP transport moved to `entanglement-provider` (ADR-0153).
 // Kept exported under its historical runtime name so embedders building a
 // per-tenant client (`mcp::HttpClient::connect`) are unaffected by the move.
-pub use active::{drop_server, install_server, mcp_list, ActiveServer, ActiveServers};
+pub use active::{drop_server, install_server, ActiveServer, ActiveServers};
 #[cfg(feature = "mcp-http")]
 pub use entanglement_core::McpHttpClient as HttpClient;
 pub use roster::{roster, ServerRow};
@@ -178,29 +178,6 @@ impl McpServerConfig {
                 bail!("MCP server sets both `command` and `url` — pick one transport")
             }
             (None, None) => bail!("MCP server sets neither `command` nor `url`"),
-        }
-    }
-}
-
-/// Mirrors `entanglement_core::McpServerSpec` (the `InMsg::McpAdd` wire DTO,
-/// #375) into the runtime's richer config type. Core carries no MCP logic
-/// (ADR-0067), so the `command`/`url` XOR check is deferred to
-/// [`McpServerConfig::transport`] — this conversion is a plain field copy. The
-/// wire DTO carries no `capabilities` hint (#426, config-only), so a live
-/// `/mcp add` always starts with an empty map — annotating capabilities for a
-/// live-added server means hand-editing `config.yml` afterward.
-impl From<entanglement_core::McpServerSpec> for McpServerConfig {
-    fn from(spec: entanglement_core::McpServerSpec) -> Self {
-        Self {
-            command: spec.command,
-            args: spec.args,
-            env: spec.env,
-            url: spec.url,
-            headers: spec.headers,
-            disabled: spec.disabled,
-            capabilities: HashMap::new(),
-            oauth: None,
-            description: None,
         }
     }
 }

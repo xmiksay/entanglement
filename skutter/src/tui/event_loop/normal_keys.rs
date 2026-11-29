@@ -166,7 +166,7 @@ pub(super) async fn submit(app: &mut App, holly: &Holly) -> Result<bool> {
                         return Ok(false);
                     }
                     if cmd == crate::tui::commands::Command::Mcp {
-                        crate::tui::mcp_command::send_mcp(app, holly, &text).await;
+                        crate::tui::mcp_command::send_mcp(app, &text);
                         return Ok(false);
                     }
                     if cmd == crate::tui::commands::Command::Name {

@@ -7,14 +7,15 @@
 //! through core's re-export.
 //!
 //! Called only from the MCP responder, which answers the trusted-only
-//! `InMsg::McpAuth` (a connect opens a browser and mints a durable credential,
+//! `CodingMsg::McpAuth` (a connect opens a browser and mints a durable credential,
 //! so it must never be wire-driven — #472/ADR-0124's rationale).
 
 use std::sync::Arc;
 
 use anyhow::{bail, Context, Result};
-use entanglement_core::{AuthFlow, AuthOutcome, DeviceFlow, McpAuthAction, TokenStore};
+use entanglement_core::{AuthFlow, AuthOutcome, DeviceFlow, TokenStore};
 
+use crate::protocol::McpAuthAction;
 use crate::tools::SharedRegistry;
 
 use super::live::ServerConfigs;

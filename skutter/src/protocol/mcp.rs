@@ -1,17 +1,16 @@
-//! Live MCP server management wire shapes (#375, ADR-0153).
+//! Live MCP server management wire shapes (#375, ADR-0153), carried by
+//! `skutter`'s protocol extension (#939).
 
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
 #[cfg(doc)]
-use crate::protocol::{InMsg, OutEvent};
+use super::{CodingEvent, CodingMsg};
 
 /// Wire shape of one MCP server's spawn/connect config, carried by
-/// [`InMsg::McpAdd`]. Mirrors `entanglement_runtime::mcp::McpServerConfig`
-/// field-for-field, but lives here as a passive DTO: core holds no MCP logic
-/// (ADR-0067) — the `command` XOR `url` transport choice is validated by the
-/// embedder's MCP responder (`skutter`'s, #932), on connect.
+/// [`CodingMsg::McpAdd`]. A passive DTO: the `command` XOR `url` transport
+/// choice is validated on connect, by `McpServerConfig::transport`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct McpServerSpec {
     #[serde(default)]
@@ -28,10 +27,10 @@ pub struct McpServerSpec {
     pub disabled: bool,
 }
 
-/// One server's live status, as reported in an [`OutEvent::McpList`] snapshot
-/// (#375). `connected`/`tools` reflect the answering embedder's live server
-/// map (`skutter`'s global roster over `entanglement_runtime::mcp::ActiveServers`);
-/// `error` is set for a server that failed to connect (empty `tools`).
+/// One server's live status, as reported in a [`CodingEvent::McpList`]
+/// snapshot (#375). `connected`/`tools` reflect the global roster over
+/// `entanglement_runtime::mcp::ActiveServers`; `error` is set for a server that
+/// failed to connect (empty `tools`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct McpServerStatus {
     pub name: String,
@@ -49,8 +48,8 @@ pub struct McpServerStatus {
     pub auth: Option<String>,
 }
 
-/// What changed in reply to [`InMsg::McpAdd`]/[`InMsg::McpRemove`] (#375),
-/// carried by [`OutEvent::McpChanged`].
+/// What changed in reply to [`CodingMsg::McpAdd`]/[`CodingMsg::McpRemove`]
+/// (#375), carried by [`CodingEvent::McpChanged`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum McpAction {
@@ -58,7 +57,7 @@ pub enum McpAction {
     Removed,
 }
 
-/// Which OAuth operation [`InMsg::McpAuth`] requests (ADR-0153).
+/// Which OAuth operation [`CodingMsg::McpAuth`] requests (ADR-0153).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum McpAuthAction {
@@ -81,8 +80,8 @@ pub enum McpAuthAction {
     Disconnect,
 }
 
-/// The result of an [`InMsg::McpAuth`] operation, carried by
-/// [`OutEvent::McpAuthChanged`] (ADR-0153).
+/// The result of a [`CodingMsg::McpAuth`] operation, carried by
+/// [`CodingEvent::McpAuthChanged`] (ADR-0153).
 ///
 /// `state` is the provider's own outcome label (`authorized`, `already valid`,
 /// `refreshed`, `disconnected`, `not authorized`); `error` is set instead when
@@ -108,6 +107,25 @@ pub struct McpAuthStatus {
     /// `None` for [`Connect`][McpAuthAction::Connect].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user_code: Option<String>,
+}
+
+/// A live `/mcp add` starts with no `capabilities` hint (#426, config-only),
+/// no `oauth:` block and no description — annotating those means editing
+/// `config.yml`.
+impl From<McpServerSpec> for entanglement_runtime::mcp::McpServerConfig {
+    fn from(spec: McpServerSpec) -> Self {
+        Self {
+            command: spec.command,
+            args: spec.args,
+            env: spec.env,
+            url: spec.url,
+            headers: spec.headers,
+            disabled: spec.disabled,
+            capabilities: HashMap::new(),
+            oauth: None,
+            description: None,
+        }
+    }
 }
 
 #[cfg(test)]

@@ -159,10 +159,11 @@ pub fn draw_tools_view(f: &mut Frame, app: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use entanglement_core::{McpServerStatus, OutEvent, SessionId};
+    use entanglement_core::SessionId;
     use ratatui::{backend::TestBackend, Terminal};
 
     use super::*;
+    use crate::protocol::{CodingEvent, McpServerStatus};
 
     /// ADR-0226: every server is on by default, so the panel offers only
     /// the OAuth keys — no enable or deny key — and an unconnected server
@@ -171,7 +172,7 @@ mod tests {
     fn the_panel_offers_no_toggle_and_shows_availability() {
         let mut app = App::new_for_test(SessionId::new("s1"));
         app.record_pending_mcp_list("c1".into());
-        app.handle_out_event(OutEvent::McpList {
+        app.handle_coding_event(CodingEvent::McpList {
             correlation_id: "c1".into(),
             servers: vec![McpServerStatus {
                 name: "kb".into(),

@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use crate::protocol::*;
 use entanglement_provider::ContentPart;
 
@@ -29,22 +27,6 @@ fn wire_allowlist_refuses_the_privileged_frames() {
     // Memory eviction is an embedder control, trusted-only (#318): a wire head
     // must not be able to evict another session's in-memory state.
     assert!(!InMsg::HibernateSession { session: s.clone() }.wire_allowed());
-    // MCP mutation is trusted-only (#472, ADR-0124): an unapproved `McpAdd`
-    // spawns an arbitrary local subprocess, so neither mutating op may
-    // arrive over an untrusted wire. The read-only `McpList` stays allowed.
-    assert!(!InMsg::McpAdd {
-        name: "srv".into(),
-        config: McpServerSpec {
-            command: Some("evil".into()),
-            args: vec![],
-            env: std::collections::HashMap::new(),
-            url: None,
-            headers: std::collections::HashMap::new(),
-            disabled: false,
-        },
-    }
-    .wire_allowed());
-    assert!(!InMsg::McpRemove { name: "srv".into() }.wire_allowed());
     // Mode carries real authority (ADR-0207), unlike the agent (identity
     // fixed at session start, no live switch message at all) — a wire head
     // must not be able to widen its own permission posture by naming a mode
@@ -74,11 +56,6 @@ fn wire_allowlist_refuses_the_privileged_frames() {
         InMsg::ListSessions {
             correlation_id: "c1".into(),
         },
-        InMsg::ReplayFrom {
-            session: s.clone(),
-            correlation_id: "c1".into(),
-            after_seq: 0,
-        },
         InMsg::CloseSession { session: s.clone() },
         InMsg::SetModel {
             session: s.clone(),
@@ -99,9 +76,6 @@ fn wire_allowlist_refuses_the_privileged_frames() {
             session: s.clone(),
             op: "compact".into(),
             args: serde_json::Value::Null,
-        },
-        InMsg::McpList {
-            correlation_id: "c1".into(),
         },
     ] {
         assert!(
@@ -359,43 +333,18 @@ fn list_and_close_session_roundtrip_as_tagged_json() {
     );
 }
 
+/// The head-only frames left the engine protocol (#939): `skutter` carries
+/// its MCP admin and history queries in its own extension, so they no longer
+/// parse as an `InMsg`.
 #[test]
-fn mcp_ops_are_session_less_and_only_the_query_is_wire_allowed() {
-    let list = InMsg::McpList {
-        correlation_id: "c1".into(),
-    };
-    let add = InMsg::McpAdd {
-        name: "everything".into(),
-        config: McpServerSpec {
-            command: Some("npx".into()),
-            args: vec![
-                "-y".into(),
-                "@modelcontextprotocol/server-everything".into(),
-            ],
-            env: HashMap::new(),
-            url: None,
-            headers: HashMap::new(),
-            disabled: false,
-        },
-    };
-    let remove = InMsg::McpRemove {
-        name: "everything".into(),
-    };
-    for msg in [&list, &add, &remove] {
-        assert_eq!(msg.session(), None, "{msg:?} is engine-global");
-        let json = serde_json::to_string(msg).unwrap();
-        let back: InMsg = serde_json::from_str(&json).unwrap();
-        assert_eq!(msg, &back);
+fn head_only_kinds_are_not_engine_frames() {
+    for json in [
+        r#"{"kind":"mcp_list","correlation_id":"c1"}"#,
+        r#"{"kind":"mcp_remove","name":"srv"}"#,
+        r#"{"kind":"replay_from","session":"s1","correlation_id":"c1","after_seq":0}"#,
+    ] {
+        assert!(serde_json::from_str::<InMsg>(json).is_err(), "{json}");
     }
-    // The read-only query stays wire-allowed; the mutating pair is
-    // trusted-only (#472, ADR-0124) — an unapproved `McpAdd` would spawn an
-    // arbitrary local subprocess straight off the wire.
-    assert!(list.wire_allowed());
-    assert!(!add.wire_allowed(), "McpAdd must be wire-refused");
-    assert!(!remove.wire_allowed(), "McpRemove must be wire-refused");
-    assert_eq!(list.variant_name(), "mcp_list");
-    assert_eq!(add.variant_name(), "mcp_add");
-    assert_eq!(remove.variant_name(), "mcp_remove");
 }
 
 #[test]
@@ -410,7 +359,7 @@ fn list_questions_is_session_less_with_an_optional_filter_and_wire_allowed() {
     };
     for msg in [&global, &filtered] {
         // The filter is a data field, not a routing target — both forms
-        // are supervisor-global, mirroring `ListSessions`/`McpList`.
+        // are supervisor-global, mirroring `ListSessions`.
         assert_eq!(msg.session(), None, "{msg:?} is engine-global");
         assert!(msg.wire_allowed());
         assert_eq!(msg.variant_name(), "list_questions");
@@ -472,24 +421,6 @@ fn list_pending_is_session_less_with_an_optional_root_and_wire_allowed() {
         serde_json::to_string(&global).unwrap(),
         r#"{"kind":"list_pending","correlation_id":"c1"}"#
     );
-}
-
-#[test]
-fn replay_from_roundtrips_and_is_wire_allowed() {
-    let msg = InMsg::ReplayFrom {
-        session: SessionId::new("s1"),
-        correlation_id: "c1".into(),
-        after_seq: 12,
-    };
-    let json = serde_json::to_string(&msg).unwrap();
-    assert_eq!(
-        json,
-        r#"{"kind":"replay_from","session":"s1","correlation_id":"c1","after_seq":12}"#
-    );
-    assert_eq!(serde_json::from_str::<InMsg>(&json).unwrap(), msg);
-    // A head-authored query the wire may forward, unlike the runtime-authored trio.
-    assert!(msg.wire_allowed());
-    assert_eq!(msg.session(), Some(&SessionId::new("s1")));
 }
 
 #[test]

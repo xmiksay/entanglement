@@ -1,42 +1,48 @@
 //! `ReplayFrom` history responder — answers a late subscriber's history request
 //! from the persisted event log (#160, ADR-0072).
 //!
-//! Core carries no event log (the log is the runtime's persistence seam), so the
-//! [`InMsg::ReplayFrom`] query is answered here, off the inbound fan-out —
-//! symmetric to how the supervisor answers [`InMsg::ListSessions`], just
-//! runtime-side because that is where the records live. The responder reads the
-//! session's `{session}.jsonl` file, keeps every persisted content
-//! [`OutEvent`] whose `seq` exceeds the requested `after_seq`, and broadcasts a
-//! single [`OutEvent::History`] snapshot with the requester's `correlation_id`
-//! echoed so a multiplexed head can pair the reply.
+//! Core carries no event log, so the query is `skutter`'s own frame (#939),
+//! [`CodingMsg::ReplayFrom`], answered here off the [`CodingBus`]. The
+//! responder reads the session's `{session}.jsonl` file, keeps every persisted
+//! content [`OutEvent`] whose `seq` exceeds the requested `after_seq`, and
+//! emits a single [`CodingEvent::History`] snapshot with the requester's
+//! `correlation_id` echoed so a multiplexed head can pair the reply.
 //!
 //! Scope (local single-user, [ADR-0048](../../docs/adr/archive/0048-serve-head-local-trust-model.md)):
 //! the request `session` is read as a **root** log id. A child session's history
 //! lives in its root's file, so a `ReplayFrom` naming a child yields an empty
 //! reply until the per-connection replay of the WS `serve` head (#153) maps it.
 
-use entanglement_core::{Holly, InMsg, OutEvent, SessionId};
+use entanglement_core::{OutEvent, SessionId};
 use tokio::sync::broadcast::error::RecvError;
 
+use crate::protocol::{CodingBus, CodingEvent, CodingMsg};
 use crate::session_store::SessionStore;
 use entanglement_runtime::session_store::LogPayload;
 
-/// Spawns a subscriber that answers [`InMsg::ReplayFrom`] with an
-/// [`OutEvent::History`] snapshot read from the persisted log in `store`.
-pub fn spawn_history_responder(holly: &Holly, store: SessionStore) -> tokio::task::JoinHandle<()> {
-    let emitter = holly.clone();
-    let mut inbound = holly.subscribe_inbound();
+/// Spawns a subscriber that answers [`CodingMsg::ReplayFrom`] with a
+/// [`CodingEvent::History`] snapshot read from the persisted log in `store`.
+pub fn spawn_history_responder(
+    bus: &CodingBus,
+    store: SessionStore,
+) -> tokio::task::JoinHandle<()> {
+    let emitter = bus.clone();
+    let mut inbound = bus.subscribe_inbound();
 
     tokio::spawn(async move {
         loop {
             match inbound.recv().await {
-                Ok(InMsg::ReplayFrom {
+                Ok(CodingMsg::ReplayFrom {
                     session,
                     correlation_id,
                     after_seq,
                 }) => {
                     let events = read_history(&store, &session, after_seq);
-                    emitter.emit_history(correlation_id, session, events);
+                    emitter.emit(CodingEvent::History {
+                        correlation_id,
+                        session,
+                        events,
+                    });
                 }
                 Ok(_) => {}
                 // A dropped inbound frame under lag can only lose a query — the

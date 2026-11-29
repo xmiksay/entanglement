@@ -60,9 +60,8 @@ pub use entanglement_provider::oauth::disconnect as mcp_auth_disconnect;
 pub use entanglement_provider::web_fetch;
 pub use protocol::{
     Agent, AgentState, ApprovalKind, ApprovalOutcome, ApprovalScope, CardReason, CompactionMode,
-    FileChangeKind, FileRevertReport, InMsg, McpAction, McpAuthAction, McpAuthStatus,
-    McpServerSpec, McpServerStatus, ModelChoice, OperationInfo, OperationKind, OperationStatus,
-    OutEvent, PendingApproval, PendingQuestion, Permission, PermissionProfile, Question,
-    QuestionOption, Questions, RevertSkip, SessionId, SessionInfo, ToolEnvelope, UsagePurpose,
-    RETIRED_IN_MSG_KINDS, RETIRED_OUT_EVENT_KINDS,
+    FileChangeKind, FileRevertReport, InMsg, ModelChoice, OperationInfo, OperationKind,
+    OperationStatus, OutEvent, PendingApproval, PendingQuestion, Permission, PermissionProfile,
+    Question, QuestionOption, Questions, RevertSkip, SessionId, SessionInfo, ToolEnvelope,
+    UsagePurpose, RETIRED_IN_MSG_KINDS, RETIRED_OUT_EVENT_KINDS,
 };
