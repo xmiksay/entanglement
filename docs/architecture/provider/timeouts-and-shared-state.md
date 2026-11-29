@@ -35,6 +35,7 @@ consumer is gone. **Retry** classifies the *response* status inside the loop —
 (not just a `reqwest::Error`) is retried, not silently dropped; before #217 those
 responses came back as `reqwest::Ok` and were never retried (#193). A 5xx retries
 with exponential backoff + jitter up to `max_attempts`; a 429 retries until clear
+unless its body names a billing/quota code (#982, fails fast)
 (ADR-0111, [surface & resilience](surface-and-resilience.md)). Transport `reqwest::Error`s are classified by
 `is_transient_error`: connect/timeout faults, retryable statuses, **and
 request-send faults** (`is_request()` — a dropped keep-alive connection reset

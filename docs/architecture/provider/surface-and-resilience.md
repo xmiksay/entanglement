@@ -102,7 +102,16 @@ ceiling so a huge delta-seconds or far-future HTTP-date can't overflow the
 `Instant + Duration` arithmetic, #548) **until it clears or
 `rate_limit_max_elapsed` (≈15 min) is spent** — then the 429 itself comes back
 for the caller to error on, so a saturated endpoint *fails* a sub-agent's turn
-rather than hanging its parent forever. Genuine failures (transport faults,
+rather than hanging its parent forever. **A billing/quota 429 is not a rate
+limit** (#982): each wire passes `execute_with_retry` its list of 429
+`error.code` / `error.type` / `error.details.error_code` values that waiting
+won't clear — the OpenAI-compat wire z.ai's balance/plan codes (`1113`,
+`1308`–`1321`; its rate limits `1302`/`1305` still park) and OpenAI's
+`insufficient_quota` family (shared with the Responses wire), Anthropic its
+`enforced_spend_limit_reached` spend cap, Gemini and MCP none (Gemini's
+`RESOURCE_EXHAUSTED` can't tell quota from rate). Such a 429 comes back on
+the first attempt without parking the endpoint, and the wire errors with the
+provider's message. Genuine failures (transport faults,
 retryable 5xx, which also honor a `Retry-After`) stay bounded by
 `max_attempts`. `RetryConfig` carries only these retry knobs; admission limits
 are never in it.

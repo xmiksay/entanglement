@@ -288,3 +288,21 @@ an embedder or user has to change:
   each. An unknown `ENTANGLEMENT_DEBUG` token still warns once.
 - **CLI:** `--yes` is an unknown flag (clap's own error) instead of a
   dedicated exit pointing at `--mode auto`.
+
+## A billing/quota 429 fails fast (#982)
+
+A 429 whose JSON body names a condition waiting won't clear — z.ai's
+`1113` "insufficient balance" and its other balance/plan codes
+(`1308`–`1321`), OpenAI's `insufficient_quota` family, Anthropic's
+`enforced_spend_limit_reached` spend cap — no longer parks the endpoint and
+retries for up to `rate_limit_max_elapsed` (≈15 min) with no event. The
+request fails on the first attempt and the turn gets an `Error` naming the
+provider's message. A plain rate-limit 429 (with or without `Retry-After`,
+z.ai's `1302`/`1305` included) parks and retries as before.
+
+- **API:** `HttpClient::execute_with_retry` takes a new
+  `non_retryable_429: &[&str]` argument after `retry` — the 429
+  `error.code` / `error.type` / `error.details.error_code` values to fail
+  fast on. A direct caller that wants today's behaviour passes `&[]`.
+- **Errors:** the OpenAI-compat, Responses and Anthropic wires' "rate
+  limited, retry after …" error now ends with the response body.
