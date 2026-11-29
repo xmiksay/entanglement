@@ -80,7 +80,7 @@ pub fn spawn_mcp_responder(
                                      — rename one"
                                 );
                                 tracing::warn!(server = %name, "MCP add refused: {why}");
-                                emitter.emit(changed(name, McpAction::Added, Some(why)));
+                                emitter.emit(CodingEvent::mcp_changed(name, McpAction::Added, Some(why)));
                                 continue;
                             }
                             let config: super::McpServerConfig = config.into();
@@ -106,12 +106,12 @@ pub fn spawn_mcp_responder(
                                     .await;
                                     avail.insert_user(&name, config);
                                     tracing::info!(server = %name, tools = tools.len(), "MCP: live-added");
-                                    emitter.emit(changed(name, McpAction::Added, None));
+                                    emitter.emit(CodingEvent::mcp_changed(name, McpAction::Added, None));
                                 }
                                 Err(e) => {
                                     tracing::warn!(server = %name, "MCP add failed: {e:#}");
                                     let why = format!("{e:#}");
-                                    emitter.emit(changed(name, McpAction::Added, Some(why)));
+                                    emitter.emit(CodingEvent::mcp_changed(name, McpAction::Added, Some(why)));
                                 }
                             }
                         }
@@ -119,12 +119,12 @@ pub fn spawn_mcp_responder(
                             match mcp_remove(&name, &registry, &active, &configs) {
                                 Ok(()) => {
                                     avail.remove(&name);
-                                    emitter.emit(changed(name, McpAction::Removed, None))
+                                    emitter.emit(CodingEvent::mcp_changed(name, McpAction::Removed, None))
                                 }
                                 Err(e) => {
                                     tracing::warn!(server = %name, "MCP remove failed: {e:#}");
                                     let why = format!("{e:#}");
-                                    emitter.emit(changed(name, McpAction::Removed, Some(why)));
+                                    emitter.emit(CodingEvent::mcp_changed(name, McpAction::Removed, Some(why)));
                                 }
                             }
                         }
@@ -286,15 +286,6 @@ async fn run_auth_op(
                 user_code: None,
             });
         }
-    }
-}
-
-/// The `McpChanged` reply to an add/remove; `error` set = nothing changed.
-fn changed(name: String, action: McpAction, error: Option<String>) -> CodingEvent {
-    CodingEvent::McpChanged {
-        name,
-        action,
-        error,
     }
 }
 

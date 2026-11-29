@@ -172,7 +172,7 @@ mod tests {
     fn the_panel_offers_no_toggle_and_shows_availability() {
         let mut app = App::new_for_test(SessionId::new("s1"));
         app.record_pending_mcp_list("c1".into());
-        app.handle_coding_event(CodingEvent::McpList {
+        app.handle_coding_event(Ok(CodingEvent::McpList {
             correlation_id: "c1".into(),
             servers: vec![McpServerStatus {
                 name: "kb".into(),
@@ -182,7 +182,7 @@ mod tests {
                 error: None,
                 auth: None,
             }],
-        });
+        }));
         assert!(app.showing_mcp_panel());
         let mut terminal = Terminal::new(TestBackend::new(140, 30)).unwrap();
         terminal.draw(|f| draw_mcp_panel(f, &mut app)).unwrap();

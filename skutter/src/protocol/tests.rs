@@ -48,6 +48,7 @@ fn every_msg_roundtrips_under_its_kind_tag() {
             json.starts_with(&format!(r#"{{"kind":"{}""#, msg.kind())),
             "{json}"
         );
+        assert!(CODING_KINDS.contains(&msg.kind()), "{}", msg.kind());
         assert_eq!(serde_json::from_str::<CodingMsg>(&json).unwrap(), msg);
     }
     let replay = CodingMsg::ReplayFrom {
@@ -97,14 +98,19 @@ fn a_frame_parses_as_either_protocol() {
     }
 }
 
-/// A frame neither protocol knows reports the engine protocol's error, so a
-/// typo'd engine frame does not read as a coding-extension complaint.
+/// A malformed frame reports the error of the protocol its `kind` named: a
+/// typo'd engine kind the engine's, a coding frame missing a field its own.
 #[test]
-fn an_unknown_frame_reports_the_engine_error() {
+fn a_malformed_frame_reports_its_own_protocols_error() {
     let err = Frame::parse(r#"{"kind":"promt","session":"s1"}"#).unwrap_err();
-    let engine = serde_json::from_str::<InMsg>(r#"{"kind":"promt","session":"s1"}"#).unwrap_err();
-    assert_eq!(err.to_string(), engine.to_string());
+    assert!(err.to_string().contains("unknown variant `promt`"), "{err}");
+    let err = Frame::parse(r#"{"kind":"replay_from","session":"s1"}"#).unwrap_err();
+    assert!(
+        err.to_string().contains("missing field `correlation_id`"),
+        "{err}"
+    );
     assert!(Frame::parse("not json").is_err());
+    assert!(Frame::parse(r#"{"session":"s1"}"#).is_err());
 }
 
 #[test]
@@ -121,11 +127,11 @@ fn events_roundtrip() {
                 auth: None,
             }],
         },
-        CodingEvent::McpChanged {
-            name: "everything".into(),
-            action: McpAction::Added,
-            error: Some("refused".into()),
-        },
+        CodingEvent::mcp_changed(
+            "everything".into(),
+            McpAction::Added,
+            Some("refused".into()),
+        ),
         CodingEvent::History {
             correlation_id: "c1".into(),
             session: SessionId::new("s1"),
@@ -140,11 +146,7 @@ fn events_roundtrip() {
         assert_eq!(serde_json::from_str::<CodingEvent>(&json).unwrap(), ev);
     }
     // A success omits `error`; a frame without it still parses.
-    let ok = CodingEvent::McpChanged {
-        name: "everything".into(),
-        action: McpAction::Added,
-        error: None,
-    };
+    let ok = CodingEvent::mcp_changed("everything".into(), McpAction::Added, None);
     let json = serde_json::to_string(&ok).unwrap();
     assert_eq!(
         json,
@@ -166,11 +168,11 @@ async fn the_bus_carries_messages_and_events_to_every_subscriber() {
         inbound.recv().await.unwrap(),
         CodingMsg::McpList { .. }
     ));
-    bus.emit(CodingEvent::McpChanged {
-        name: "x".into(),
-        action: McpAction::Removed,
-        error: None,
-    });
+    bus.emit(CodingEvent::mcp_changed(
+        "x".into(),
+        McpAction::Removed,
+        None,
+    ));
     assert!(matches!(
         events.recv().await.unwrap(),
         CodingEvent::McpChanged { .. }

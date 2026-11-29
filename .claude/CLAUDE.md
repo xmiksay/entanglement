@@ -43,7 +43,7 @@ make build | check | clean | install       # install the `skutter` binary into $
 make run           # one turn; no key → hint + exit 2, ENTANGLEMENT_PROVIDER=echo for the offline stub
 make run-json      # one turn as NDJSON events (opencode run --format json)
 make run-tui       # terminal UI (first-run setup dialog when no provider is configured)
-make pipe          # stdio pipe head — InMsg NDJSON on stdin, OutEvent NDJSON on stdout
+make pipe          # stdio pipe head — InMsg + skutter frames NDJSON on stdin, OutEvent + replies on stdout
 make serve         # local WebSocket head on 127.0.0.1 (ARGS='--port 4517')
 make sessions      # list past (resumable) sessions
 make inspect       # resolved state, no engine (ARGS='prompt --agent general' | agents | 'skills --disclosures' | config | aux-models | mcp-tokens | mcp | 'session <id>')

@@ -5,6 +5,7 @@
 //! a transcript status line, mirroring `/key`'s save notice.
 
 use entanglement_runtime::ToolRegistry;
+use tokio::sync::broadcast::error::RecvError;
 
 use crate::protocol::{
     CodingBus, CodingEvent, McpAction, McpAuthAction, McpAuthStatus, McpServerStatus,
@@ -21,8 +22,7 @@ impl App {
 
     /// Wire the coding protocol's bus (#939) the `/mcp` commands send on —
     /// set once at TUI startup; a test's default bus has no responder.
-    /// Returns the replies to fold with [`handle_coding_event`][Self::handle_coding_event];
-    /// a lagged one is only a missed `/mcp` line, so the loop skips it.
+    /// Returns the replies to fold with [`handle_coding_event`][Self::handle_coding_event].
     pub fn set_coding(
         &mut self,
         coding: CodingBus,
@@ -38,8 +38,18 @@ impl App {
     }
 
     /// Fold one coding-protocol reply (#939). They are process-wide, never
-    /// one session's; the TUI never asks for a `History`.
-    pub fn handle_coding_event(&mut self, event: CodingEvent) {
+    /// one session's; the TUI never asks for a `History`. A lag lost replies
+    /// a `/mcp` command waits on, so it says so. The App holds a sender, so
+    /// the bus never closes under it.
+    pub fn handle_coding_event(&mut self, event: Result<CodingEvent, RecvError>) {
+        let event = match event {
+            Ok(event) => event,
+            Err(RecvError::Lagged(n)) => {
+                tracing::warn!("TUI lagged, skipped {n} coding replies");
+                return self.record_mcp_status(format!("mcp: missed {n} replies — retry"));
+            }
+            Err(RecvError::Closed) => return,
+        };
         match event {
             CodingEvent::McpList {
                 correlation_id,

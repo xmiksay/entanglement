@@ -20,6 +20,15 @@ pub use mcp::{McpAction, McpAuthAction, McpAuthStatus, McpServerSpec, McpServerS
 /// Room for a burst of replies before a slow subscriber lags.
 const BUS_CAPACITY: usize = 256;
 
+/// Every [`CodingMsg`] `kind` tag — what [`Frame::parse`] dispatches on.
+const CODING_KINDS: &[&str] = &[
+    "mcp_list",
+    "mcp_add",
+    "mcp_remove",
+    "mcp_auth",
+    "replay_from",
+];
+
 /// Inbound: head → `skutter`'s responders.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -104,6 +113,18 @@ pub enum CodingEvent {
     },
 }
 
+impl CodingEvent {
+    /// The reply to an MCP add/remove; `error` set means nothing changed (or,
+    /// after a success, that saving `config.yml` failed).
+    pub fn mcp_changed(name: String, action: McpAction, error: Option<String>) -> Self {
+        CodingEvent::McpChanged {
+            name,
+            action,
+            error,
+        }
+    }
+}
+
 /// One inbound wire frame of a `skutter` head: the engine protocol or the
 /// coding extension.
 #[derive(Debug, Clone, PartialEq)]
@@ -113,14 +134,20 @@ pub enum Frame {
 }
 
 impl Frame {
-    /// Parse one JSON frame. A frame neither protocol accepts reports the
-    /// engine protocol's error — the one a client most likely meant.
+    /// Parse one JSON frame by its `kind` tag: a coding kind parses as a
+    /// [`CodingMsg`], anything else as an [`InMsg`] — so a malformed frame
+    /// reports the error of the protocol it named.
     pub fn parse(text: &str) -> Result<Frame, serde_json::Error> {
-        match serde_json::from_str::<InMsg>(text) {
-            Ok(msg) => Ok(Frame::Engine(msg)),
-            Err(engine) => serde_json::from_str::<CodingMsg>(text)
-                .map(Frame::Coding)
-                .map_err(|_| engine),
+        #[derive(Deserialize)]
+        struct Tag<'a> {
+            #[serde(borrow)]
+            kind: std::borrow::Cow<'a, str>,
+        }
+        match serde_json::from_str::<Tag>(text) {
+            Ok(tag) if CODING_KINDS.contains(&tag.kind.as_ref()) => {
+                serde_json::from_str(text).map(Frame::Coding)
+            }
+            _ => serde_json::from_str(text).map(Frame::Engine),
         }
     }
 }

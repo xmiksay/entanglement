@@ -237,8 +237,10 @@ wire client sees no change. In process they ride a `CodingBus` — the twin of
 responder (`history::spawn_history_responder`) answer on it. The wire heads
 (`pipe`, `serve`) parse a line with `protocol::Frame::parse` — engine first;
 the kinds never overlap — relay a coding frame only when
-`CodingMsg::wire_allowed` (the two read-only queries; a `ReplayFrom` claims
-its session on `serve` like any session frame), and relay the bus's events
-beside the engine's. A coding event never reaches the engine's outbox, so the
+`CodingMsg::wire_allowed` (the two read-only queries; on `serve` a
+`ReplayFrom` claims its session and queues behind a wake like any session
+frame), and relay the bus's events beside the engine's — with no order
+between the two streams, so a client dedupes `History` against live events by
+`seq`. A coding event never reaches the engine's outbox, so the
 persistence tap never logs one (a 0.7 tap logged `History` replies; those
 records read back as retired kinds).

@@ -6,8 +6,9 @@
 //! - `run` sends a prompt and streams events until `Done`. `--format json`
 //!   emits raw NDJSON (like `opencode run --format json`); `--format text`
 //!   renders human-friendly output.
-//! - `pipe` is a bidirectional NDJSON relay: `InMsg` lines on stdin,
-//!   `OutEvent` lines on stdout. For scripting / editor integration.
+//! - `pipe` is a bidirectional NDJSON relay: `InMsg` (and `skutter`'s own
+//!   `protocol` frames) on stdin, `OutEvent` (and their replies) on stdout.
+//!   For scripting / editor integration.
 
 // The heads (`run`/`pipe`/`tui`, dispatched by `heads`), the clap surface
 // (`args`), and the startup wiring (`providers`/`factories` → `engine_setup`

@@ -23,6 +23,8 @@ use tokio::sync::mpsc;
 
 use super::sleepers::{Begin, Sleepers};
 
+use crate::protocol::{CodingBus, Frame};
+
 use crate::session_store::{resume_with_mode, revived_with, SessionStore};
 use crate::tool_names::{AGENT_SEND_TOOL, AGENT_TOOL, POLL_TOOL};
 
@@ -218,7 +220,7 @@ pub(super) struct Relays(HashMap<SessionId, mpsc::Sender<Relayed>>);
 enum Relayed {
     /// A wake every later frame waits for.
     Wake(Wait),
-    Frame(Box<InMsg>),
+    Frame(Box<Frame>),
 }
 
 impl Relays {
@@ -230,10 +232,11 @@ impl Relays {
         &mut self,
         rejoin: Option<&Rejoin>,
         holly: &Holly,
+        coding: &CodingBus,
         session: &SessionId,
         wakes: bool,
-        frame: InMsg,
-    ) -> Option<InMsg> {
+        frame: Frame,
+    ) -> Option<Frame> {
         // Keyed by the woken root: a frame for any session in its tree waits.
         let key = rejoin.map_or_else(|| session.clone(), |r| lock(&r.sleepers).root_of(session));
         let wake = rejoin
@@ -243,7 +246,8 @@ impl Relays {
             if wake.is_none() {
                 return Some(frame);
             }
-            self.0.insert(key.clone(), relay(holly.clone()));
+            self.0
+                .insert(key.clone(), relay(holly.clone(), coding.clone()));
         }
         let queue = self.0.get(&key)?;
         if let Some(wake) = wake {
@@ -258,8 +262,8 @@ impl Relays {
     }
 }
 
-/// Start a relay task over `holly`, returning its bounded queue.
-fn relay(holly: Holly) -> mpsc::Sender<Relayed> {
+/// Start a relay task over `holly` and `coding`, returning its bounded queue.
+fn relay(holly: Holly, coding: CodingBus) -> mpsc::Sender<Relayed> {
     let (tx, mut rx) = mpsc::channel::<Relayed>(RELAY_QUEUE);
     tokio::spawn(async move {
         while let Some(item) = rx.recv().await {
@@ -270,16 +274,34 @@ fn relay(holly: Holly) -> mpsc::Sender<Relayed> {
                 }
                 Relayed::Frame(frame) => *frame,
             };
-            match holly.send_from_wire(frame).await {
-                Ok(()) => {}
-                // The engine is gone: the outbound pump closes the socket,
-                // which ends the connection.
-                Err(WireError::Closed) => break,
-                Err(e) => tracing::warn!("serve: queued frame refused: {e}"),
+            // The engine is gone: the outbound pump closes the socket,
+            // which ends the connection.
+            if !forward(&holly, &coding, frame).await {
+                break;
             }
         }
     });
     tx
+}
+
+/// Hand one admitted wire frame on: an engine frame through the untrusted
+/// `send_from_wire` (a refusal is logged), a coding frame — already checked
+/// wire-allowed — to the bus. `false` once the engine is gone.
+pub(super) async fn forward(holly: &Holly, coding: &CodingBus, frame: Frame) -> bool {
+    match frame {
+        Frame::Engine(msg) => match holly.send_from_wire(msg).await {
+            Ok(()) => true,
+            Err(WireError::Closed) => false,
+            Err(e) => {
+                tracing::warn!("serve: {e}");
+                true
+            }
+        },
+        Frame::Coding(msg) => {
+            coding.send(msg);
+            true
+        }
+    }
 }
 
 fn lock(sleepers: &Mutex<Sleepers>) -> MutexGuard<'_, Sleepers> {

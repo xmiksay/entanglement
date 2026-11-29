@@ -24,10 +24,13 @@ are `skutter`'s own coding extension now (`skutter::protocol`, see
   `RETIRED_OUT_EVENT_KINDS` gains `mcp_list`, `mcp_changed`,
   `mcp_auth_changed`, `history`, so a 0.7 log still loads — a 0.7 tap
   persisted every `History` reply, which now reads back as a retired record.
-- **Wire clients of `skutter pipe`/`serve`:** nothing changes. The frames keep
-  their JSON shape and `kind` tags, `mcp_list` and `replay_from` stay
-  wire-allowed, and `mcp_add`/`mcp_remove`/`mcp_auth` stay refused. A
-  `history` reply is no longer written to the session log.
+- **Wire clients of `skutter pipe`/`serve`:** the frames keep their JSON
+  shape and `kind` tags, `mcp_list` and `replay_from` stay wire-allowed, and
+  `mcp_add`/`mcp_remove`/`mcp_auth` stay refused. Two things differ: a reply
+  rides its own stream, so it has no fixed order against engine events — a
+  client dedupes a `history` snapshot against live events by `seq`, as it
+  already had to, since the log trails the live stream; and a `history`
+  reply is no longer written to the session log.
 - **An embedder** never answered these (site and nexial use none of them):
   one that wants a history query or live MCP management defines its own
   frames in its own head, next to `Holly::send`/`subscribe`, as `skutter`

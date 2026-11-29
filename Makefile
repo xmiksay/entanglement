@@ -49,7 +49,7 @@ run-json: build ## stream one turn as NDJSON events (like opencode run --format 
 run-tui: build ## launch the terminal UI (first-run setup dialog when no provider is configured)
 	$(CARGO) run -p skutter -- tui
 
-pipe: build ## stdio pipe head — InMsg NDJSON on stdin, OutEvent NDJSON on stdout (same provider rules as `run`)
+pipe: build ## stdio pipe head — InMsg + skutter frames NDJSON on stdin, OutEvent + replies NDJSON on stdout (same provider rules as `run`)
 	$(CARGO) run -p skutter -- pipe
 
 serve: build ## WebSocket serve head — local loopback HTTP+WS on 127.0.0.1 (ARGS='--port 4517')

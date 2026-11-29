@@ -55,7 +55,7 @@ use axum::{
     routing::get,
     Router,
 };
-use entanglement_core::{mint_id, Holly, IdKind, InMsg, SessionId, WireError};
+use entanglement_core::{mint_id, Holly, IdKind, InMsg, SessionId};
 use futures::{SinkExt, StreamExt};
 
 use crate::attendance::{Attendance, Watcher};
@@ -236,13 +236,19 @@ async fn handle_socket(socket: WebSocket, state: Arc<ServeState>) {
                         break;
                     }
                 },
-                // A lagged coding reply is skipped; the engine's close ends
-                // the connection.
-                Ok(ev) = coding_sub.recv() => {
-                    if !relay(&mut sink, &ev).await {
-                        break;
+                ev = coding_sub.recv() => match ev {
+                    Ok(ev) => {
+                        if !relay(&mut sink, &ev).await {
+                            break;
+                        }
                     }
-                }
+                    Err(RecvError::Lagged(n)) => {
+                        tracing::warn!("serve: ws relay lagged, skipped {n} coding replies");
+                    }
+                    // `ServeState` holds a sender for as long as the router
+                    // runs; the engine's close ends the connection instead.
+                    Err(RecvError::Closed) => {}
+                },
                 _ = ping.tick() => {
                     if sink.send(Message::Ping(Vec::new().into())).await.is_err() {
                         break;
@@ -272,22 +278,19 @@ async fn handle_socket(socket: WebSocket, state: Arc<ServeState>) {
                     continue;
                 }
                 match Frame::parse(trimmed) {
-                    Ok(Frame::Coding(m)) => route_coding(&state, &watcher, conn_id, m),
-                    Ok(Frame::Engine(mut m)) => {
+                    // The coding extension's split (ADR-0124): only its
+                    // read-only queries cross the wire.
+                    Ok(Frame::Coding(m)) if !m.wire_allowed() => {
+                        tracing::warn!("serve: wire frame `{}` is trusted-only; refused", m.kind());
+                    }
+                    Ok(mut frame) => {
                         // Claim/verify ownership on every session-bearing frame so a
                         // session gets an owner as early as possible (typically the
                         // initiating `Prompt`); only the decision variants are
                         // actually gated on it (#402, ADR-0107).
-                        if let Some(session) = claimed(&m) {
+                        if let Some(session) = claimed(&frame) {
                             let owner_ok = claim(&state, &watcher, session, conn_id);
-                            if !owner_ok
-                                && matches!(
-                                    m,
-                                    InMsg::Approve { .. }
-                                        | InMsg::Reject { .. }
-                                        | InMsg::AnswerQuestion { .. }
-                                )
-                            {
+                            if !owner_ok && decides(&frame) {
                                 tracing::warn!(
                                     %session,
                                     conn_id,
@@ -297,19 +300,20 @@ async fn handle_socket(socket: WebSocket, state: Arc<ServeState>) {
                             }
                             // A listing wakes a session this process
                             // hibernated; frames behind it queue (ADR-0247).
-                            let (rejoin, wakes) = (state.rejoin.as_ref(), owner_ok && lists(&m));
+                            let (rejoin, wakes) =
+                                (state.rejoin.as_ref(), owner_ok && lists(&frame));
+                            let (holly, coding) = (&state.holly, &state.coding);
                             let session = session.clone();
-                            match relays.route(rejoin, &state.holly, &session, wakes, m).await {
-                                Some(direct) => m = direct,
+                            match relays
+                                .route(rejoin, holly, coding, &session, wakes, frame)
+                                .await
+                            {
+                                Some(direct) => frame = direct,
                                 None => continue,
                             }
                         }
-                        match state.holly.send_from_wire(m).await {
-                            Ok(()) => {}
-                            Err(WireError::Closed) => break, // engine gone
-                            Err(e @ WireError::Privileged(_)) => {
-                                tracing::warn!("serve: {e}");
-                            }
+                        if !rejoin::forward(&state.holly, &state.coding, frame).await {
+                            break; // engine gone
                         }
                     }
                     Err(e) => {
@@ -351,34 +355,35 @@ async fn relay(
     }
 }
 
-/// Route a coding-extension frame (#939): only a read-only query crosses the
-/// wire (ADR-0124); a `ReplayFrom` claims its session like any engine frame.
-fn route_coding(state: &ServeState, watcher: &Watcher, conn: ConnId, m: CodingMsg) {
-    if !m.wire_allowed() {
-        tracing::warn!("serve: wire frame `{}` is trusted-only; refused", m.kind());
-        return;
-    }
-    if let CodingMsg::ReplayFrom { session, .. } = &m {
-        claim(state, watcher, session, conn);
-    }
-    state.coding.send(m);
-}
-
 /// The session a frame claims for its connection: its routing session, or
 /// the filter of a `ListPending{root}`/`ListQuestions{session}` — the
 /// frames a reconnecting client sends to find what still waits for it, so
-/// listing alone attends the session again (ADR-0247).
-fn claimed(m: &InMsg) -> Option<&SessionId> {
-    match m {
-        InMsg::ListPending { root, .. } => root.as_ref(),
-        InMsg::ListQuestions { session, .. } => session.as_ref(),
-        other => other.session(),
+/// listing alone attends the session again (ADR-0247). A `ReplayFrom`
+/// claims its session like an engine frame.
+fn claimed(frame: &Frame) -> Option<&SessionId> {
+    match frame {
+        Frame::Engine(InMsg::ListPending { root, .. }) => root.as_ref(),
+        Frame::Engine(InMsg::ListQuestions { session, .. }) => session.as_ref(),
+        Frame::Engine(other) => other.session(),
+        Frame::Coding(CodingMsg::ReplayFrom { session, .. }) => Some(session),
+        Frame::Coding(_) => None,
     }
 }
 
+/// An approval decision — the frames session ownership gates (ADR-0107).
+fn decides(frame: &Frame) -> bool {
+    matches!(
+        frame,
+        Frame::Engine(InMsg::Approve { .. } | InMsg::Reject { .. } | InMsg::AnswerQuestion { .. })
+    )
+}
+
 /// A filtered listing — the frames that may wake a hibernated session.
-fn lists(m: &InMsg) -> bool {
-    matches!(m, InMsg::ListPending { .. } | InMsg::ListQuestions { .. })
+fn lists(frame: &Frame) -> bool {
+    matches!(
+        frame,
+        Frame::Engine(InMsg::ListPending { .. } | InMsg::ListQuestions { .. })
+    )
 }
 
 /// Claim `session` for `conn` (ADR-0107) and, when it is this connection's,
@@ -393,7 +398,8 @@ fn claim(state: &ServeState, watcher: &Watcher, session: &SessionId, conn: ConnI
 
 #[cfg(test)]
 mod tests {
-    use super::{claimed, origin_allowed};
+    use super::{claimed, origin_allowed, Frame};
+    use crate::protocol::CodingMsg;
     use entanglement_core::SessionId;
 
     /// ADR-0247: a reconnecting client's listing claims (so attends) the
@@ -410,14 +416,26 @@ mod tests {
             correlation_id: "c".into(),
             session: Some(s.clone()),
         };
-        assert_eq!(claimed(&pending), Some(&s));
-        assert_eq!(claimed(&questions), Some(&s));
+        let engine = |m| Frame::Engine(m);
+        assert_eq!(claimed(&engine(pending)), Some(&s));
+        assert_eq!(claimed(&engine(questions)), Some(&s));
         let all = InMsg::ListPending {
             correlation_id: "c".into(),
             root: None,
         };
-        assert_eq!(claimed(&all), None);
-        assert_eq!(claimed(&InMsg::prompt(s.clone(), "hi")), Some(&s));
+        assert_eq!(claimed(&engine(all)), None);
+        assert_eq!(claimed(&engine(InMsg::prompt(s.clone(), "hi"))), Some(&s));
+        // The history query claims its session; an MCP query names none.
+        let replay = Frame::Coding(CodingMsg::ReplayFrom {
+            session: s.clone(),
+            correlation_id: "c".into(),
+            after_seq: 0,
+        });
+        assert_eq!(claimed(&replay), Some(&s));
+        let mcp = Frame::Coding(CodingMsg::McpList {
+            correlation_id: "c".into(),
+        });
+        assert_eq!(claimed(&mcp), None);
     }
 
     #[test]

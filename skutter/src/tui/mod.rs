@@ -229,7 +229,7 @@ pub async fn tui(
                 Ok(Err(tokio::sync::broadcast::error::RecvError::Closed)) => break,
                 Err(_) => {}
             },
-            Ok(event) = coding_sub.recv() => app.handle_coding_event(event),
+            event = coding_sub.recv() => app.handle_coding_event(event),
             // The definitions watcher (#329) reloaded: refresh the `/agent`
             // picker + Tab-cycle roster from the fresh registry and surface a
             // status line, matching the `/key`/`/model` status pattern.

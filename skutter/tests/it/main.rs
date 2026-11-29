@@ -21,6 +21,8 @@ mod aux_models;
 mod hook_events;
 mod hooks;
 mod launch_mode_typo;
+// `skutter`'s coding protocol over the `pipe` head (#939).
+mod pipe_coding;
 // The cross-process MCP OAuth refresh race over `state::McpTokenStore` (#631).
 mod mcp_oauth_refresh;
 mod provider_selection;

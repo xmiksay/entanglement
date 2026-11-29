@@ -97,11 +97,8 @@ impl ConfigWriter {
                 if let Some((name, action)) = change {
                     let why =
                         format!("applied to this process only — saving config.yml failed: {e:#}");
-                    self.bus.emit(CodingEvent::McpChanged {
-                        name,
-                        action,
-                        error: Some(why),
-                    });
+                    self.bus
+                        .emit(CodingEvent::mcp_changed(name, action, Some(why)));
                 }
             }
         }
@@ -170,11 +167,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     fn changed(error: Option<&str>) -> CodingEvent {
-        CodingEvent::McpChanged {
-            name: "srv".into(),
-            action: McpAction::Added,
-            error: error.map(str::to_string),
-        }
+        CodingEvent::mcp_changed("srv".into(), McpAction::Added, error.map(str::to_string))
     }
 
     fn stdio_cfg(command: &str) -> McpServerConfig {

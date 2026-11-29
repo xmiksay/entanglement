@@ -77,12 +77,23 @@ pub async fn pipe(holly: &Holly, coding: &CodingBus, default_session: &SessionId
                 }
                 Err(RecvError::Closed) => break,
             },
-            // A lagged coding reply is skipped; the engine's close ends the relay.
-            Ok(ev) = coding_sub.recv() => write_line(&mut out, &ev)?,
+            ev = coding_sub.recv() => match ev {
+                Ok(ev) => write_line(&mut out, &ev)?,
+                Err(RecvError::Lagged(n)) => {
+                    eprintln!("note: pipe relay lagged, skipped {n} coding replies");
+                }
+                // `coding` is borrowed for the whole relay: its sender outlives us.
+                Err(RecvError::Closed) => {}
+            },
+            // Stdin closed: flush what is still on its way — a reply to the
+            // last frame may be on either stream — until both go quiet.
             _ = &mut done_rx => {
-                while let Ok(ev) = tokio::time::timeout(std::time::Duration::from_millis(200), sub.recv()).await {
-                    if let Ok(ev) = ev {
-                        writeln!(out, "{}", serde_json::to_string(&ev)?)?;
+                let quiet = std::time::Duration::from_millis(200);
+                loop {
+                    tokio::select! {
+                        Ok(ev) = sub.recv() => write_line(&mut out, &ev)?,
+                        Ok(ev) = coding_sub.recv() => write_line(&mut out, &ev)?,
+                        _ = tokio::time::sleep(quiet) => break,
                     }
                 }
                 break;
