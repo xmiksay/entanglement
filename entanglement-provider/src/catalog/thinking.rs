@@ -164,7 +164,7 @@ impl ModelEntry {
     /// [`generation_params`][ModelEntry::generation_params]: a model that cannot think
     /// has nothing to replay.
     pub fn replays_thinking(&self, wire_default: bool) -> bool {
-        self.supports_thinking && self.replay_thinking.unwrap_or(wire_default)
+        self.supports_thinking() && self.replay_thinking.unwrap_or(wire_default)
     }
 
     /// The OpenAI-compat thinking handling for this model (ADR-0191): its
@@ -178,7 +178,7 @@ impl ModelEntry {
             replay: self.replays_thinking(false),
             // Provider-level; `ProviderEntry::thinking_spec_resolver` folds it in.
             control: None,
-            required: self.thinking_required,
+            required: self.thinking_required(),
             effort_tiers: self.effort_tiers,
         }
     }
@@ -190,7 +190,7 @@ impl ModelEntry {
             thinking_style: self.resolved_thinking_style(),
             replay_thinking: self.replays_thinking(true),
             effort_tiers: self.effort_tiers,
-            supports_temperature: self.supports_temperature,
+            supports_temperature: self.supports_temperature(),
         }
     }
 }

@@ -21,7 +21,7 @@ pub(super) fn render(out: &mut String, catalog: &Catalog) {
     for p in &catalog.providers {
         let mut facts = vec![format!("wire={}", snake(&p.wire))];
         push_limits(&mut facts, &p.limits);
-        if p.prompt_cache_key {
+        if p.prompt_cache_key() {
             facts.push("prompt_cache_key=true".to_string());
         }
         push_opt(
@@ -51,7 +51,7 @@ fn model_facts(m: &ModelEntry) -> Vec<String> {
         "thinking_format",
         m.thinking_format.map(|v| snake(&v)),
     );
-    if m.thinking_required {
+    if m.thinking_required() {
         facts.push("thinking_required=true".to_string());
     }
     push_opt(&mut facts, "replay_thinking", m.replay_thinking);
@@ -59,7 +59,7 @@ fn model_facts(m: &ModelEntry) -> Vec<String> {
         let list: Vec<&str> = tiers.iter().map(|e| e.as_str()).collect();
         facts.push(format!("effort_tiers=[{}]", list.join(",")));
     }
-    if !m.supports_temperature {
+    if !m.supports_temperature() {
         facts.push("supports_temperature=false".to_string());
     }
     push_limits(&mut facts, &m.limits);

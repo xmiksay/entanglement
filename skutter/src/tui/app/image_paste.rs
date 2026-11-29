@@ -93,7 +93,7 @@ impl App {
         self.settings
             .catalog()
             .model(&self.active_provider, &self.model_info.id)
-            .is_some_and(|m| m.supports_vision)
+            .is_some_and(|m| m.supports_vision())
     }
 
     fn vision_refusal(&self) -> String {

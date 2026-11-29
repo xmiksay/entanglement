@@ -27,7 +27,7 @@ gates TUI image paste, #736),
 `supports_temperature`, `default_temperature`, `max_output_tokens`,
 `thinking_budget_tokens`, `thinking_style`, `thinking_format`,
 `replay_thinking`, `effort_tiers`, `thinking_required`; provider-level
-`thinking_control`) and **pricing**
+`thinking_control`, `prompt_cache_key`) and **pricing**
 (USD/M tokens:
 `input`/`output`/`cached_input`/`cache_write`, all optional). Lookups:
 `Catalog::{builtin,load,load_from}`, `provider(name)`, `model(provider,id)`,
@@ -72,10 +72,14 @@ wire's default). An entry on an endpoint the embedded catalog knows — same
 embedded entry everything it leaves unset (`None`): `limits` axes,
 `thinking_control`, each optional field of a model it lists (context window,
 thinking style/format, effort tiers, …), and **every model it does not list**
-whole. A flag has no unset state, so the entry's own value stands:
-`prompt_cache_key`, and a listed model's `supports_thinking`/
-`supports_vision`/`supports_temperature`/`thinking_required` — list a model
-only to describe or override it, flags included. An entry that already went
+whole. The capability flags are `Option<bool>` for this — `prompt_cache_key`
+and a model's `supports_thinking`/`supports_vision`/`supports_temperature`/
+`thinking_required` — so a listed model that omits them takes the crate's
+(a Claude model's `supports_temperature: false`, a GLM model's
+`thinking_required`), while an explicit `false` stands; read them through
+the same-named accessors, which resolve unset to the default (off,
+`supports_temperature` on). `ProviderEntry::with_builtin_facts()` returns the
+filled entry the factory uses. An entry that already went
 through the merge above (skutter's catalog) carries the embedded values, so a
 user override there keeps working. An unknown endpoint (a proxy) gets only
 what its entry says.

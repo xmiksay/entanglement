@@ -34,6 +34,7 @@ use serde_yaml::Value;
 // where a reader of `Catalog` needs them.
 mod effort;
 mod endpoint;
+mod flags;
 mod generation;
 mod merge;
 mod pricing;
@@ -89,9 +90,11 @@ pub struct ProviderEntry {
     /// rejects unknown body fields would otherwise 400 on every request. A
     /// user `providers.yml` can flip it for any OpenAI-compat endpoint (the
     /// #118 "catalog data, not hardcode" property). Openai-wire only; the
-    /// other wires have no equivalent field and ignore it.
+    /// other wires have no equivalent field and ignore it. `None` (unset)
+    /// takes the known endpoint's value (#940), else off — read it through
+    /// [`ProviderEntry::prompt_cache_key()`].
     #[serde(default)]
-    pub prompt_cache_key: bool,
+    pub prompt_cache_key: Option<bool>,
     /// How this endpoint is told to think, OpenAI-compat wire only (see
     /// [`ThinkingControl`]). `None` — the default, and every non-z.ai entry —
     /// sends no `thinking` object at all: OpenAI proper 400s on the unknown
@@ -134,12 +137,16 @@ pub struct ModelEntry {
     pub context_window: Option<u32>,
     #[serde(default)]
     pub max_output_tokens: Option<u32>,
+    /// The capability flags are `Option<bool>` so an entry that leaves one
+    /// unset takes the known endpoint's value (#940) — read them through the
+    /// same-named accessors, which resolve `None` to the default (off;
+    /// `supports_temperature` on).
     #[serde(default)]
-    pub supports_thinking: bool,
+    pub supports_thinking: Option<bool>,
     /// Accepts image input (#736). Gates the TUI's clipboard image paste;
     /// off by default so an unknown model is never sent an image it would 400 on.
     #[serde(default)]
-    pub supports_vision: bool,
+    pub supports_vision: Option<bool>,
     /// Extended-thinking budget in tokens to request when thinking is enabled for
     /// this model (#191). Only meaningful with `supports_thinking`; left unset in
     /// the embedded defaults so thinking stays off until a user opts in — the
@@ -176,8 +183,8 @@ pub struct ModelEntry {
     /// changes what the next request carries.
     #[serde(default)]
     pub replay_thinking: Option<bool>,
-    #[serde(default = "default_true")]
-    pub supports_temperature: bool,
+    #[serde(default)]
+    pub supports_temperature: Option<bool>,
     #[serde(default)]
     pub default_temperature: Option<f32>,
     /// Default [`ReasoningEffort`](crate::ReasoningEffort) tier for this model
@@ -197,7 +204,7 @@ pub struct ModelEntry {
     /// no effort resolved the wire still enables thinking at the lowest
     /// listed tier instead of sending a `disabled` shape the API rejects.
     #[serde(default)]
-    pub thinking_required: bool,
+    pub thinking_required: Option<bool>,
     /// Limits on **this model** on its provider's endpoint, enforced on top
     /// of the provider's own `limits` — same shape. Some providers (z.ai) cap
     /// concurrency per model: GLM-4.7-Flash allows 1 in flight, GLM-5.2 5, on
@@ -207,10 +214,6 @@ pub struct ModelEntry {
     pub limits: crate::RateLimits,
     #[serde(default)]
     pub pricing: Option<ModelPricing>,
-}
-
-fn default_true() -> bool {
-    true
 }
 
 impl Catalog {
@@ -415,17 +418,16 @@ mod tests {
             c.provider("gemini").unwrap().key_env.as_deref(),
             Some("GEMINI_API_KEY")
         );
-        assert!(
-            c.model("gemini", "gemini-2.5-flash")
-                .unwrap()
-                .supports_thinking
-        );
+        assert!(c
+            .model("gemini", "gemini-2.5-flash")
+            .unwrap()
+            .supports_thinking());
         // Anthropic base_url falls through to the wire client's own default.
         assert_eq!(c.provider("anthropic").unwrap().base_url, None);
         // supports_temperature defaults true, supports_thinking false.
         let glm = c.model("zai", "glm-5.2").unwrap();
-        assert!(glm.supports_temperature);
-        assert!(glm.supports_thinking);
+        assert!(glm.supports_temperature());
+        assert!(glm.supports_thinking());
         assert_eq!(glm.display_name(), "GLM-5.2");
         assert_eq!(glm.pricing.unwrap().input, Some(1.4));
         // model_by_id searches across providers.
@@ -461,12 +463,12 @@ mod tests {
         );
         // glm-4-32b-0414-128k is the one non-reasoning model in the palette.
         let legacy = c.model("zai", "glm-4-32b-0414-128k").unwrap();
-        assert!(!legacy.supports_thinking);
+        assert!(!legacy.supports_thinking());
         assert_eq!(legacy.pricing.unwrap().cached_input, None);
         // Every other zai model is thinking-capable.
         for m in &c.provider("zai").unwrap().models {
             if m.id != "glm-4-32b-0414-128k" {
-                assert!(m.supports_thinking, "{} should support thinking", m.id);
+                assert!(m.supports_thinking(), "{} should support thinking", m.id);
             }
         }
     }
@@ -488,7 +490,7 @@ mod tests {
         // untouched sibling within the same pricing block survives...
         assert_eq!(glm.pricing.unwrap().output, Some(4.4));
         // ...as do sibling model fields and other models in the provider.
-        assert!(glm.supports_thinking);
+        assert!(glm.supports_thinking());
         assert_eq!(glm.context_window, Some(1000000));
         assert!(c.model("zai", "glm-4.7").is_some());
     }
@@ -596,7 +598,7 @@ mod tests {
         // the temperature even though a default_temperature is present.
         let glm47 = merged.model("zai", "glm-4.7").unwrap();
         let g47 = glm47.generation_params();
-        assert!(!glm47.supports_temperature);
+        assert!(!glm47.supports_temperature());
         assert_eq!(g47.temperature, None);
     }
 
@@ -604,13 +606,14 @@ mod tests {
     fn prompt_cache_key_defaults_off_and_is_user_overridable() {
         // Off by default (#673) — only endpoints verified to tolerate the
         // extra body field opt in; the embedded defaults enable OpenAI proper.
-        assert!(!Catalog::builtin().provider("zai").unwrap().prompt_cache_key);
-        assert!(
-            Catalog::builtin()
-                .provider("openai")
-                .unwrap()
-                .prompt_cache_key
-        );
+        assert!(!Catalog::builtin()
+            .provider("zai")
+            .unwrap()
+            .prompt_cache_key());
+        assert!(Catalog::builtin()
+            .provider("openai")
+            .unwrap()
+            .prompt_cache_key());
         // A user file can flip it for any OpenAI-compat endpoint without
         // touching sibling fields (the #118 catalog-data property).
         let c = merge_str(
@@ -618,7 +621,7 @@ mod tests {
              \x20 - name: zai\n\
              \x20   prompt_cache_key: true\n",
         );
-        assert!(c.provider("zai").unwrap().prompt_cache_key);
+        assert!(c.provider("zai").unwrap().prompt_cache_key());
         assert_eq!(c.provider("zai").unwrap().default_model, "glm-5.3");
     }
 
@@ -849,7 +852,7 @@ mod tests {
         use crate::ReasoningEffort::*;
         let c = Catalog::builtin();
         let glm53 = c.model("zai", "glm-5.3").unwrap();
-        assert!(glm53.thinking_required);
+        assert!(glm53.thinking_required());
         assert_eq!(glm53.default_reasoning_effort, Some(High));
         assert_eq!(
             glm53.effort_tiers.map(Vec::from),
@@ -867,7 +870,7 @@ mod tests {
         let glm47 = c.model("zai", "glm-4.7").unwrap();
         assert_eq!(glm47.effort_tiers, Some(EffortTiers::from(Vec::new())));
         assert_eq!(glm47.default_reasoning_effort, Some(High));
-        assert!(!glm47.thinking_required);
+        assert!(!glm47.thinking_required());
         // The non-reasoning legacy model carries none of it.
         let legacy = c.model("zai", "glm-4-32b-0414-128k").unwrap();
         assert_eq!(legacy.effort_tiers, None);
@@ -882,8 +885,8 @@ mod tests {
         assert_eq!(a.default_model, "claude-sonnet-5");
         assert_eq!(a.thinking_control, None);
         let fable = c.model("anthropic", "claude-fable-5-1").unwrap();
-        assert!(fable.thinking_required);
-        assert!(!fable.supports_temperature);
+        assert!(fable.thinking_required());
+        assert!(!fable.supports_temperature());
         assert_eq!(fable.replay_thinking, Some(true));
         assert_eq!(fable.thinking_style, Some(ThinkingStyle::Adaptive));
         assert_eq!(
@@ -892,17 +895,16 @@ mod tests {
         );
         // 4.6 has no xhigh and still takes sampling params.
         let opus46 = c.model("anthropic", "claude-opus-4-6").unwrap();
-        assert!(opus46.supports_temperature);
+        assert!(opus46.supports_temperature());
         assert_eq!(
             opus46.effort_tiers.map(Vec::from),
             Some(vec![Low, Medium, High, Max])
         );
         // Opus 5 thinks by default but can be switched off — not required.
-        assert!(
-            !c.model("anthropic", "claude-opus-5")
-                .unwrap()
-                .thinking_required
-        );
+        assert!(!c
+            .model("anthropic", "claude-opus-5")
+            .unwrap()
+            .thinking_required());
         // The budget-style holdovers keep the fixed-budget thinking shape.
         for id in ["claude-sonnet-4-5", "claude-haiku-4-5"] {
             let m = c.model("anthropic", id).unwrap();

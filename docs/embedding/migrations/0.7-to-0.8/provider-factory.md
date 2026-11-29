@@ -13,9 +13,8 @@ and limits you have; the provider crate supplies the rest, and for an entry
 on an endpoint its embedded catalog knows (same `wire`, same normalized base
 URL, whatever the entry's `name`) it fills in everything the entry leaves
 unset: `limits` axes, z.ai's `thinking_control`, each optional field of a
-model the entry lists, and every model it does not list. A flag
-(`prompt_cache_key`, a listed model's `supports_*`/`thinking_required`) is
-the entry's own claim. See
+model the entry lists (its capability flags included), and every model it
+does not list. A value the entry sets, `false` included, stands. See
 [catalog §embedder entries](../../../architecture/provider/catalog.md#embedder-entries-endpoint-facts-from-the-crate).
 
 - **Removed items:**
@@ -33,7 +32,13 @@ the entry's own claim. See
   - `Catalog::limits_resolver`, `Catalog::thinking_spec_resolver`,
     `Catalog::anthropic_model_spec`.
 - **New:** `factory_for`, `resolve_model`, `ProviderEntry::endpoint()`,
-  `ProviderEntry::model(id)`.
+  `ProviderEntry::model(id)`, `ProviderEntry::with_builtin_facts()` (the
+  filled entry the factory sees).
+- **Changed:** `ProviderEntry::prompt_cache_key` and `ModelEntry`'s
+  `supports_thinking`/`supports_vision`/`supports_temperature`/
+  `thinking_required` are `Option<bool>` (`None` = take the endpoint's
+  value); read them through the same-named accessor methods, and write
+  `Some(..)` in a struct literal.
 - **Replacing a per-wire call:** build a `ProviderEntry` (a struct literal,
   or deserialize one from YAML/JSON — the `providers.yml` entry shape) and
   pass the key:
@@ -79,10 +84,10 @@ What site and nexial can delete (audited read-only: site at `master`
     `build_user_model_resolver`; `model_entry` can stop emitting a row for
     a model the crate knows (or keep only what it wants to override). Its
     rows no longer strip a Claude model of its adaptive-thinking shape or a
-    GLM model of its effort tiers — the unset fields now come from the crate
-    — but a listed model's flags are the row's: it says
-    `supports_thinking: false` by default, so a listed model only thinks
-    once the row says so or stops being listed.
+    GLM model of its effort tiers or its capability flags — the unset
+    fields now come from the crate, so a listed Claude model keeps
+    `supports_temperature: false` and its thinking replay, and a listed
+    GLM-5.3 stays `thinking_required`.
   - Nothing to add for z.ai: an entry on the Coding Plan or pay-as-you-go
     base now gets the `thinking` control object, the endpoint's concurrency
     cap and the per-model caps it was missing.

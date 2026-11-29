@@ -17,13 +17,13 @@ impl ModelEntry {
     /// load-bearing — the head threads the result onto every [`crate::LlmRequest`].
     pub fn generation_params(&self) -> crate::GenerationParams {
         crate::GenerationParams {
-            temperature: if self.supports_temperature {
+            temperature: if self.supports_temperature() {
                 self.default_temperature
             } else {
                 None
             },
             max_output_tokens: self.max_output_tokens,
-            thinking_budget_tokens: if self.supports_thinking {
+            thinking_budget_tokens: if self.supports_thinking() {
                 self.thinking_budget_tokens
             } else {
                 None

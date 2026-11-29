@@ -56,12 +56,12 @@ impl ModelCaps {
         // Anthropic models reject `budget_tokens` outright.
         let budget_wire = matches!(wire, Wire::Anthropic | Wire::Gemini);
         Self {
-            temperature: entry.supports_temperature,
+            temperature: entry.supports_temperature(),
             effort_tiers,
-            thinking_budget: entry.supports_thinking
+            thinking_budget: entry.supports_thinking()
                 && budget_wire
                 && entry.resolved_thinking_style() == ThinkingStyle::Budget,
-            thinking_required: entry.thinking_required,
+            thinking_required: entry.thinking_required(),
             max_output_tokens: entry.max_output_tokens,
             defaults: entry.generation_params(),
         }

@@ -72,7 +72,7 @@ fn build(entry: Arc<ProviderEntry>, key: Option<&str>, http: &HttpClient) -> Res
             key,
             model,
             limits,
-            entry.prompt_cache_key,
+            entry.prompt_cache_key(),
             entry.thinking_spec_resolver(),
             http,
         )),
