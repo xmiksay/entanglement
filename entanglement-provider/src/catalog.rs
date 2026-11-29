@@ -87,8 +87,9 @@ pub struct ProviderEntry {
     /// routing hint (#673). Off by default; the embedded defaults enable it
     /// only for providers verified to accept the field — an endpoint that
     /// rejects unknown body fields would otherwise 400 on every request. A
-    /// user `providers.yml` can flip it for any OpenAI-compat endpoint (the
-    /// #118 "catalog data, not hardcode" property). Openai-wire only; the
+    /// user `providers.yml` can turn it on for any OpenAI-compat endpoint (the
+    /// #118 "catalog data, not hardcode" property), not off where the
+    /// embedded defaults verified it (#940). Openai-wire only; the
     /// other wires have no equivalent field and ignore it.
     #[serde(default)]
     pub prompt_cache_key: bool,

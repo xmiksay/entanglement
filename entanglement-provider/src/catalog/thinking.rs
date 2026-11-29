@@ -202,8 +202,8 @@ impl ProviderEntry {
     /// pin must not silently fall back to the client's construction model). A
     /// model the entry doesn't list resolves to [`ThinkingSpec::default()`]
     /// (structured fields, no replay): exactly the pre-ADR-0191 behavior.
-    pub(crate) fn thinking_spec_resolver(&self) -> crate::llm::ThinkingSpecResolver {
-        let entry = Arc::new(self.clone());
+    pub(crate) fn thinking_spec_resolver(self: &Arc<Self>) -> crate::llm::ThinkingSpecResolver {
+        let entry = Arc::clone(self);
         Arc::new(move |model: &str| {
             let mut spec = entry
                 .model(model)
@@ -276,7 +276,7 @@ mod tests {
     fn resolver_folds_the_provider_control_and_model_facts() {
         use crate::ReasoningEffort::*;
         let catalog = Catalog::builtin();
-        let zai = catalog.provider("zai").unwrap();
+        let zai = Arc::new(catalog.provider("zai").cloned().unwrap());
         let resolve = zai.thinking_spec_resolver();
         let glm53 = resolve("glm-5.3");
         assert_eq!(glm53.control, Some(ThinkingControl::Zai));
@@ -294,7 +294,10 @@ mod tests {
         assert_eq!(unknown.effort_tiers, None);
         // OpenAI proper: no control object, ever.
         assert_eq!(
-            catalog.provider("openai").unwrap().thinking_spec_resolver()("gpt-4o").control,
+            Arc::new(catalog.provider("openai").cloned().unwrap()).thinking_spec_resolver()(
+                "gpt-4o"
+            )
+            .control,
             None
         );
     }
@@ -322,7 +325,8 @@ mod tests {
     #[test]
     fn resolver_misses_default_to_off() {
         let catalog = Catalog::builtin();
-        let resolve = catalog.provider("ollama").unwrap().thinking_spec_resolver();
+        let resolve =
+            Arc::new(catalog.provider("ollama").cloned().unwrap()).thinking_spec_resolver();
         assert_eq!(
             resolve("never-listed-model"),
             ThinkingSpec::default(),

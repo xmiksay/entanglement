@@ -109,15 +109,16 @@ fn wire_config(
     // bind wire/base/key identically.
     let resolved = resolve_entry(entry, &model, http_client).ok()?;
     eprintln!("skutter: provider={} model={model}", entry.name);
+    let info = model_info_for(entry, &model, catalog, &resolved);
     Some((
         EngineConfig {
             llm_factory: resolved.llm_factory,
-            default_model: Some(model.clone()),
+            default_model: Some(model),
             generation: resolved.generation,
             pricing: pricing_map(catalog),
             ..EngineConfig::default()
         },
-        model_info_for(entry, &model, catalog),
+        info,
     ))
 }
 
@@ -178,9 +179,18 @@ pub(crate) fn build_model_resolver(catalog: Catalog, http_client: HttpClient) ->
     })
 }
 
-/// Summarize the chosen model against the catalog (context window, display name).
-fn model_info_for(entry: &ProviderEntry, model: &str, catalog: &Catalog) -> ModelInfo {
-    ModelInfo::from_catalog(catalog.model(&entry.name, model), model)
+/// Summarize the chosen model against the catalog (display name), its context
+/// window from the resolution — which, like a live switch, fills in the
+/// embedded facts of a known endpoint the entry doesn't list.
+fn model_info_for(
+    entry: &ProviderEntry,
+    model: &str,
+    catalog: &Catalog,
+    resolved: &ResolvedModel,
+) -> ModelInfo {
+    let mut info = ModelInfo::from_catalog(catalog.model(&entry.name, model), model);
+    info.context_window = resolved.context_window.and_then(|w| u32::try_from(w).ok());
+    info
 }
 
 /// Per-model USD pricing keyed by model id, flattened across every provider in

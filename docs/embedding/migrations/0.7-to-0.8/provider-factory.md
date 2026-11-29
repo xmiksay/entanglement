@@ -11,9 +11,10 @@ catalog entry plus its API key — `factory_for(&entry, key, &http)` for an
 context window). The entry names the wire, the base URL and whatever models
 and limits you have; the provider crate supplies the rest, and for an entry
 on an endpoint its embedded catalog knows (same `wire`, same normalized base
-URL) it fills in what the entry leaves unset: unset `limits` axes, z.ai's
-`thinking_control`, the `prompt_cache_key` hint, and every model the entry
-does not list. See
+URL, whatever the entry's `name`) it fills in what the entry leaves unset:
+unset `limits` axes, z.ai's `thinking_control`, the `prompt_cache_key` hint,
+every unset field of a model the entry lists, and every model it does not
+list. See
 [catalog §embedder entries](../../../architecture/provider/catalog.md#embedder-entries-endpoint-facts-from-the-crate).
 
 - **Removed items:**
@@ -48,10 +49,11 @@ does not list. See
   refuses that (`provider `<name>` has no API key`).
 - **Behavior:** `build_user_model_resolver` now resolves through
   `resolve_model`, so a per-user catalog entry on a known endpoint gets the
-  crate's facts too. A model the entry lists is taken as given, whole: list
-  a model only to describe one the crate doesn't know or to override it. An
-  entry named like an embedded provider (`zai`, `openai`, …) takes nothing
-  extra — it is assumed to have gone through the catalog merge already.
+  crate's facts too. The embedded flags of a known endpoint can be added to
+  but not switched off: a `providers.yml` `prompt_cache_key: false` on
+  `openai`, `thinking_control: null` on `zai`/`zai_paas`, or a model's
+  `supports_thinking: false` / `supports_temperature: true` against the
+  embedded value no longer takes effect there.
   `skutter`'s Anthropic and Gemini entries now report a missing key as
   `<KEY_ENV> is not set for provider `<name>``, like the OpenAI-compat ones.
 
@@ -75,12 +77,11 @@ What site and nexial can delete (audited read-only: site at `master`
     the crate knows for its models; keep them only for models it doesn't.
 - **nexial** —
   - `src/ai/engine/providers/catalog.rs` keeps building a `Catalog` for
-    `build_user_model_resolver`, but `model_entry` should emit a row only
-    for a model the crate doesn't know: a listed model shadows the crate's
-    facts, so today's rows (id, label, window, max output, pricing) strip a
-    Claude model of its adaptive-thinking shape and a GLM model of its
-    effort tiers. Pricing stays in its own `pricing`/`prices` maps.
+    `build_user_model_resolver`; `model_entry` can stop emitting
+    `context_window`/`max_output_tokens` for a model the crate knows (its
+    rows' values still win where set). Its rows no longer strip a Claude
+    model of its adaptive-thinking shape or a GLM model of its effort
+    tiers — the unset fields now come from the crate.
   - Nothing to add for z.ai: an entry on the Coding Plan or pay-as-you-go
-    base now gets the `thinking` control object and the endpoint's
-    concurrency cap it was missing, and — once it stops listing the models
-    the crate knows — their per-model caps.
+    base now gets the `thinking` control object, the endpoint's concurrency
+    cap and the per-model caps it was missing.

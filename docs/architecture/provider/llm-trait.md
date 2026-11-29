@@ -125,7 +125,8 @@ from the entry ([catalog §embedder entries](catalog.md#embedder-entries-endpoin
   conversation's requests to the same cache shard. Catalog-gated per provider
   (`ProviderEntry::prompt_cache_key`, default **off**; the embedded defaults
   enable it only for `openai` — z.ai/Ollama stay off until verified to
-  tolerate the extra field, and a user `providers.yml` can flip any entry).
+  tolerate the extra field; a user `providers.yml` can turn it on for any
+  entry, but not off on OpenAI's own endpoint, #940).
   The other wires ignore the field entirely.
 - `OpenAiLlm` is one generic client `{ base_url, api_key: Option, default_model }`
   hand-rolled over `reqwest` (no SDK crate); an entry with no `base_url`

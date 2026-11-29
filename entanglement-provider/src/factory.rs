@@ -29,7 +29,7 @@ pub fn factory_for(
     key: Option<&str>,
     http: &HttpClient,
 ) -> Result<LlmFactory> {
-    build(&entry.with_builtin_facts(), key, http)
+    build(Arc::new(entry.with_builtin_facts()), key, http)
 }
 
 /// Resolve `model` on `entry` into everything a session switch needs: the
@@ -44,7 +44,8 @@ pub fn resolve_model(
 ) -> Result<ResolvedModel> {
     let mut entry = entry.with_builtin_facts();
     entry.default_model = model.to_string();
-    let llm_factory = build(&entry, key, http)?;
+    let entry = Arc::new(entry);
+    let llm_factory = build(Arc::clone(&entry), key, http)?;
     let facts = entry.model(model);
     Ok(ResolvedModel {
         provider: entry.name.clone(),
@@ -55,7 +56,7 @@ pub fn resolve_model(
     })
 }
 
-fn build(entry: &ProviderEntry, key: Option<&str>, http: &HttpClient) -> Result<LlmFactory> {
+fn build(entry: Arc<ProviderEntry>, key: Option<&str>, http: &HttpClient) -> Result<LlmFactory> {
     let key = key.filter(|k| !k.is_empty()).map(str::to_string);
     let required = || {
         key.clone()

@@ -68,14 +68,17 @@ in its own database builds a `ProviderEntry` from a row (`name`, `wire`,
 key — it never names a wire client, a base-URL constant or a resolver.
 `ProviderEntry::endpoint()` is the base requests go to (`base_url`, else the
 wire's default). An entry on an endpoint the embedded catalog knows — same
-`wire`, same normalized base URL, and a `name` that is not itself an embedded
-one (a same-named entry already went through the merge above, so its own
-values stand) — takes from the embedded entry whatever it leaves unset: unset
-`limits` axes, `thinking_control`, `prompt_cache_key`, and **every model it
-does not list** (with that model's limits, thinking/effort facts, context
-window). A model the entry lists is taken as given, whole — list a model only
-to describe one the crate doesn't know or to override it. An unknown endpoint
-(a proxy) gets only what its entry says.
+`wire`, same normalized base URL, whatever its `name` — takes from the
+embedded entry whatever it leaves unset: unset `limits` axes,
+`thinking_control`, and **every model it does not list** (with that model's
+limits, thinking/effort facts, context window); a model it does list keeps
+its own values and takes each unset field from the embedded model. The
+embedded flags are facts about that endpoint, so an entry can add to them but
+not switch them off: `prompt_cache_key`, a model's
+`supports_thinking`/`supports_vision`/`thinking_required`, and a
+`supports_temperature: false` sampling ban. For an entry that already went
+through the merge above (skutter's catalog) this adds nothing. An unknown
+endpoint (a proxy) gets only what its entry says.
 
 ### Advanced catalog (wire facts)
 

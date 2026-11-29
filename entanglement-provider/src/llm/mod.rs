@@ -4,9 +4,9 @@
 //! `Finish`.
 //!
 //! This trait + its DTOs live in `entanglement-provider` (the leaf crate) so a
-//! consumer can issue raw LLM queries against the concrete backends
-//! ([`crate::AnthropicLlm`], [`crate::OpenAiLlm`]) without depending on the
-//! `entanglement-core` engine. `entanglement-core` depends on this crate and
+//! consumer can issue raw LLM queries against a backend built by
+//! [`crate::factory_for`] without depending on the `entanglement-core`
+//! engine. `entanglement-core` depends on this crate and
 //! drives `dyn Llm` from its turn loop (see ADR-0053, superseding the original
 //! trait-in-core split of ADR-0006 / ADR-0007). Streaming mirrors opencode
 //! (which drives the Vercel AI SDK's `doStream`), keeping live token-by-token
