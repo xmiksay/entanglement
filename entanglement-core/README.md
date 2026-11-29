@@ -46,10 +46,12 @@ Every frame is session-scoped (`SessionId`); content frames carry a monotonic
   resolution and approval live entirely in the runtime.
 - **Trusted / untrusted inbox split.** `Holly::send` is the privileged
   in-process inbox; a wire head deserializing untrusted bytes uses
-  `Holly::send_from_wire`, which enforces an allowlist and refuses
-  runtime-authored or authority-bearing frames (`ToolResult`, `Spawn`,
-  `Resume`, `HibernateSession`, `McpAdd`/`McpRemove`/`McpAuth`, `SetMode`,
-  `RevertFiles`, `ForkSession`, `SetWorkdir`).
+  `Holly::send_from_wire`, which enforces `EngineConfig::wire_policy` and by
+  default refuses runtime-authored or authority-bearing frames (`ToolResult`,
+  `Spawn`, `Resume`, `HibernateSession`, `McpAdd`/`McpRemove`/`McpAuth`,
+  `SetMode`, `RevertFiles`, `ForkSession`, `SetWorkdir`); an embedder that
+  gates one of them in its own head admits it per variant
+  (`WirePolicy::allow`).
 - **Event-sourced persistence seam.** The event log + `Holly::resume` is the
   embedder persistence seam — no database in the crate. Replay reconstructs a
   mid-turn tail; resume re-offers pending tool calls at-least-once.

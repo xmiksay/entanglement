@@ -7,7 +7,8 @@
 embedder holding a `Holly` (a head, the runtime tool executor) authors any
 frame. `Holly::send_from_wire` is the **untrusted** path a wire head (stdio
 `pipe`, WebSocket `serve`) calls after deserializing a line — it enforces the
-`InMsg::wire_allowed()` allowlist and refuses (`WireError::Privileged`, not
+engine's `EngineConfig::wire_policy` (#937), whose default is the
+`InMsg::wire_allowed()` allowlist, and refuses (`WireError::Privileged`, not
 routed) the trusted-only variants: `ToolResult` (a forged one resolves
 a parked turn on `request_id` alone, bypassing execution *and* permission),
 `Spawn` (bypasses the tool path's `spawn_refusal` gate, #119), `Resume`
@@ -38,7 +39,17 @@ escape-root grant). A refused frame is `WireError::Privileged`.
 `wire_allowed`
 is an explicit exhaustive allowlist `match`
 (ADR-0124), so a new variant is wire-refused until deliberately opted in — a
-compile error to skip, mirroring `session()`/`variant_name()`. The executor
+compile error to skip, mirroring `session()`/`variant_name()`.
+**Per-variant wire policy** (#937): an embedder whose own head
+authenticates and gates a trusted-only frame admits it by its `kind` tag —
+`WirePolicy::default().allow("set_mode")?` on `EngineConfig::wire_policy`
+(nexial gates the mode a user may switch to, then relays `set_mode`);
+core then routes it from the wire exactly as from `Holly::send`. `allow`
+takes only the trusted-only kinds above except `resume` (internal, never
+on a wire) and fails with `ConfigError::NotWireAdmittable` otherwise, so a
+typo never leaves the frame silently refused. A new trusted-only variant is
+unadmittable until added to the policy's opt-in list. `skutter`'s heads
+keep the default. The executor
 folds a completed tool round-trip back
 over the named privileged handle `Holly::submit_tool_result` (used by
 `seam::reply_content`, the single fold-back site). Under the local single-user

@@ -100,11 +100,27 @@ privilege-escalation bug, not a style choice
   request your auth layer already validated, a `ToolResult` your own executor
   produced, an internal `Spawn`.
 - **`Holly::send_from_wire`** — for anything **deserialized from a client's
-  bytes** (a WebSocket frame, an HTTP body). It enforces `InMsg::wire_allowed()`
-  and refuses the runtime-authored trio (`ToolResult`, `Spawn`, `Resume`) with a
+  bytes** (a WebSocket frame, an HTTP body). It enforces the engine's
+  `EngineConfig::wire_policy` (default: `InMsg::wire_allowed()`) and refuses
+  every trusted-only variant (`ToolResult`, `Spawn`, `SetMode`, …) with a
   `WireError`, because a forged `ToolResult` resolves a parked turn on
   `request_id` alone — bypassing both tool execution and permission dispatch —
   and a forged `Spawn` bypasses the tool path's spawn-refusal gate.
+
+When your head performs a trusted-only frame's check itself, admit that one
+variant instead of re-sending it over `send` (#937) — e.g. a head that checks
+which mode the authenticated user may switch to:
+
+```rust
+let cfg = EngineConfig {
+    wire_policy: WirePolicy::default().allow("set_mode")?,
+    ..EngineConfig::default()
+};
+```
+
+Core then routes an admitted frame from the wire as if your server had sent
+it, so your head's gate is the only check left for it. Every kind you did not
+admit stays refused; `resume` cannot be admitted.
 
 The rule of thumb: **who typed this frame?** If it's a value your server code
 built after checking the caller's identity/tenant, `send` it. If it's bytes a

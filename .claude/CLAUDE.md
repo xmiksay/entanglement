@@ -169,7 +169,9 @@ doc, never here**:
   a resolver is asked per ancestor with the calling session as `origin`
   ([agents & permissions §3](../docs/architecture/agents/modes.md), [ADR-0207](../docs/adr/archive/0207-permission-modes-replace-agent-borne-authority.md)/[ADR-0209](../docs/adr/archive/0209-auto-mode-defaults-to-prompt-not-deny.md)/[ADR-0218](../docs/adr/archive/0218-agent-default-mode-is-a-starting-hint.md)/[ADR-0228](../docs/adr/archive/0228-rhai-path-and-args-skill-tools-frontmatter-removed.md)/[ADR-0232](../docs/adr/archive/0232-spawning-is-graded-bookkeeping-control-tools-non-maskable.md)/[ADR-0235](../docs/adr/archive/0235-scoped-spawn-rules-grade-the-target.md)).
 - **Trusted/untrusted frame split** — `Holly::send` is privileged;
-  `send_from_wire` is a fail-closed allowlist (`InMsg::wire_allowed`); every
+  `send_from_wire` admits what `EngineConfig::wire_policy` admits — by
+  default the fail-closed allowlist `InMsg::wire_allowed`, an embedder that
+  gates a trusted-only frame itself admits it per variant (#937); every
   refused variant + why: [protocol §2 trusted/untrusted split](../docs/architecture/protocol/sessions.md) ([ADR-0069](../docs/adr/archive/0069-trusted-untrusted-wire-frame-split.md)).
 - **Session-multiplexed** — every frame carries `SessionId`; `(session, seq)`
   is unique per authored event and delivered in seq order; one task per id;
