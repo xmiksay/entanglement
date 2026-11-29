@@ -23,12 +23,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError};
 
 use async_trait::async_trait;
-use entanglement_core::{CardReason, SessionId};
+use entanglement_core::CardReason;
 
 use super::containment::escaping_path;
-use crate::capability::Capability;
 use crate::path_grading::str_arg;
-use crate::policy::{AskGrant, Grade, PermissionResolver};
+use crate::policy::{AskGrant, Grade, PermissionResolver, ResolveCtx};
 use crate::state::ExtraRootStore;
 use crate::tool_names::RHAI_TOOL;
 use crate::tools::{ArgKind, SharedRegistry};
@@ -134,22 +133,8 @@ pub fn escape_grant(tool: &str, abs: &Path, arg: Option<String>) -> AskGrant {
 
 #[async_trait]
 impl PermissionResolver for EscapeResolver {
-    async fn resolve(&self, session: &SessionId, tool: &str, input: &str) -> Grade {
-        let grade = self.inner.resolve(session, tool, input).await;
-        self.check(grade, tool, input)
-    }
-
-    async fn resolve_with_capabilities(
-        &self,
-        session: &SessionId,
-        tool: &str,
-        input: &str,
-        capabilities: &[Capability],
-    ) -> Grade {
-        let grade = self
-            .inner
-            .resolve_with_capabilities(session, tool, input, capabilities)
-            .await;
+    async fn resolve(&self, ctx: &ResolveCtx<'_>, tool: &str, input: &str) -> Grade {
+        let grade = self.inner.resolve(ctx, tool, input).await;
         self.check(grade, tool, input)
     }
 }

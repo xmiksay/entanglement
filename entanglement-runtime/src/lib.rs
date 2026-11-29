@@ -86,11 +86,7 @@ pub mod path_grading;
 pub mod pending;
 pub mod permission;
 mod permission_arg;
-// Per-segment `bash` command grading (ADR-0197): the runtime-only wrapper
-// every `resolve_scoped` call site for a `bash` argument routes through, so
-// a compound command (`&&`/`|`/`;`/...) is graded segment-by-segment instead
-// of as one full-string glob match. Ungated — pure logic over core types and
-// `shell_split`, needed by the lean build's dispatch path too.
+// Root-relative normalization of path-shaped permission arguments (#485).
 pub mod permission_path;
 pub mod persistence;
 pub mod plan_files;
@@ -138,9 +134,6 @@ pub mod tool_names;
 // over core types, needed by the lean build too.
 pub mod tool_advertising;
 pub mod tool_runner;
-// The three-state (`allowed`/`asks`/`declines`) per-tool posture the profile
-// UIs render, now that advertisement no longer varies with the mask.
-pub mod tool_state;
 // The host-tool vocabulary (`Tool` trait + `ToolRegistry`) lives here, not in
 // core: core holds no executable tools, only advertises schemas and round-trips
 // each call back to the runtime (#206, ADR-0006/0010/0053).

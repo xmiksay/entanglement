@@ -25,7 +25,7 @@ fn builtin_parses_with_expected_defaults() {
     assert_eq!(c.provider, None);
     assert_eq!(c.model, None);
     assert!(!c.verbose);
-    assert_eq!(c.permissions.for_tool("bash"), Permission::Allow);
+    assert_eq!(ceiling_grade(&c, "bash", &[]), Permission::Allow);
     assert_eq!(c.permissions.default, Permission::Allow);
 }
 
@@ -63,12 +63,9 @@ pub(super) fn merge_user(user: &str) -> Config {
     parse(&[default_layer(), user], None).unwrap().config
 }
 
-/// The ceiling's *real* resolution path (ADR-0207 stage 6c): through
-/// `Mode::from_permission_profile`, not `PermissionProfile::for_tool`
-/// directly — the latter has no notion of a capability class, so a test that
-/// wants to see a bare `deny: [write]`/`deny: [exec]` ceiling rule catch
-/// every capable tool (not just one named literally `write`/`exec`) must
-/// grade through here.
+/// The ceiling's resolution path: through `Mode::from_permission_profile`,
+/// so a bare `deny: [write]`/`deny: [exec]` ceiling rule catches every
+/// capable tool (not just one named literally `write`/`exec`).
 fn ceiling_grade(
     c: &Config,
     tool: &str,
@@ -274,7 +271,7 @@ fn project_layer_wins_over_user() {
     assert_eq!(c.provider.as_deref(), Some("openai"));
     assert!(c.verbose);
     assert_eq!(c.agent.as_deref(), Some("general"));
-    assert_eq!(c.permissions.for_tool("bash"), Permission::Deny);
+    assert_eq!(ceiling_grade(c, "bash", &[]), Permission::Deny);
 
     // Provenance names the winning layer per field.
     let prov: std::collections::HashMap<_, _> = resolved.provenance.iter().cloned().collect();

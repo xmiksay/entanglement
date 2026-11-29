@@ -7,7 +7,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use entanglement_core::{CardReason, InMsg, OutEvent, Permission, SessionId};
 use entanglement_runtime::mode::Limits;
-use entanglement_runtime::policy::{AskReason, Grade, PermissionResolver};
+use entanglement_runtime::policy::{AskReason, Grade, PermissionResolver, ResolveCtx};
 use entanglement_runtime::ToolRegistry;
 
 use crate::unattended_mode::{
@@ -19,8 +19,8 @@ struct Reasoned(Arc<dyn PermissionResolver>);
 
 #[async_trait]
 impl PermissionResolver for Reasoned {
-    async fn resolve(&self, session: &SessionId, tool: &str, input: &str) -> Grade {
-        match self.0.resolve(session, tool, input).await {
+    async fn resolve(&self, ctx: &ResolveCtx<'_>, tool: &str, input: &str) -> Grade {
+        match self.0.resolve(ctx, tool, input).await {
             Grade::Deny(why) => Grade::Deny(why),
             _ => Grade::Ask(Some(AskReason {
                 text: "accesses a path outside the project root: /elsewhere".into(),

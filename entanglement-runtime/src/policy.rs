@@ -42,32 +42,49 @@ pub(crate) use grade::deny_text;
 pub use grade::{AskGrant, AskReason, Grade};
 pub use memory::InMemoryGrantStore;
 
-/// Decide the `Allow | Ask | Deny` grade for one concrete tool call. `session`
-/// lets a multi-tenant embedder derive the tenant; `input` (the raw JSON tool
-/// input) enables argument-scoped rules. A [`Grade::Deny`] may carry the
-/// reason the model is told instead of the mode-deny text (#964). Called
-/// once per session in a call's ancestor chain — the executor clamps the
-/// results least-privilege, so a resolver need only decide a single
-/// session's own grade. Async because a real embedder hits a DB; the ladder
-/// already runs in a detached task.
+/// Which session of a call's ancestor chain a resolver grades, and who made
+/// the call (#936). The executor asks once per session in the chain — the
+/// calling session first, then each ancestor — and folds the answers
+/// least-privilege, so a resolver need only decide `session`'s own grade.
+#[derive(Debug, Clone, Copy)]
+pub struct ResolveCtx<'a> {
+    /// The session being graded: the caller, then each of its ancestors.
+    pub session: &'a SessionId,
+    /// The session that made the call. A resolver with a side effect per call
+    /// (`skutter`'s `pre_tool_use` hook) runs it once, on the origin's ask.
+    pub origin: &'a SessionId,
+    /// The capabilities the call grades as when its tool names them per call
+    /// (ADR-0249, [`Tool::call_grading`][crate::tools::Tool::call_grading]);
+    /// `None`: the registered tool's own.
+    pub capabilities: Option<&'a [crate::capability::Capability]>,
+}
+
+impl<'a> ResolveCtx<'a> {
+    /// The context for a call `session` makes itself — no ancestor, no
+    /// per-call capabilities.
+    pub fn new(session: &'a SessionId) -> Self {
+        Self {
+            session,
+            origin: session,
+            capabilities: None,
+        }
+    }
+
+    /// Whether `session` is the caller (not an ancestor being clamped).
+    pub fn is_origin(&self) -> bool {
+        self.session == self.origin
+    }
+}
+
+/// Decide the `Allow | Ask | Deny` grade for one concrete tool call, for one
+/// session of its ancestor chain ([`ResolveCtx`]). `input` (the raw JSON
+/// tool input) enables argument-scoped rules. A [`Grade::Deny`] may carry
+/// the reason the model is told instead of the mode-deny text (#964).
+/// Async because a real embedder hits a DB; the ladder already runs in a
+/// detached task.
 #[async_trait]
 pub trait PermissionResolver: Send + Sync {
-    async fn resolve(&self, session: &SessionId, tool: &str, input: &str) -> Grade;
-
-    /// Resolve with caller-supplied capabilities (ADR-0249 per-call grading):
-    /// the same grade as [`resolve`][Self::resolve], but the tool's capability
-    /// comes from the caller instead of the registry. The default delegates to
-    /// `resolve` unchanged — only a resolver that grades by capability (e.g.
-    /// `ModeResolver`) overrides this.
-    async fn resolve_with_capabilities(
-        &self,
-        session: &SessionId,
-        tool: &str,
-        input: &str,
-        _capabilities: &[crate::capability::Capability],
-    ) -> Grade {
-        self.resolve(session, tool, input).await
-    }
+    async fn resolve(&self, ctx: &ResolveCtx<'_>, tool: &str, input: &str) -> Grade;
 }
 
 /// Persist and read "always allow" grants (#174). A grant only ever upgrades a
@@ -193,22 +210,15 @@ impl ModeResolver {
 
 #[async_trait]
 impl PermissionResolver for ModeResolver {
-    async fn resolve(&self, session: &SessionId, tool: &str, input: &str) -> Grade {
-        let caps = {
-            let registry = self.registry.read().expect("tool registry lock poisoned");
-            capability::capability_of(tool, &registry).unwrap_or(&[])
+    async fn resolve(&self, ctx: &ResolveCtx<'_>, tool: &str, input: &str) -> Grade {
+        let caps = match ctx.capabilities {
+            Some(caps) => caps,
+            None => {
+                let registry = self.registry.read().expect("tool registry lock poisoned");
+                capability::capability_of(tool, &registry).unwrap_or(&[])
+            }
         };
-        self.grade(session, tool, input, caps).into()
-    }
-
-    async fn resolve_with_capabilities(
-        &self,
-        session: &SessionId,
-        tool: &str,
-        input: &str,
-        capabilities: &[capability::Capability],
-    ) -> Grade {
-        self.grade(session, tool, input, capabilities).into()
+        self.grade(ctx.session, tool, input, caps).into()
     }
 }
 
@@ -266,14 +276,22 @@ mod tests {
         );
         assert_eq!(
             resolver
-                .resolve(&session, "peek", r#"{"path":"/r/src/main.rs"}"#)
+                .resolve(
+                    &ResolveCtx::new(&session),
+                    "peek",
+                    r#"{"path":"/r/src/main.rs"}"#
+                )
                 .await,
             Grade::Allow
         );
         // The relative spelling already worked pre-#485 — must stay identical.
         assert_eq!(
             resolver
-                .resolve(&session, "peek", r#"{"path":"src/main.rs"}"#)
+                .resolve(
+                    &ResolveCtx::new(&session),
+                    "peek",
+                    r#"{"path":"src/main.rs"}"#
+                )
                 .await,
             Grade::Allow
         );
@@ -294,7 +312,11 @@ mod tests {
         );
         assert_eq!(
             resolver
-                .resolve(&session, "peek", r#"{"path":"/r/src/main.rs"}"#)
+                .resolve(
+                    &ResolveCtx::new(&session),
+                    "peek",
+                    r#"{"path":"/r/src/main.rs"}"#
+                )
                 .await,
             Grade::Ask(None)
         );
@@ -314,7 +336,9 @@ mod tests {
             None,
         );
         assert_eq!(
-            resolver.resolve(&session, "peek", r#"{"path":"x"}"#).await,
+            resolver
+                .resolve(&ResolveCtx::new(&session), "peek", r#"{"path":"x"}"#)
+                .await,
             Grade::Deny(None)
         );
     }
@@ -360,7 +384,8 @@ mod tests {
             PermissionProfile::new(Permission::Allow),
             Some(PathBuf::from("/r")),
         );
-        let grade = |input: &'static str| resolver.resolve(&session, "doc", input);
+        let ctx = ResolveCtx::new(&session);
+        let grade = |input: &'static str| resolver.resolve(&ctx, "doc", input);
         assert_eq!(grade(r#"{"file":"/r/notes/a.md"}"#).await, Grade::Allow);
         assert_eq!(grade(r#"{"file":"src/a.rs"}"#).await, Grade::Ask(None));
     }

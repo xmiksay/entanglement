@@ -1,12 +1,12 @@
 use super::*;
-use entanglement_core::ApprovalScope;
+use entanglement_core::{ApprovalScope, SessionId};
 
 /// An inner resolver that answers one fixed grade.
 struct Fixed(Grade);
 
 #[async_trait]
 impl PermissionResolver for Fixed {
-    async fn resolve(&self, _session: &SessionId, _tool: &str, _input: &str) -> Grade {
+    async fn resolve(&self, _ctx: &ResolveCtx<'_>, _tool: &str, _input: &str) -> Grade {
         self.0.clone()
     }
 }
@@ -46,7 +46,11 @@ impl Fx {
 
     async fn grade(&self, inner: Grade, tool: &str, input: serde_json::Value) -> Grade {
         self.resolver(inner)
-            .resolve(&SessionId::new("s"), tool, &input.to_string())
+            .resolve(
+                &ResolveCtx::new(&SessionId::new("s")),
+                tool,
+                &input.to_string(),
+            )
             .await
     }
 }

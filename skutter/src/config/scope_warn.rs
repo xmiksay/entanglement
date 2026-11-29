@@ -10,7 +10,7 @@
 //! - a scope the matcher can't read at all, `bash(git *){/x}` (one scope
 //!   per key, closed at its end).
 
-use entanglement_core::{Permission, PermissionProfile};
+use entanglement_core::rule_matches;
 
 use super::Config;
 use crate::mode::{capability_class, rule_tool_name};
@@ -127,8 +127,8 @@ enum KeyScope {
     Malformed,
 }
 
-/// Probed through the public single-rule [`PermissionProfile`] — the same
-/// door `mode::rules` grades through — rather than re-parsing core's private
+/// Probed through core's public [`rule_matches`] — the matcher
+/// `mode::rules` grades through — rather than re-parsing core's private
 /// `split_rule_key`: a glob always matches itself, so a well-formed key
 /// matches its own scope text offered as the argument or as the workdir,
 /// and a malformed one matches neither.
@@ -142,12 +142,7 @@ fn key_scope(entry: &str) -> KeyScope {
     let Some(inner) = entry.get(tool.len() + 1..entry.len() - 1) else {
         return KeyScope::Malformed;
     };
-    let matches = |arg, workdir| {
-        PermissionProfile::new(Permission::Deny)
-            .with(entry, Permission::Allow)
-            .resolve_scoped(tool, arg, workdir)
-            == Permission::Allow
-    };
+    let matches = |arg, workdir| rule_matches(entry, tool, arg, workdir);
     match (matches(Some(inner), None), matches(None, Some(inner))) {
         (true, _) => KeyScope::Arg,
         (false, true) => KeyScope::Workdir,

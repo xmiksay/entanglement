@@ -14,9 +14,9 @@
 //! `research`/`plan`/`build`/`auto` and reads no `modes/` directory, ever. A
 //! `config.yml` `modes:` block only *tunes* one of them ([`tune::apply`]) —
 //! it can never define, add, or remove a mode, and it can only ever **add**
-//! rules: [`Rules`] resolves by longest matching key (ADR-0207 §4, revised
-//! from an earlier tier-based precedence), so a shipped rule is overridden
-//! by adding a longer, more specific one rather than by removing it.
+//! rules. [`Rules`] resolves deny > ask > allow, first match (#936), so an
+//! added `deny` or `prompt` narrows a shipped `allow`, and nothing added can
+//! reopen a shipped `deny`.
 
 mod builtin;
 pub mod describe;
@@ -94,24 +94,11 @@ pub struct Mode {
 }
 
 impl Mode {
-    /// Convert a legacy-shaped [`entanglement_core::PermissionProfile`] (the
-    /// runtime-wide ceiling carrier type every dispatch call site —
-    /// `ToolExecutor::builder`, ~30 test fixtures — already
-    /// threads by value) into an equivalent [`Mode`]-graded ceiling, so
-    /// [`crate::permission::clamp_to_base`] can grade it with real
-    /// capability-class awareness instead of `PermissionProfile`'s own
-    /// name-only, declaration-order-wins matcher.
-    ///
-    /// This is a pure re-interpretation, not a lossy approximation: a
-    /// `PermissionProfile`'s `rules: Vec<(pattern, grade)>` already uses the
-    /// identical key grammar (`tool`, `*`, `tool(pattern)`, `tool{pattern}`,
-    /// and — since `mode::rules::capability_class` matches on the bare
-    /// string alone — the five capability-class spellings too), so replaying
-    /// every entry through [`Rules::push`] costs nothing and gains the
-    /// longest-match engine for free. An empty-rules allow-all profile (the
-    /// overwhelming common case — every test fixture that just wants "no
-    /// ceiling") converts to an empty-rules `Mode`, byte-identical in
-    /// behavior to before this existed.
+    /// Grade a [`entanglement_core::PermissionProfile`] (plain rule data: the
+    /// config ceiling, an embedder's per-tenant rules) as a [`Mode`]: the
+    /// same key grammar, the five capability-class spellings included, and
+    /// the same deny > ask > allow precedence (#936). An empty-rules
+    /// allow-all profile converts to a mode that allows everything.
     pub fn from_permission_profile(profile: &PermissionProfile) -> Self {
         let mut rules = Rules::default();
         for (key, grade) in &profile.rules {
@@ -129,8 +116,8 @@ impl Mode {
 
     /// Resolve the grade for one call under this mode. `capabilities` is the
     /// tool's own [`Capability`] slice ([`crate::capability::capability_of`]);
-    /// `arg`/`workdir` are the same per-call scoping inputs
-    /// `PermissionProfile::resolve_scoped` already takes (ADR-0051/ADR-0116);
+    /// `arg`/`workdir` scope a `tool(pattern)`/`tool{pattern}` rule
+    /// ([`entanglement_core::rule_matches`]);
     /// `kind` is the tool's declared argument kind — a
     /// [`ArgKind::Command`] grades per compound segment (ADR-0197).
     pub fn resolve(
@@ -282,11 +269,8 @@ mod tests {
         assert!(ModeTable::new(vec![research, dup]).is_err());
     }
 
-    /// The ceiling's own version of the tuning guard's worked example
-    /// (ADR-0207 §5, stage 6c): a `config.yml` `permissions: {deny: [write]}`
-    /// ceiling must deny every write-capable tool, not just a literal tool
-    /// named `write` — the whole reason the ceiling reuses `Mode::resolve`
-    /// instead of `PermissionProfile`'s own name-only matcher.
+    /// A `config.yml` `permissions: {deny: [write]}` ceiling must deny every
+    /// write-capable tool, not just a literal tool named `write`.
     #[test]
     fn ceiling_from_permission_profile_denies_by_capability_class() {
         let profile = PermissionProfile::new(Permission::Allow).with("write", Permission::Deny);
@@ -302,11 +286,10 @@ mod tests {
         );
     }
 
-    /// A scoped ceiling rule still out-ranks a shorter class deny, exactly
-    /// like a mode's own tuning (ADR-0207 §4/§5) — the ceiling is not a
-    /// second, cruder engine.
+    /// The ceiling grades with the one precedence (#936): a scoped allow
+    /// never reopens a class deny.
     #[test]
-    fn ceiling_scoped_rule_outranks_a_shorter_class_deny() {
+    fn ceiling_scoped_allow_never_reopens_a_class_deny() {
         let profile = PermissionProfile::new(Permission::Allow)
             .with("write", Permission::Deny)
             .with("write(.entanglement/plans/*.md)", Permission::Allow);
@@ -319,7 +302,7 @@ mod tests {
                 ArgKind::Path,
                 None
             ),
-            Permission::Allow
+            Permission::Deny
         );
         assert_eq!(
             ceiling.resolve(

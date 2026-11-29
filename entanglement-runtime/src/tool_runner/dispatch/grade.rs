@@ -13,7 +13,7 @@ use entanglement_core::SessionId;
 use crate::capability::Capability;
 use crate::permission::min_permission;
 use crate::permission_path::grading_arg;
-use crate::policy::{AskReason, Grade, GrantStore, PermissionResolver};
+use crate::policy::{AskReason, Grade, GrantStore, PermissionResolver, ResolveCtx};
 use crate::rhai_trust::Trust;
 use crate::tools::ToolRegistry;
 
@@ -108,18 +108,11 @@ pub(crate) fn graded_name(tools: &ToolRegistry, tool: &str, input: &str) -> Stri
 /// Least-privileged resolver grade across a call's ancestor chain — the sub-agent
 /// privilege ceiling (ADR-0024) applied *on top of* whatever the pluggable
 /// [`PermissionResolver`] returns, so a tenant rule can never widen a child
-/// beyond its parent. For the default [`ModeResolver`][crate::policy::ModeResolver] each per-session
-/// resolve already clamps to the config ceiling internally, so folding them
-/// least-privilege here is the whole of it — no separate outer `clamp_to_base`
-/// needed. An empty chain is impossible — the leaf session is always present —
-/// but defaults to `Deny` if one ever arrives. A `Deny` keeps the reason of
-/// the first session in the chain (leaf first) that denied (#964).
-///
-/// When `capability_override` is `Some` (ADR-0249 per-call grading), each
-/// session is resolved via
-/// [`resolve_with_capabilities`][PermissionResolver::resolve_with_capabilities]
-/// so a resolver that grades by capability class sees the caller-supplied
-/// ones instead of the registry's.
+/// beyond its parent. Each session is asked with a [`ResolveCtx`] naming it
+/// and the caller (`chain[0]`, #936), plus the call's per-call capabilities
+/// (ADR-0249). An empty chain is impossible — the leaf session is always
+/// present — but defaults to `Deny` if one ever arrives. A `Deny` keeps the
+/// reason of the first session in the chain (leaf first) that denied (#964).
 ///
 /// `pub(crate)` for `propose_plan`'s own gate.
 pub(crate) async fn resolve_effective(
@@ -129,17 +122,17 @@ pub(crate) async fn resolve_effective(
     input: &str,
     capability_override: Option<&[Capability]>,
 ) -> Grade {
+    let Some(origin) = chain.first() else {
+        return Grade::Deny(None);
+    };
     let mut folded = Grade::Allow;
-    let mut any = false;
     for session in chain {
-        let grade = match capability_override {
-            Some(caps) => {
-                resolver
-                    .resolve_with_capabilities(session, tool, input, caps)
-                    .await
-            }
-            None => resolver.resolve(session, tool, input).await,
+        let ctx = ResolveCtx {
+            session,
+            origin,
+            capabilities: capability_override,
         };
+        let grade = resolver.resolve(&ctx, tool, input).await;
         // Only a strictly lower grade replaces the fold, so a later `Deny`
         // never overwrites the first one's reason — save that a reasoned
         // `Ask` replaces a plain one, so its card says why.
@@ -148,13 +141,8 @@ pub(crate) async fn resolve_effective(
         if lower || reasoned {
             folded = grade;
         }
-        any = true;
     }
-    if any {
-        folded
-    } else {
-        Grade::Deny(None)
-    }
+    folded
 }
 
 #[cfg(test)]
@@ -168,8 +156,8 @@ mod tests {
 
     #[async_trait::async_trait]
     impl PermissionResolver for PerSessionResolver {
-        async fn resolve(&self, session: &SessionId, _tool: &str, _input: &str) -> Grade {
-            self.0.get(session).cloned().unwrap_or(Grade::Allow)
+        async fn resolve(&self, ctx: &ResolveCtx<'_>, _tool: &str, _input: &str) -> Grade {
+            self.0.get(ctx.session).cloned().unwrap_or(Grade::Allow)
         }
     }
 
@@ -207,6 +195,27 @@ mod tests {
             resolve_effective(&deny_parent, &chain, "bash", "{}", None).await,
             Grade::deny("parent says no")
         );
+    }
+
+    /// #936: every session of the chain is asked with the caller as its
+    /// origin, so a resolver with a per-call side effect runs it once.
+    #[tokio::test]
+    async fn every_ask_names_the_calling_session_as_origin() {
+        struct Origins(std::sync::Mutex<Vec<(SessionId, SessionId)>>);
+        #[async_trait::async_trait]
+        impl PermissionResolver for Origins {
+            async fn resolve(&self, ctx: &ResolveCtx<'_>, _: &str, _: &str) -> Grade {
+                let pair = (ctx.session.clone(), ctx.origin.clone());
+                self.0.lock().expect("test mutex").push(pair);
+                Grade::Allow
+            }
+        }
+        let (child, parent) = (SessionId::new("child"), SessionId::new("parent"));
+        let seen = Origins(Default::default());
+        let chain = [child.clone(), parent.clone()];
+        resolve_effective(&seen, &chain, "bash", "{}", None).await;
+        let seen = seen.0.into_inner().expect("test mutex");
+        assert_eq!(seen, vec![(child.clone(), child.clone()), (parent, child)]);
     }
 
     /// #964: the first deny in the chain (leaf first) names the reason; a

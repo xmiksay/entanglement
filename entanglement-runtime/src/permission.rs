@@ -139,17 +139,12 @@ pub fn resolve_model(
 /// [`crate::policy::GrantStore`]) that *raise* an `Ask` are applied by the executor *after*
 /// this clamp, so a `Deny` here can never be re-opened by a stale grant.
 ///
-/// `base` keeps its historical [`PermissionProfile`] type — the type every
-/// call site in the executor and ~30 test fixtures already
-/// threads by value — but is graded through [`crate::mode::Mode::resolve`]
-/// via [`crate::mode::Mode::from_permission_profile`] (ADR-0207 stage 6c),
-/// not `PermissionProfile`'s own matcher: `config.yml`'s `permissions:`
-/// ceiling adopts the same `default`/`allow`/`deny`/`prompt` grammar a mode
-/// body uses (§5), so `capabilities` — the call's resolved
+/// `base` is graded as a mode ([`crate::mode::Mode::from_permission_profile`]):
+/// the same `default`/`allow`/`deny`/`prompt` grammar and the same deny >
+/// ask > allow precedence (#936), so `capabilities` — the call's resolved
 /// [`crate::capability::Capability`] set — lets a bare `deny: [write]`
 /// ceiling rule catch every write-capable tool, not just one named
-/// literally `write`. An allow-all `base` with no rules converts to an
-/// empty-rules `Mode` and resolves identically to before this existed.
+/// literally `write`.
 pub fn clamp_to_base(
     perm: Permission,
     base: &PermissionProfile,
@@ -445,10 +440,10 @@ mod tests {
     }
 
     #[test]
-    fn the_ceiling_ranks_a_tool_named_rule_above_a_class_rule() {
-        // ADR-0228: the ceiling grades through the same engine as a mode, so
-        // `deny: [write]` + `allow: [edit]` lets `edit` through — the rule
-        // naming the tool outranks the longer class key.
+    fn the_ceiling_grades_with_the_one_precedence() {
+        // #936: the ceiling grades through the same engine as a mode, so
+        // `deny: [write]` + `allow: [edit]` still denies `edit` — a deny
+        // always wins.
         let caps = [crate::capability::Capability::Write];
         let base = PermissionProfile::new(Permission::Allow)
             .with("write", Permission::Deny)
@@ -463,7 +458,7 @@ mod tests {
                 ArgKind::None,
                 None
             ),
-            Permission::Allow
+            Permission::Deny
         );
         assert_eq!(
             clamp_to_base(
@@ -477,8 +472,7 @@ mod tests {
             ),
             Permission::Deny
         );
-        // A `*` rule meets a named one by length: the long credentials deny
-        // beats `bash(cat*)`.
+        // A `*` deny beats a named allow.
         let creds = PermissionProfile::new(Permission::Allow)
             .with("*(*credentials*)", Permission::Deny)
             .with("bash(cat*)", Permission::Allow);

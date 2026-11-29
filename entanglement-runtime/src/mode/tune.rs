@@ -1,22 +1,16 @@
 //! Apply a `config.yml` `modes:` tuning entry over a built-in mode
 //! (ADR-0207 §5). Tuning only ever **adds** rules — there is deliberately no
-//! removal syntax: longest-match ([`super::rules`]) already makes one
-//! unnecessary, since a longer, more specific rule simply out-ranks a
-//! shorter shipped one. To stop `bash(wc *)` being pre-allowed, add a longer
-//! `deny` that covers the case you care about — the shipped rule stays
-//! visible and the override reads as an override.
+//! removal syntax. Under the one precedence (#936: deny > ask > allow, first
+//! match) an added `deny` or `prompt` narrows a shipped `allow`, and nothing
+//! added can reopen a shipped `deny`.
 //!
-//! Tuning may never change `default`, and may never weaken a
-//! capability-class `deny`. Because longest-match lets a long scoped rule
-//! out-rank a short class name, that guard can't be a string comparison:
-//! `research: allow: ["write(*)"]` names no class, yet grants exactly what
-//! `deny: [write]` forbids, and under longest-match that 13-character rule
-//! would out-rank the 5-character class deny. [`apply`] closes this by
-//! taking a capability resolver and rejecting any rule whose named tool
-//! carries a capability that's already class-denied in this mode — which
-//! keeps this module free of a `ToolRegistry` dependency; the caller
-//! supplies the resolver, and stage 4 will pass one backed by the real
-//! registry.
+//! Tuning may never change `default`. An `allow`/`prompt` that a
+//! capability-class `deny` of the mode already shadows could never take
+//! effect, so [`apply`] rejects it loudly instead of loading a silent no-op:
+//! `research: allow: ["write(*)"]` names no class, yet every call it covers
+//! is a `write`-capable one `deny: [write]` refuses first. The caller
+//! supplies the capability resolver, which keeps this module free of a
+//! `ToolRegistry` dependency.
 
 use std::collections::HashMap;
 
@@ -92,37 +86,22 @@ pub fn apply(
     })
 }
 
-/// A rule is a weakening attempt iff it grants (via `allow` or `prompt`) a
-/// capability the mode already class-denies: either the key names the class
-/// directly (bare `write`), or it's a tool rule whose named tool carries
-/// that capability (`write(*)` names the literal tool `write`, resolved
-/// through `capability_of` — ADR-0207 §4 has no class-scoped grammar, so a
-/// scoped key never names a class).
+/// A rule is shadowed iff it grants (via `allow` or `prompt`) a capability
+/// the mode already class-denies: either the key names the class directly
+/// (bare `write`), or it's a tool rule whose named tool carries that
+/// capability (`write(*)` names the literal tool `write`, resolved through
+/// `capability_of` — a scoped key never names a class). The deny wins every
+/// such call, so the rule could never take effect.
 fn reject_if_weakens_class_deny(
     mode: &Mode,
     key: &str,
     capability_of: &dyn Fn(&str) -> Option<&'static [Capability]>,
 ) -> Result<()> {
-    // A scoped `*` rule names no tool the guard can resolve, yet against a
-    // tool spelling a class's own name (`write`) — where that class key
-    // counts as naming the tool — it competes by length: a `*(scripts/*)`
-    // allow would beat `deny: [write]` for the `write` tool.
-    let reaches_a_denied_tool = || {
-        mode.rules
-            .denied_class_keys()
-            .any(|class| capability_of(class).is_some())
-    };
-    if rule_tool_name(key) == "*" && key != "*" && reaches_a_denied_tool() {
-        bail!(
-            "mode '{}': tuning rule '{key}' is a scoped `*` rule, which could reach a tool \
-             this mode class-denies — name the tool instead",
-            mode.name
-        );
-    }
     if let Some(class) = capability_class(key) {
         if mode.rules.class_is_denied(class) {
             bail!(
-                "mode '{}': tuning cannot weaken the class-deny on '{key}'",
+                "mode '{}': tuning rule '{key}' can never take effect — the mode class-denies \
+                 it, and a deny always wins",
                 mode.name
             );
         }
@@ -131,7 +110,8 @@ fn reject_if_weakens_class_deny(
     if let Some(capabilities) = capability_of(rule_tool_name(key)) {
         if capabilities.iter().any(|c| mode.rules.class_is_denied(*c)) {
             bail!(
-                "mode '{}': tuning rule '{key}' grants a capability class-denied in this mode",
+                "mode '{}': tuning rule '{key}' grants a capability class-denied in this mode — \
+                 it can never take effect, a deny always wins",
                 mode.name
             );
         }
@@ -228,11 +208,9 @@ mod tests {
 
     #[test]
     fn widening_allow_with_a_scoped_rule_over_the_class_deny_is_rejected() {
-        // The hole this guard exists for: "write(*)" names no class, but
-        // resolves (via capability_of) to the same Capability::Write that
-        // research's built-in `deny: [write]` already forbids — and under
-        // longest-match a 13-character scoped rule would out-rank the
-        // 5-character class deny if this weren't rejected.
+        // "write(*)" names no class, but resolves (via capability_of) to the
+        // same Capability::Write that research's built-in `deny: [write]`
+        // refuses first — the rule could never take effect.
         let tuning = ModeTuning {
             allow: vec!["write(*)".to_string()],
             ..Default::default()
@@ -278,42 +256,25 @@ mod tests {
         assert!(build_table(&scoped, &caps).is_err());
     }
 
-    /// A scoped `*` allow/prompt is refused in a mode with a class deny (it
-    /// could out-length `deny: [write]` for the `write` tool); a bare `*`,
-    /// or a scoped one where nothing is class-denied, is accepted.
+    /// A scoped `*` rule names no tool; the class deny still wins every
+    /// call it covers, so it is accepted (#936: no length to out-rank).
     #[test]
-    fn a_scoped_star_rule_is_refused_over_a_class_deny() {
-        for list in ["allow", "prompt"] {
-            let rules = vec!["*(scripts/*)".to_string()];
-            let tuning = ModeTuning {
-                allow: if list == "allow" {
-                    rules.clone()
-                } else {
-                    vec![]
-                },
-                prompt: if list == "prompt" { rules } else { vec![] },
-                ..Default::default()
-            };
-            let err = apply(&research(), &tuning, &capability_of).expect_err(list);
-            assert!(err.to_string().contains("scoped `*`"), "{err}");
-        }
-        let bare = ModeTuning {
-            allow: vec!["*".to_string()],
+    fn a_scoped_star_rule_is_accepted() {
+        let tuning = ModeTuning {
+            allow: vec!["*(scripts/*)".to_string()],
             ..Default::default()
         };
-        apply(&research(), &bare, &capability_of)
-            .expect("a bare `*` never out-lengths a class key");
-        let build = builtin::modes()
-            .expect("built-ins parse")
-            .into_iter()
-            .find(|m| m.name == "build")
-            .expect("build exists");
-        let scoped = ModeTuning {
-            allow: vec!["*(docs/*)".to_string()],
-            ..Default::default()
-        };
-        apply(&build, &scoped, &capability_of)
-            .expect("build class-denies only `plan`, which no tool is named");
+        let tuned = apply(&research(), &tuning, &capability_of).expect("a `*` rule is fine");
+        assert_eq!(
+            tuned.resolve(
+                "write",
+                &[Capability::Write],
+                Some("scripts/x"),
+                ArgKind::Path,
+                None
+            ),
+            Permission::Deny
+        );
     }
 
     #[test]

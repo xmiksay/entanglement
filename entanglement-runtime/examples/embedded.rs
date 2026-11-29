@@ -29,8 +29,10 @@ use entanglement_core::{
     AgentCatalog, ApprovalScope, EngineConfig, Holly, InMsg, OutEvent, Permission,
     PermissionProfile, SessionId,
 };
-use entanglement_runtime::permission::permission_arg;
-use entanglement_runtime::policy::{Grade, GrantStore, PermissionResolver};
+use entanglement_runtime::capability::capability_of;
+use entanglement_runtime::mode::Mode;
+use entanglement_runtime::permission::{permission_arg, permission_scope};
+use entanglement_runtime::policy::{Grade, GrantStore, PermissionResolver, ResolveCtx};
 use entanglement_runtime::{tool_runner, SharedRegistry, Tool, ToolRegistry};
 use tokio::sync::broadcast::error::RecvError;
 
@@ -38,12 +40,11 @@ use tokio::sync::broadcast::error::RecvError;
 /// #311 seam a multi-tenant embedder swaps in place of the CLI's
 /// `ModeResolver`. A real embedder looks `tenant_of(session)` up in its own
 /// DB instead of this static map. This is also the whole per-user permission
-/// story after ADR-0181 (the runtime ships no `UserId`-keyed module): resolve
-/// the process-global profile first, then clamp by the tenant's own ceiling
-/// (`PermissionProfile::clamp_to_base`) for least-privilege composition, and
-/// key durable grants by the tenant in your own store.
+/// story after ADR-0181 (the runtime ships no `UserId`-keyed module): build
+/// each tenant's rules into a [`Mode`] (graded deny > ask > allow, first
+/// match, #936) and key durable grants by the tenant in your own store.
 struct TenantResolver {
-    tenants: HashMap<&'static str, PermissionProfile>,
+    tenants: HashMap<&'static str, Mode>,
     /// The live registry the executor dispatches against: each tool declares
     /// its own permission argument (#962), so a resolver asks it. Never a
     /// clone: the builder registers `http` at `spawn` and a lazy MCP connect
@@ -54,17 +55,17 @@ struct TenantResolver {
 
 #[async_trait]
 impl PermissionResolver for TenantResolver {
-    async fn resolve(&self, session: &SessionId, tool: &str, input: &str) -> Grade {
-        let arg = {
-            let tools = self.tools.read().expect("tool registry lock poisoned");
-            permission_arg(&tools, tool, input)
-        };
+    async fn resolve(&self, ctx: &ResolveCtx<'_>, tool: &str, input: &str) -> Grade {
         // An unknown tenant's deny says why (#964), instead of the mode-deny
         // text a mode grade gets.
-        match self.tenants.get(tenant_of(session)) {
-            Some(profile) => profile.resolve(tool, arg.as_deref()).into(),
-            None => Grade::deny(format!("tool `{tool}` denied: unknown tenant")),
-        }
+        let Some(mode) = self.tenants.get(tenant_of(ctx.session)) else {
+            return Grade::deny(format!("tool `{tool}` denied: unknown tenant"));
+        };
+        let tools = self.tools.read().expect("tool registry lock poisoned");
+        let caps = capability_of(tool, &tools).unwrap_or(&[]);
+        let arg = permission_arg(&tools, tool, input);
+        let kind = permission_scope(&tools, tool).arg;
+        mode.resolve(tool, caps, arg.as_deref(), kind, None).into()
     }
 }
 
@@ -145,8 +146,9 @@ async fn main() -> anyhow::Result<()> {
     });
 
     let mut tenants = HashMap::new();
-    tenants.insert("acme", PermissionProfile::new(Permission::Allow));
-    tenants.insert("globex", PermissionProfile::new(Permission::Deny));
+    let tenant = |p: &PermissionProfile| Mode::from_permission_profile(p);
+    tenants.insert("acme", tenant(&PermissionProfile::new(Permission::Allow)));
+    tenants.insert("globex", tenant(&PermissionProfile::new(Permission::Deny)));
     let resolver: Arc<dyn PermissionResolver> = Arc::new(TenantResolver {
         tenants,
         tools: tools.clone(),

@@ -27,9 +27,9 @@ const AUTO_YML: &str = include_str!("builtin/auto.yml");
 const READONLY_EXEC_YML: &str = include_str!("builtin/readonly_exec.yml");
 
 /// The `prompt`-list counterpart of [`READONLY_EXEC_YML`]: mutating
-/// `gh api`/`glab api` spellings that must out-rank a broader allow under
-/// longest-match — the shared `bash(gh api *)`/`bash(glab api *)` allow in
-/// `research`/`plan` (via `READONLY_EXEC_YML`) and the bare `exec` class
+/// `gh api`/`glab api` spellings that win over a broader allow (a prompt
+/// always does, #936) — the shared `bash(gh api *)`/`bash(glab api *)` allow
+/// in `research`/`plan` (via `READONLY_EXEC_YML`) and the bare `exec` class
 /// allow in `build`. Spliced into `prompt`, never `allow` — see the file's
 /// own header for why `auto` doesn't use it.
 const READONLY_EXEC_PROMPT_YML: &str = include_str!("builtin/readonly_exec_prompt.yml");
@@ -284,12 +284,12 @@ mod tests {
             assert_eq!(resolve(auto, cmd), Permission::Deny, "auto: {cmd:?}");
         }
 
-        // Plain `git push`: prompts in build (out-ranking its bare `exec`
+        // Plain `git push`: prompts in build (a prompt wins over its bare `exec`
         // allow), denied outright in auto.
         assert_eq!(resolve(build, "git push"), Permission::Ask);
         assert_eq!(resolve(auto, "git push"), Permission::Deny);
         // The destructive force-push spelling stays a hard `deny` in build
-        // too — a longer `prompt` rule could never win against it anyway.
+        // too — a `prompt` rule could never win against it anyway.
         assert_eq!(resolve(build, "git push --force"), Permission::Deny);
 
         // `cargo publish`: prompts in build, denied in auto even though
@@ -455,8 +455,10 @@ mod tests {
         assert_eq!(resolve(research, full), Permission::Allow);
     }
 
+    /// #936: the plan is written through `propose_plan` (the `plan` class);
+    /// a write is denied everywhere, the plans folder included.
     #[test]
-    fn plan_allows_plan_class_and_the_plans_folder_carve_out() {
+    fn plan_allows_the_plan_class_and_denies_every_write() {
         let plan = parse("plan", PLAN_YML, &[], &[]).expect("parses");
         assert_eq!(
             plan.resolve(
@@ -476,7 +478,7 @@ mod tests {
                 ArgKind::Path,
                 None
             ),
-            Permission::Allow
+            Permission::Deny
         );
         assert_eq!(
             plan.resolve(
@@ -575,7 +577,7 @@ mod tests {
         ] {
             assert_eq!(bash(cmd), Permission::Ask, "auto: {cmd:?}");
         }
-        // The absolute denies still out-rank the broader `rm` prompts.
+        // The absolute denies win over the broader `rm` prompts.
         assert_eq!(bash("rm -rf /"), Permission::Deny);
         assert_eq!(bash("rm -rf ~/x"), Permission::Deny);
         let rhai = [Capability::Read, Capability::Write, Capability::Exec];

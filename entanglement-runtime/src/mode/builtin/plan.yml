@@ -1,29 +1,25 @@
-# plan: analyze and produce a plan, no code changes. `write` is class-denied
-# except the one carve-out plan authorship has always needed — the plan file
-# itself — expressed as a scoped tool-rule on the literal `write` tool
-# (ADR-0207 §4's "a scoped key always names the literal tool"), which
-# out-ranks the shorter class deny under longest-match rather than
-# weakening it. `plan` is class-allowed so `propose_plan` (Capability::Plan)
-# is usable here and nowhere else by default (ADR-0207 §7). Planning is
-# reading the codebase, so exec gets the same shared read-only allowlist as
-# `research` (`readonly_exec.yml`, spliced in by `builtin.rs`) instead of
-# falling through to `default: prompt` for every command including a bare
-# `ls` — this mode used to have no exec allowance at all, the worst
-# offender for approval-prompt fatigue. Anything outside that set still
-# falls through to `default: prompt`, including a mutating `gh api`/
-# `glab api` call — `readonly_exec_prompt.yml` (also spliced in, into
-# `prompt` this time) holds the longer rules that keep those escalating
-# despite the shared set's broad `gh api *`/`glab api *` allow.
+# plan: analyze and produce a plan, no code changes. `write` is
+# class-denied outright: the plan itself is written through `propose_plan`
+# (`content` materializes `.entanglement/plans/<id>.md`), which carries the
+# `plan` capability — class-allowed here and nowhere else by default
+# (ADR-0207 §7). A deny always wins (#936), so there is no write carve-out
+# for the plans folder any more. Planning is reading the codebase, so exec
+# gets the same shared read-only allowlist as `research`
+# (`readonly_exec.yml`, spliced in by `builtin.rs`) instead of falling
+# through to `default: prompt` for every command including a bare `ls`.
+# Anything outside that set still falls through to `default: prompt`, and a
+# mutating `gh api`/`glab api` call matches `readonly_exec_prompt.yml` (also
+# spliced in, into `prompt`), which wins over the shared set's broad
+# `gh api *`/`glab api *` allow.
 default: prompt
 deny: [write]
 allow:
   - read
   # Spawning (`agent`/`agent_send`, Capability::Control) is graded like any
   # tool (ADR-0232) and allowed by default; `deny: [agent]` in config.yml
-  # `modes:` names the tool and so outranks this class allow.
+  # `modes:` wins over this class allow, as every deny does.
   - control
   - plan
-  - "write(.entanglement/plans/*.md)"
 max_depth: 2
 max_agents: 4
 # Sandbox is deliberately NOT declared here. ADR-0104 shipped bubblewrap as an

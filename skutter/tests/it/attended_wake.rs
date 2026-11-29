@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use entanglement_core::{Holly, InMsg, OutEvent, PendingApproval, SessionId};
 use entanglement_runtime::attendance::Attendance;
-use entanglement_runtime::policy::{Grade, PermissionResolver};
+use entanglement_runtime::policy::{Grade, PermissionResolver, ResolveCtx};
 use entanglement_runtime::session_store::LogPayload;
 use entanglement_runtime::ToolRegistry;
 use skutter::persistence::spawn_persistence_subscriber;
@@ -30,9 +30,9 @@ struct Slow(Arc<dyn PermissionResolver>);
 
 #[async_trait]
 impl PermissionResolver for Slow {
-    async fn resolve(&self, session: &SessionId, tool: &str, input: &str) -> Grade {
+    async fn resolve(&self, ctx: &ResolveCtx<'_>, tool: &str, input: &str) -> Grade {
         tokio::time::sleep(Duration::from_millis(400)).await;
-        self.0.resolve(session, tool, input).await
+        self.0.resolve(ctx, tool, input).await
     }
 }
 

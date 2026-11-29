@@ -6,18 +6,15 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use entanglement_core::SessionId;
-use entanglement_runtime::capability::Capability;
-use entanglement_runtime::policy::{Grade, PermissionResolver};
+use entanglement_runtime::policy::{Grade, PermissionResolver, ResolveCtx};
 
 use super::Hooks;
 
 /// Grades a call `Deny` when a `pre_tool_use` hook vetoes it — carrying the
 /// hook's reason, which the model receives as the call's result — else as
 /// `inner` does. The executor asks a resolver once per session in a call's
-/// ancestor chain, so a sub-agent's call runs the hooks once per ancestor
-/// (each payload naming that session; #936 makes it one run naming the
-/// calling session); a veto from any of them denies.
+/// ancestor chain; the hooks run once per call, on the calling session's
+/// ask, with `ENTANGLEMENT_SESSION_ID` naming that session (#936).
 pub struct HookResolver {
     inner: Arc<dyn PermissionResolver>,
     hooks: Arc<Hooks>,
@@ -27,36 +24,19 @@ impl HookResolver {
     pub fn new(inner: Arc<dyn PermissionResolver>, hooks: Arc<Hooks>) -> Self {
         Self { inner, hooks }
     }
-
-    async fn veto(&self, session: &SessionId, tool: &str, input: &str) -> Option<Grade> {
-        let reason = self.hooks.run_pre_tool_use(session, tool, input).await?;
-        tracing::warn!(%session, %tool, %reason, "pre_tool_use hook denied the call");
-        Some(Grade::deny(reason))
-    }
 }
 
 #[async_trait]
 impl PermissionResolver for HookResolver {
-    async fn resolve(&self, session: &SessionId, tool: &str, input: &str) -> Grade {
-        if let Some(veto) = self.veto(session, tool, input).await {
-            return veto;
+    async fn resolve(&self, ctx: &ResolveCtx<'_>, tool: &str, input: &str) -> Grade {
+        if ctx.is_origin() {
+            let session = ctx.origin;
+            if let Some(reason) = self.hooks.run_pre_tool_use(session, tool, input).await {
+                tracing::warn!(%session, %tool, %reason, "pre_tool_use hook denied the call");
+                return Grade::deny(reason);
+            }
         }
-        self.inner.resolve(session, tool, input).await
-    }
-
-    async fn resolve_with_capabilities(
-        &self,
-        session: &SessionId,
-        tool: &str,
-        input: &str,
-        capabilities: &[Capability],
-    ) -> Grade {
-        if let Some(veto) = self.veto(session, tool, input).await {
-            return veto;
-        }
-        self.inner
-            .resolve_with_capabilities(session, tool, input, capabilities)
-            .await
+        self.inner.resolve(ctx, tool, input).await
     }
 }
 
@@ -64,12 +44,13 @@ impl PermissionResolver for HookResolver {
 mod tests {
     use super::*;
     use crate::hooks::HookSpec;
+    use entanglement_core::SessionId;
 
     struct Fixed(Grade);
 
     #[async_trait]
     impl PermissionResolver for Fixed {
-        async fn resolve(&self, _: &SessionId, _: &str, _: &str) -> Grade {
+        async fn resolve(&self, _: &ResolveCtx<'_>, _: &str, _: &str) -> Grade {
             self.0.clone()
         }
     }
@@ -94,25 +75,47 @@ mod tests {
             Grade::Deny(Some(reason)) => reason,
             other => panic!("expected a reasoned deny, got {other:?}"),
         };
-        let plain = reason(r.resolve(&s, "bash", "{}").await);
+        let plain = reason(r.resolve(&ResolveCtx::new(&s), "bash", "{}").await);
         assert!(
             plain.starts_with("tool `bash` blocked by pre_tool_use hook"),
             "{plain}"
         );
         assert!(plain.contains("no-rm"), "{plain}");
-        let with_caps = reason(r.resolve_with_capabilities(&s, "bash", "{}", &[]).await);
-        assert_eq!(with_caps, plain);
+        let caps = ResolveCtx {
+            capabilities: Some(&[]),
+            ..ResolveCtx::new(&s)
+        };
+        assert_eq!(reason(r.resolve(&caps, "bash", "{}").await), plain);
     }
 
     #[tokio::test]
     async fn a_cleared_or_unmatched_hook_keeps_the_inner_grade() {
         let s = SessionId::new("s");
+        let ctx = ResolveCtx::new(&s);
         let cleared = resolver("exit 0", &[], Grade::Ask(None));
-        assert_eq!(cleared.resolve(&s, "bash", "{}").await, Grade::Ask(None));
+        assert_eq!(cleared.resolve(&ctx, "bash", "{}").await, Grade::Ask(None));
         let scoped = resolver("exit 1", &["edit"], Grade::Allow);
-        assert_eq!(scoped.resolve(&s, "bash", "{}").await, Grade::Allow);
+        assert_eq!(scoped.resolve(&ctx, "bash", "{}").await, Grade::Allow);
         assert!(matches!(
-            scoped.resolve(&s, "edit", "{}").await,
+            scoped.resolve(&ctx, "edit", "{}").await,
+            Grade::Deny(Some(_))
+        ));
+    }
+
+    /// #936: an ancestor's ask runs no hook — the call's own ask already did.
+    #[tokio::test]
+    async fn the_hooks_run_only_on_the_calling_sessions_ask() {
+        let r = resolver("exit 1", &[], Grade::Ask(None));
+        let (child, parent) = (SessionId::new("child"), SessionId::new("parent"));
+        let ancestor = ResolveCtx {
+            session: &parent,
+            origin: &child,
+            capabilities: None,
+        };
+        assert_eq!(r.resolve(&ancestor, "bash", "{}").await, Grade::Ask(None));
+        let own = ResolveCtx::new(&child);
+        assert!(matches!(
+            r.resolve(&own, "bash", "{}").await,
             Grade::Deny(Some(_))
         ));
     }

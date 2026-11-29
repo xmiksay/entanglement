@@ -13,7 +13,7 @@ use entanglement_runtime::capability::Capability;
 use entanglement_runtime::host_ns::{HostFn, HostNamespace};
 use entanglement_runtime::mode::{Limits, Mode, ModeTable, Rules};
 use entanglement_runtime::policy::{
-    Grade, GrantStore, InMemoryGrantStore, ModeResolver, PermissionResolver,
+    Grade, GrantStore, InMemoryGrantStore, ModeResolver, PermissionResolver, ResolveCtx,
 };
 use entanglement_runtime::tool_names::RHAI_TOOL;
 use entanglement_runtime::tool_runner::ToolExecutor;
@@ -210,7 +210,7 @@ async fn custom_resolver_sees_the_target_name() {
     struct DenyTarget;
     #[async_trait::async_trait]
     impl PermissionResolver for DenyTarget {
-        async fn resolve(&self, _session: &SessionId, tool: &str, _input: &str) -> Grade {
+        async fn resolve(&self, _ctx: &ResolveCtx<'_>, tool: &str, _input: &str) -> Grade {
             if tool == "read_page" {
                 Grade::Deny(None)
             } else {

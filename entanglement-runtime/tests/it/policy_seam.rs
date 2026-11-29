@@ -13,7 +13,7 @@ use entanglement_core::{
     stream_from_response, ApprovalScope, EngineConfig, Holly, InMsg, Llm, LlmRequest, LlmResponse,
     LlmStream, OutEvent, Permission, PermissionProfile, SessionId, ToolCall,
 };
-use entanglement_runtime::policy::{Grade, GrantStore, PermissionResolver};
+use entanglement_runtime::policy::{Grade, GrantStore, PermissionResolver, ResolveCtx};
 use entanglement_runtime::tool_runner::ToolExecutor;
 use entanglement_runtime::{Tool, ToolRegistry};
 
@@ -72,11 +72,11 @@ struct FixedResolver {
 }
 #[async_trait]
 impl PermissionResolver for FixedResolver {
-    async fn resolve(&self, session: &SessionId, tool: &str, input: &str) -> Grade {
+    async fn resolve(&self, ctx: &ResolveCtx<'_>, tool: &str, input: &str) -> Grade {
         self.seen
             .lock()
             .unwrap()
-            .push((session.clone(), tool.to_string(), input.to_string()));
+            .push((ctx.session.clone(), tool.to_string(), input.to_string()));
         self.grade.clone()
     }
 }

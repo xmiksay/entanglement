@@ -1,13 +1,13 @@
-//! Permission grades, rule matching and approval scope.
+//! Permission grades, the rule-key matcher and approval scope.
 
 use serde::{Deserialize, Serialize};
 
 #[cfg(doc)]
-use crate::protocol::{Agent, InMsg, OutEvent};
+use crate::protocol::{InMsg, OutEvent};
 
-/// What the engine does when the model asks to run a host tool. Driven by the
-/// session's active [`Agent`] permission profile — e.g. a `plan` profile
-/// denies edits, a `build` profile allows everything.
+/// What the engine does when the model asks to run a host tool. Graded by
+/// the runtime from the session's permission mode (#936: deny > ask > allow,
+/// first match).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Permission {
@@ -19,19 +19,16 @@ pub enum Permission {
     Deny,
 }
 
-/// Per-tool permission rules. Evaluated against a tool name **and** an optional
-/// tool-specific argument (the command for `bash`, the target path for
-/// `edit`/`write`/`read`, #173) — and, for `bash`, an optional `workdir`
-/// (#425); later matching rules win (so put `"*"` first, specifics after —
-/// same semantics as opencode). Every tool — including the runtime's
-/// `update_plan`/`update_tasks` state tools (#231, ADR-0049) — resolves
-/// through this: there are no engine built-ins that bypass it.
+/// A rule set as plain data: `(pattern, grade)` pairs plus the grade used
+/// when no rule matches. It carries no matcher of its own — the runtime
+/// grades it with the one precedence every rule set uses (#936: a matching
+/// `Deny` wins over a matching `Ask`, which wins over a matching `Allow`;
+/// within a grade the first declared rule decides). `pattern` is a tool
+/// name, `"*"`, a tool-with-argument glob `tool(pattern)` (#173), or a
+/// tool-with-workdir glob `tool{pattern}` (#425) — e.g. `bash(git *)`,
+/// `edit(src/*)`, `bash{/tmp/*}`; [`rule_matches`] matches one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PermissionProfile {
-    /// `(pattern, permission)` pairs. `pattern` is a tool name, `"*"`, a
-    /// tool-with-argument glob `tool(pattern)` (#173), or a tool-with-workdir
-    /// glob `tool{pattern}` (#425) — e.g. `bash(git *)`, `edit(src/*)`,
-    /// `bash{/tmp/*}`. See [`PermissionProfile::resolve`].
     pub rules: Vec<(String, Permission)>,
     /// Used when no rule matches.
     pub default: Permission,
@@ -45,112 +42,11 @@ impl PermissionProfile {
         }
     }
 
-    /// Add a rule (evaluated after previously-added rules on conflict).
+    /// Add a rule. Declaration order only breaks a tie between two matching
+    /// rules of the same grade.
     pub fn with(mut self, pattern: impl Into<String>, perm: Permission) -> Self {
         self.rules.push((pattern.into(), perm));
         self
-    }
-
-    /// Resolve the permission for a tool call, matching each rule key against
-    /// the tool `name` **and** an optional tool-specific `arg` (#173).
-    /// Equivalent to [`resolve_scoped`][Self::resolve_scoped] with
-    /// `workdir = None` — every `tool{pattern}` workdir-scoped rule (#425)
-    /// simply never matches through this entry point. A rule key is one of:
-    ///
-    /// - `*` or a bare tool name — matches any call to that tool, ignoring the
-    ///   argument (the pre-#173 behaviour);
-    /// - `tool(pattern)` — matches only when `arg` is `Some` and the `*`/`?`
-    ///   glob `pattern` matches it, e.g. `bash(git *)`, `edit(src/*)`.
-    ///
-    /// Last matching rule wins, so an argument-scoped rule placed after a
-    /// coarse one refines it (`bash: ask` then `bash(git status): allow`).
-    pub fn resolve(&self, name: &str, arg: Option<&str>) -> Permission {
-        self.resolve_scoped(name, arg, None)
-    }
-
-    /// Resolve the permission for a tool call, matching each rule key against
-    /// the tool `name`, an optional tool-specific `arg` (#173, `tool(pattern)`),
-    /// **and** an optional `workdir` (#425, `tool{pattern}`) — the working
-    /// directory a `bash` invocation runs in, distinct from its command
-    /// line. Both scopes are independent single-pattern clauses (not a
-    /// compound key): a profile mixes `tool(cmd-pattern)` and `tool{workdir-
-    /// pattern}` rules freely in one ordered list, and last-matching-rule-wins
-    /// applies across the whole list exactly as it does for `resolve`. A tool
-    /// with no workdir concept (anything but `bash`) simply never
-    /// matches a `tool{pattern}` rule, since callers pass `workdir = None` for
-    /// it — safe by construction, not by convention.
-    pub fn resolve_scoped(
-        &self,
-        name: &str,
-        arg: Option<&str>,
-        workdir: Option<&str>,
-    ) -> Permission {
-        let mut result = self.default;
-        for (key, p) in &self.rules {
-            if rule_matches(key, name, arg, workdir) {
-                result = *p;
-            }
-        }
-        result
-    }
-
-    /// Name-only resolution: matches `*` and bare-name rules, treating every
-    /// argument-scoped `tool(pattern)`/`tool{pattern}` rule as a non-match.
-    /// Equivalent to [`resolve`][Self::resolve] with `arg = None`. Kept for
-    /// callers that render a profile's coarse per-tool posture without a
-    /// concrete call in hand (inspect views, the TUI panel).
-    pub fn for_tool(&self, name: &str) -> Permission {
-        self.resolve(name, None)
-    }
-
-    /// Whether `name` carries an **explicit, unscoped** `Deny` rule keyed to
-    /// its own bare name — the profile author's deliberate "never" for this
-    /// specific tool, as opposed to falling through to the ambient
-    /// [`default`][Self::default] every tool the profile never mentions
-    /// resolves to, or to a blanket `*` catch-all. Neither the default nor a
-    /// `*`/`tool(pattern)`/`tool{pattern}` rule counts — only a literal
-    /// `name` key. This is ADR-0198's hard floor for an out-of-mask call: a
-    /// tool the profile never mentions still gets the mask-miss approval
-    /// offer even when its ambient default is `deny` (every unlisted tool
-    /// would otherwise silently lose the offer); a tool the author
-    /// specifically wrote `deny` for does not.
-    pub fn explicit_bare_deny(&self, name: &str) -> bool {
-        self.rules
-            .iter()
-            .any(|(pattern, perm)| pattern == name && *perm == Permission::Deny)
-    }
-
-    /// The grades a *concrete* call to `name` can reach that its bare grade
-    /// ([`for_tool`][Self::for_tool]) does not show, because they sit behind an
-    /// argument- or workdir-scoped rule (`tool(pattern)`/`tool{pattern}`,
-    /// #173/#425) — e.g. the `plan` profile's `write: deny` +
-    /// `write(.entanglement/plans/*.md): allow`, whose bare grade `Deny` is a
-    /// half-truth. A UI rendering a profile's per-tool posture needs this to
-    /// stay honest; nothing on the dispatch path consults it.
-    ///
-    /// Each scoped rule is probed by resolving with **its own pattern as the
-    /// value** — a `*`/`?` glob always matches itself — so the probe runs the
-    /// whole ordered rule list and a later bare rule overriding a scoped one is
-    /// reflected. Deduped, in rule order, with the bare grade removed: an empty
-    /// result means the bare grade is the whole truth for this tool.
-    pub fn scoped_grades(&self, name: &str) -> Vec<Permission> {
-        let bare = self.for_tool(name);
-        let mut out = Vec::new();
-        for (key, _) in &self.rules {
-            let (tool_pat, scope) = split_rule_key(key);
-            if tool_pat != "*" && tool_pat != name {
-                continue;
-            }
-            let grade = match scope {
-                RuleScope::None => continue,
-                RuleScope::Arg(pat) => self.resolve(name, Some(pat)),
-                RuleScope::Workdir(pat) => self.resolve_scoped(name, None, Some(pat)),
-            };
-            if grade != bare && !out.contains(&grade) {
-                out.push(grade);
-            }
-        }
-        out
     }
 }
 
@@ -166,9 +62,10 @@ enum RuleScope<'a> {
 
 /// Whether a rule `key` matches a tool `name` + optional `arg`/`workdir`
 /// (#173/#425). `key` is `*`, a bare tool name, `tool(pattern)`, or
-/// `tool{pattern}`; a scoped rule matches only when the corresponding value is
-/// present and its `*`/`?` glob matches.
-fn rule_matches(key: &str, name: &str, arg: Option<&str>, workdir: Option<&str>) -> bool {
+/// `tool{pattern}`; a scoped rule matches only when the corresponding value
+/// is present and its `*`/`?` glob matches. A bare key matches any call to
+/// the tool, whatever its argument.
+pub fn rule_matches(key: &str, name: &str, arg: Option<&str>, workdir: Option<&str>) -> bool {
     let (tool_pat, scope) = split_rule_key(key);
     if tool_pat != "*" && tool_pat != name {
         return false;
@@ -240,7 +137,7 @@ fn glob_match(pattern: &str, text: &str) -> bool {
 /// [`Once`][ApprovalScope::Once] — the historical one-shot behavior — so the
 /// field defaults to it and older heads that omit it are unaffected. The runtime
 /// records the wider scopes in a grant set so an *identical* later call (same
-/// tool + argument, [`crate::PermissionProfile::resolve`]'s `arg`) skips the
+/// tool + argument) skips the
 /// prompt: [`Session`][ApprovalScope::Session] for the life of the session (in
 /// memory) or [`Always`][ApprovalScope::Always] persisted to the user's managed
 /// grants file. A grant only ever upgrades an `Ask` to `Allow`; it never
@@ -271,51 +168,55 @@ mod tests {
     use super::*;
 
     #[test]
-    fn permission_last_match_wins() {
-        let p = PermissionProfile::new(Permission::Deny)
-            .with("*", Permission::Ask)
-            .with("read", Permission::Allow);
-        assert_eq!(p.for_tool("read"), Permission::Allow);
-        assert_eq!(p.for_tool("bash"), Permission::Ask);
-        assert_eq!(p.for_tool("edit"), Permission::Ask);
+    fn a_bare_key_matches_every_call_to_its_tool() {
+        assert!(rule_matches("bash", "bash", None, None));
+        assert!(rule_matches("bash", "bash", Some("ls"), Some("/tmp")));
+        assert!(rule_matches("*", "edit", Some("x"), None));
+        assert!(!rule_matches("bash", "edit", None, None));
     }
 
     #[test]
-    fn permission_defaults_when_no_rule() {
-        let p = PermissionProfile::new(Permission::Allow);
-        assert_eq!(p.for_tool("anything"), Permission::Allow);
+    fn an_argument_scoped_key_needs_a_matching_argument() {
+        assert!(rule_matches(
+            "bash(git *)",
+            "bash",
+            Some("git status"),
+            None
+        ));
+        assert!(!rule_matches("bash(git *)", "bash", Some("ls -la"), None));
+        assert!(!rule_matches("bash(git *)", "bash", None, None));
+        assert!(rule_matches(
+            "edit(src/*)",
+            "edit",
+            Some("src/a/b.rs"),
+            None
+        ));
+        assert!(!rule_matches(
+            "edit(src/*)",
+            "edit",
+            Some("Cargo.toml"),
+            None
+        ));
+        // A `*(pattern)` key scopes every tool.
+        assert!(rule_matches("*(git *)", "edit", Some("git x"), None));
     }
 
     #[test]
-    fn argument_scoped_rule_refines_the_coarse_grade() {
-        // Every bash asks, but `git *` is pre-approved and `rm *` hard-denied.
-        let p = PermissionProfile::new(Permission::Allow)
-            .with("bash", Permission::Ask)
-            .with("bash(git *)", Permission::Allow)
-            .with("bash(rm *)", Permission::Deny);
-        assert_eq!(p.resolve("bash", Some("git status")), Permission::Allow);
-        assert_eq!(p.resolve("bash", Some("rm -rf /")), Permission::Deny);
-        // A command matching neither refined rule falls back to the coarse `bash`.
-        assert_eq!(p.resolve("bash", Some("ls -la")), Permission::Ask);
-    }
-
-    #[test]
-    fn argument_scoped_rule_ignored_without_an_argument() {
-        // Name-only resolution (`for_tool`, and any tool with no arg) never sees
-        // an argument-scoped rule — it falls through to the coarse grade.
-        let p = PermissionProfile::new(Permission::Ask).with("bash(git *)", Permission::Allow);
-        assert_eq!(p.for_tool("bash"), Permission::Ask);
-        assert_eq!(p.resolve("bash", None), Permission::Ask);
-        assert_eq!(p.resolve("bash", Some("git status")), Permission::Allow);
-    }
-
-    #[test]
-    fn path_scoped_rule_matches_the_edit_target() {
-        // Edits under `src/` are allowed; everything else asks.
-        let p = PermissionProfile::new(Permission::Ask).with("edit(src/*)", Permission::Allow);
-        assert_eq!(p.resolve("edit", Some("src/main.rs")), Permission::Allow);
-        assert_eq!(p.resolve("edit", Some("src/a/b.rs")), Permission::Allow);
-        assert_eq!(p.resolve("edit", Some("Cargo.toml")), Permission::Ask);
+    fn a_workdir_scoped_key_matches_only_the_workdir() {
+        assert!(rule_matches(
+            "bash{/tmp/*}",
+            "bash",
+            Some("ls"),
+            Some("/tmp/x")
+        ));
+        assert!(!rule_matches(
+            "bash{/tmp/*}",
+            "bash",
+            Some("ls"),
+            Some("/etc")
+        ));
+        // The command never stands in for a workdir.
+        assert!(!rule_matches("bash{/tmp/*}", "bash", Some("/tmp/x"), None));
     }
 
     #[test]
@@ -352,95 +253,5 @@ mod tests {
         // A malformed key with no closing paren/brace stays a plain name.
         assert_eq!(split_rule_key("bash(oops"), ("bash(oops", RuleScope::None));
         assert_eq!(split_rule_key("bash{oops"), ("bash{oops", RuleScope::None));
-    }
-
-    #[test]
-    fn workdir_scoped_rule_matches_the_bash_call_workdir() {
-        // A workdir-scoped rule is independent of the command-scoped rule and
-        // composes with it via ordinary last-match-wins.
-        let p = PermissionProfile::new(Permission::Allow)
-            .with("bash", Permission::Ask)
-            .with("bash{/tmp/*}", Permission::Allow)
-            .with("bash{/etc/*}", Permission::Deny);
-        assert_eq!(
-            p.resolve_scoped("bash", Some("ls"), Some("/tmp/scratch")),
-            Permission::Allow
-        );
-        assert_eq!(
-            p.resolve_scoped("bash", Some("ls"), Some("/etc/cron.d")),
-            Permission::Deny
-        );
-        // Falls through to the coarse rule for a workdir matching neither.
-        assert_eq!(
-            p.resolve_scoped("bash", Some("ls"), Some("/home/x")),
-            Permission::Ask
-        );
-        // The plain `resolve` entry point never sees `workdir` (equivalent to
-        // `workdir = None`), so a workdir-scoped rule never matches through it.
-        assert_eq!(p.resolve("bash", Some("ls")), Permission::Ask);
-    }
-
-    #[test]
-    fn scoped_grades_expose_what_the_bare_grade_hides() {
-        // The `plan` profile's shape: bare `write` is Deny, but a plans-folder
-        // path resolves Allow — a per-tool UI that showed only the bare grade
-        // would be lying.
-        let p = PermissionProfile::new(Permission::Ask)
-            .with("read", Permission::Allow)
-            .with("write", Permission::Deny)
-            .with("write(.entanglement/plans/*.md)", Permission::Allow);
-        assert_eq!(p.for_tool("write"), Permission::Deny);
-        assert_eq!(p.scoped_grades("write"), vec![Permission::Allow]);
-        // A tool with no scoped rule at all — the bare grade is the whole truth.
-        assert!(p.scoped_grades("read").is_empty());
-    }
-
-    #[test]
-    fn scoped_grades_drop_variants_a_later_bare_rule_overrides() {
-        // A `bash(*)` that agrees with the `ask` default has nothing extra to
-        // report. And a scoped rule a *later* bare rule
-        // overrides can never be reached, so it must not be reported either.
-        let agrees = PermissionProfile::new(Permission::Ask).with("bash(*)", Permission::Ask);
-        assert!(agrees.scoped_grades("bash").is_empty());
-
-        let overridden = PermissionProfile::new(Permission::Ask)
-            .with("write(plans/*)", Permission::Allow)
-            .with("write", Permission::Deny);
-        assert_eq!(overridden.for_tool("write"), Permission::Deny);
-        assert!(overridden.scoped_grades("write").is_empty());
-    }
-
-    #[test]
-    fn scoped_grades_cover_workdir_rules_and_wildcard_tool_keys() {
-        let p = PermissionProfile::new(Permission::Ask).with("bash{/tmp/*}", Permission::Allow);
-        assert_eq!(p.scoped_grades("bash"), vec![Permission::Allow]);
-        // A `*(pattern)` key scopes every tool, so it reports for each of them.
-        let all = PermissionProfile::new(Permission::Deny).with("*(git *)", Permission::Ask);
-        assert_eq!(all.scoped_grades("bash"), vec![Permission::Ask]);
-        assert_eq!(all.scoped_grades("edit"), vec![Permission::Ask]);
-        // Deduped: two scoped rules resolving to the same grade report once.
-        let dup = PermissionProfile::new(Permission::Deny)
-            .with("edit(src/*)", Permission::Allow)
-            .with("edit(docs/*)", Permission::Allow);
-        assert_eq!(dup.scoped_grades("edit"), vec![Permission::Allow]);
-    }
-
-    #[test]
-    fn explicit_bare_deny_ignores_the_ambient_default_and_the_wildcard() {
-        // The ambient default alone (`explore`'s shape: `default: deny`, no
-        // rule ever mentions `edit`) is not an explicit floor.
-        let ambient = PermissionProfile::new(Permission::Deny).with("read", Permission::Allow);
-        assert!(!ambient.explicit_bare_deny("edit"));
-        // Neither is a `*` catch-all.
-        let wildcard = PermissionProfile::new(Permission::Allow).with("*", Permission::Deny);
-        assert!(!wildcard.explicit_bare_deny("edit"));
-        // Nor an argument-/workdir-scoped rule — it narrows, it doesn't deny
-        // the bare tool.
-        let scoped = PermissionProfile::new(Permission::Allow).with("bash(rm *)", Permission::Deny);
-        assert!(!scoped.explicit_bare_deny("bash"));
-        // Only a literal bare-name `deny` rule counts.
-        let explicit = PermissionProfile::new(Permission::Allow).with("edit", Permission::Deny);
-        assert!(explicit.explicit_bare_deny("edit"));
-        assert!(!explicit.explicit_bare_deny("write"));
     }
 }

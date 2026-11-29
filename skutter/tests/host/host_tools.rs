@@ -533,16 +533,15 @@ async fn write_tool_denied_outside_plans_folder_under_plan_mode() {
             e,
             OutEvent::ToolOutput { output, .. } if output.contains("denied by mode `plan`")
         )),
-        "plan should deny a write outside the plans folder; got {events:?}"
+        "plan should deny a write; got {events:?}"
     );
     assert!(!root.join("blocked.txt").exists(), "write must not land");
 }
 
 #[tokio::test]
-async fn write_tool_allowed_in_plans_folder_under_plan_mode() {
-    // #524, ADR-0142: the opencode-style plans-folder carve-out — `plan` may
-    // write `.entanglement/plans/*.md` even though it is otherwise physically
-    // read-only.
+async fn write_tool_denied_in_plans_folder_under_plan_mode() {
+    // #936: a deny always wins, so `plan` has no plans-folder write carve-out
+    // (ADR-0142's) any more — the plan is written through `propose_plan`.
     let id = std::process::id();
     let root = std::env::temp_dir().join(format!("entanglement-write-plan-plans-{id}"));
     std::fs::create_dir_all(&root).unwrap();
@@ -606,17 +605,13 @@ async fn write_tool_allowed_in_plans_folder_under_plan_mode() {
 
     let events = collect(sub, &sid).await;
     assert!(
-        !events.iter().any(|e| matches!(
+        events.iter().any(|e| matches!(
             e,
-            OutEvent::ToolOutput { output, .. }
-                if output.contains("denied") || output.contains("Declined by")
+            OutEvent::ToolOutput { output, .. } if output.contains("denied by mode `plan`")
         )),
-        "plan should be able to write the plans folder; got {events:?}"
+        "plan denies a write to the plans folder too; got {events:?}"
     );
-    assert_eq!(
-        std::fs::read_to_string(root.join(".entanglement/plans/scratch.md")).unwrap(),
-        "# Plan\n"
-    );
+    assert!(!root.join(".entanglement/plans/scratch.md").exists());
 }
 
 #[tokio::test]
