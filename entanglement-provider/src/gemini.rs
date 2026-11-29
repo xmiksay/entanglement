@@ -26,7 +26,7 @@ use async_trait::async_trait;
 use futures::StreamExt;
 
 /// Default Gemini generative-language base (the `models` collection root).
-pub const GEMINI_BASE: &str = "https://generativelanguage.googleapis.com/v1beta/models";
+pub(crate) const GEMINI_BASE: &str = "https://generativelanguage.googleapis.com/v1beta/models";
 
 /// Key under which the opaque Gemini `thoughtSignature` is stashed in
 /// [`ToolCall::provider_meta`], so restore reads back exactly what stream wrote.
@@ -51,9 +51,9 @@ pub(crate) fn tool_name_from_id(id: &str) -> &str {
 }
 
 /// Streaming Gemini client. Cheap to clone (the HTTP client is `Arc`-shared
-/// internally); build one per session via [`gemini_factory`].
+/// internally); built by [`crate::factory_for`].
 #[derive(Clone)]
-pub struct GeminiLlm {
+pub(crate) struct GeminiLlm {
     base_url: String,
     api_key: String,
     default_model: String,
@@ -64,7 +64,7 @@ pub struct GeminiLlm {
 }
 
 impl GeminiLlm {
-    pub fn new(
+    pub(crate) fn new(
         base_url: impl Into<String>,
         api_key: impl Into<String>,
         default_model: impl Into<String>,
@@ -79,20 +79,6 @@ impl GeminiLlm {
             http,
         }
     }
-}
-
-/// Build an [`LlmFactory`] wired to Gemini. Each session gets its own cloned
-/// [`GeminiLlm`]. `limits` resolves the endpoint's and the request model's
-/// rate limits per request (#550).
-pub fn gemini_factory(
-    base_url: impl Into<String>,
-    api_key: impl Into<String>,
-    default_model: impl Into<String>,
-    limits: LimitsResolver,
-    http: HttpClient,
-) -> crate::LlmFactory {
-    let llm = GeminiLlm::new(base_url, api_key, default_model, limits, http);
-    std::sync::Arc::new(move || Box::new(llm.clone()) as Box<dyn Llm>)
 }
 
 #[async_trait]

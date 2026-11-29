@@ -12,8 +12,8 @@ use entanglement_core::{AgentCatalog, Holly};
 use entanglement_provider::{Catalog, HttpClient, ModelInfo, RetryConfig, SharedStateLocation};
 
 use crate::engine_setup::build_config;
-use crate::factories::build_model_resolver;
 use crate::host::escape::EscapeRoot;
+use crate::providers::build_model_resolver;
 use crate::{
     agents, config, file_backup, host, logging, mcp, mode, retained_output, script_ops, skills,
     subagent, system_prompt, system_prompt_mode, tool_advertising, SharedRegistry,

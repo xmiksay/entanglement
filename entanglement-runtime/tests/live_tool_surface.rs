@@ -19,9 +19,7 @@ mod fixture;
 use std::time::Duration;
 
 use entanglement_core::{LlmFactory, OutEvent, SessionId};
-use entanglement_provider::{
-    anthropic_factory, openai_factory, Catalog, HttpClient, Wire, ANTHROPIC_BASE, OPENAI_BASE,
-};
+use entanglement_provider::{factory_for, Catalog, HttpClient};
 
 const SYSTEM: &str = "You are an operations assistant. Your capabilities are grouped \
                       into skills: find them with list_skills and load one with \
@@ -49,29 +47,13 @@ fn factory(provider: &str) -> Option<(LlmFactory, String)> {
     };
     let upper = provider.to_uppercase();
     let model = env(&format!("{upper}_MODEL")).unwrap_or_else(|| entry.default_model.clone());
-    let base = env(&format!("{upper}_API_BASE")).or_else(|| entry.base_url.clone());
+    let mut entry = entry.clone();
+    entry.default_model = model.clone();
+    if let Some(base) = env(&format!("{upper}_API_BASE")) {
+        entry.base_url = Some(base);
+    }
     let http = HttpClient::new().expect("HTTP client builds");
-    let limits = catalog.limits_resolver(provider);
-    let llm = match entry.wire {
-        Wire::Openai => openai_factory(
-            base.unwrap_or_else(|| OPENAI_BASE.into()),
-            Some(key),
-            model.clone(),
-            limits,
-            entry.prompt_cache_key,
-            catalog.thinking_spec_resolver(provider),
-            http,
-        ),
-        Wire::Anthropic => anthropic_factory(
-            base.unwrap_or_else(|| ANTHROPIC_BASE.into()),
-            key,
-            model.clone(),
-            limits,
-            catalog.anthropic_model_spec(provider, &model),
-            http,
-        ),
-        other => panic!("{provider}: no live client for {other:?}"),
-    };
+    let llm = factory_for(&entry, Some(&key), &http).expect("factory builds");
     Some((llm, model))
 }
 

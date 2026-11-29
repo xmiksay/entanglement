@@ -2,16 +2,14 @@
 //! catalog, and the per-wire engine-config builders it dispatches to.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use entanglement_core::EngineConfig;
 use entanglement_provider::{
-    Catalog, GenerationParams, HttpClient, ModelInfo, ModelPricing, ProviderEntry, Wire,
+    Catalog, HttpClient, ModelInfo, ModelPricing, ModelResolver, ProviderEntry, ResolvedModel,
 };
 
 use crate::config;
-use crate::factories::{
-    anthropic_factory_for, gemini_factory_for, openai_factory_for, openai_responses_factory_for,
-};
 
 /// Resolve the active provider from the catalog:
 ///
@@ -98,22 +96,29 @@ pub(crate) fn env_nonempty(name: &str) -> Option<String> {
     }
 }
 
-/// Build the engine config for a catalog provider, dispatching on its wire.
-/// Returns `None` when a required key env is absent (keyed provider, no key).
+/// Build the engine config for a catalog provider. Returns `None` when a
+/// keyed provider's key env is absent.
 fn wire_config(
     entry: &ProviderEntry,
     http_client: &HttpClient,
     catalog: &Catalog,
     user_config: &config::Config,
 ) -> Option<(EngineConfig, ModelInfo)> {
-    match entry.wire {
-        Wire::Openai => openai_wire_config(entry, http_client, catalog, user_config),
-        Wire::Anthropic => anthropic_wire_config(entry, http_client, catalog, user_config),
-        Wire::Gemini => gemini_wire_config(entry, http_client, catalog, user_config),
-        Wire::OpenaiResponses => {
-            openai_responses_wire_config(entry, http_client, catalog, user_config)
-        }
-    }
+    let model = resolve_model(entry, user_config);
+    // The same resolution as a live switch (#218), so startup and `SetModel`
+    // bind wire/base/key identically.
+    let resolved = resolve_entry(entry, &model, http_client).ok()?;
+    eprintln!("skutter: provider={} model={model}", entry.name);
+    Some((
+        EngineConfig {
+            llm_factory: resolved.llm_factory,
+            default_model: Some(model.clone()),
+            generation: resolved.generation,
+            pricing: pricing_map(catalog),
+            ..EngineConfig::default()
+        },
+        model_info_for(entry, &model, catalog),
+    ))
 }
 
 /// Model id from `{NAME}_MODEL` env, else the user config's `model`, else the
@@ -125,43 +130,57 @@ fn resolve_model(entry: &ProviderEntry, user_config: &config::Config) -> String 
         .unwrap_or_else(|| entry.default_model.clone())
 }
 
-/// Endpoint base URL: `{NAME}_API_BASE` env > the entry's `base_url` (the
-/// embedded catalog deep-merged under the user `providers.yml`) > `fallback`,
-/// the wire client's own default. The legacy `{NAME}_BASE` spelling is
-/// retired (ADR-0213).
-pub(crate) fn resolve_base(entry: &ProviderEntry, fallback: &str) -> String {
-    base_from(env_nonempty, entry, fallback)
+/// Resolve `(entry, model)` through the provider crate with skutter's env
+/// layer on top: the key from `entry.key_env` in the process env (keyless
+/// when the entry names none), the base from `{NAME}_API_BASE`. `Err` when a
+/// keyed provider's key is unset — startup maps it to a skip, a live switch
+/// surfaces it to the head.
+fn resolve_entry(
+    entry: &ProviderEntry,
+    model: &str,
+    http_client: &HttpClient,
+) -> Result<ResolvedModel, String> {
+    let key = match &entry.key_env {
+        Some(var) => Some(
+            env_nonempty(var)
+                .ok_or_else(|| format!("{var} is not set for provider `{}`", entry.name))?,
+        ),
+        None => None,
+    };
+    let mut entry = entry.clone();
+    entry.base_url = base_from(env_nonempty, &entry);
+    entanglement_provider::resolve_model(&entry, model, key.as_deref(), http_client)
+        .map_err(|e| e.to_string())
 }
 
-/// [`resolve_base`] over an injected env lookup, so the precedence is
-/// unit-testable without mutating process env (#747).
-fn base_from(
-    env: impl Fn(&str) -> Option<String>,
-    entry: &ProviderEntry,
-    fallback: &str,
-) -> String {
-    env(&format!("{}_API_BASE", entry.name.to_uppercase()))
-        .or_else(|| entry.base_url.clone())
-        .unwrap_or_else(|| fallback.to_string())
+/// Endpoint base URL: `{NAME}_API_BASE` env > the entry's `base_url` (the
+/// embedded catalog deep-merged under the user `providers.yml`); `None` leaves
+/// the wire's own default. The legacy `{NAME}_BASE` spelling is retired
+/// (ADR-0213). Takes the env lookup so the precedence is unit-testable
+/// without mutating process env (#747).
+fn base_from(env: impl Fn(&str) -> Option<String>, entry: &ProviderEntry) -> Option<String> {
+    env(&format!("{}_API_BASE", entry.name.to_uppercase())).or_else(|| entry.base_url.clone())
+}
+
+/// Build the live model/provider resolver the engine calls on `SetModel`
+/// (#218): the same resolution as startup for an explicit `(provider,
+/// model)`, minus the model-default fallback (the head chose the model). The
+/// captured `HttpClient` keeps endpoint pools warm across switches (#217).
+/// Single-user: the resolving session's user is ignored — a multi-user
+/// embedder wires `entanglement_provider::build_user_model_resolver` here
+/// instead (ADR-0184).
+pub(crate) fn build_model_resolver(catalog: Catalog, http_client: HttpClient) -> ModelResolver {
+    Arc::new(move |_user, provider: &str, model: &str| {
+        let entry = catalog
+            .provider(provider)
+            .ok_or_else(|| format!("unknown provider `{provider}`"))?;
+        resolve_entry(entry, model, &http_client)
+    })
 }
 
 /// Summarize the chosen model against the catalog (context window, display name).
 fn model_info_for(entry: &ProviderEntry, model: &str, catalog: &Catalog) -> ModelInfo {
     ModelInfo::from_catalog(catalog.model(&entry.name, model), model)
-}
-
-/// Resolve the generation knobs for `model` from its catalog capability metadata
-/// (#191): temperature only when `supports_temperature`, thinking budget only when
-/// `supports_thinking`, plus `max_output_tokens`. `None` when the chosen model is
-/// absent from the catalog (an env-typed id) — the client then uses its defaults.
-fn generation_for(
-    entry: &ProviderEntry,
-    model: &str,
-    catalog: &Catalog,
-) -> Option<GenerationParams> {
-    catalog
-        .model(&entry.name, model)
-        .map(|m| m.generation_params())
 }
 
 /// Per-model USD pricing keyed by model id, flattened across every provider in
@@ -179,105 +198,6 @@ fn pricing_map(catalog: &Catalog) -> HashMap<String, ModelPricing> {
         }
     }
     map
-}
-
-/// OpenAI-compatible provider (z.ai/OpenAI/Ollama/any proxy). Key from
-/// `entry.key_env` (absent → `None` = skip a keyed provider); base from
-/// `{NAME}_API_BASE` env else `entry.base_url`.
-fn openai_wire_config(
-    entry: &ProviderEntry,
-    http_client: &HttpClient,
-    catalog: &Catalog,
-    user_config: &config::Config,
-) -> Option<(EngineConfig, ModelInfo)> {
-    let model = resolve_model(entry, user_config);
-    // Reuse the mid-session builder so startup and a live switch resolve the
-    // wire/base/key identically (#218); a keyed provider missing its key → skip.
-    let llm_factory = openai_factory_for(entry, &model, http_client, catalog, None).ok()?;
-    eprintln!("skutter: provider={} model={model}", entry.name);
-    Some((
-        EngineConfig {
-            llm_factory,
-            default_model: Some(model.clone()),
-            generation: generation_for(entry, &model, catalog),
-            pricing: pricing_map(catalog),
-            ..EngineConfig::default()
-        },
-        model_info_for(entry, &model, catalog),
-    ))
-}
-
-/// Anthropic-wire provider. Always keyed; base from env/catalog else the
-/// client's own default (#551, see [`anthropic_factory_for`]).
-fn anthropic_wire_config(
-    entry: &ProviderEntry,
-    http_client: &HttpClient,
-    catalog: &Catalog,
-    user_config: &config::Config,
-) -> Option<(EngineConfig, ModelInfo)> {
-    let model = resolve_model(entry, user_config);
-    let llm_factory = anthropic_factory_for(entry, &model, http_client, catalog, None).ok()?;
-    eprintln!("skutter: provider={} model={model}", entry.name);
-    Some((
-        EngineConfig {
-            llm_factory,
-            default_model: Some(model.clone()),
-            generation: generation_for(entry, &model, catalog),
-            pricing: pricing_map(catalog),
-            ..EngineConfig::default()
-        },
-        model_info_for(entry, &model, catalog),
-    ))
-}
-
-/// Gemini-wire provider (#309). Always keyed; base is the client's own default
-/// (`GEMINI_BASE`) unless overridden.
-fn gemini_wire_config(
-    entry: &ProviderEntry,
-    http_client: &HttpClient,
-    catalog: &Catalog,
-    user_config: &config::Config,
-) -> Option<(EngineConfig, ModelInfo)> {
-    let model = resolve_model(entry, user_config);
-    let llm_factory = gemini_factory_for(entry, &model, http_client, catalog, None).ok()?;
-    eprintln!("skutter: provider={} model={model}", entry.name);
-    Some((
-        EngineConfig {
-            llm_factory,
-            default_model: Some(model.clone()),
-            generation: generation_for(entry, &model, catalog),
-            pricing: pricing_map(catalog),
-            ..EngineConfig::default()
-        },
-        model_info_for(entry, &model, catalog),
-    ))
-}
-
-/// OpenAI Responses API wire (P7, ADR-0196 §3). Key/base resolution mirrors
-/// [`openai_wire_config`] (same `key_env`/`{NAME}_API_BASE` precedence); no
-/// `prompt_cache_key` hint — see `entanglement_provider::openai_responses`'s
-/// module doc for why this client doesn't (yet) carry that OpenAI-compat-only
-/// knob.
-fn openai_responses_wire_config(
-    entry: &ProviderEntry,
-    http_client: &HttpClient,
-    catalog: &Catalog,
-    user_config: &config::Config,
-) -> Option<(EngineConfig, ModelInfo)> {
-    let model = resolve_model(entry, user_config);
-    let llm_factory =
-        openai_responses_factory_for(entry, &model, http_client, catalog, None).ok()?;
-    eprintln!("skutter: provider={} model={model}", entry.name);
-    Some((
-        EngineConfig {
-            llm_factory,
-            default_model: Some(model.clone()),
-            generation: generation_for(entry, &model, catalog),
-            pricing: pricing_map(catalog),
-            ..EngineConfig::default()
-        },
-        model_info_for(entry, &model, catalog),
-    ))
 }
 
 fn echo_model_info() -> ModelInfo {
@@ -320,8 +240,8 @@ mod tests {
         let embedded = Catalog::builtin();
         let ollama = embedded.provider("ollama").unwrap();
         // Embedded alone.
-        let builtin = base_from(env_of(&[]), ollama, "fallback");
-        assert_ne!(builtin, "http://user.example/v1");
+        let builtin = base_from(env_of(&[]), ollama);
+        assert_ne!(builtin.as_deref(), Some("http://user.example/v1"));
 
         // The user file wins over the embedded entry...
         let user = catalog_with_user(
@@ -329,17 +249,17 @@ mod tests {
         );
         let ollama = user.provider("ollama").unwrap();
         assert_eq!(
-            base_from(env_of(&[]), ollama, "fallback"),
-            "http://user.example/v1"
+            base_from(env_of(&[]), ollama).as_deref(),
+            Some("http://user.example/v1")
         );
         // ...and the env var wins over both.
         assert_eq!(
             base_from(
                 env_of(&[("OLLAMA_API_BASE", "http://env.example/v1")]),
-                ollama,
-                "fallback"
-            ),
-            "http://env.example/v1"
+                ollama
+            )
+            .as_deref(),
+            Some("http://env.example/v1")
         );
     }
 
@@ -352,10 +272,10 @@ mod tests {
         assert_eq!(
             base_from(
                 env_of(&[("OLLAMA_BASE", "http://legacy.example/v1")]),
-                ollama,
-                "fallback"
-            ),
-            "http://user.example/v1"
+                ollama
+            )
+            .as_deref(),
+            Some("http://user.example/v1")
         );
     }
 

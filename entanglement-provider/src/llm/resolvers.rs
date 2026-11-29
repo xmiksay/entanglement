@@ -9,31 +9,15 @@ use super::{GenerationParams, Llm};
 /// request** rather than baked in at client construction (#550): a profile's
 /// `model:`-only pin can send a request under a different model than the
 /// client's `default_model`, and that actual model's limits must apply.
-/// `Catalog::limits_resolver` is the catalog-driven form.
-pub type LimitsResolver = std::sync::Arc<dyn Fn(&str) -> crate::RequestLimits + Send + Sync>;
-
-/// A [`LimitsResolver`] that applies `endpoint` to every request and no
-/// per-model limits — for callers with no catalog to resolve against.
-pub fn fixed_limits(endpoint: crate::RateLimits) -> LimitsResolver {
-    let limits = crate::RequestLimits {
-        endpoint,
-        model: crate::RateLimits::default(),
-    };
-    std::sync::Arc::new(move |_: &str| limits)
-}
+pub(crate) type LimitsResolver = std::sync::Arc<dyn Fn(&str) -> crate::RequestLimits + Send + Sync>;
 
 /// Resolves a model id to the OpenAI-wire thinking handling ([`crate::
 /// ThinkingSpec`], ADR-0191), re-run **on every request** — the same #550
 /// property as [`LimitsResolver`]: a `model:`-only profile pin can
 /// send a request under a different model than the client's construction-time
 /// `default_model`, and that actual model's `thinking_format` must win.
-pub type ThinkingSpecResolver = std::sync::Arc<dyn Fn(&str) -> crate::ThinkingSpec + Send + Sync>;
-
-/// A [`ThinkingSpecResolver`] that ignores the model and always returns `spec`
-/// — for callers with no catalog to resolve against (tests, embedders).
-pub fn fixed_thinking_spec(spec: crate::ThinkingSpec) -> ThinkingSpecResolver {
-    std::sync::Arc::new(move |_: &str| spec)
-}
+pub(crate) type ThinkingSpecResolver =
+    std::sync::Arc<dyn Fn(&str) -> crate::ThinkingSpec + Send + Sync>;
 
 /// Factory that produces a fresh per-session LLM instance. Sessions run
 /// concurrently, so each gets its own (cheaply-clonable) backend.

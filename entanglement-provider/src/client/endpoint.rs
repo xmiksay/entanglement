@@ -91,7 +91,7 @@ pub(super) fn pool_key(endpoint: &str, api_key: Option<&str>) -> String {
 /// on doing it themselves. The host is lowercased (hostnames are
 /// case-insensitive per RFC 3986); the path segment is left alone, since
 /// paths are case-sensitive.
-pub(super) fn normalize_endpoint(endpoint: &str) -> String {
+pub(crate) fn normalize_endpoint(endpoint: &str) -> String {
     let trimmed = endpoint.trim_end_matches('/');
     match trimmed.find("://") {
         Some(scheme_end) => {

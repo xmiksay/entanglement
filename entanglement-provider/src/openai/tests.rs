@@ -738,7 +738,9 @@ fn multiple_captured_blocks_join_into_one_reasoning_field() {
 
 /// The per-request spec the catalog resolves for `(provider, model)`.
 fn zai_spec(provider: &str, model: &str) -> ThinkingSpec {
-    crate::Catalog::builtin().thinking_spec_resolver(provider)(model)
+    let catalog = crate::Catalog::builtin();
+    let entry = catalog.provider(provider).expect("embedded provider");
+    entry.thinking_spec_resolver()(model)
 }
 
 fn effort_body(

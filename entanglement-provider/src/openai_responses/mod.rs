@@ -32,13 +32,12 @@ use futures::StreamExt;
 use sse::{drain_available_frames, StreamState};
 
 /// OpenAI Responses API base.
-pub const OPENAI_RESPONSES_BASE: &str = "https://api.openai.com/v1";
+pub(crate) const OPENAI_RESPONSES_BASE: &str = "https://api.openai.com/v1";
 
 /// Streaming OpenAI Responses API client. Cheap to clone (the HTTP client is
-/// `Arc`-shared internally); build one per session via
-/// [`openai_responses_factory`].
+/// `Arc`-shared internally); built by [`crate::factory_for`].
 #[derive(Clone)]
-pub struct OpenAiResponsesLlm {
+pub(crate) struct OpenAiResponsesLlm {
     base_url: String,
     api_key: Option<String>,
     default_model: String,
@@ -50,7 +49,7 @@ pub struct OpenAiResponsesLlm {
 }
 
 impl OpenAiResponsesLlm {
-    pub fn new(
+    pub(crate) fn new(
         base_url: impl Into<String>,
         api_key: Option<String>,
         default_model: impl Into<String>,
@@ -67,30 +66,6 @@ impl OpenAiResponsesLlm {
             http,
         }
     }
-}
-
-/// Factory for one per-session [`OpenAiResponsesLlm`]. Mirrors
-/// [`crate::openai_factory`]'s parameter shape, minus the OpenAI-compat-only
-/// `prompt_cache_key` hint this wire doesn't (yet) carry (not part of the P7
-/// scope — see the module doc). `thinking_spec` resolves the request model's effort tiers
-/// (`Catalog::thinking_spec_resolver`), clamping `reasoning.effort` per request.
-pub fn openai_responses_factory(
-    base_url: impl Into<String>,
-    api_key: Option<String>,
-    default_model: impl Into<String>,
-    limits: LimitsResolver,
-    thinking_spec: crate::ThinkingSpecResolver,
-    http: HttpClient,
-) -> crate::LlmFactory {
-    let llm = OpenAiResponsesLlm::new(
-        base_url,
-        api_key,
-        default_model,
-        limits,
-        thinking_spec,
-        http,
-    );
-    std::sync::Arc::new(move || Box::new(llm.clone()) as Box<dyn Llm>)
 }
 
 #[async_trait]

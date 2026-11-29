@@ -8,10 +8,9 @@ use std::sync::{Arc, Mutex, RwLock};
 use entanglement_core::{AgentCatalog, EngineConfig};
 use entanglement_provider::{Catalog, HttpClient, ModelInfo};
 
-use crate::factories::build_model_resolver;
 use crate::host::escape::EscapeRoot;
 use crate::mode::ModeTable;
-use crate::providers::select_provider;
+use crate::providers::{build_model_resolver, select_provider};
 
 pub(crate) mod default_tools;
 use crate::{
@@ -34,9 +33,8 @@ use default_tools::{register_default_tools, register_session_tools, DefaultTools
 /// Set `ENTANGLEMENT_PROVIDER=ollama` to use a local keyless Ollama (it has no key to
 /// auto-detect on). Set `ENTANGLEMENT_PROVIDER=echo` to use the EchoLlm stub,
 /// which returns a summary of the messages it received (useful for debugging
-/// history propagation without a real provider). z.ai/OpenAI/Ollama share one
-/// OpenAI-compatible client ([`entanglement_provider::openai_factory`]); Anthropic
-/// has its own client.
+/// history propagation without a real provider). Every catalog entry is built
+/// by [`entanglement_provider::resolve_model`].
 ///
 /// The root-contained host quintet (`read`/`glob`/`grep`/`edit`/`write`),
 /// `load_skill`, and `bash` are always registered, rooted at the current

@@ -33,6 +33,7 @@ use serde_yaml::Value;
 // 400-line file cap. The merge semantics themselves stay documented above,
 // where a reader of `Catalog` needs them.
 mod effort;
+mod endpoint;
 mod generation;
 mod merge;
 mod pricing;
@@ -260,25 +261,7 @@ impl Catalog {
     }
 
     pub fn model(&self, provider: &str, id: &str) -> Option<&ModelEntry> {
-        self.provider(provider)?.models.iter().find(|m| m.id == id)
-    }
-
-    /// Build a [`crate::LimitsResolver`] for `provider`: per request, its
-    /// endpoint `limits` plus the requested model's own (#550 — resolved
-    /// against the request's model, not the client's construction-time one).
-    pub fn limits_resolver(&self, provider: &str) -> crate::LimitsResolver {
-        let catalog = self.clone();
-        let provider = provider.to_string();
-        std::sync::Arc::new(move |model: &str| crate::RequestLimits {
-            endpoint: catalog
-                .provider(&provider)
-                .map(|p| p.limits)
-                .unwrap_or_default(),
-            model: catalog
-                .model(&provider, model)
-                .map(|m| m.limits)
-                .unwrap_or_default(),
-        })
+        self.provider(provider)?.model(id)
     }
 
     /// The tightest configured in-flight cap for `(provider, model)`: the
@@ -794,19 +777,6 @@ mod tests {
             c.model("zai", "glm-4.7-flash").unwrap().limits.concurrency,
             Some(1)
         );
-    }
-
-    #[test]
-    fn limits_resolver_pairs_the_endpoint_with_the_requested_model() {
-        let resolve = Catalog::builtin().limits_resolver("zai");
-        let flash = resolve("glm-4.7-flash");
-        assert_eq!(flash.endpoint.concurrency, Some(5));
-        assert_eq!(flash.model.concurrency, Some(1));
-        let unknown = resolve("no-such-model");
-        assert_eq!(unknown.endpoint.concurrency, Some(5));
-        assert_eq!(unknown.model, crate::RateLimits::default());
-        let none = Catalog::builtin().limits_resolver("no-such-provider")("x");
-        assert_eq!(none, crate::RequestLimits::default());
     }
 
     #[test]

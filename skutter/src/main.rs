@@ -17,7 +17,6 @@ mod args;
 mod boot;
 mod config_keys;
 mod engine_setup;
-mod factories;
 mod heads;
 mod pipe;
 mod provider_setup;

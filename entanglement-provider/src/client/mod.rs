@@ -51,6 +51,7 @@ pub use status::ThrottleStatus;
 pub use stream::{log_request_body, spawn_byte_stream};
 pub use tls::{client_builder, install_default_crypto_provider};
 
+pub(crate) use endpoint::normalize_endpoint;
 use endpoint::EndpointPool;
 
 const MAX_RETRY_ATTEMPTS: u32 = 5;

@@ -30,7 +30,7 @@ pub(crate) use request::{append_final_user_block, coalesce_same_role};
 /// [`crate::gemini::GEMINI_BASE`]. A catalog `base_url` (a proxy/gateway
 /// speaking the Anthropic wire) overrides this per #551; before that fix the
 /// URL was hard-coded and `base_url` silently ignored.
-pub const ANTHROPIC_BASE: &str = "https://api.anthropic.com";
+pub(crate) const ANTHROPIC_BASE: &str = "https://api.anthropic.com";
 const ANTHROPIC_VERSION: &str = "2023-06-01";
 
 /// A 429 `rate_limit_error` that is the monthly spend cap, not a rate limit
@@ -43,9 +43,9 @@ const NON_RETRYABLE_429: &[&str] = &["enforced_spend_limit_reached"];
 const DEFAULT_MAX_TOKENS: u32 = 16_384;
 
 /// Streaming Anthropic Messages client. Cheap to clone (the HTTP client is
-/// `Arc`-shared internally); build one per session via [`anthropic_factory`].
+/// `Arc`-shared internally); built by [`crate::factory_for`].
 #[derive(Clone)]
-pub struct AnthropicLlm {
+pub(crate) struct AnthropicLlm {
     api_key: String,
     /// Base URL, no trailing slash required — `/v1/messages` is appended per
     /// request. Defaults to [`ANTHROPIC_BASE`]; a catalog `base_url` (a
@@ -60,7 +60,7 @@ pub struct AnthropicLlm {
     limits: LimitsResolver,
     /// The bound model's wire facts — thinking shape, replay, effort tiers,
     /// whether it takes `temperature` — resolved once at construction
-    /// (`Catalog::anthropic_model_spec`). Anthropic's fixed-budget and adaptive
+    /// (`ProviderEntry::anthropic_model_spec`). Anthropic's fixed-budget and adaptive
     /// forms are mutually exclusive and the newer models 400 on `budget_tokens`
     /// and on any sampling parameter, so these are per-model catalog facts
     /// rather than client constants. See [`AnthropicModelSpec`] for the
@@ -70,7 +70,7 @@ pub struct AnthropicLlm {
 }
 
 impl AnthropicLlm {
-    pub fn new(
+    pub(crate) fn new(
         base_url: impl Into<String>,
         api_key: impl Into<String>,
         default_model: impl Into<String>,
@@ -88,24 +88,6 @@ impl AnthropicLlm {
             http,
         }
     }
-}
-
-/// Build an [`LlmFactory`] wired to Anthropic. Each session gets its own cloned
-/// [`AnthropicLlm`]. `base_url` overrides [`ANTHROPIC_BASE`] — a proxy/gateway
-/// catalog entry (#551); `limits` resolves the endpoint's and the request
-/// model's rate limits per request (#550); `model_spec` carries the bound
-/// model's thinking shape, replay flag, effort tiers and temperature support
-/// (`Catalog::anthropic_model_spec`, resolved once for `default_model`).
-pub fn anthropic_factory(
-    base_url: impl Into<String>,
-    api_key: impl Into<String>,
-    default_model: impl Into<String>,
-    limits: LimitsResolver,
-    model_spec: AnthropicModelSpec,
-    http: HttpClient,
-) -> crate::LlmFactory {
-    let llm = AnthropicLlm::new(base_url, api_key, default_model, limits, model_spec, http);
-    std::sync::Arc::new(move || Box::new(llm.clone()) as Box<dyn Llm>)
 }
 
 /// Consume `response`, returning it unchanged on a success status or an `Err`

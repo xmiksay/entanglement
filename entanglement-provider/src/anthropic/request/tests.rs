@@ -905,7 +905,7 @@ fn no_catalog_model_ever_gets_a_disabled_thinking_shape() {
     let catalog = crate::Catalog::builtin();
     let anthropic = catalog.provider("anthropic").unwrap();
     for m in &anthropic.models {
-        let spec = catalog.anthropic_model_spec("anthropic", &m.id);
+        let spec = anthropic.anthropic_model_spec(&m.id);
         for effort in [None, Some(ReasoningEffort::Low)] {
             let body = effort_body(effort, spec);
             assert_ne!(body["thinking"]["type"], "disabled", "{}", m.id);

@@ -14,12 +14,6 @@
 //! (`Message` history → OpenAI wire); [`stream`] decodes the response into
 //! events; [`sse`] owns SSE chunk parsing; [`think`] splits inline think tags.
 //!
-//! # Preset base URLs
-//! - [`ZAI_CODING_PLAN_BASE`] — GLM Coding Plan (dedicated tier), entanglement default.
-//! - [`ZAI_GENERAL_BASE`] — z.ai pay-as-you-go.
-//! - [`OPENAI_BASE`] — OpenAI.
-//! - [`OLLAMA_BASE`] — local Ollama (keyless).
-//!
 //! # Wire shape (OpenAI Chat Completions streaming)
 //! Frames are `data: <json>\n\n`; the stream ends with `data: [DONE]`. Per chunk:
 //! - `choices[0].delta.content`        → incremental text
@@ -76,21 +70,15 @@ pub(crate) const NON_RETRYABLE_429: &[&str] = &[
     "organization_usage_limit_exceeded",
 ];
 
-/// z.ai GLM Coding Plan (dedicated tier) — entanglement's default base URL.
-pub const ZAI_CODING_PLAN_BASE: &str = "https://api.z.ai/api/coding/paas/v4";
-/// z.ai general (pay-as-you-go) tier.
-pub const ZAI_GENERAL_BASE: &str = "https://api.z.ai/api/paas/v4";
-/// OpenAI.
-pub const OPENAI_BASE: &str = "https://api.openai.com/v1";
-/// Local Ollama (OpenAI-compatible `/v1`). Keyless.
-pub const OLLAMA_BASE: &str = "http://localhost:11434/v1";
+/// The wire's base when a catalog entry names none: OpenAI.
+pub(crate) const OPENAI_BASE: &str = "https://api.openai.com/v1";
 
 /// Streaming OpenAI-compatible client. `api_key = None` skips the
 /// `Authorization` header (for keyless backends like local Ollama). Cheap to
-/// clone (the HTTP client is `Arc`-shared internally); build one per session via
-/// [`openai_factory`].
+/// clone (the HTTP client is `Arc`-shared internally); built by
+/// [`crate::factory_for`].
 #[derive(Clone)]
-pub struct OpenAiLlm {
+pub(crate) struct OpenAiLlm {
     base_url: String,
     api_key: Option<String>,
     default_model: String,
@@ -113,11 +101,10 @@ pub struct OpenAiLlm {
 
 impl OpenAiLlm {
     /// `api_key = None` sends no `Authorization` header (Ollama). A `Some` key is
-    /// sent as `Bearer`. `limits` is consulted per request (#550).
+    /// sent as `Bearer`. `limits` is consulted per request (#550);
     /// `thinking_spec` resolves the model's thinking handling per request
-    /// (ADR-0191); `fixed_thinking_spec(ThinkingSpec::default())` keeps the
-    /// pre-ADR-0191 behavior.
-    pub fn new(
+    /// (ADR-0191).
+    pub(crate) fn new(
         base_url: impl Into<String>,
         api_key: Option<String>,
         default_model: impl Into<String>,
@@ -136,32 +123,6 @@ impl OpenAiLlm {
             http,
         }
     }
-}
-
-/// Factory for one per-session [`OpenAiLlm`]. Pass the provider's base URL, an
-/// optional key, the default model id, the rate-limit resolver
-/// (`Catalog::limits_resolver`, or `fixed_limits`). `thinking_spec` resolves
-/// the model's thinking handling per request (ADR-0191) —
-/// `Catalog::thinking_spec_resolver(provider)` is the catalog-driven form.
-pub fn openai_factory(
-    base_url: impl Into<String>,
-    api_key: Option<String>,
-    default_model: impl Into<String>,
-    limits: LimitsResolver,
-    send_prompt_cache_key: bool,
-    thinking_spec: crate::ThinkingSpecResolver,
-    http: HttpClient,
-) -> crate::LlmFactory {
-    let llm = OpenAiLlm::new(
-        base_url,
-        api_key,
-        default_model,
-        limits,
-        send_prompt_cache_key,
-        thinking_spec,
-        http,
-    );
-    std::sync::Arc::new(move || Box::new(llm.clone()) as Box<dyn Llm>)
 }
 
 #[async_trait]

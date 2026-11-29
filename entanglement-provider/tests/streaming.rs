@@ -1,5 +1,5 @@
-//! End-to-end streaming tests for the OpenAI-compatible client
-//! ([`entanglement_provider::OpenAiLlm`]) driven against a hand-rolled local
+//! End-to-end streaming tests for the OpenAI-compatible client (built by
+//! [`entanglement_provider::factory_for`] from a catalog entry) driven against a hand-rolled local
 //! mock HTTP server (no `mockito`/`wiremock` dependency — just a
 //! `tokio::net::TcpListener` writing a raw HTTP/1.1 + SSE response).
 //!
@@ -10,8 +10,7 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 
 use entanglement_provider::{
-    fixed_limits, fixed_thinking_spec, ContentPart, HttpClient, OpenAiLlm, RateLimits, RetryConfig,
-    SharedStateLocation, ThinkingFormat, ThinkingSpec,
+    factory_for, ContentPart, HttpClient, ProviderEntry, RetryConfig, SharedStateLocation,
 };
 use entanglement_provider::{Llm, LlmEvent, LlmRequest, Message};
 use futures::StreamExt;
@@ -80,7 +79,7 @@ fn sse_response(body: &str) -> Vec<u8> {
 }
 
 /// Bind an ephemeral port and serve exactly one SSE response, then close.
-/// Returns the base URL to hand to [`OpenAiLlm::new`].
+/// Returns the base URL to hand to [`openai_llm`].
 async fn serve_sse_once(body: String) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().expect("addr");
@@ -140,20 +139,23 @@ fn sse_body(chunks: &[&str]) -> String {
     out
 }
 
+/// An OpenAI-wire client for `base_url` bound to `model`, described the way an
+/// embedder would: a catalog entry, `extra` YAML lines (`limits:`, `models:`)
+/// appended to it.
+fn openai_llm(base_url: &str, model: &str, extra: &str, http: HttpClient) -> Box<dyn Llm> {
+    let entry: ProviderEntry = serde_yaml::from_str(&format!(
+        "name: mock\nbase_url: {base_url}\ndefault_model: {model}\n{extra}\n"
+    ))
+    .expect("entry parses");
+    factory_for(&entry, Some("k"), &http).expect("factory")()
+}
+
 // ── request/collection helpers ──────────────────────────────────────────────
 
 /// Drive one full turn against `base_url` and collect every streamed event
 /// (failing on the first error item).
 async fn collect_events(base_url: &str) -> Vec<LlmEvent> {
-    let mut llm = OpenAiLlm::new(
-        base_url,
-        Some("test-key".into()),
-        "glm-5.2",
-        fixed_limits(RateLimits::default()),
-        false,
-        fixed_thinking_spec(ThinkingSpec::default()),
-        test_http_client(),
-    );
+    let mut llm = openai_llm(base_url, "glm-5.2", "", test_http_client());
     let messages = vec![Message::user("hello")];
     let req = LlmRequest {
         system: "be helpful",
@@ -315,15 +317,7 @@ fn fast_rate_limit_config() -> RetryConfig {
 
 /// Drive one turn with a custom retry `config` and collect every streamed event.
 async fn collect_events_with(base_url: &str, config: RetryConfig) -> Vec<LlmEvent> {
-    let mut llm = OpenAiLlm::new(
-        base_url,
-        Some("k".into()),
-        "glm-5.2",
-        fixed_limits(RateLimits::default()),
-        false,
-        fixed_thinking_spec(ThinkingSpec::default()),
-        test_http_client_with(config),
-    );
+    let mut llm = openai_llm(base_url, "glm-5.2", "", test_http_client_with(config));
     let messages = vec![Message::user("hi")];
     let req = LlmRequest {
         system: "s",
@@ -428,15 +422,7 @@ async fn huge_retry_after_does_not_park_a_sibling_caller_for_the_full_duration()
     // Caller A hits the 429 and gives up well within its own
     // `rate_limit_max_elapsed` budget — driving the endpoint's cool-down to
     // be set to the raw (huge) `Retry-After` before clamping.
-    let mut llm_a = OpenAiLlm::new(
-        base_url.as_str(),
-        Some("k".into()),
-        "glm-5.2",
-        fixed_limits(RateLimits::default()),
-        false,
-        fixed_thinking_spec(ThinkingSpec::default()),
-        http.clone(),
-    );
+    let mut llm_a = openai_llm(&base_url, "glm-5.2", "", http.clone());
     let _ = tokio::time::timeout(Duration::from_secs(2), llm_a.stream(req()))
         .await
         .expect("caller A must give up well within its own budget, not hang");
@@ -444,15 +430,7 @@ async fn huge_retry_after_does_not_park_a_sibling_caller_for_the_full_duration()
     // Caller B, a fresh request to the *same* endpoint (same base URL + key,
     // so the same limiter), must not be parked for anywhere near the
     // raw 3600s `Retry-After` — only up to the clamped `rate_limit_max_backoff`.
-    let mut llm_b = OpenAiLlm::new(
-        base_url.as_str(),
-        Some("k".into()),
-        "glm-5.2",
-        fixed_limits(RateLimits::default()),
-        false,
-        fixed_thinking_spec(ThinkingSpec::default()),
-        http,
-    );
+    let mut llm_b = openai_llm(&base_url, "glm-5.2", "", http);
     let start = Instant::now();
     let events = tokio::time::timeout(Duration::from_secs(2), llm_b.stream(req()))
         .await
@@ -491,17 +469,7 @@ async fn billing_429_fails_fast_and_does_not_park_the_endpoint() {
         trailing_notice: None,
         retry: None,
     };
-    let llm = || {
-        OpenAiLlm::new(
-            base_url.as_str(),
-            Some("k".into()),
-            "glm-5.2",
-            fixed_limits(RateLimits::default()),
-            false,
-            fixed_thinking_spec(ThinkingSpec::default()),
-            http.clone(),
-        )
-    };
+    let llm = || openai_llm(&base_url, "glm-5.2", "", http.clone());
 
     let start = Instant::now();
     let err = match tokio::time::timeout(Duration::from_secs(2), llm().stream(req()))
@@ -629,18 +597,6 @@ async fn tool_call_argument_survives_multibyte_char_split_across_chunks() {
 // unit tests in `src/client/tests.rs`), asserting on *when the mock server
 // sees each connection arrive*.
 
-/// A limits resolver capping every model at `cap` in flight, endpoint at
-/// its defaults.
-fn model_cap(cap: usize) -> entanglement_provider::LimitsResolver {
-    Arc::new(move |_: &str| entanglement_provider::RequestLimits {
-        endpoint: RateLimits::default(),
-        model: RateLimits {
-            concurrency: Some(cap),
-            ..RateLimits::default()
-        },
-    })
-}
-
 /// Serve exactly `n` connections **one at a time**: `listener.accept()` for
 /// the next connection only happens after the previous one's response has
 /// been written and its socket dropped (closing the stream). Records each
@@ -707,22 +663,16 @@ async fn per_model_concurrency_cap_serializes_two_calls_to_the_same_model() {
     let (base_url, accept_times) = serve_sequential_with_delay(ok_body(), 2, delay).await;
 
     let http = test_http_client();
-    let mut llm_a = OpenAiLlm::new(
-        base_url.as_str(),
-        Some("k".into()),
+    let mut llm_a = openai_llm(
+        &base_url,
         "glm-4.7-flash",
-        model_cap(1),
-        false,
-        fixed_thinking_spec(ThinkingSpec::default()),
+        "models: [{ id: glm-4.7-flash, limits: { concurrency: 1 } }]",
         http.clone(),
     );
-    let mut llm_b = OpenAiLlm::new(
-        base_url.as_str(),
-        Some("k".into()),
+    let mut llm_b = openai_llm(
+        &base_url,
         "glm-4.7-flash",
-        model_cap(1),
-        false,
-        fixed_thinking_spec(ThinkingSpec::default()),
+        "models: [{ id: glm-4.7-flash, limits: { concurrency: 1 } }]",
         http,
     );
     let messages = vec![Message::user("hi")];
@@ -782,37 +732,12 @@ async fn model_concurrency_resolves_the_requests_model_not_the_clients_default()
     let delay = Duration::from_millis(300);
     let (base_url, accept_times) = serve_sequential_with_delay(ok_body(), 2, delay).await;
 
-    let resolver: entanglement_provider::LimitsResolver =
-        Arc::new(|model: &str| entanglement_provider::RequestLimits {
-            endpoint: RateLimits::default(),
-            model: RateLimits {
-                concurrency: match model {
-                    "glm-4.7-flash" => Some(1),
-                    "glm-5.2" => Some(5),
-                    _ => None,
-                },
-                ..RateLimits::default()
-            },
-        });
+    // The catalog caps glm-4.7-flash at 1 and glm-5.2 at 5.
+    let caps = "models: [{ id: glm-4.7-flash, limits: { concurrency: 1 } }, \
+                { id: glm-5.2, limits: { concurrency: 5 } }]";
     let http = test_http_client();
-    let mut llm_a = OpenAiLlm::new(
-        base_url.as_str(),
-        Some("k".into()),
-        "glm-5.2",
-        resolver.clone(),
-        false,
-        fixed_thinking_spec(ThinkingSpec::default()),
-        http.clone(),
-    );
-    let mut llm_b = OpenAiLlm::new(
-        base_url.as_str(),
-        Some("k".into()),
-        "glm-5.2",
-        resolver,
-        false,
-        fixed_thinking_spec(ThinkingSpec::default()),
-        http,
-    );
+    let mut llm_a = openai_llm(&base_url, "glm-5.2", caps, http.clone());
+    let mut llm_b = openai_llm(&base_url, "glm-5.2", caps, http);
     let messages = vec![Message::user("hi")];
     let req = || LlmRequest {
         system: "s",
@@ -868,22 +793,16 @@ async fn per_model_concurrency_is_independent_across_models_on_one_endpoint() {
     .await;
 
     let http = test_http_client();
-    let mut flash = OpenAiLlm::new(
-        base_url.as_str(),
-        Some("k".into()),
+    let mut flash = openai_llm(
+        &base_url,
         "glm-4.7-flash",
-        model_cap(1),
-        false,
-        fixed_thinking_spec(ThinkingSpec::default()),
+        "models: [{ id: glm-4.7-flash, limits: { concurrency: 1 } }]",
         http.clone(),
     );
-    let mut glm52 = OpenAiLlm::new(
-        base_url.as_str(),
-        Some("k".into()),
+    let mut glm52 = openai_llm(
+        &base_url,
         "glm-5.2",
-        model_cap(5),
-        false,
-        fixed_thinking_spec(ThinkingSpec::default()),
+        "models: [{ id: glm-5.2, limits: { concurrency: 5 } }]",
         http,
     );
     let messages = vec![Message::user("hi")];
@@ -923,24 +842,8 @@ async fn absent_model_cap_admits_solely_through_the_endpoint_cap() {
     let base_url = serve_concurrent(vec![(ok_body(), delay), (ok_body(), delay)]).await;
 
     let http = test_http_client();
-    let mut llm_a = OpenAiLlm::new(
-        base_url.as_str(),
-        Some("k".into()),
-        "glm-4.6",
-        fixed_limits(RateLimits::default()), // no per-model cap
-        false,
-        fixed_thinking_spec(ThinkingSpec::default()),
-        http.clone(),
-    );
-    let mut llm_b = OpenAiLlm::new(
-        base_url.as_str(),
-        Some("k".into()),
-        "glm-4.6",
-        fixed_limits(RateLimits::default()),
-        false,
-        fixed_thinking_spec(ThinkingSpec::default()),
-        http,
-    );
+    let mut llm_a = openai_llm(&base_url, "glm-4.6", "", http.clone());
+    let mut llm_b = openai_llm(&base_url, "glm-4.6", "", http);
     let messages = vec![Message::user("hi")];
     let req = || LlmRequest {
         system: "s",
@@ -1017,16 +920,10 @@ async fn endpoint_permit_frees_promptly_when_a_keep_alive_proxy_holds_the_body_o
     let base_url = format!("http://{addr}");
 
     let http = test_http_client();
-    let mut llm = OpenAiLlm::new(
-        base_url.as_str(),
-        Some("test-key".into()),
+    let mut llm = openai_llm(
+        &base_url,
         "glm-5.2",
-        fixed_limits(RateLimits {
-            concurrency: Some(1),
-            ..RateLimits::default()
-        }),
-        false,
-        fixed_thinking_spec(ThinkingSpec::default()),
+        "limits: { concurrency: 1 }",
         http.clone(),
     );
     let messages = vec![Message::user("hello")];
@@ -1076,14 +973,6 @@ async fn serve_capture_seq(
     format!("http://{addr}")
 }
 
-fn inline_thinking_spec() -> ThinkingSpec {
-    ThinkingSpec {
-        format: ThinkingFormat::InlineTags,
-        replay: false,
-        ..ThinkingSpec::default()
-    }
-}
-
 #[tokio::test]
 async fn inline_think_stream_routes_reasoning_and_captures_a_block() {
     // A parser-less qwen3.5-style stream: thinking arrives inline in
@@ -1100,13 +989,10 @@ async fn inline_think_stream_routes_reasoning_and_captures_a_block() {
     let captured: Arc<StdMutex<Vec<Vec<u8>>>> = Arc::new(StdMutex::new(Vec::new()));
     let base_url = serve_capture_seq(vec![sse_response(&body)], captured.clone()).await;
 
-    let mut llm = OpenAiLlm::new(
-        base_url.as_str(),
-        Some("k".into()),
+    let mut llm = openai_llm(
+        &base_url,
         "qwen3.5",
-        fixed_limits(RateLimits::default()),
-        false,
-        fixed_thinking_spec(inline_thinking_spec()),
+        "models: [{ id: qwen3.5, supports_thinking: true, thinking_format: inline_tags }]",
         test_http_client(),
     );
     let messages = vec![Message::user("fix it")];
@@ -1172,13 +1058,10 @@ async fn second_request_never_carries_thinking_back_to_an_inline_model() {
     )
     .await;
 
-    let mut llm = OpenAiLlm::new(
-        base_url.as_str(),
-        Some("k".into()),
+    let mut llm = openai_llm(
+        &base_url,
         "qwen3.5",
-        fixed_limits(RateLimits::default()),
-        false,
-        fixed_thinking_spec(inline_thinking_spec()),
+        "models: [{ id: qwen3.5, supports_thinking: true, thinking_format: inline_tags }]",
         test_http_client(),
     );
     // Round 1: just the prompt.
@@ -1257,14 +1140,6 @@ async fn second_request_never_carries_thinking_back_to_an_inline_model() {
     assert!(second.contains("Fixed."));
 }
 
-fn fields_thinking_spec(replay: bool) -> ThinkingSpec {
-    ThinkingSpec {
-        format: ThinkingFormat::Fields,
-        replay,
-        ..ThinkingSpec::default()
-    }
-}
-
 #[tokio::test]
 async fn fields_reasoning_stream_captures_a_block() {
     // ADR-0200: a qwen-derivative server (`thinking_format: fields`, the
@@ -1282,13 +1157,10 @@ async fn fields_reasoning_stream_captures_a_block() {
     let captured: Arc<StdMutex<Vec<Vec<u8>>>> = Arc::new(StdMutex::new(Vec::new()));
     let base_url = serve_capture_seq(vec![sse_response(&body)], captured.clone()).await;
 
-    let mut llm = OpenAiLlm::new(
-        base_url.as_str(),
-        Some("k".into()),
+    let mut llm = openai_llm(
+        &base_url,
         "qwen-fields",
-        fixed_limits(RateLimits::default()),
-        false,
-        fixed_thinking_spec(fields_thinking_spec(false)),
+        "models: [{ id: qwen-fields, supports_thinking: true }]",
         test_http_client(),
     );
     let messages = vec![Message::user("fix it")];
@@ -1355,13 +1227,10 @@ async fn second_request_replays_fields_reasoning_byte_identical_when_on() {
     )
     .await;
 
-    let mut llm = OpenAiLlm::new(
-        base_url.as_str(),
-        Some("k".into()),
+    let mut llm = openai_llm(
+        &base_url,
         "qwen-fields",
-        fixed_limits(RateLimits::default()),
-        false,
-        fixed_thinking_spec(fields_thinking_spec(true)),
+        "models: [{ id: qwen-fields, supports_thinking: true, replay_thinking: true }]",
         test_http_client(),
     );
     let msgs1 = vec![Message::user("fix it")];

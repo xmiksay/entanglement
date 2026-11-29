@@ -5,9 +5,7 @@
 use std::sync::{Arc, Mutex as StdMutex};
 
 use entanglement_provider::{
-    fixed_limits, fixed_thinking_spec, AnthropicLlm, AnthropicModelSpec, GeminiLlm, HttpClient,
-    Llm, LlmRequest, Message, OpenAiLlm, OpenAiResponsesLlm, RateLimits, RetryConfig,
-    SharedStateLocation, ThinkingSpec,
+    factory_for, HttpClient, LlmRequest, Message, ProviderEntry, RetryConfig, SharedStateLocation,
 };
 use futures::StreamExt;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -57,8 +55,14 @@ async fn capture_server() -> (String, Arc<StdMutex<Vec<String>>>) {
     (format!("http://{addr}"), seen)
 }
 
-/// Run one turn to completion (the 400 makes it an error — irrelevant here).
-async fn drive(mut llm: impl Llm) {
+/// Run one turn on `wire` against `base` with the static key (the 400 makes
+/// it an error — irrelevant here).
+async fn drive(wire: &str, base: &str) {
+    let entry: ProviderEntry = serde_yaml::from_str(&format!(
+        "name: mock\nwire: {wire}\nbase_url: {base}\ndefault_model: m\n"
+    ))
+    .expect("entry parses");
+    let mut llm = factory_for(&entry, Some(KEY), &http()).expect("factory")();
     let messages = vec![Message::user("hello")];
     let req = LlmRequest {
         system: "be helpful",
@@ -94,16 +98,7 @@ fn assert_header(seen: &Arc<StdMutex<Vec<String>>>, path: &str, header: &str) {
 #[tokio::test]
 async fn openai_compat_sends_the_static_key_as_bearer() {
     let (base, seen) = capture_server().await;
-    drive(OpenAiLlm::new(
-        &base,
-        Some(KEY.into()),
-        "m",
-        fixed_limits(RateLimits::default()),
-        false,
-        fixed_thinking_spec(ThinkingSpec::default()),
-        http(),
-    ))
-    .await;
+    drive("openai", &base).await;
     assert_header(
         &seen,
         "/chat/completions",
@@ -114,44 +109,21 @@ async fn openai_compat_sends_the_static_key_as_bearer() {
 #[tokio::test]
 async fn responses_sends_the_static_key_as_bearer() {
     let (base, seen) = capture_server().await;
-    drive(OpenAiResponsesLlm::new(
-        &base,
-        Some(KEY.into()),
-        "m",
-        fixed_limits(RateLimits::default()),
-        fixed_thinking_spec(ThinkingSpec::default()),
-        http(),
-    ))
-    .await;
+    drive("openai_responses", &base).await;
     assert_header(&seen, "/responses", &format!("authorization: bearer {KEY}"));
 }
 
 #[tokio::test]
 async fn anthropic_sends_the_static_key_as_x_api_key() {
     let (base, seen) = capture_server().await;
-    drive(AnthropicLlm::new(
-        &base,
-        KEY,
-        "m",
-        fixed_limits(RateLimits::default()),
-        AnthropicModelSpec::default(),
-        http(),
-    ))
-    .await;
+    drive("anthropic", &base).await;
     assert_header(&seen, "/v1/messages", &format!("x-api-key: {KEY}"));
 }
 
 #[tokio::test]
 async fn gemini_sends_the_static_key_as_x_goog_api_key() {
     let (base, seen) = capture_server().await;
-    drive(GeminiLlm::new(
-        &base,
-        KEY,
-        "m",
-        fixed_limits(RateLimits::default()),
-        http(),
-    ))
-    .await;
+    drive("gemini", &base).await;
     assert_header(
         &seen,
         ":streamGenerateContent",

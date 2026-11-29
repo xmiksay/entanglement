@@ -8,8 +8,8 @@
 //! it implements over its own storage, and wires
 //! [`build_user_model_resolver`]'s output onto its engine's `model_resolver`
 //! seam in place of the process-global one. Keys never touch `std::env` —
-//! they are read straight out of the store and handed to the provider client
-//! constructors. The runtime crate carries none of this (ADR-0181): the
+//! they are read straight out of the store and handed to
+//! [`crate::resolve_model`]. The runtime crate carries none of this (ADR-0181): the
 //! embedder maps its sessions to users itself and hands the finished
 //! [`ModelResolver`] in.
 //!
@@ -21,13 +21,9 @@
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 
-use crate::catalog::{Catalog, ProviderEntry, Wire};
+use crate::catalog::{Catalog, ProviderEntry};
 use crate::client::HttpClient;
-use crate::gemini::{gemini_factory, GEMINI_BASE};
 use crate::llm::{ModelResolver, ResolvedModel, UserId};
-use crate::openai::{openai_factory, OPENAI_BASE};
-use crate::openai_responses::{openai_responses_factory, OPENAI_RESPONSES_BASE};
-use crate::{anthropic_factory, ANTHROPIC_BASE};
 
 /// One user's provider surface: their own [`Catalog`] (same shape as the
 /// process-global `providers.yml`, #118 — providers, models, their
@@ -138,95 +134,16 @@ fn resolve_for_user(
         .catalog
         .provider(provider)
         .ok_or_else(|| format!("unknown provider `{provider}` for this user"))?;
-    let key = ctx.key_for(entry);
-    // Resolved per request against the user's own catalog (#550).
-    let limits = ctx.catalog.limits_resolver(provider);
-
-    let llm_factory = match entry.wire {
-        Wire::Openai => {
-            let base = entry
-                .base_url
-                .clone()
-                .unwrap_or_else(|| OPENAI_BASE.to_string());
-            openai_factory(
-                base,
-                key.map(str::to_string),
-                model.to_string(),
-                limits.clone(),
-                entry.prompt_cache_key,
-                ctx.catalog.thinking_spec_resolver(provider),
-                http_client.clone(),
-            )
-        }
-        Wire::Anthropic => {
-            let key = key
-                .ok_or_else(|| format!("no API key configured for provider `{provider}`"))?
-                .to_string();
-            let base = entry
-                .base_url
-                .clone()
-                .unwrap_or_else(|| ANTHROPIC_BASE.to_string());
-            anthropic_factory(
-                base,
-                key,
-                model.to_string(),
-                limits.clone(),
-                ctx.catalog.anthropic_model_spec(provider, model),
-                http_client.clone(),
-            )
-        }
-        Wire::Gemini => {
-            let key = key
-                .ok_or_else(|| format!("no API key configured for provider `{provider}`"))?
-                .to_string();
-            let base = entry
-                .base_url
-                .clone()
-                .unwrap_or_else(|| GEMINI_BASE.to_string());
-            gemini_factory(
-                base,
-                key,
-                model.to_string(),
-                limits.clone(),
-                http_client.clone(),
-            )
-        }
-        Wire::OpenaiResponses => {
-            let base = entry
-                .base_url
-                .clone()
-                .unwrap_or_else(|| OPENAI_RESPONSES_BASE.to_string());
-            openai_responses_factory(
-                base,
-                key.map(str::to_string),
-                model.to_string(),
-                limits.clone(),
-                ctx.catalog.thinking_spec_resolver(provider),
-                http_client.clone(),
-            )
-        }
-    };
-
-    Ok(ResolvedModel {
-        provider: entry.name.clone(),
-        model: model.to_string(),
-        llm_factory,
-        generation: ctx
-            .catalog
-            .model(provider, model)
-            .map(|m| m.generation_params()),
-        context_window: ctx
-            .catalog
-            .model(provider, model)
-            .and_then(|m| m.context_window)
-            .map(|w| w as usize),
-    })
+    crate::resolve_model(entry, model, ctx.key_for(entry), http_client).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{catalog::ModelEntry, client::test_http_client};
+    use crate::{
+        catalog::{ModelEntry, Wire},
+        client::test_http_client,
+    };
 
     fn zai_catalog(rpm: Option<u32>) -> Catalog {
         let limits = crate::RateLimits {

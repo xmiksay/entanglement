@@ -26,11 +26,12 @@ impl ModelInfo {
     }
 }
 
-pub mod anthropic;
+mod anthropic;
 pub mod catalog;
 pub mod client;
 pub mod debug;
-pub mod gemini;
+mod factory;
+mod gemini;
 pub mod llm;
 pub mod mcp;
 pub mod message;
@@ -39,13 +40,12 @@ pub mod message;
 // this crate, never in the runtime.
 pub mod multi_user;
 pub mod oauth;
-pub mod openai;
-pub mod openai_responses;
+mod openai;
+mod openai_responses;
 pub mod response;
 mod sse_frame;
 pub mod web_fetch;
 
-pub use anthropic::{anthropic_factory, AnthropicLlm, ANTHROPIC_BASE};
 pub use catalog::{
     AnthropicModelSpec, Catalog, EffortTiers, ModelEntry, ModelPricing, ProviderEntry,
     ThinkingControl, ThinkingFormat, ThinkingSpec, ThinkingStyle, Wire,
@@ -55,13 +55,13 @@ pub use client::{
     StreamGuard, ThrottleStatus,
 };
 pub use debug::{DebugFlags, DEBUG_ENV};
-pub use gemini::{gemini_factory, GeminiLlm, GEMINI_BASE};
+pub use factory::{factory_for, resolve_model};
 pub use llm::{
-    fixed_limits, fixed_thinking_spec, mcp_tool_name, AuxLlmResolver, DummyLlm, EchoLlm,
-    GenerationParams, GenerationResolver, LimitsResolver, Llm, LlmEvent, LlmFactory, LlmRequest,
-    LlmStream, ModelResolver, ReasoningEffort, ResolvedModel, StopReason, ThinkingSpecResolver,
-    ToolCall, ToolSpec, Usage, UserId, MCP_TOOL,
+    mcp_tool_name, AuxLlmResolver, DummyLlm, EchoLlm, GenerationParams, GenerationResolver, Llm,
+    LlmEvent, LlmFactory, LlmRequest, LlmStream, ModelResolver, ReasoningEffort, ResolvedModel,
+    StopReason, ToolCall, ToolSpec, Usage, UserId, MCP_TOOL,
 };
+pub(crate) use llm::{LimitsResolver, ThinkingSpecResolver};
 // The MCP client mechanism (ADR-0153). `HttpClient` above is the *LLM* endpoint
 // client, so the MCP transport keeps its qualified `McpHttpClient` name rather
 // than colliding with it at the crate root.
@@ -81,8 +81,4 @@ pub use oauth::{
     AuthRequired, InMemoryUserTokenStore, OauthConfig, PendingWebAuthorization, StoredAuth,
     StoredTokenSource, TokenSet, TokenStore, UserTokenStore, WebFlow,
 };
-pub use openai::{
-    openai_factory, OpenAiLlm, OLLAMA_BASE, OPENAI_BASE, ZAI_CODING_PLAN_BASE, ZAI_GENERAL_BASE,
-};
-pub use openai_responses::{openai_responses_factory, OpenAiResponsesLlm, OPENAI_RESPONSES_BASE};
 pub use response::{stream_from_response, LlmResponse};

@@ -15,7 +15,7 @@ use std::sync::Arc;
 use serde::Deserialize;
 
 use crate::catalog::effort::{resolve_effort, EffortTiers, ResolvedEffort};
-use crate::catalog::{Catalog, ModelEntry};
+use crate::catalog::{ModelEntry, ProviderEntry};
 use crate::ReasoningEffort;
 
 /// Which extended-thinking request shape a model accepts on the Anthropic wire.
@@ -113,8 +113,8 @@ impl ThinkingSpec {
 
 /// The per-model facts the **Anthropic** client binds at construction (the
 /// `thinking_style` pattern): resolved once for the client's default model
-/// by [`Catalog::anthropic_model_spec`] and threaded through
-/// `anthropic_factory`. Caveat, as for `thinking_style` before it: a
+/// by `ProviderEntry::anthropic_model_spec` when [`crate::factory_for`]
+/// builds the client. Caveat, as for `thinking_style` before it: a
 /// `model:`-only profile pin that sends a request under a *different* model
 /// id uses the default model's shape/tiers/temperature facts — the #550
 /// per-request-resolver shape is not (yet) applied on this wire.
@@ -176,7 +176,7 @@ impl ModelEntry {
         ThinkingSpec {
             format: self.thinking_format.unwrap_or_default(),
             replay: self.replays_thinking(false),
-            // Provider-level; `Catalog::thinking_spec_resolver` folds it in.
+            // Provider-level; `ProviderEntry::thinking_spec_resolver` folds it in.
             control: None,
             required: self.thinking_required,
             effort_tiers: self.effort_tiers,
@@ -195,33 +195,31 @@ impl ModelEntry {
     }
 }
 
-impl Catalog {
-    /// Build a [`crate::ThinkingSpecResolver`] that looks `provider`'s
+impl ProviderEntry {
+    /// Build a [`crate::ThinkingSpecResolver`] that looks this endpoint's
     /// `thinking_format` + `replay_thinking` up **at request time**, against
     /// whatever model id the request names — the #550 shape (a `model:`-only
     /// pin must not silently fall back to the client's construction model). A
-    /// model absent from the catalog resolves to [`ThinkingSpec::default()`]
+    /// model the entry doesn't list resolves to [`ThinkingSpec::default()`]
     /// (structured fields, no replay): exactly the pre-ADR-0191 behavior.
-    pub fn thinking_spec_resolver(&self, provider: &str) -> crate::llm::ThinkingSpecResolver {
-        let catalog = self.clone();
-        let control = self.provider(provider).and_then(|p| p.thinking_control);
-        let provider = provider.to_string();
+    pub(crate) fn thinking_spec_resolver(&self) -> crate::llm::ThinkingSpecResolver {
+        let entry = Arc::new(self.clone());
         Arc::new(move |model: &str| {
-            let mut spec = catalog
-                .model(&provider, model)
+            let mut spec = entry
+                .model(model)
                 .map(|m| m.openai_thinking())
                 .unwrap_or_default();
             // The control object is the endpoint's dialect, so it applies
-            // even to a model the catalog doesn't list.
-            spec.control = control;
+            // even to a model the entry doesn't list.
+            spec.control = entry.thinking_control;
             spec
         })
     }
 
-    /// The [`AnthropicModelSpec`] for `(provider, model)`, resolved once at
-    /// client construction; an unlisted model gets [`AnthropicModelSpec::default`].
-    pub fn anthropic_model_spec(&self, provider: &str, model: &str) -> AnthropicModelSpec {
-        self.model(provider, model)
+    /// The [`AnthropicModelSpec`] for `model`, resolved once at client
+    /// construction; an unlisted model gets [`AnthropicModelSpec::default`].
+    pub(crate) fn anthropic_model_spec(&self, model: &str) -> AnthropicModelSpec {
+        self.model(model)
             .map(ModelEntry::anthropic_spec)
             .unwrap_or_default()
     }
@@ -230,6 +228,7 @@ impl Catalog {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::catalog::Catalog;
 
     fn entry(yaml: &str) -> ModelEntry {
         // `id` is the one mandatory field; everything else under test.
@@ -277,7 +276,8 @@ mod tests {
     fn resolver_folds_the_provider_control_and_model_facts() {
         use crate::ReasoningEffort::*;
         let catalog = Catalog::builtin();
-        let resolve = catalog.thinking_spec_resolver("zai");
+        let zai = catalog.provider("zai").unwrap();
+        let resolve = zai.thinking_spec_resolver();
         let glm53 = resolve("glm-5.3");
         assert_eq!(glm53.control, Some(ThinkingControl::Zai));
         assert!(glm53.required);
@@ -294,7 +294,7 @@ mod tests {
         assert_eq!(unknown.effort_tiers, None);
         // OpenAI proper: no control object, ever.
         assert_eq!(
-            catalog.thinking_spec_resolver("openai")("gpt-4o").control,
+            catalog.provider("openai").unwrap().thinking_spec_resolver()("gpt-4o").control,
             None
         );
     }
@@ -302,17 +302,18 @@ mod tests {
     #[test]
     fn anthropic_model_spec_resolves_the_catalog_facts_and_defaults_for_unknowns() {
         let catalog = Catalog::builtin();
-        let fable = catalog.anthropic_model_spec("anthropic", "claude-fable-5-1");
+        let anthropic = catalog.provider("anthropic").unwrap();
+        let fable = anthropic.anthropic_model_spec("claude-fable-5-1");
         assert_eq!(fable.thinking_style, ThinkingStyle::Adaptive);
         assert!(fable.replay_thinking);
         assert!(!fable.supports_temperature);
         assert!(fable.effort_tiers.is_some());
-        let sonnet45 = catalog.anthropic_model_spec("anthropic", "claude-sonnet-4-5");
+        let sonnet45 = anthropic.anthropic_model_spec("claude-sonnet-4-5");
         assert_eq!(sonnet45.thinking_style, ThinkingStyle::Budget);
         assert!(sonnet45.supports_temperature);
         assert_eq!(sonnet45.effort_tiers, None);
         assert_eq!(
-            catalog.anthropic_model_spec("anthropic", "not-listed"),
+            anthropic.anthropic_model_spec("not-listed"),
             AnthropicModelSpec::default()
         );
         assert!(AnthropicModelSpec::default().replay_thinking);
@@ -321,7 +322,7 @@ mod tests {
     #[test]
     fn resolver_misses_default_to_off() {
         let catalog = Catalog::builtin();
-        let resolve = catalog.thinking_spec_resolver("ollama");
+        let resolve = catalog.provider("ollama").unwrap().thinking_spec_resolver();
         assert_eq!(
             resolve("never-listed-model"),
             ThinkingSpec::default(),

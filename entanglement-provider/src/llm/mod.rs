@@ -19,9 +19,9 @@ mod types;
 
 pub use generation::{GenerationParams, ReasoningEffort};
 pub use resolvers::{
-    fixed_limits, fixed_thinking_spec, AuxLlmResolver, GenerationResolver, LimitsResolver,
-    LlmFactory, ModelResolver, ResolvedModel, ThinkingSpecResolver, UserId,
+    AuxLlmResolver, GenerationResolver, LlmFactory, ModelResolver, ResolvedModel, UserId,
 };
+pub(crate) use resolvers::{LimitsResolver, ThinkingSpecResolver};
 pub use stub::{DummyLlm, EchoLlm};
 pub use types::{LlmEvent, StopReason, ToolCall, ToolSpec, Usage};
 
