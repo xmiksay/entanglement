@@ -97,6 +97,7 @@ use crate::mode;
 use entanglement_runtime::mcp::McpServerConfig;
 use layers::default_layer;
 use layers::{discover, merge_value, provenance, RawLayer, CONFIG_FILE_ENV, TEMPLATE_YML};
+pub(crate) use mode_warn::rule_never_matches;
 use raw::RawConfig;
 
 pub mod agent_generation;
@@ -116,6 +117,7 @@ mod mode_warn;
 mod raw;
 mod rhai_trusted;
 mod scope_warn;
+mod shadow_warn;
 pub mod state_dir;
 pub mod statusline;
 pub mod theme;
@@ -306,6 +308,7 @@ fn parse(raw_layers: &[RawLayer], root: Option<&Path>) -> Result<Resolved> {
     warnings.extend(http_rule_warnings);
     ceiling_warn::warn_project_permission_overrides(raw_layers, root);
     mode_warn::warn_stale_rule_names(raw_layers, root);
+    shadow_warn::warn_shadowed_tuning_rules(raw_layers, root);
     let scoped_rules = mode_warn::scoped_rules(raw_layers);
     let mut merged = Value::Null;
     for rl in raw_layers {

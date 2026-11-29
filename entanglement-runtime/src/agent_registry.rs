@@ -245,6 +245,17 @@ impl AgentRegistry {
         }
     }
 
+    /// The agent profile the sub-agent whose live session is `session` was
+    /// launched (or resumed) under. Recorded at spawn, not from the lossy
+    /// broadcast, so agent narrowing (#936) can still bind an ancestor whose
+    /// `SessionStarted` this process never folded.
+    pub fn agent_of(&self, session: &SessionId) -> Option<String> {
+        self.lock()
+            .values()
+            .find(|e| &e.session == session)
+            .map(|e| e.agent.clone())
+    }
+
     /// Re-derive every entry's live session, parent and liveness from
     /// `locate` — the lossless counterpart to the eager folds above, which
     /// read a lossy broadcast (the ADR-0231 pattern, extended by ADR-0234).

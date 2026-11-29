@@ -109,6 +109,18 @@ impl Rules {
             .any(|e| e.class == Some(class) && e.grade == Permission::Deny)
     }
 
+    /// The strictest grade among the bare (unscoped, non-class) rules naming
+    /// exactly `tool`. Such a rule matches every call to `tool`, so under
+    /// deny > prompt > allow nothing laxer on the same tool can ever take
+    /// effect — `skutter`'s tuning check warns on that no-op.
+    pub fn bare_tool_grade(&self, tool: &str) -> Option<Permission> {
+        self.entries
+            .iter()
+            .filter(|e| e.class.is_none() && e.key == tool)
+            .map(|e| e.grade)
+            .reduce(min_permission)
+    }
+
     /// Every rule as `(key, grade)`, in declaration order — display-only
     /// (`skutter inspect modes`).
     pub fn iter(&self) -> impl Iterator<Item = (&str, Permission)> {
@@ -186,7 +198,9 @@ pub(crate) fn scoped_grade(
 }
 
 /// The precedence in one sentence — what `skutter inspect modes` prints.
-pub const PRECEDENCE: &str = "deny > prompt > allow: any matching deny wins, else any matching     prompt, else any matching allow, else the default; within a grade the first rule decides.";
+pub const PRECEDENCE: &str = "deny > prompt > allow: any matching deny wins, else any matching \
+     prompt, else any matching allow, else the default; within a grade the \
+     first rule decides.";
 
 /// The grade one call resolves to under `rules` + `default`, and the rule
 /// that decided it (`None`: the default did). A [`ArgKind::Command`]
@@ -572,5 +586,20 @@ mod tests {
         assert_eq!(g(&plan, &[Capability::Control]), Permission::Allow);
         let build = Rules::from_lists(&[], &["exec".to_string(), "control".to_string()], &[]);
         assert_eq!(g(&build, &exec_control), Permission::Allow);
+    }
+
+    /// Only a bare, non-class key naming exactly the tool counts, and the
+    /// strictest such grade wins.
+    #[test]
+    fn bare_tool_grade_reads_only_exact_unscoped_keys() {
+        let s = |v: &[&str]| v.iter().map(|k| k.to_string()).collect::<Vec<_>>();
+        let rules = Rules::from_lists(
+            &s(&["bash(rm *)", "write"]),
+            &s(&["rhai"]),
+            &s(&["rhai", "bash(git push*)"]),
+        );
+        assert_eq!(rules.bare_tool_grade("rhai"), Some(Permission::Ask));
+        assert_eq!(rules.bare_tool_grade("bash"), None);
+        assert_eq!(rules.bare_tool_grade("write"), None, "a class key");
     }
 }

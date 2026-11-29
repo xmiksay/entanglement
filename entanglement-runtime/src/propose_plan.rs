@@ -111,8 +111,8 @@ pub fn propose_plan_spec() -> ToolSpec {
         "Submit the plan for the user's acceptance. Provide exactly one of \
          `content` (plan markdown to materialize as a new plan file under \
          .entanglement/plans/) or `path` (an existing .md plan file to submit \
-         as-is — it must be the file you most recently read, wrote, or edited; \
-         a file changed by someone else since is refused, re-read it first). \
+         as-is — a file changed by someone else since you last read it is \
+         refused, re-read it first). \
          Only usable in `plan` mode — request it with request_mode if you are \
          not there yet. The user approves or rejects; on approval this \
          session's mode switches to whichever of `build`/`auto` the user \

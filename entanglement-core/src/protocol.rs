@@ -245,9 +245,11 @@ pub struct Agent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_mode: Option<String>,
     /// Rule keys this agent may never call (#936), in the mode rule grammar
-    /// (`bash`, `bash(rm *)`, `write`, `mcp__docs__*`, …). The runtime denies
-    /// a matching call in this agent's session and in every session below it
-    /// — an agent narrows its mode, it never widens it.
+    /// (`bash`, `bash(rm *)`, `write`, `mcp__docs__search`, `*(rm *)`, …):
+    /// the tool part matches exactly — only a bare `*` is a wildcard, so
+    /// `mcp__docs__*` matches nothing. The runtime denies a matching call in
+    /// this agent's session and in every session below it — an agent
+    /// narrows its mode, it never widens it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub disallowed_tools: Vec<String>,
 }

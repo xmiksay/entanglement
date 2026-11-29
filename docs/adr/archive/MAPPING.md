@@ -69,7 +69,7 @@ the code, never as a description of current behaviour — that is
 | [0035](0035-deterministic-system-prompt-assembly.md) | Deterministic system-prompt assembly | current; partly superseded by 0229; changed by #932 | — |
 | [0036](0036-skill-discovery-and-registry.md) | Skill discovery + registry — SKILL.md frontmatter, tier-1 disclosure | current; partly superseded by 0229; changed by #932 | — |
 | [0037](0037-load-skill-tool-deterministic-resolution.md) | `load_skill` tool — deterministic resolution, path substitution, provenance | current; partly superseded by 0229; amended by 0228, 0249 | — |
-| [0038](0038-physical-per-agent-tool-restriction.md) | Physical per-agent tool restriction (allowlist/denylist mask) | superseded by 0207 | — |
+| [0038](0038-physical-per-agent-tool-restriction.md) | Physical per-agent tool restriction (allowlist/denylist mask) | superseded by 0207; changed by #936 | — |
 | [0039](0039-markdown-task-list.md) | Markdown task list (structured `Vec<TaskItem>` → plain snapshot) | current; partly superseded by 0049 | — |
 | [0040](0040-per-profile-spawn-control.md) | Per-profile spawn control (can_spawn + spawnable-agents allowlist) | superseded by 0207 | — |
 | [0041](0041-update-plan-ownership-default-closed.md) | update_plan ownership — default-closed plan authority | superseded by 0049 | — |
@@ -197,7 +197,7 @@ the code, never as a description of current behaviour — that is
 | [0163](0163-live-bash-enablement-is-a-tool-overlay-entry.md) | Live bash enablement is a tool-overlay entry, not its own message pair | superseded by 0195; removed by #923 | — |
 | [0164](0164-short-sortable-kind-tagged-ids.md) | Short, sortable, kind-tagged ids behind a pluggable generator | current; amended by 0211; changed by #928 (the generator is no longer pluggable) | — |
 | [0165](0165-background-bash-jobs-are-bounded-by-timeout.md) | Background `bash` jobs are bounded by `timeout`, not exempt from it | current | — |
-| [0166](0166-migration-note-and-startup-warning-for-stale-tool-names.md) | Migration note + startup warning for stale tool names in masks and permission rules | current | — |
+| [0166](0166-migration-note-and-startup-warning-for-stale-tool-names.md) | Migration note + startup warning for stale tool names in masks and permission rules | current; changed by #936 | — |
 | [0167](0167-embedded-research-agent-profile.md) | Embedded `research` agent profile — a global read-only Q&A entry agent | superseded by 0207 (`research` is a mode, not an agent; previously unmarked) | — |
 | [0168](0168-lazy-prompt-refuses-a-known-hibernated-child.md) | The lazy-`Prompt` path refuses a known hibernated sub-agent child instead of blank-respawning it | current | — |
 | [0169](0169-startup-mcp-connect-is-concurrent-and-fast-fail.md) | Startup MCP connect is concurrent, and the startup handshake fails fast | superseded by 0226; changed by #915 | — |
@@ -278,6 +278,6 @@ the code, never as a description of current behaviour — that is
 | [0244](0244-seq-order-leases-and-one-task-per-id.md) | Seqs in delivery order, leased by detached work, one task per id | current; amended by 0246 | — |
 | [0245](0245-a-decision-only-answers-its-own-kind-of-card.md) | A decision only answers its own kind of card | current; amended by 0247; changed by #922 | — |
 | [0246](0246-resume-under-ancestors-and-the-teardown-tail.md) | A resumed sub-agent answers to its ancestors, and inherits its predecessor's teardown tail | current; changed by #921; changed by #923 | — |
-| [0247](0247-attended-sessions-wait-for-their-approver.md) | Attended sessions wait for their approver | current | — |
+| [0247](0247-attended-sessions-wait-for-their-approver.md) | Attended sessions wait for their approver | current; changed by #936 | — |
 | [0248](0248-importable-rhai-library-modules.md) | Importable `rhai` library modules | current; removed by #926 | — |
 | [0249](0249-in-process-mcp-servers-and-per-session-skills.md) | Per-call tool grading, host script namespaces and per-session skills | current; changed by #936 | — |

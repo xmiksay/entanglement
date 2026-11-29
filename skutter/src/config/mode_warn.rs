@@ -112,8 +112,21 @@ fn rule_entries(rules: &Mapping) -> impl Iterator<Item = &str> {
 }
 
 fn is_stale(entry: &str) -> bool {
-    capability_class(entry).is_none()
-        && (no_match_reason(entry).is_some() || !is_recognized_mask_entry(rule_tool_name(entry)))
+    rule_never_matches(entry).is_some()
+}
+
+/// Why rule key `entry` can never match a call, or `None` when it can: the
+/// same vocabulary check as a `config.yml` rule, for a rule list that lives
+/// elsewhere — an agent's `disallowed_tools` (#936).
+pub(crate) fn rule_never_matches(entry: &str) -> Option<String> {
+    if capability_class(entry).is_some() {
+        return None;
+    }
+    let tool = rule_tool_name(entry);
+    no_match_reason(entry).or_else(|| {
+        (!is_recognized_mask_entry(tool))
+            .then(|| format!("`{tool}` is not a known tool name — a stale or typo'd name"))
+    })
 }
 
 /// Why a rule whose tool part is a *known* spelling still never matches: a
@@ -286,7 +299,8 @@ mod tests {
     }
 
     /// ADR-0228: the launch grades on its script `path`, so a scoped
-    /// `rhai(...)` rule is as valid as a bare `rhai`.
+    /// `rhai(...)` rule is as valid as a bare `rhai`. (Whether `build`'s
+    /// shipped bare `rhai` prompt outranks it is `shadow_warn`'s check.)
     #[test]
     fn scoped_and_bare_rhai_rules_do_not_warn() {
         let layers = vec![layer(

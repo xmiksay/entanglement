@@ -196,11 +196,22 @@ pub(super) fn build_agent(
         }
         allowed
     });
-    if def.disallowed_tools.iter().any(|k| k.trim().is_empty()) {
-        bail!(
-            "agent `{}`: `disallowed_tools` has an empty entry",
-            def.name
-        );
+    // A key that can never match narrows nothing — in a security-narrowing
+    // list that silent no-op is worse than a load error, so each key passes
+    // the same vocabulary check a `config.yml` rule does.
+    for key in &def.disallowed_tools {
+        if key.trim().is_empty() {
+            bail!(
+                "agent `{}`: `disallowed_tools` has an empty entry",
+                def.name
+            );
+        }
+        if let Some(reason) = crate::config::rule_never_matches(key) {
+            bail!(
+                "agent `{}`: `disallowed_tools` entry `{key}` can never match a call: {reason}",
+                def.name
+            );
+        }
     }
     let agent = Agent {
         name: def.name,

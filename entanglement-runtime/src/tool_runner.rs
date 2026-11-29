@@ -135,8 +135,17 @@ fn spawn_executor(b: ToolExecutorBuilder) -> tokio::task::JoinHandle<()> {
     });
     // #936: an agent only narrows — whoever grades, its `disallowed_tools`
     // deny on top.
+    // Answer + timing per launched sub-agent, keyed by its handle (#89).
+    // Shared with the detached launch watchers and `poll` tasks (#605), and
+    // with the narrowing, which reads the agent a sub-agent was spawned under.
+    let registry = crate::agent_registry::AgentRegistry::default();
+    let narrowing_agents = crate::policy::AgentSources {
+        active: active.clone(),
+        spawned: registry.clone(),
+        catalog: agents.clone(),
+    };
     let resolver: Arc<dyn crate::policy::PermissionResolver> = Arc::new(
-        crate::policy::AgentNarrowing::new(resolver, active.clone(), tools.clone(), root.clone()),
+        crate::policy::AgentNarrowing::new(resolver, narrowing_agents, tools.clone(), root.clone()),
     );
     let grants = grants.unwrap_or_else(|| Arc::new(crate::policy::InMemoryGrantStore::new()));
     // One gate for the tool that injects and the seam that forces approval.
@@ -197,9 +206,6 @@ fn spawn_executor(b: ToolExecutorBuilder) -> tokio::task::JoinHandle<()> {
             let cwd = std::env::current_dir().unwrap_or_else(|_| ".".into());
             cwd.canonicalize().unwrap_or(cwd)
         });
-        // Answer + timing per launched sub-agent, keyed by its handle (#89).
-        // Shared with the detached launch watchers and `poll` tasks (#605).
-        let registry = crate::agent_registry::AgentRegistry::default();
         // "Always allow" grants (#174), now a pluggable [`GrantStore`] trait
         // object (#311): the default holds them in memory, `skutter` in a
         // managed file, a multi-tenant embedder in its DB. Shared with the

@@ -55,6 +55,12 @@ which session made the call. See
     shipped `bash(rm -r*)` prompt. Narrow the broad rule instead, or answer
     the prompt with an "always" grant (a `rhai.trusted` folder for a
     script launch).
+  - Such a now-inert tuning rule still loads. `skutter` warns at startup
+    when a shipped *bare* same-tool rule outranks it (`build: allow:
+    ["rhai(scripts/*)"]` under the shipped `prompt: [rhai]`); one shadowed
+    by a *scoped* shipped rule (the `bash(rm -r*)` case above) loads
+    silently — check your `modes:` allows against
+    `skutter inspect modes <name>`.
   - A named rule no longer beats a class rule: `deny: [write]` +
     `allow: [edit]` denies `edit`.
   - Last-match code over `PermissionProfile` (put `*` first, specifics

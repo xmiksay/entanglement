@@ -4,15 +4,25 @@
 //! resolver, the default one and an embedder's own, in [`AgentNarrowing`],
 //! so the guarantee holds whoever grades; asked once per session of a call's
 //! ancestor chain, an ancestor agent's list binds every sub-agent below it.
+//!
+//! A session's agent comes from the executor's lifecycle fold, else — for a
+//! sub-agent whose `SessionStarted`/`AgentChanged` the lossy broadcast
+//! dropped — from the agent it was spawned or resumed under
+//! ([`AgentRegistry::agent_of`]). A session found in neither (a root this
+//! process never saw start or call a tool) narrows nothing: unlike the mode
+//! there is no strictest agent to fail closed to. A live root is always
+//! known, since its own `ToolExec` self-heals the fold before any of its
+//! calls, a spawn included.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use async_trait::async_trait;
-use entanglement_core::{Agent, Permission, SessionId};
+use entanglement_core::{Agent, AgentCatalog, Permission, SessionId};
 
 use super::{Grade, PermissionResolver, ResolveCtx};
+use crate::agent_registry::AgentRegistry;
 use crate::capability::capability_of;
 use crate::mode::{rules, Rules};
 use crate::permission::{permission_scope, permission_workdir};
@@ -23,38 +33,70 @@ pub(crate) struct AgentNarrowing {
     inner: Arc<dyn PermissionResolver>,
     /// Each session's agent, as the executor folds it.
     active: Arc<Mutex<HashMap<SessionId, Agent>>>,
+    /// The fallback for a sub-agent missing from `active`: the agent it was
+    /// spawned under, resolved through `catalog`.
+    spawned: AgentRegistry,
+    catalog: Arc<RwLock<AgentCatalog>>,
     registry: SharedRegistry,
     root: Option<PathBuf>,
+}
+
+/// Where [`AgentNarrowing`] learns each session's agent.
+pub(crate) struct AgentSources {
+    pub(crate) active: Arc<Mutex<HashMap<SessionId, Agent>>>,
+    pub(crate) spawned: AgentRegistry,
+    pub(crate) catalog: Arc<RwLock<AgentCatalog>>,
 }
 
 impl AgentNarrowing {
     pub(crate) fn new(
         inner: Arc<dyn PermissionResolver>,
-        active: Arc<Mutex<HashMap<SessionId, Agent>>>,
+        agents: AgentSources,
         registry: SharedRegistry,
         root: Option<PathBuf>,
     ) -> Self {
+        let AgentSources {
+            active,
+            spawned,
+            catalog,
+        } = agents;
         Self {
             inner,
             active,
+            spawned,
+            catalog,
             registry,
             root,
         }
+    }
+
+    /// `session`'s agent name and `disallowed_tools`, `None` when it has
+    /// none to apply.
+    fn disallowed_of(&self, session: &SessionId) -> Option<(String, Vec<String>)> {
+        let folded = {
+            let active = self.active.lock().unwrap_or_else(PoisonError::into_inner);
+            active
+                .get(session)
+                .map(|a| (a.name.clone(), a.disallowed_tools.clone()))
+        };
+        let (name, keys) = match folded {
+            Some(found) => found,
+            None => {
+                let name = self.spawned.agent_of(session)?;
+                let catalog = self.catalog.read().unwrap_or_else(PoisonError::into_inner);
+                let keys = catalog.get(&name)?.disallowed_tools.clone();
+                (name, keys)
+            }
+        };
+        (!keys.is_empty()).then_some((name, keys))
     }
 
     /// The name of `ctx.session`'s agent when its `disallowed_tools` deny
     /// this call, graded like a mode rule (classes, scopes, compound
     /// commands per segment).
     fn disallowed_by(&self, ctx: &ResolveCtx<'_>, tool: &str, input: &str) -> Option<String> {
-        let (name, rules) = {
-            let active = self.active.lock().unwrap_or_else(PoisonError::into_inner);
-            let agent = active.get(ctx.session)?;
-            if agent.disallowed_tools.is_empty() {
-                return None;
-            }
-            let rules = Rules::from_lists(&agent.disallowed_tools, &[], &[]);
-            (agent.name.clone(), rules)
-        };
+        let (name, keys) = self.disallowed_of(ctx.session)?;
+        let rules = Rules::from_lists(&keys, &[], &[]);
         let registry = self.registry.read().unwrap_or_else(PoisonError::into_inner);
         let caps = match ctx.capabilities {
             Some(caps) => caps,
@@ -123,12 +165,53 @@ mod tests {
             .iter()
             .map(|(s, a)| ((*s).clone(), a.clone()))
             .collect();
+        narrowing_from(inner, active, AgentRegistry::default(), AgentCatalog::new())
+    }
+
+    fn narrowing_from(
+        inner: Grade,
+        active: HashMap<SessionId, Agent>,
+        spawned: AgentRegistry,
+        catalog: AgentCatalog,
+    ) -> AgentNarrowing {
         AgentNarrowing::new(
             Arc::new(Fixed(inner)),
-            Arc::new(Mutex::new(active)),
+            AgentSources {
+                active: Arc::new(Mutex::new(active)),
+                spawned,
+                catalog: Arc::new(RwLock::new(catalog)),
+            },
             crate::test_tools::stub_tools().shared(),
             None,
         )
+    }
+
+    /// #936 review: a sub-agent ancestor whose `SessionStarted` the lossy
+    /// broadcast dropped (absent from the fold) still binds its sub-agents,
+    /// through the agent it was spawned under; an unknown root narrows
+    /// nothing.
+    #[tokio::test]
+    async fn an_unfolded_ancestor_narrows_through_its_spawn_record() {
+        let (root, parent) = (SessionId::new("root"), SessionId::new("parent"));
+        let spawned = AgentRegistry::default();
+        let _ = spawned.register(parent.clone(), root.clone(), "reviewer".into());
+        let mut catalog = AgentCatalog::new();
+        catalog.insert(agent("reviewer", &["sh(rm *)"]));
+        let r = narrowing_from(Grade::Allow, HashMap::new(), spawned, catalog);
+        let child = SessionId::new("child");
+        // The parent graded as the child's ancestor.
+        let ctx = ResolveCtx {
+            origin: &child,
+            ..ResolveCtx::new(&parent)
+        };
+        let denied = r.resolve(&ctx, "sh", r#"{"command":"rm x"}"#).await;
+        assert!(
+            matches!(&denied, Grade::Deny(Some(why)) if why.contains("agent `reviewer`")),
+            "{denied:?}"
+        );
+        let root_ctx = ResolveCtx::new(&root);
+        let unseen_root = r.resolve(&root_ctx, "sh", r#"{"command":"rm x"}"#).await;
+        assert_eq!(unseen_root, Grade::Allow);
     }
 
     #[tokio::test]

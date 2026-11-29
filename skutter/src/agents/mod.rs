@@ -530,6 +530,33 @@ mod tests {
         assert!(format!("{err:#}").contains("empty entry"), "{err:#}");
     }
 
+    /// #936 review: a key that can never match would silently narrow
+    /// nothing — a tool-name glob, a non-maskable tool, an unknown name —
+    /// so it is a load error naming the agent; class, MCP and scoped keys
+    /// load.
+    #[test]
+    fn disallowed_tools_rejects_a_key_that_can_never_match() {
+        for (key, why) in [
+            ("mcp__docs__*", "no glob"),
+            ("propose_plan", "propose_plan"),
+            ("bassh", "not a known tool name"),
+        ] {
+            let err = parse(&format!(
+                "---\nname: x\ndescription: d\ndisallowed_tools: [\"{key}\"]\n---\nb"
+            ))
+            .unwrap_err();
+            let msg = format!("{err:#}");
+            assert!(
+                msg.contains("agent `x`") && msg.contains(why),
+                "{key}: {msg}"
+            );
+        }
+        let ok = parse(
+            "---\nname: x\ndescription: d\ndisallowed_tools: [write, mcp__docs__search, \"*(rm *)\"]\n---\nb",
+        );
+        assert!(ok.is_ok(), "{ok:?}");
+    }
+
     /// #920: no self-heal — a native file still carrying a pre-ADR-0207
     /// authority key aborts the load like any typo, and is never rewritten.
     #[test]

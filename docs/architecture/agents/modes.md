@@ -40,6 +40,13 @@ every session below it, on top of whatever the resolver grades. The executor
 wraps every resolver — the default `ModeResolver` and an embedder's own — in
 that narrowing (`policy::AgentNarrowing`), so an agent never widens its mode
 whoever grades. A narrowing deny tells the model which agent refused it.
+A session's agent is the executor's lifecycle fold, else the agent a
+sub-agent was spawned or resumed under (`AgentRegistry::agent_of`); a
+session in neither — a root this process never saw start or call a tool —
+narrows nothing (there is no strictest agent to fail closed to). In
+`skutter` a `disallowed_tools` key that can never match (a tool-name glob
+like `mcp__x__*`, a non-maskable tool, an unknown name) is a load error
+naming the agent; `skutter inspect agents <name>` shows the list.
 
 **Starting mode** ([ADR-0218](../../adr/archive/0218-agent-default-mode-is-a-starting-hint.md),
 #752/#763). `default_mode` is a starting hint, not authority.

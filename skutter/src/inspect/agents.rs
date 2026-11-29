@@ -11,8 +11,9 @@
 //! plan authorship) off `Agent` and onto the session's independent
 //! permission mode; stage 5b moved spawn control, sandbox confinement and
 //! the primary/subagent/all `mode` distinction off it too — an agent no
-//! longer has a posture to render here at all, only identity (name,
-//! description, model/provider pin, assembled prompt).
+//! longer has a posture to render here beyond identity (name, description,
+//! model/provider pin, assembled prompt) and the one narrowing it carries,
+//! `disallowed_tools` (#936).
 
 use std::fmt::Write as _;
 use std::path::Path;
@@ -101,6 +102,14 @@ pub(super) fn render_agent_detail(entry: &AgentResolution) -> String {
             .as_deref()
             .unwrap_or("none (session default)")
     );
+    // The one authority an agent carries (#936): rule keys denied on top of
+    // the mode, here and in every sub-agent below it.
+    let disallowed = if p.disallowed_tools.is_empty() {
+        "-".to_string()
+    } else {
+        p.disallowed_tools.join(", ")
+    };
+    let _ = writeln!(out, "disallowed_tools: {disallowed}");
     let _ = writeln!(out, "layer:       {}", entry.layer.label());
     let _ = writeln!(out, "source:      {}", entry.source);
 
@@ -193,6 +202,19 @@ mod tests {
         let rows = vec![resolution(a)];
         assert!(render_agent_table(&rows).contains("plan"));
         assert!(render_agent_detail(&rows[0]).contains("default_mode: plan"));
+    }
+
+    #[test]
+    fn detail_shows_disallowed_tools() {
+        let detail = render_agent_detail(&resolution(agent()));
+        assert!(detail.contains("disallowed_tools: -\n"), "{detail}");
+        let mut a = agent();
+        a.disallowed_tools = vec!["bash(rm *)".into(), "write".into()];
+        let detail = render_agent_detail(&resolution(a));
+        assert!(
+            detail.contains("disallowed_tools: bash(rm *), write\n"),
+            "{detail}"
+        );
     }
 
     #[test]

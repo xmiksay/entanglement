@@ -24,8 +24,8 @@ pub const MODE_SUMMARIES: [(&str, &str); 4] = [
     (
         "plan",
         "analyze and author a plan, no code changes: read and propose_plan \
-         allowed, writes confined to .entanglement/plans/*.md; everything \
-         else prompts.",
+         allowed (propose_plan writes the plan file itself); every write \
+         denied; everything else prompts.",
     ),
     (
         "build",
@@ -74,5 +74,15 @@ mod tests {
         for (name, _) in MODE_SUMMARIES {
             assert!(a.contains(name), "{a}");
         }
+    }
+
+    /// #936 removed the plan-mode plans-folder carve-out: the preamble must
+    /// not invite a write the plan mode always denies.
+    #[test]
+    fn plan_summary_promises_no_write_allowance() {
+        let a = modes_preamble();
+        assert!(!a.contains(".entanglement/plans"), "{a}");
+        let (_, plan) = MODE_SUMMARIES[1];
+        assert!(plan.contains("every write denied"), "{plan}");
     }
 }

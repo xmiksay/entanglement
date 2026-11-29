@@ -18,8 +18,9 @@
 //! ([`ancestor_chain`][crate::permission::ancestor_chain]) — the sub-agent
 //! privilege ceiling (ADR-0024) stays in the ladder on top of the resolver
 //! result. Every resolver is wrapped in the agent narrowing (#936): a
-//! session's agent `disallowed_tools` deny on top of the resolver's grade. The `GrantStore` only ever upgrades a resolved `Ask` to `Allow`,
-//! and only within the mode it was earned in (ADR-0207 §8) — a multi-tenant
+//! session's agent `disallowed_tools` deny on top of the resolver's grade.
+//! The `GrantStore` only ever upgrades a resolved `Ask` to `Allow`, and
+//! only within the mode it was earned in (ADR-0207 §8) — a multi-tenant
 //! store's "always allow" write lands in its own DB and surfaces on the
 //! *next* call through its resolver, so [`is_granted`][GrantStore::is_granted]
 //! covers only the session/always grants a single-user head records.
@@ -43,7 +44,7 @@ mod narrow;
 pub(crate) use grade::deny_text;
 pub use grade::{AskGrant, AskReason, Grade};
 pub use memory::InMemoryGrantStore;
-pub(crate) use narrow::AgentNarrowing;
+pub(crate) use narrow::{AgentNarrowing, AgentSources};
 
 /// Which session of a call's ancestor chain a resolver grades, and who made
 /// the call (#936). The executor asks once per session in the chain — the

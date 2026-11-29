@@ -118,8 +118,7 @@ pub(super) fn resolve_plan(
             let abs_path = root.join(&rel_path);
             if !abs_path.is_file() {
                 return Err(format!(
-                    "plan file not found: `{rel_path}` — write it first (with `write`) or pass \
-                     `content` instead"
+                    "plan file not found: `{rel_path}` — pass `content` to write the plan"
                 ));
             }
             let content = std::fs::read_to_string(&abs_path)
