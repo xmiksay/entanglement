@@ -156,7 +156,8 @@ below. What changes:
   instance recorded, or a line deleted by hand, counts at once instead of at
   the next watcher reload; the definitions watcher no longer reloads on a
   `grants.yml` write. `skutter::state::spawn_mcp_config_writer` writes
-  `config.yml`'s `mcp:` section when a successful `OutEvent::McpChanged`
+  `config.yml`'s `mcp:` section when a successful `McpChanged` (now
+  `skutter`'s `CodingEvent::McpChanged`, #939)
   changed the server set; a write failure still reaches the heads as an
   `McpChanged` error (now a second event, after the success).
 - **Instead:** a head that wants grants, MCP credentials or last-seen tool
@@ -164,7 +165,10 @@ below. What changes:
   `McpToolCache` over its own storage and passes it to
   `ToolExecutor::builder().grants(..)` / `AvailableMcp::with_token_store(..)`
   / `with_tool_cache(..)`; one that wants a live `/mcp add|remove` to survive
-  a restart persists `ServerConfigs` on `OutEvent::McpChanged`. Drop the
+  a restart persists `ServerConfigs` from its own head's live add/remove
+  path (`McpChanged` left `OutEvent` for `skutter`'s
+  `CodingEvent::McpChanged` in #939, see
+  [protocol split](protocol-split.md)). Drop the
   `grants` argument from `LiveDefinitions::new`.
 
 ## Permission arguments come from the tool (#962)

@@ -26,7 +26,7 @@ unchanged.
 | `LogRecord`, `LogPayload`, `pair_records`, `integrity_gap`, `resumable_prefix` (+ `ResumablePrefix`, `Truncation`) | kept: `entanglement_runtime::session_store` | an embedder resumes from its own rows with them (site, nexial) |
 | `RecordSink`, `spawn_persistence_subscriber_with_sink` | kept: `entanglement_runtime::persistence` | the tap every sink inherits |
 | `SkillMeta`, `SkillRegistry`, `SessionSkills`, `LoadSkillTool`, `lib_rhai::compile` | kept: `entanglement_runtime::skills` | skills are part of the engine; site uses `SkillRegistry::default()` |
-| `ActiveServer(s)`, `mcp_list`, lazy connect, `McpScopes`, `TokenStore` | kept: `entanglement_runtime::mcp` | MCP transport, per-user scopes and the `mcp` envelope stay |
+| `ActiveServer(s)`, lazy connect, `McpScopes`, `TokenStore` | kept: `entanglement_runtime::mcp` | MCP transport, per-user scopes and the `mcp` envelope stay; `mcp_list` was later removed by #939 ([protocol split](protocol-split.md)) |
 | `/fork` | already core (`InMsg::ForkSession`) + the TUI | the library had no part of it |
 | cross-process shared state | already `entanglement-provider` (#929) | the provider owns LLM endpoint state |
 
@@ -42,8 +42,9 @@ unchanged.
   mcp_disconnect_only, spawn_mcp_responder}`. The runtime drops its optional
   `futures` dependency.
 - **Moved API:** `system_prompt::SkillDisclosure` → `skills::SkillDisclosure`;
-  `mcp::live::{ActiveServer, ActiveServers, mcp_list}` → `mcp::active::…`
-  (also re-exported at `mcp::`).
+  `mcp::live::{ActiveServer, ActiveServers}` → `mcp::active::…`
+  (also re-exported at `mcp::`); `mcp_list` is removed by #939 (see
+  [protocol split](protocol-split.md)).
 - **New API:** `skills::SKILL_FILE` (the marker `load_skill` leaves out of a
   skill's reference listing); `mcp::{install_server, drop_server,
   connect_client, record_last_seen}` and
@@ -61,8 +62,9 @@ unchanged.
   `EngineConfig::file_reverter` stays `None` unless the embedder sets it, so
   `RevertFiles` is a recoverable `Error` (unchanged default). Nothing in the
   library answers `ReplayFrom` or `McpList`/`McpAdd`/`McpRemove`/`McpAuth`
-  any more: a head that sends them runs its own responder (the wire variants
-  stay in `InMsg`).
+  any more: a head that sends them runs its own responder (#939 then moved
+  the wire variants out of `InMsg` into `skutter::protocol`, see
+  [protocol split](protocol-split.md)).
 - **Changed behaviour (`skutter`):** none — every file, command and wire
   answer works as in 0.7.
 - **Instead:** persist through your own `RecordSink`; resume with

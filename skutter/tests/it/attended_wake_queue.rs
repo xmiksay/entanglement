@@ -1,10 +1,13 @@
 //! The `serve` wake's queueing (ADR-0247): it is awaited and runs off the
 //! read loop, one wake per session, and a connection's frames for the
-//! session queue behind the listing in order.
+//! session queue behind the listing in order — a coding `replay_from`
+//! (#939) as much as an engine frame.
 
 use std::time::Duration;
 
 use entanglement_core::{InMsg, OutEvent, SessionId};
+use futures::{SinkExt, StreamExt};
+use tokio_tungstenite::tungstenite::Message;
 
 use crate::attended_serve::{connect, first, send};
 use crate::attended_wake::{asleep_with_card, drain, errors, served};
@@ -136,5 +139,47 @@ async fn a_listing_during_another_wake_waits_for_it() {
             if correlation_id == "second" && approvals.iter().any(|a| a.request_id == rid))
         ),
         "{seen:?}"
+    );
+}
+
+/// A coding `replay_from` pipelined behind the waking listing queues like a
+/// session frame: its `history` reply streams out only after the slow
+/// re-offer (400ms) the wake waits for, never straight from the read loop.
+#[tokio::test]
+async fn a_replay_from_behind_a_waking_listing_waits_for_the_wake() {
+    let s = served(true).await;
+    let sid = SessionId::new("ws-replay");
+    asleep_with_card(&s, &sid).await;
+
+    let mut ws = connect(s.port).await;
+    let listing = InMsg::ListPending {
+        correlation_id: "c".into(),
+        root: Some(sid.clone()),
+    };
+    send(&mut ws, &listing).await;
+    let replay =
+        r#"{"kind":"replay_from","session":"ws-replay","correlation_id":"h","after_seq":0}"#;
+    ws.send(Message::Text(replay.into())).await.expect("sent");
+
+    let mut kinds = Vec::new();
+    let history = tokio::time::timeout(Duration::from_secs(5), async {
+        while let Some(Ok(msg)) = ws.next().await {
+            let Message::Text(text) = msg else { continue };
+            let frame: serde_json::Value = serde_json::from_str(&text).expect("json");
+            let kind = frame["kind"].as_str().unwrap_or_default().to_string();
+            kinds.push(kind.clone());
+            if kind == "history" {
+                return frame;
+            }
+        }
+        panic!("socket closed before the history reply: {kinds:?}");
+    })
+    .await
+    .expect("the history reply streams out");
+    assert_eq!(history["correlation_id"], "h");
+    assert_eq!(history["session"], "ws-replay");
+    assert!(
+        kinds.iter().any(|k| k == "tool_request"),
+        "history arrived before the wake's re-offer: {kinds:?}"
     );
 }

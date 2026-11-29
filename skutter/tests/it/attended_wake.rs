@@ -14,6 +14,7 @@ use entanglement_runtime::attendance::Attendance;
 use entanglement_runtime::policy::{Grade, PermissionResolver, ResolveCtx};
 use entanglement_runtime::session_store::LogPayload;
 use entanglement_runtime::ToolRegistry;
+use skutter::history::spawn_history_responder;
 use skutter::persistence::spawn_persistence_subscriber;
 use skutter::protocol::CodingBus;
 use skutter::serve::{router, Rejoin};
@@ -69,15 +70,12 @@ pub(crate) async fn served_with(slow: bool, calls: Vec<entanglement_core::LlmRes
         skutter::agents::built_in_registry().expect("built-in agents"),
     ));
     let rejoin = Rejoin::new(store.clone(), agents);
+    // The router holds the bus, so the responder lives as long as the head.
+    let coding = CodingBus::default();
+    spawn_history_responder(&coding, store.clone());
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("bind");
     let port = listener.local_addr().expect("addr").port();
-    let app = router(
-        holly.clone(),
-        CodingBus::default(),
-        None,
-        attendance,
-        Some(rejoin),
-    );
+    let app = router(holly.clone(), coding, None, attendance, Some(rejoin));
     tokio::spawn(async move {
         let _ = axum::serve(listener, app).await;
     });

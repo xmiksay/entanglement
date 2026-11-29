@@ -207,10 +207,6 @@ split, pluggable persistence/policy, approval-across-restart) is covered in
   own build, out of tree, on the same `Holly`/`send_from_wire` seams a
   single-user head uses.
 
----
-
-Next: [§6 — The TUI head](tui.md)
-
 ### `skutter`'s coding protocol extension (#939)
 
 The engine's `InMsg`/`OutEvent` carry only what an embedder uses. The frames
@@ -246,3 +242,7 @@ between the two streams, so a client dedupes `History` against live events by
 `seq`. A coding event never reaches the engine's outbox, so the
 persistence tap never logs one (a 0.7 tap logged `History` replies; those
 records read back as retired kinds).
+
+---
+
+Next: [§6 — The TUI head](tui.md)
