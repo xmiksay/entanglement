@@ -470,6 +470,7 @@ mod tests {
             model: None,
             provider: None,
             default_mode: None,
+            disallowed_tools: Vec::new(),
         });
         let holly = Holly::spawn(cfg);
         let sid = SessionId::new("s1");

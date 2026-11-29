@@ -444,6 +444,7 @@ fn one_profile(name: &str, _permission: PermissionProfile) -> AgentCatalog {
         model: None,
         provider: None,
         default_mode: None,
+        disallowed_tools: Vec::new(),
     });
     profiles
 }

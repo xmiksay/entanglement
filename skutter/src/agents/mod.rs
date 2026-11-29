@@ -37,14 +37,15 @@
 //!
 //! # Authority left the agent (ADR-0207)
 //!
-//! `tools`/`disallowed_tools` (the tool mask, #116/ADR-0038), `permission`
-//! (#59), `can_spawn`/`spawnable_agents` (#119, ADR-0040), `sandbox`
-//! (ADR-0134) and `mode` (primary/subagent/all, ADR-0034) are no longer
-//! agent frontmatter keys: authority is a second, independent session axis
-//! now — the permission **mode** — not anything an `Agent` carries,
-//! and any agent may be a session root or a spawn target (ADR-0207 §4/§6).
-//! A definition naming any of those fails to parse (`deny_unknown_fields`),
-//! same as any other unrecognized key.
+//! `tools` (the tool mask, #116/ADR-0038), `permission` (#59),
+//! `can_spawn`/`spawnable_agents` (#119, ADR-0040), `sandbox` (ADR-0134) and
+//! `mode` (primary/subagent/all, ADR-0034) are no longer agent frontmatter
+//! keys: authority is a second, independent session axis now — the
+//! permission **mode** — and any agent may be a session root or a spawn
+//! target (ADR-0207 §4/§6). A definition naming any of those fails to parse
+//! (`deny_unknown_fields`), same as any other unrecognized key. An agent
+//! only narrows its mode, with `disallowed_tools:` (#936): rule keys denied
+//! in its session and every session below it.
 //!
 //! # `SetAgent` is gone (ADR-0207 §9, stage 6a)
 //!
@@ -503,7 +504,6 @@ mod tests {
         // error, same as any other typo — never silently ignored or warned.
         for frontmatter in [
             "---\nname: x\ndescription: d\ntools: [read]\n---\nbody",
-            "---\nname: x\ndescription: d\ndisallowed_tools: [bash]\n---\nbody",
             "---\nname: x\ndescription: d\npermission:\n  default: ask\n---\nbody",
             "---\nname: x\ndescription: d\nmode: primary\n---\nbody",
             "---\nname: x\ndescription: d\ncan_spawn: true\n---\nbody",
@@ -514,6 +514,20 @@ mod tests {
             let msg = format!("{err:#}");
             assert!(msg.contains("unknown field"), "got: {msg}");
         }
+    }
+
+    /// #936: `disallowed_tools` is the one authority key an agent keeps —
+    /// rules that only narrow its mode.
+    #[test]
+    fn disallowed_tools_parses_and_rejects_a_blank_key() {
+        let a = parse(
+            "---\nname: x\ndescription: d\ndisallowed_tools: [bash, \"write(src/*)\"]\n---\nb",
+        )
+        .expect("parses");
+        assert_eq!(a.disallowed_tools, vec!["bash", "write(src/*)"]);
+        let err =
+            parse("---\nname: x\ndescription: d\ndisallowed_tools: [\" \"]\n---\nb").unwrap_err();
+        assert!(format!("{err:#}").contains("empty entry"), "{err:#}");
     }
 
     /// #920: no self-heal — a native file still carrying a pre-ADR-0207

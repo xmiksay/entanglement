@@ -118,6 +118,7 @@ impl Harness {
             model: Some("claude-x".into()),
             provider: Some("anthropic".into()),
             default_mode: None,
+            disallowed_tools: Vec::new(),
         });
         EngineConfig {
             llm_factory: self.factory(),

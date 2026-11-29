@@ -390,6 +390,7 @@ async fn profile_changes_during_replay() {
         model: None,
         provider: None,
         default_mode: None,
+        disallowed_tools: Vec::new(),
     });
     let result = entanglement_core::session::Session::replay(&records, &cfg, &sid);
 

@@ -93,5 +93,6 @@ fn default_agent() -> Agent {
         model: None,
         provider: None,
         default_mode: None,
+        disallowed_tools: Vec::new(),
     }
 }

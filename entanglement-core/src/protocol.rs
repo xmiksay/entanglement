@@ -203,14 +203,15 @@ pub struct OperationInfo {
 /// delegating to a different one is a fresh spawn, not a rewrite of this
 /// session's own system prompt). Mirrors opencode's agent concept.
 ///
-/// **Authority is not here.** ADR-0207 moved every permission fact — the tool
-/// mask (`tools`/`disallowed_tools`), the `permission` rules, spawn control
+/// **Authority is the mode's; an agent only narrows it.** ADR-0207 moved
+/// every grant of authority — the `permission` rules, spawn control
 /// (`can_spawn`/`spawnable_agents`), sandbox confinement, and the
 /// primary/subagent/all `mode` distinction — off the profile and onto the
 /// session's independent permission **mode** axis (or, for spawn bounds, the
-/// mode's `max_depth`/`max_agents`). A profile no longer says what a session
-/// may do or where it may run — only who it is. Any agent may be a session
-/// root or a spawn target (ADR-0207 §4/§6).
+/// mode's `max_depth`/`max_agents`). What an agent keeps is
+/// [`disallowed_tools`][Self::disallowed_tools] (#936): rules that deny, on
+/// top of whatever the mode grades, and so can never widen it. Any agent may
+/// be a session root or a spawn target (ADR-0207 §4/§6).
 ///
 /// Profiles are **file-defined** in the runtime (markdown + YAML frontmatter,
 /// ADR-0034): `name`/`model` come from the frontmatter and `system_prompt` is
@@ -243,6 +244,12 @@ pub struct Agent {
     /// resumed session keeps its replayed mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_mode: Option<String>,
+    /// Rule keys this agent may never call (#936), in the mode rule grammar
+    /// (`bash`, `bash(rm *)`, `write`, `mcp__docs__*`, …). The runtime denies
+    /// a matching call in this agent's session and in every session below it
+    /// — an agent narrows its mode, it never widens it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub disallowed_tools: Vec<String>,
 }
 
 impl Agent {

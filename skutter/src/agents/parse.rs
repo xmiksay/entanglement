@@ -46,6 +46,11 @@ pub(super) struct AgentDefinition {
     /// starting hint, never authority. An unknown mode warns and is dropped.
     #[serde(default)]
     pub(super) default_mode: Option<String>,
+    /// Rule keys this agent may never call (#936) — deny rules on top of the
+    /// session's mode, so an agent only ever narrows it. An empty or blank
+    /// key is a load error.
+    #[serde(default)]
+    pub(super) disallowed_tools: Vec<String>,
 }
 
 /// Lenient frontmatter for cross-vendor agents (ADR-0074): only the identity
@@ -73,6 +78,7 @@ impl ForeignAgentFrontmatter {
             include_brief: false,
             skills: None,
             default_mode: None,
+            disallowed_tools: Vec::new(),
         }
     }
 }
@@ -190,6 +196,12 @@ pub(super) fn build_agent(
         }
         allowed
     });
+    if def.disallowed_tools.iter().any(|k| k.trim().is_empty()) {
+        bail!(
+            "agent `{}`: `disallowed_tools` has an empty entry",
+            def.name
+        );
+    }
     let agent = Agent {
         name: def.name,
         description: def.description,
@@ -197,6 +209,7 @@ pub(super) fn build_agent(
         model,
         provider,
         default_mode,
+        disallowed_tools: def.disallowed_tools,
     };
     // The one observability point at load (#184): the assembled prompt is
     // otherwise invisible. `brief`/`skills` report what actually reached this

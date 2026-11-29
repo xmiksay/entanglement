@@ -355,6 +355,7 @@ mod tests {
             model: None,
             provider: None,
             default_mode: None,
+            disallowed_tools: Vec::new(),
         });
         cfg
     }

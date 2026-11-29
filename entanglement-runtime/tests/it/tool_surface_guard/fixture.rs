@@ -126,6 +126,7 @@ pub fn spawn(
         model: None,
         provider: None,
         default_mode: None,
+        disallowed_tools: Vec::new(),
     });
     let advertising = Arc::new(AdvertisingState::new());
     let holly = Holly::spawn(EngineConfig {

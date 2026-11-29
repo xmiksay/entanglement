@@ -87,6 +87,7 @@ mod tests {
             model: Some("glm-5.3".to_string()),
             provider: Some("zai".to_string()),
             default_mode: None,
+            disallowed_tools: Vec::new(),
         });
         agents
     }

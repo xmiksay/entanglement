@@ -16,6 +16,7 @@ fn agent(name: &str, default_mode: Option<&str>) -> Agent {
         model: None,
         provider: None,
         default_mode: default_mode.map(String::from),
+        disallowed_tools: Vec::new(),
     }
 }
 

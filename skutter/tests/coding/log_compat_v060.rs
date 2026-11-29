@@ -137,6 +137,7 @@ fn agent(name: &str, system_prompt: &str) -> Agent {
         model: None,
         provider: None,
         default_mode: None,
+        disallowed_tools: Vec::new(),
     }
 }
 

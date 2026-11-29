@@ -79,6 +79,7 @@ pub(crate) fn profile(name: &str, pin: Option<(&str, &str)>) -> Agent {
         model: pin.map(|(_, m)| m.to_string()),
         provider: pin.map(|(p, _)| p.to_string()),
         default_mode: None,
+        disallowed_tools: Vec::new(),
     }
 }
 

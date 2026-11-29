@@ -36,6 +36,7 @@ fn explore_profile() -> Agent {
         model: None,
         provider: None,
         default_mode: None,
+        disallowed_tools: Vec::new(),
     }
 }
 

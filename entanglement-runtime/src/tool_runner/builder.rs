@@ -194,7 +194,9 @@ impl ToolExecutorBuilder {
     /// builder's final `perm_modes`, `mode_table`, `tools` and `base`, with
     /// root-relative path normalization when [`Self::root`] is set.
     /// A custom resolver that grades off a session→mode map must share that
-    /// map via [`Self::perm_modes`], or it never sees a mode change.
+    /// map via [`Self::perm_modes`], or it never sees a mode change. Either
+    /// way the executor wraps it in the agent narrowing (#936): a session's
+    /// agent `disallowed_tools` deny on top of its grade.
     pub fn resolver(mut self, resolver: Arc<dyn PermissionResolver>) -> Self {
         self.resolver = Some(resolver);
         self

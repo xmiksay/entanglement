@@ -133,6 +133,11 @@ fn spawn_executor(b: ToolExecutorBuilder) -> tokio::task::JoinHandle<()> {
             root.clone(),
         ))
     });
+    // #936: an agent only narrows — whoever grades, its `disallowed_tools`
+    // deny on top.
+    let resolver: Arc<dyn crate::policy::PermissionResolver> = Arc::new(
+        crate::policy::AgentNarrowing::new(resolver, active.clone(), tools.clone(), root.clone()),
+    );
     let grants = grants.unwrap_or_else(|| Arc::new(crate::policy::InMemoryGrantStore::new()));
     // One gate for the tool that injects and the seam that forces approval.
     if let Some(gate) = &http_gate {

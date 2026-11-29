@@ -15,6 +15,7 @@ pub fn agents() -> entanglement_core::AgentCatalog {
             model: None,
             provider: None,
             default_mode: default_mode.map(String::from),
+            disallowed_tools: Vec::new(),
         });
     }
     catalog
@@ -47,6 +48,7 @@ mod mode_support;
 mod advertising_pin;
 mod agent_invariant_tools;
 mod agent_model;
+mod agent_narrowing;
 mod agent_send;
 mod approval_resolved;
 mod arg_validate;

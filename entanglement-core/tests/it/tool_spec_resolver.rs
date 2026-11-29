@@ -65,6 +65,7 @@ fn explore_profile() -> Agent {
         model: None,
         provider: None,
         default_mode: None,
+        disallowed_tools: Vec::new(),
     }
 }
 
@@ -279,6 +280,7 @@ async fn a_restrictive_profile_still_advertises_every_resolver_spec() {
         model: None,
         provider: None,
         default_mode: None,
+        disallowed_tools: Vec::new(),
     });
 
     let holly = Holly::spawn(cfg);
