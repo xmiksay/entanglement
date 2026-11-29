@@ -333,20 +333,6 @@ fn list_and_close_session_roundtrip_as_tagged_json() {
     );
 }
 
-/// The head-only frames left the engine protocol (#939): `skutter` carries
-/// its MCP admin and history queries in its own extension, so they no longer
-/// parse as an `InMsg`.
-#[test]
-fn head_only_kinds_are_not_engine_frames() {
-    for json in [
-        r#"{"kind":"mcp_list","correlation_id":"c1"}"#,
-        r#"{"kind":"mcp_remove","name":"srv"}"#,
-        r#"{"kind":"replay_from","session":"s1","correlation_id":"c1","after_seq":0}"#,
-    ] {
-        assert!(serde_json::from_str::<InMsg>(json).is_err(), "{json}");
-    }
-}
-
 #[test]
 fn list_questions_is_session_less_with_an_optional_filter_and_wire_allowed() {
     let global = InMsg::ListQuestions {

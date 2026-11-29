@@ -19,11 +19,11 @@ are `skutter`'s own coding extension now (`skutter::protocol`, see
   kinds `mcp_add`, `mcp_remove`, `mcp_auth` (now `ConfigError::NotWireAdmittable`).
 - **Removed from `entanglement_runtime`:** `mcp::mcp_list` (the roster
   snapshot is `skutter`'s) and `From<McpServerSpec> for mcp::McpServerConfig`.
-- **Changed:** `entanglement_core::RETIRED_IN_MSG_KINDS` gains `mcp_list`,
-  `mcp_add`, `mcp_remove`, `mcp_auth`, `replay_from`, and
-  `RETIRED_OUT_EVENT_KINDS` gains `mcp_list`, `mcp_changed`,
-  `mcp_auth_changed`, `history`, so a 0.7 log still loads — a 0.7 tap
-  persisted every `History` reply, which now reads back as a retired record.
+- **Changed:** `entanglement_core::RETIRED_OUT_EVENT_KINDS` gains
+  `history`, so a 0.7 log still loads — a 0.7 tap persisted every `History`
+  reply, which now reads back as a retired record. The other moved frames
+  are not listed: they name no session (or, for `replay_from`, were skipped
+  by the tap), so no log holds one.
 - **Wire clients of `skutter pipe`/`serve`:** the frames keep their JSON
   shape and `kind` tags, `mcp_list` and `replay_from` stay wire-allowed, and
   `mcp_add`/`mcp_remove`/`mcp_auth` stay refused. Two things differ: a reply

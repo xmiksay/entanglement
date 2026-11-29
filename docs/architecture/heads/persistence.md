@@ -273,7 +273,7 @@ assistant/tool messages and the model appears to forget the conversation.
   field is ignored (no protocol type denies unknown fields), and a removed
   variant's tag is appended to core's `RETIRED_IN_MSG_KINDS`/
   `RETIRED_OUT_EVENT_KINDS` (`set_agent`, `bash_enable`/`bash_disable`,
-  `bash_changed`). `LogPayload` decodes such a frame as `Retired { kind }` —
+  `bash_changed`, 0.7's `history` reply, #939). `LogPayload` decodes such a frame as `Retired { kind }` —
   every consumer skips it and `integrity_gap` does not count it, since it is
   an intentional retirement, not lost data; any *other* undecodable frame
   still fails as corruption. The live enums carry no catch-all, so the wire
