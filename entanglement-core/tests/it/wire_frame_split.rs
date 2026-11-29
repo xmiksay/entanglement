@@ -1,6 +1,6 @@
 //! Trusted/untrusted frame split (#155): a wire head relays untrusted bytes over
-//! [`Holly::send_from_wire`], which refuses the runtime-authored privileged trio
-//! (`ToolResult`/`Spawn`/`Resume`). A forged `ToolResult` must not resolve a
+//! [`Holly::send_from_wire`], which refuses every trusted-only variant the
+//! engine's `WirePolicy` does not admit (#937). A forged `ToolResult` must not resolve a
 //! parked turn (that would bypass execution + permission); the executor folds its
 //! result back over the privileged [`Holly::submit_tool_result`] handle instead.
 
@@ -10,7 +10,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use entanglement_core::{
     stream_from_response, EngineConfig, Holly, InMsg, Llm, LlmRequest, LlmResponse, LlmStream,
-    OutEvent, SessionId, ToolCall, WireError,
+    OutEvent, SessionId, ToolCall, WireError, WirePolicy,
 };
 
 fn call(id: &str, name: &str) -> ToolCall {
@@ -196,6 +196,44 @@ async fn forged_wire_set_mode_is_refused() {
         .await
         .expect_err("SetMode must be refused from the wire");
     assert!(matches!(err, WireError::Privileged("set_mode")));
+}
+
+/// An embedder whose head gates mode switches itself admits `set_mode` in its
+/// wire policy (#937): the frame is then routed and confirmed like a
+/// privileged one, while every other trusted-only frame stays refused.
+#[tokio::test]
+async fn a_wire_policy_admitting_set_mode_routes_it() {
+    let holly = Holly::spawn(EngineConfig {
+        wire_policy: WirePolicy::default()
+            .allow("set_mode")
+            .expect("set_mode is a trusted-only kind"),
+        ..EngineConfig::default()
+    });
+    let sid = SessionId::new("s1");
+    let mut sub = holly.subscribe();
+    holly
+        .send_from_wire(InMsg::SetMode {
+            session: sid.clone(),
+            mode: "plan".into(),
+        })
+        .await
+        .expect("an admitted SetMode is routed");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    loop {
+        let Ok(Ok(ev)) = tokio::time::timeout_at(deadline, sub.recv()).await else {
+            panic!("no ModeChanged for the admitted SetMode");
+        };
+        // The session's start also announces its initial mode; wait for ours.
+        if matches!(&ev, OutEvent::ModeChanged { session, mode } if *session == sid && mode == "plan")
+        {
+            break;
+        }
+    }
+    let err = holly
+        .send_from_wire(InMsg::HibernateSession { session: sid })
+        .await
+        .expect_err("a kind the policy did not admit stays refused");
+    assert!(matches!(err, WireError::Privileged("hibernate_session")));
 }
 
 /// `McpAuth` is trusted-only (ADR-0153), sharpening the `McpAdd`/`McpRemove`

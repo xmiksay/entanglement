@@ -47,7 +47,10 @@ impl InMsg {
         }
     }
 
-    /// Whether this variant may originate from an **untrusted wire head** (#155).
+    /// Whether this variant may originate from an **untrusted wire head** (#155)
+    /// under the default [`WirePolicy`][crate::WirePolicy]; an embedder admits
+    /// further trusted-only variants with
+    /// [`WirePolicy::allow`][crate::WirePolicy::allow] (#937).
     ///
     /// The trusted/untrusted frame split. A head deserializing attacker-adjacent
     /// bytes (stdio `pipe`, WebSocket `serve`) forwards only the allowlisted
@@ -75,8 +78,9 @@ impl InMsg {
     ///   start and carries no live switch message at all (ADR-0207 §9). A
     ///   wire-forged `SetMode` would let an unauthenticated head widen its own
     ///   permission posture (e.g. `research` → `build`), so it is
-    ///   trusted-only; the analogous widening the model itself may request is
-    ///   the graded `request_mode` tool, not this frame.
+    ///   trusted-only by default; the analogous widening the model itself may
+    ///   request is the graded `request_mode` tool, not this frame. A head
+    ///   that checks who may switch to which mode admits it (#937).
     /// - [`RevertFiles`][InMsg::RevertFiles] (#731, ADR-0212): it rewrites and
     ///   deletes files on disk from the session's backups — an
     ///   unauthenticated wire frame must not be able to roll back the user's
@@ -97,8 +101,8 @@ impl InMsg {
     ///
     /// The executor submits `ToolResult`/`Spawn` over the privileged in-process
     /// [`Holly::send`][crate::Holly::send] (it holds the handle); a wire head uses
-    /// [`Holly::send_from_wire`][crate::Holly::send_from_wire], which enforces this
-    /// allowlist.
+    /// [`Holly::send_from_wire`][crate::Holly::send_from_wire], which enforces the
+    /// engine's wire policy.
     ///
     /// An explicit allow-list `match` — not a negated blocklist — so a **new**
     /// variant fails closed: it is wire-refused until someone adds it here

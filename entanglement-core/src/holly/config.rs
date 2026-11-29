@@ -13,7 +13,7 @@ use entanglement_provider::{
     ModelResolver, ToolSpec,
 };
 
-use super::{AgentCatalog, UnknownSession, DEFAULT_AGENT};
+use super::{AgentCatalog, UnknownSession, WirePolicy, DEFAULT_AGENT};
 
 /// Resolves the base tool schemas advertised to the model for a specific
 /// session (#308). Its output **replaces** the engine-global
@@ -255,6 +255,11 @@ pub struct EngineConfig {
     /// runtime's; called by the supervisor on arrival, never on replay.
     /// `None` (the default) refuses every workdir change.
     pub workdir_resolver: Option<WorkdirResolver>,
+    /// Which `InMsg` variants [`Holly::send_from_wire`][super::Holly::send_from_wire]
+    /// admits (#937). The default is the built-in allowlist; an embedder that
+    /// authenticates and gates a trusted-only frame in its own head admits it
+    /// with [`WirePolicy::allow`].
+    pub wire_policy: WirePolicy,
 }
 
 /// The [`EngineConfig::workdir_resolver`] seam: `(current, dir, approve)` →
@@ -315,6 +320,7 @@ impl Default for EngineConfig {
             mode_ladder: Vec::new(),
             file_reverter: None,
             workdir_resolver: None,
+            wire_policy: WirePolicy::default(),
         }
     }
 }
@@ -327,4 +333,8 @@ pub enum ConfigError {
     /// The catalog lacks the `general` agent every new session starts under.
     #[error("agent catalog is missing the required `{DEFAULT_AGENT}` agent")]
     MissingDefaultAgent,
+    /// [`WirePolicy::allow`] named no trusted-only `InMsg` kind (an unknown
+    /// tag, one the default already admits, or the internal `resume`).
+    #[error("`{0}` is not a trusted-only InMsg kind a wire policy can admit")]
+    NotWireAdmittable(String),
 }

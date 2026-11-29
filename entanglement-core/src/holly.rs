@@ -26,6 +26,7 @@ mod seq_cell;
 mod seqs;
 mod supervisor;
 mod unknown_session;
+mod wire_policy;
 
 pub use agent_catalog::AgentCatalog;
 pub use config::{
@@ -40,6 +41,7 @@ pub use seqs::SeqLease;
 pub(crate) use seqs::SeqRegistry;
 use supervisor::supervisor;
 pub use unknown_session::{SessionLoader, UnknownSession};
+pub use wire_policy::WirePolicy;
 
 /// Per-session settledness, shared between each session task (which owns the
 /// writes, mirroring [`SeqRegistry`]) and the supervisor's idle-TTL sweep
@@ -56,10 +58,10 @@ pub(crate) type ActivityRegistry = Arc<Mutex<HashMap<SessionId, Option<tokio::ti
 /// Why [`Holly::send_from_wire`] refused an untrusted wire frame (#155).
 #[derive(Debug, thiserror::Error)]
 pub enum WireError {
-    /// A privileged, runtime-authored variant (`tool_result`/`spawn`/`resume`)
-    /// arrived from a wire head, which may only forward the allowlist
-    /// ([`InMsg::wire_allowed`]). The variant's `kind` tag is carried for
-    /// diagnostics.
+    /// A trusted-only variant (`tool_result`, `spawn`, `set_mode`, …) arrived
+    /// from a wire head and the engine's [`WirePolicy`] does not admit it
+    /// ([`EngineConfig::wire_policy`]). The variant's `kind` tag is carried
+    /// for diagnostics.
     #[error("privileged frame `{0}` refused from wire head (runtime-authored only)")]
     Privileged(&'static str),
     /// The engine inbox is closed (the actor stopped).
@@ -109,6 +111,8 @@ pub struct Holly {
     /// The supervisor's live-session directory, read by
     /// [`session_info`][Self::session_info] (ADR-0211).
     directory: SessionDirectory,
+    /// What [`send_from_wire`][Self::send_from_wire] admits (#937).
+    wire_policy: Arc<WirePolicy>,
 }
 
 impl Holly {
@@ -120,6 +124,7 @@ impl Holly {
         let seqs = SeqRegistry::default();
         let activity: ActivityRegistry = Arc::new(Mutex::new(HashMap::new()));
         let directory = SessionDirectory::default();
+        let wire_policy = Arc::new(cfg.wire_policy.clone());
         let (supervisor_events, supervisor_inbound) = (events.clone(), inbound.clone());
         let supervisor_seqs = seqs.clone();
         let supervisor_directory = directory.clone();
@@ -142,6 +147,7 @@ impl Holly {
             outlets: Arc::new(outlets),
             seqs,
             directory,
+            wire_policy,
         }
     }
 
@@ -186,7 +192,7 @@ impl Holly {
     /// `Holly` and is trusted to author any frame, including the runtime-only
     /// [`ToolResult`][InMsg::ToolResult]/[`Spawn`][InMsg::Spawn]. A head relaying
     /// **untrusted wire bytes** must use [`send_from_wire`][Self::send_from_wire]
-    /// instead, which enforces the [`InMsg::wire_allowed`] allowlist (#155).
+    /// instead, which enforces the engine's [`WirePolicy`] (#155, #937).
     // The raw tokio `SendError<InMsg>` is the deliberate return type: it carries
     // the rejected frame back to an embedder that may want to re-route it.
     // Boxing it (clippy 1.98's `result_large_err` suggestion) would churn the
@@ -198,17 +204,17 @@ impl Holly {
 
     /// Relay an [`InMsg`] **deserialized from an untrusted wire head** (stdio
     /// `pipe`, WebSocket `serve`), enforcing the trusted/untrusted frame
-    /// split (#155). A privileged, runtime-authored variant
-    /// ([`ToolResult`][InMsg::ToolResult]/[`Spawn`][InMsg::Spawn]/
-    /// [`Resume`][InMsg::Resume]) is **refused**, not routed — a forged
+    /// split (#155). A trusted-only variant the engine's [`WirePolicy`] does
+    /// not admit ([`EngineConfig::wire_policy`]; by default every variant
+    /// [`InMsg::wire_allowed`] refuses) is **refused**, not routed — a forged
     /// `ToolResult` would resolve a parked turn on `request_id` alone
     /// (bypassing execution + permission) and a forged `Spawn` would bypass
-    /// the tool path's spawn-refusal gate. Head-authored frames pass through
-    /// to [`send`][Self::send]. The runtime's own executor never calls this;
+    /// the tool path's spawn-refusal gate. Admitted frames pass through to
+    /// [`send`][Self::send]. The runtime's own executor never calls this;
     /// it holds the privileged handle and uses
     /// [`submit_tool_result`][Self::submit_tool_result].
     pub async fn send_from_wire(&self, msg: InMsg) -> Result<(), WireError> {
-        if !msg.wire_allowed() {
+        if !self.wire_policy.admits(&msg) {
             let err = WireError::Privileged(msg.variant_name());
             tracing::warn!(variant = msg.variant_name(), %err, "refused InMsg from wire head");
             return Err(err);
