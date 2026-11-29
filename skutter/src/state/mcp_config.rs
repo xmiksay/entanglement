@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 use crate::config::atomic::atomic_write;
 use crate::config::lock;
 use crate::mcp::ServerConfigs;
-use crate::protocol::{CodingBus, CodingEvent};
+use crate::protocol::{CodingBus, CodingEvent, Replies};
 use anyhow::{Context, Result};
 use entanglement_runtime::mcp::McpServerConfig;
 use serde_yaml::Value;
@@ -43,7 +43,7 @@ pub fn spawn_mcp_config_writer(
     path: Option<PathBuf>,
 ) -> tokio::task::JoinHandle<()> {
     let mut events = bus.subscribe();
-    let mut writer = ConfigWriter::new(bus.clone(), configs, path);
+    let mut writer = ConfigWriter::new(bus.replies(), configs, path);
     tokio::spawn(async move {
         loop {
             match events.recv().await {
@@ -57,14 +57,14 @@ pub fn spawn_mcp_config_writer(
 /// The writer task's state: what `config.yml`'s `mcp:` section holds as far
 /// as this process knows — seeded with the set it was loaded from.
 struct ConfigWriter {
-    bus: CodingBus,
+    bus: Replies,
     configs: ServerConfigs,
     path: Option<PathBuf>,
     saved: HashMap<String, McpServerConfig>,
 }
 
 impl ConfigWriter {
-    fn new(bus: CodingBus, configs: ServerConfigs, path: Option<PathBuf>) -> Self {
+    fn new(bus: Replies, configs: ServerConfigs, path: Option<PathBuf>) -> Self {
         let saved = snapshot(&configs);
         Self {
             bus,
@@ -298,8 +298,8 @@ mod tests {
         std::fs::write(&path, original).unwrap();
         let loaded = Config::load_with(dir.path(), Some(&path)).unwrap().mcp;
         let configs: ServerConfigs = Arc::new(Mutex::new(loaded));
-        let mut writer =
-            ConfigWriter::new(CodingBus::default(), configs.clone(), Some(path.clone()));
+        let bus = CodingBus::default();
+        let mut writer = ConfigWriter::new(bus.replies(), configs.clone(), Some(path.clone()));
 
         writer.on_event(Err(RecvError::Lagged(7))).await;
         writer.on_event(Ok(changed(None))).await;

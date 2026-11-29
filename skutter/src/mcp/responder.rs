@@ -18,6 +18,7 @@ use tokio::sync::broadcast::error::RecvError;
 
 use crate::protocol::{
     CodingBus, CodingEvent, CodingMsg, McpAction, McpAuthAction, McpAuthStatus, McpServerStatus,
+    Replies,
 };
 
 use crate::tools::SharedRegistry;
@@ -40,12 +41,12 @@ pub fn spawn_mcp_responder(
     secret_env: Vec<String>,
     http: entanglement_core::HttpClient,
 ) -> tokio::task::JoinHandle<()> {
-    let emitter = bus.clone();
+    let emitter = bus.replies();
     let mut inbound = bus.subscribe_inbound();
 
     tokio::spawn(async move {
         // Tracks the detached `McpAuth` ops below so they're reachable at
-        // shutdown (#545): a `Connect` can hold its own bus clone (`emitter`)
+        // shutdown (#545): a `Connect` can hold its own reply handle (`emitter`)
         // for up to five minutes waiting on the user's browser, and aborting
         // *this* task never reaches a child it already spawned via a bare
         // `tokio::spawn` — only dropping this `JoinSet` does. Each task
@@ -148,7 +149,7 @@ pub fn spawn_mcp_responder(
                             // every later `/mcp` op (and every other MCP frame)
                             // behind it. Each op is independent, so concurrency
                             // is safe; `auth_ops` keeps it reachable for abort
-                            // at shutdown instead of leaking its bus clone.
+                            // at shutdown instead of leaking its reply handle.
                             let emitter = emitter.clone();
                             let (registry, active, configs, avail) =
                                 (registry.clone(), active.clone(), configs.clone(), avail.clone());
@@ -198,7 +199,7 @@ pub fn spawn_mcp_responder(
 /// user is *waiting* on this one, and silence would read as a hang.
 #[allow(clippy::too_many_arguments)]
 async fn run_auth_op(
-    emitter: &CodingBus,
+    emitter: &Replies,
     name: String,
     action: McpAuthAction,
     registry: &SharedRegistry,

@@ -26,7 +26,7 @@ pub fn spawn_history_responder(
     bus: &CodingBus,
     store: SessionStore,
 ) -> tokio::task::JoinHandle<()> {
-    let emitter = bus.clone();
+    let emitter = bus.replies();
     let mut inbound = bus.subscribe_inbound();
 
     tokio::spawn(async move {

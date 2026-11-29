@@ -178,3 +178,22 @@ async fn the_bus_carries_messages_and_events_to_every_subscriber() {
         CodingEvent::McpChanged { .. }
     ));
 }
+
+/// A responder holds only a reply handle and an inbound receiver, so its
+/// loop sees `Closed` — and ends — once every bus is dropped.
+#[tokio::test]
+async fn a_responder_does_not_keep_the_bus_alive() {
+    let bus = CodingBus::default();
+    let replies = bus.replies();
+    let mut inbound = bus.subscribe_inbound();
+    let mut events = bus.subscribe();
+    replies.emit(CodingEvent::mcp_changed("x".into(), McpAction::Added, None));
+    assert!(events.recv().await.is_ok());
+    drop(bus);
+    assert!(matches!(
+        inbound.recv().await,
+        Err(broadcast::error::RecvError::Closed)
+    ));
+    // Nobody can hear it any more: a no-op, not a panic.
+    replies.emit(CodingEvent::mcp_changed("x".into(), McpAction::Added, None));
+}

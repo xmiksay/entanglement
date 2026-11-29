@@ -5,6 +5,7 @@
 
 use std::io::{BufRead, BufReader, Write};
 use std::process::Stdio;
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
 
 use serde_json::Value;
@@ -32,12 +33,15 @@ fn replies_to_the_last_frames_survive_the_end_of_input() {
     }
     drop(stdin);
     let pid = child.id();
-    // A watchdog, so a relay that never ends fails the test instead of hanging it.
-    std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_secs(60));
-        let _ = std::process::Command::new("kill")
-            .arg(pid.to_string())
-            .status();
+    // A watchdog, so a relay that never ends fails the test instead of hanging
+    // it; disarmed once the child is reaped, so it never signals a reused pid.
+    let (reaped, watch) = mpsc::channel::<()>();
+    let watchdog = std::thread::spawn(move || {
+        if let Err(RecvTimeoutError::Timeout) = watch.recv_timeout(Duration::from_secs(60)) {
+            let _ = std::process::Command::new("kill")
+                .arg(pid.to_string())
+                .status();
+        }
     });
 
     let stdout = BufReader::new(child.stdout.take().expect("piped stdout"));
@@ -47,6 +51,8 @@ fn replies_to_the_last_frames_survive_the_end_of_input() {
         .filter_map(|line| serde_json::from_str(&line).ok())
         .collect();
     let output = child.wait_with_output().expect("pipe exits");
+    drop(reaped);
+    watchdog.join().expect("watchdog");
     let stderr = String::from_utf8_lossy(&output.stderr);
 
     let reply = |kind: &str, id: &str| {

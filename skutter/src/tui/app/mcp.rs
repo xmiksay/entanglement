@@ -38,15 +38,13 @@ impl App {
     }
 
     /// Fold one coding-protocol reply (#939). They are process-wide, never
-    /// one session's; the TUI never asks for a `History`. A lag lost replies
-    /// a `/mcp` command waits on, so it says so. The App holds a sender, so
-    /// the bus never closes under it.
+    /// one session's; the TUI never asks for a `History`. The App holds a
+    /// sender, so the bus never closes under it.
     pub fn handle_coding_event(&mut self, event: Result<CodingEvent, RecvError>) {
         let event = match event {
             Ok(event) => event,
             Err(RecvError::Lagged(n)) => {
-                tracing::warn!("TUI lagged, skipped {n} coding replies");
-                return self.record_mcp_status(format!("mcp: missed {n} replies — retry"));
+                return tracing::warn!("TUI lagged, skipped {n} coding replies");
             }
             Err(RecvError::Closed) => return,
         };

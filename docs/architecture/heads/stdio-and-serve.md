@@ -234,7 +234,9 @@ wire client sees no change. In process they ride a `CodingBus` — the twin of
 `Holly`'s inbox/outbox, a `broadcast` pair built in `services`: the TUI's
 `/mcp` sends on it directly (trusted, in process), the MCP responder
 (`mcp::spawn_mcp_responder`), the `config.yml` writer and the history
-responder (`history::spawn_history_responder`) answer on it. The wire heads
+responder (`history::spawn_history_responder`) answer on it through
+`CodingBus::replies`, a handle that keeps no channel open, so they end once
+every bus is dropped. The wire heads
 (`pipe`, `serve`) parse a line with `protocol::Frame::parse` — engine first;
 the kinds never overlap — relay a coding frame only when
 `CodingMsg::wire_allowed` (the two read-only queries; on `serve` a

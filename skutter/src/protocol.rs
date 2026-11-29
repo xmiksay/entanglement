@@ -20,7 +20,8 @@ pub use mcp::{McpAction, McpAuthAction, McpAuthStatus, McpServerSpec, McpServerS
 /// Room for a burst of replies before a slow subscriber lags.
 const BUS_CAPACITY: usize = 256;
 
-/// Every [`CodingMsg`] `kind` tag — what [`Frame::parse`] dispatches on.
+/// Every [`CodingMsg`] `kind` tag — only which parse error [`Frame::parse`]
+/// reports depends on it, never where a frame goes.
 const CODING_KINDS: &[&str] = &[
     "mcp_list",
     "mcp_add",
@@ -134,22 +135,30 @@ pub enum Frame {
 }
 
 impl Frame {
-    /// Parse one JSON frame by its `kind` tag: a coding kind parses as a
-    /// [`CodingMsg`], anything else as an [`InMsg`] — so a malformed frame
-    /// reports the error of the protocol it named.
+    /// Parse one JSON frame — as an [`InMsg`], else as a [`CodingMsg`]. A
+    /// frame neither accepts reports the error of the protocol its `kind`
+    /// names, so a malformed coding frame is not blamed on the engine.
     pub fn parse(text: &str) -> Result<Frame, serde_json::Error> {
-        #[derive(Deserialize)]
-        struct Tag<'a> {
-            #[serde(borrow)]
-            kind: std::borrow::Cow<'a, str>,
-        }
-        match serde_json::from_str::<Tag>(text) {
-            Ok(tag) if CODING_KINDS.contains(&tag.kind.as_ref()) => {
-                serde_json::from_str(text).map(Frame::Coding)
-            }
-            _ => serde_json::from_str(text).map(Frame::Engine),
+        let engine = match serde_json::from_str::<InMsg>(text) {
+            Ok(msg) => return Ok(Frame::Engine(msg)),
+            Err(engine) => engine,
+        };
+        match serde_json::from_str::<CodingMsg>(text) {
+            Ok(msg) => Ok(Frame::Coding(msg)),
+            Err(coding) if names_coding_kind(text) => Err(coding),
+            Err(_) => Err(engine),
         }
     }
+}
+
+/// Whether `text`'s `kind` tag is one of [`CODING_KINDS`].
+fn names_coding_kind(text: &str) -> bool {
+    #[derive(Deserialize)]
+    struct Tag<'a> {
+        #[serde(borrow)]
+        kind: std::borrow::Cow<'a, str>,
+    }
+    serde_json::from_str::<Tag>(text).is_ok_and(|tag| CODING_KINDS.contains(&tag.kind.as_ref()))
 }
 
 /// The in-process transport for the coding extension. Cheap to clone; every
@@ -186,9 +195,29 @@ impl CodingBus {
         let _ = self.events.send(event);
     }
 
+    /// A responder's handle for its replies. It keeps no channel open, so a
+    /// responder holding only this and an inbound receiver ends once every
+    /// `CodingBus` is dropped.
+    pub fn replies(&self) -> Replies {
+        Replies(self.events.downgrade())
+    }
+
     /// What a head listens on, beside `Holly::subscribe`.
     pub fn subscribe(&self) -> broadcast::Receiver<CodingEvent> {
         self.events.subscribe()
+    }
+}
+
+/// See [`CodingBus::replies`].
+#[derive(Debug, Clone)]
+pub struct Replies(broadcast::WeakSender<CodingEvent>);
+
+impl Replies {
+    /// Broadcast a reply; a no-op once the bus is gone (no head can hear it).
+    pub fn emit(&self, event: CodingEvent) {
+        if let Some(events) = self.0.upgrade() {
+            let _ = events.send(event);
+        }
     }
 }
 
