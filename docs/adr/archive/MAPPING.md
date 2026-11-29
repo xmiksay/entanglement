@@ -94,7 +94,7 @@ the code, never as a description of current behaviour — that is
 | [0060](0060-filechange-audit-via-executor-as-path-kind-hash.md) | `FileChange` audit is emitted by the executor as `path + kind + hash` | current | — |
 | [0061](0061-parked-turn-state-batch-tool-resolution.md) | Parked turn state: batch tool resolution as explicit session state | current | — |
 | [0062](0062-collapse-llmsession-placeholder-newtype.md) | Collapse the `LlmSession` placeholder newtype | current | — |
-| [0063](0063-realtime-model-provider-switch.md) | Realtime model/provider switch without engine restart | current; amended by 0207 | — |
+| [0063](0063-realtime-model-provider-switch.md) | Realtime model/provider switch without engine restart | current; amended by 0207; changed by #940 | — |
 | [0064](0064-message-content-blocks.md) | `Message`/`Prompt` carry multimodal content blocks | current | — |
 | [0065](0065-read-emits-image-content-blocks.md) | `read` emits image files as image content blocks | current | — |
 | [0066](0066-lifecycle-hooks-as-runtime-interceptors.md) | Lifecycle hooks are runtime interceptors around tool dispatch and prompt ingress | current; changed by #964; changed by #968 | — |
@@ -178,7 +178,7 @@ the code, never as a description of current behaviour — that is
 | [0144](0144-file-backed-shared-endpoint-state-across-instances.md) | File-backed shared endpoint state across instances | current; amended by 0156, 0213; changed by #918; changed by #929 | — |
 | [0145](0145-one-plan-tool-file-backed-plans-and-blocking-review-loop.md) | One plan tool: file-backed plans, a staleness guard, and a blocking review loop | current; amended by 0172, 0173, 0207 | — |
 | [0146](0146-ask-user-list-retract-replace.md) | `ask_user` gains list/retract/replace of open questions | current; amended by 0245; changed by #922 | — |
-| [0147](0147-multi-user-mode-embedder-api.md) | Multi-user mode: session-scoped identity + embedder-API per-user seams | current; partly superseded by 0181; changed by #966 | — |
+| [0147](0147-multi-user-mode-embedder-api.md) | Multi-user mode: session-scoped identity + embedder-API per-user seams | current; partly superseded by 0181; changed by #966; changed by #940 | — |
 | [0148](0148-glob-patterns-in-the-agent-tool-mask.md) | Glob patterns in the agent tool mask | superseded by 0207 | — |
 | [0149](0149-per-session-tool-overlay.md) | Per-session tool overlay — live injection past the agent mask | current; amended by 0163, 0177, 0207, 0226; removed by #923 | — |
 | [0150](0150-search-tool-cli-ergonomics.md) | Search-tool CLI ergonomics: directory auto-expansion, brace sets, and no silent empty results | current | — |
@@ -215,7 +215,7 @@ the code, never as a description of current behaviour — that is
 | [0181](0181-userid-leaves-the-runtime-crate.md) | `UserId` leaves the runtime crate — multi-user seams are embedder-side and session-keyed | current | — |
 | [0182](0182-mcp-oauth-device-code-flow-and-closed-refresh-race.md) | MCP OAuth: device-code flow, and closing the cross-process refresh race | current; amended by 0153, 0187; changed by #966; changed by #932 | — |
 | [0183](0183-narrate-purpose-and-per-user-aux-pins.md) | A `narrate` aux purpose; per-user aux pins stay embedder-side | current; changed by #932 | — |
-| [0184](0184-provider-hosted-multi-user-seams.md) | Provider-hosted multi-user seams: per-user token store + relocated provider context | current; changed by #918; changed by #919 | — |
+| [0184](0184-provider-hosted-multi-user-seams.md) | Provider-hosted multi-user seams: per-user token store + relocated provider context | current; changed by #918; changed by #919; changed by #940 | — |
 | [0185](0185-rhai-joins-background-and-poll.md) | `rhai` joins `background`/`poll` — cooperative kill, own handle kind | current; amended by 0228 | — |
 | [0186](0186-exit-code-joins-the-structured-tool-result-side-channel.md) | `exit_code` joins the structured tool-result side channel | current; changed by #916 | — |
 | [0187](0187-mcp-oauth-web-redirect-flow-for-embedders.md) | MCP OAuth web-redirect flow for embedders | current | — |

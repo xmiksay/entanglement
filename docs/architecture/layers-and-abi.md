@@ -49,7 +49,9 @@ and [ADR-0007](../adr/archive/0007-streaming-llm-and-provider-crate.md)): provid
   transitively via provider (§7).
 - **provider** — a **leaf crate** (no `entanglement-*` deps) that owns the LLM
   ABI *and* all LLM I/O behind the `Llm` trait (§5b). Usable standalone for raw
-  LLM queries with no engine.
+  LLM queries with no engine. A backend is built only from a catalog entry
+  plus its key (`factory_for`/`resolve_model`, #940); the wire clients are
+  crate-private.
 - **runtime** — the embeddable library: the `Tool` trait + `ToolRegistry`
   ([ADR-0059](../adr/archive/0059-tool-trait-and-registry-live-in-the-runtime.md), #206),
   tool execution, permission dispatch + approval, sub-agents, the persistence

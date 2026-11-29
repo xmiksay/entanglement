@@ -56,8 +56,8 @@ limiter — which is what the provider enforces; there is no per-user gate.
 `limits:` block, on a provider (the endpoint) and optionally on a model (that
 model on its provider's endpoint; z.ai caps concurrency per model:
 `GLM-4.7-Flash` 1, `GLM-5.2` 5, on one base URL and key). Every wire client
-takes one `LimitsResolver` (`Catalog::limits_resolver(provider)`, or
-`fixed_limits(RateLimits)` without a catalog) and resolves it **per request**
+reads its entry's limits (`factory_for` builds every client from a catalog
+entry, #940) and resolves them **per request**
 against the request's own model (#550 — a `model:`-only profile pin can send a
 request under a different model than the client's `default_model`), producing
 a `RequestLimits { endpoint, model }`. An endpoint's unset axes fall back to the

@@ -106,7 +106,11 @@ trait Llm: Send {
   prices a round-trip; the engine emits it as `OutEvent::Usage` and warns on
   `MaxTokens`.
 
-**Provider topology** — split by *wire format*, not by vendor:
+**Provider topology** — split by *wire format*, not by vendor. The clients
+are crate-private: every backend is built from a catalog entry by
+`factory_for(entry, key, http)` (or `resolve_model(entry, model, key, http)`
+for a `ResolvedModel`, #940), which takes the base, limits and model facts
+from the entry ([catalog §embedder entries](catalog.md#embedder-entries-endpoint-facts-from-the-crate)):
 
 | client (`entanglement-provider`) | wire format | serves | auth |
 | --- | --- | --- | --- |
@@ -124,24 +128,19 @@ trait Llm: Send {
   tolerate the extra field, and a user `providers.yml` can flip any entry).
   The other wires ignore the field entirely.
 - `OpenAiLlm` is one generic client `{ base_url, api_key: Option, default_model }`
-  hand-rolled over `reqwest` (no SDK crate). Preset base constants
-  (`ZAI_CODING_PLAN_BASE`, `ZAI_GENERAL_BASE`, `OPENAI_BASE`, `OLLAMA_BASE`) still
-  exist, but the *default* base per provider now comes from the catalog ([catalog](catalog.md));
-  `openai_factory(base, key, model, limits, prompt_cache_key,
-  thinking_spec)` builds an `LlmFactory` (`limits`: a `LimitsResolver`, see
-  [resilience](surface-and-resilience.md)), the
-  `thinking_spec` resolver carrying the model's inline-think handling
-  (ADR-0191) plus its effort tiers, `thinking_required` and the provider's
-  `thinking_control` (ADR-0203). Split into `openai/{mod,request,sse,think}.rs`
+  hand-rolled over `reqwest` (no SDK crate); an entry with no `base_url`
+  talks to `https://api.openai.com/v1`. Per request it resolves the model's
+  limits ([resilience](surface-and-resilience.md)) and thinking handling from
+  the entry — the model's inline-think handling (ADR-0191) plus its effort
+  tiers, `thinking_required` and the provider's `thinking_control`
+  (ADR-0203). Split into `openai/{mod,request,sse,think}.rs`
   (#481) to stay under the 400-line file cap — `mod.rs` owns the client +
   streaming loop, `request.rs` request-body construction, `sse.rs` chunk
   parsing, `think.rs` the `<think>` splitter.
 - `AnthropicLlm` is separate because Anthropic's format genuinely differs (system
   top-level, tool results merged into one user turn, `input_json_delta`
-  fragments). `anthropic_factory(base_url, key, model, limits,
-  model_spec)` — `base_url`
-  defaults to `ANTHROPIC_BASE` (mirroring `OPENAI_BASE`/`GEMINI_BASE`); a
-  catalog `wire: anthropic` entry's `base_url` (a proxy/gateway speaking the
+  fragments). An entry's `base_url` defaults to
+  `https://api.anthropic.com`; a catalog `wire: anthropic` entry's `base_url` (a proxy/gateway speaking the
   Anthropic wire) overrides it end to end — the request URL *and* the pool
   key — since #551 (previously hard-coded and silently ignored). Split into
   `anthropic/{mod,request,sse}.rs` (#481)
@@ -183,8 +182,7 @@ trait Llm: Send {
   the reply still keys by the bare name Gemini expects. Also sanitizes the tool
   `parameters` schema (Gemini rejects `$schema`/`additionalProperties`/
   union-`type`/dangling `required`), and stashes/restores the signature via
-  `ToolCall.provider_meta` (below). `gemini_factory(base, key, model,
-  limits, http)`.
+  `ToolCall.provider_meta` (below).
   Request-body assembly lives in the `gemini::request` submodule.
 - **No explicit `cachedContents` caching** (#929 removed #587's) — Gemini
   2.5+ caches a repeated prompt prefix implicitly, at the same cached-token

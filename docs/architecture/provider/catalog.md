@@ -59,6 +59,24 @@ derives a budget from a fixed tier (`High` — shared by `XHigh`/`Max` — or
 `Medium`; `Low`/unset leaves thinking off) — conservative per-client constants, not catalog-driven, since
 the real per-model ceiling varies.
 
+### Embedder entries: endpoint facts from the crate
+
+`factory_for(entry, key, http)` / `resolve_model(entry, model, key, http)`
+(#940) are the only way to build a backend: an embedder that stores providers
+in its own database builds a `ProviderEntry` from a row (`name`, `wire`,
+`base_url`, `default_model`, any `limits` and `models` it has) and passes the
+key — it never names a wire client, a base-URL constant or a resolver.
+`ProviderEntry::endpoint()` is the base requests go to (`base_url`, else the
+wire's default). An entry on an endpoint the embedded catalog knows — same
+`wire`, same normalized base URL, and a `name` that is not itself an embedded
+one (a same-named entry already went through the merge above, so its own
+values stand) — takes from the embedded entry whatever it leaves unset: unset
+`limits` axes, `thinking_control`, `prompt_cache_key`, and **every model it
+does not list** (with that model's limits, thinking/effort facts, context
+window). A model the entry lists is taken as given, whole — list a model only
+to describe one the crate doesn't know or to override it. An unknown endpoint
+(a proxy) gets only what its entry says.
+
 ### Advanced catalog (wire facts)
 
 The knobs below describe **what an endpoint or model accepts on the wire** —
@@ -94,9 +112,8 @@ the embedded defaults ship `thinking_style: adaptive` on every 4.6+ model (Fable
 `claude-sonnet-5`.
 
 **Anthropic model facts are bound at construction (`AnthropicModelSpec`).**
-`Catalog::anthropic_model_spec(provider, model)` resolves the thinking shape,
-`replay_thinking`, `effort_tiers` and `supports_temperature` once for the
-client's model and threads them through `anthropic_factory` (an unlisted model
+`factory_for` resolves the thinking shape, `replay_thinking`, `effort_tiers`
+and `supports_temperature` once for the entry's bound model (an unlisted model
 gets the default: budget shape, replay on, no clamp, temperature allowed). The
 adaptive shape clamps `output_config.effort` to the tiers, and
 `supports_temperature: false` drops `temperature` from the body even when a

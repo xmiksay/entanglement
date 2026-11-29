@@ -96,6 +96,12 @@ seam implementations over it. Per seam:
   `EngineConfig::model_resolver`. Each user gets their own `Catalog` + keys
   (never `std::env`) and their catalog's `limits:`; two users sharing one
   literal key share that key's limiter, as the provider does (#918).
+  Providers in your own tables need no catalog at all: build a
+  `ProviderEntry` from the row and call `factory_for(&entry, key, &http)`
+  (or `resolve_model(&entry, model, key, &http)` inside your own
+  `ModelResolver`) — an entry on a known endpoint gets its limits, retries
+  and model facts from the crate
+  ([catalog §embedder entries](../architecture/provider/catalog.md#embedder-entries-endpoint-facts-from-the-crate), #940).
   To start a session on a user-chosen model, put it on the session's own
   `Spawn` — `model: Some(ModelChoice::new(provider, model))` (#725). It
   resolves through that same resolver under the session's user before the

@@ -42,7 +42,7 @@ is fixed retroactively, without rewriting its log. Replay of the captured
 block is the same `replay_thinking` knob (off by default on this wire —
 nothing is sent back, the reported qwen3.5 failure mode); a block minted by
 another provider drops rather than degrading to text. The format+replay pair
-resolves per request (`Catalog::thinking_spec_resolver`, the #550 property)
+resolves per request from the client's catalog entry (the #550 property)
 so a `model:`-only pin under a different model id behaves correctly.
 
 **Fields-format capture (ADR-0200).** The other, more common OpenAI-compat
@@ -124,7 +124,7 @@ ADR-0181, enforced by `make userid`):
 so its call sites in `entanglement-core/src/session/` (session-start
 pin and resume re-announce, replay's `ModelChanged` fold, `SetModel`; the
 former `SetAgent` pin rebind is gone, ADR-0207 §9) can resolve against the *resolving
-session's own user* — single-user callers (`factories.rs::build_model_resolver`)
+session's own user* — single-user callers (`skutter`'s `providers.rs::build_model_resolver`)
 simply ignore the parameter. `build_user_model_resolver` looks the session's
 `UserId` up in an embedder-supplied `UserProviderStore`, resolving each
 `UserProviderContext`'s own `Catalog` (same shape as `providers.yml` — so

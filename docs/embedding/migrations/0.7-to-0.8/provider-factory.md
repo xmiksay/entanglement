@@ -1,0 +1,86 @@
+# Migration notes — 0.7 → 0.8: provider factory (#940)
+
+> Part of the [0.7 → 0.8 migration notes](../0.7-to-0.8.md) of the [embedding guide](../../../embedding.md).
+
+## One provider factory from a catalog entry (#940)
+
+An embedder no longer touches LLM API plumbing. A backend is built from a
+catalog entry plus its API key — `factory_for(&entry, key, &http)` for an
+`LlmFactory`, `resolve_model(&entry, model, key, &http)` for a
+`ResolvedModel` (the factory plus the model's generation defaults and
+context window). The entry names the wire, the base URL and whatever models
+and limits you have; the provider crate supplies the rest, and for an entry
+on an endpoint its embedded catalog knows (same `wire`, same normalized base
+URL) it fills in what the entry leaves unset: unset `limits` axes, z.ai's
+`thinking_control`, the `prompt_cache_key` hint, and every model the entry
+does not list. See
+[catalog §embedder entries](../../../architecture/provider/catalog.md#embedder-entries-endpoint-facts-from-the-crate).
+
+- **Removed items:**
+  - the per-wire factories `openai_factory`, `anthropic_factory`,
+    `gemini_factory`, `openai_responses_factory`;
+  - the wire clients `OpenAiLlm`, `AnthropicLlm`, `GeminiLlm`,
+    `OpenAiResponsesLlm` and their `new` (the `openai`, `anthropic`,
+    `gemini` and `openai_responses` modules are private now);
+  - the base-URL constants `ZAI_CODING_PLAN_BASE`, `ZAI_GENERAL_BASE`,
+    `OPENAI_BASE`, `OLLAMA_BASE`, `ANTHROPIC_BASE`, `GEMINI_BASE`,
+    `OPENAI_RESPONSES_BASE` — an entry without `base_url` talks to its
+    wire's default, and `ProviderEntry::endpoint()` says which;
+  - `LimitsResolver`, `ThinkingSpecResolver`, `fixed_limits`,
+    `fixed_thinking_spec`;
+  - `Catalog::limits_resolver`, `Catalog::thinking_spec_resolver`,
+    `Catalog::anthropic_model_spec`.
+- **New:** `factory_for`, `resolve_model`, `ProviderEntry::endpoint()`,
+  `ProviderEntry::model(id)`.
+- **Replacing a per-wire call:** build a `ProviderEntry` (a struct literal,
+  or deserialize one from YAML/JSON — the `providers.yml` entry shape) and
+  pass the key:
+
+  ```rust
+  let entry: ProviderEntry = serde_json::from_value(json!({
+      "name": row.label, "wire": "anthropic", "default_model": row.model,
+      "limits": { "rpm": row.rpm, "concurrency": row.concurrency },
+  }))?;
+  let llm_factory = factory_for(&entry, row.api_key.as_deref(), &http)?;
+  ```
+
+  `key` `None` or empty sends no key; an `anthropic` or `gemini` entry
+  refuses that (`provider `<name>` has no API key`).
+- **Behavior:** `build_user_model_resolver` now resolves through
+  `resolve_model`, so a per-user catalog entry on a known endpoint gets the
+  crate's facts too. A model the entry lists is taken as given, whole: list
+  a model only to describe one the crate doesn't know or to override it. An
+  entry named like an embedded provider (`zai`, `openai`, …) takes nothing
+  extra — it is assumed to have gone through the catalog merge already.
+  `skutter`'s Anthropic and Gemini entries now report a missing key as
+  `<KEY_ENV> is not set for provider `<name>``, like the OpenAI-compat ones.
+
+What site and nexial can delete (audited read-only: site at `master`
+`e9a160e`, still on the 0.6 factories; nexial at `48133d5c`):
+
+- **site** —
+  - `src/ai/catalog/factory.rs`: `build_factory`'s per-`kind` dispatch and
+    `ollama_base_url`. Map the row to an entry (`ollama` → `wire: openai`
+    with `base_url` defaulting to `http://localhost:11434/v1`) and call
+    `factory_for`; keep `positive_u32`/`positive_usize` only to clamp the
+    row into `limits`.
+  - `src/ai/catalog.rs` `model_resolver`: the hand-built `ResolvedModel`
+    with `generation: None` — `resolve_model` returns the model's generation
+    defaults and context window for every model the crate knows.
+  - `src/ai/catalog/throttle.rs`: `provider_endpoint_label` →
+    `entry.endpoint()`; `DEFAULT_CONCURRENCY_FALLBACK` →
+    `entry.limits.or(RateLimits::DEFAULT).concurrency`.
+  - `llm_models.context_window` and the `supports_temperature` /
+    `supports_reasoning_effort` / `supports_thinking` columns duplicate what
+    the crate knows for its models; keep them only for models it doesn't.
+- **nexial** —
+  - `src/ai/engine/providers/catalog.rs` keeps building a `Catalog` for
+    `build_user_model_resolver`, but `model_entry` should emit a row only
+    for a model the crate doesn't know: a listed model shadows the crate's
+    facts, so today's rows (id, label, window, max output, pricing) strip a
+    Claude model of its adaptive-thinking shape and a GLM model of its
+    effort tiers. Pricing stays in its own `pricing`/`prices` maps.
+  - Nothing to add for z.ai: an entry on the Coding Plan or pay-as-you-go
+    base now gets the `thinking` control object and the endpoint's
+    concurrency cap it was missing, and — once it stops listing the models
+    the crate knows — their per-model caps.
