@@ -39,11 +39,9 @@
 # a mode allows, never loosen it. Same grammar a mode body uses: `default` sets
 # the fallback grade, `allow`/`deny`/`prompt` add rules — a tool name, `*`, a
 # capability class (read | write | exec | plan | control), or a scoped
-# `tool(pattern)`/`tool{pattern}`. A rule naming the tool outranks a
-# capability-class rule; a `*` rule competes with a named rule by key length
-# and with a class rule by strictness (the stricter wins); within each kind
-# the longest key wins; ties go to the stricter grade. The built-in default
-# is allow-all, so an untouched block changes nothing.
+# `tool(pattern)`/`tool{pattern}`. One precedence (#936): any matching deny
+# wins, else any matching prompt, else any matching allow, else `default`.
+# The built-in default is allow-all, so an untouched block changes nothing.
 #permissions:
 #  default: allow
 #  prompt: [bash]
@@ -51,25 +49,25 @@
 
 # Per-mode tuning (ADR-0207 §5) — adds allow/deny/prompt rules onto one of the
 # four built-in modes (research | plan | build | auto). There is no syntax to
-# define a fifth mode, or to remove a shipped rule (add one that out-ranks it
-# instead, per the precedence under `permissions:` above — e.g. a longer rule
-# naming the same tool).
+# define a fifth mode, or to remove a shipped rule: per the precedence under
+# `permissions:` above, a deny or prompt you add narrows a shipped allow, and
+# an allow you add never reopens a shipped deny or prompt (an "always" grant
+# answers a prompt instead).
 # `auto` runs everything except its deny list; its prompt list (deletions
 # such as `gh … delete`, `cargo yank`, recursive `rm`) and writes of trusted
 # scripts or skill files still ask. `build` asks before a rhai script
 # starts. A `rhai` rule grades a script launch on its path, e.g.
-# `allow: ["rhai(scripts/deploy/*)"]`; an inline script matches only a bare
+# `deny: ["rhai(scripts/deploy/*)"]`; an inline script matches only a bare
 # `rhai` rule. An `agent` rule grades a spawn on the profile it runs, e.g.
 # `deny: ["agent(debug)"]` (a spawn naming no agent runs `general`), and an
-# `agent_send` rule on its `agent_id` handle. Cleanup allowances are yours
-# to add: in `auto` below, the exact, longer keys out-rank the shipped
-# `bash(rm -r*)` prompt. Prefer exact keys here — `*` matches spaces too, so
-# `bash(rm -rf target*)` would also match `rm -rf target /`.
+# `agent_send` rule on its `agent_id` handle. Prefer exact keys here — `*`
+# matches spaces too, so `bash(rm -rf target*)` would also match
+# `rm -rf target /`.
 #modes:
 #  research:
 #    allow: ["bash(cargo check)"]
 #  auto:
-#    allow: ["bash(rm -rf target)", "bash(rm -rf ./target)"]
+#    deny: ["bash(docker system prune*)"]
 
 # Lifecycle hooks — external commands run around tool execution and on prompt
 # ingress (policy / telemetry / notifications). Each command runs via `sh -c` with

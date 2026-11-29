@@ -113,9 +113,16 @@ resolver can also wrap another to add a veto — `skutter`'s `pre_tool_use`
 hooks are exactly that (`skutter::hooks::HookResolver`, #964):
 
 ```rust
+/// The session being graded, the session that made the call, and the
+/// call's per-call capabilities (`None`: the registered tool's own).
+pub struct ResolveCtx<'a> {
+    pub session: &'a SessionId,
+    pub origin: &'a SessionId,
+    pub capabilities: Option<&'a [Capability]>,
+}
 #[async_trait]
 pub trait PermissionResolver: Send + Sync {
-    async fn resolve(&self, session: &SessionId, tool: &str, input: &str) -> Grade;
+    async fn resolve(&self, ctx: &ResolveCtx<'_>, tool: &str, input: &str) -> Grade;
 }
 /// `Allow | Ask | Deny(Option<String>)`; `From<Permission>`.
 pub enum Grade { Allow, Ask, Deny(Option<String>) }
@@ -147,21 +154,27 @@ result; a `Deny(None)` gets the `tool X denied by mode M — use /mode to
 switch` text, which points at the wrong fix for a veto of your own, so give
 one a reason (`Grade::deny(..)`, #964).
 
-`resolve` is called once per session in a call's ancestor chain; the executor
-takes the least-privileged grade across that chain itself, so your resolver
-only ever decides a *single* session's own grade — the sub-agent privilege
-ceiling ([ADR-0024](../adr/archive/0024-subagent-permission-gating.md)) stays in the
-ladder on top of whatever you return. Spawning is asked about too: `agent`/
+`resolve` is called once per session in a call's ancestor chain — `ctx.session`
+is the one being graded, `ctx.origin` the one that made the call (#936; run a
+per-call side effect such as an audit log only when `ctx.is_origin()`); the
+executor takes the least-privileged grade across that chain itself, so your
+resolver only ever decides a *single* session's own grade — the sub-agent
+privilege ceiling ([ADR-0024](../adr/archive/0024-subagent-permission-gating.md)) stays in the
+ladder on top of whatever you return. So does the agent narrowing: the
+executor wraps your resolver so a session's agent `disallowed_tools` deny a
+matching call whatever you grade (#936). Spawning is asked about too: `agent`/
 `agent_send` are graded like any tool, so a resolver that denies names it
 doesn't know also refuses every spawn
 ([ADR-0232](../adr/archive/0232-spawning-is-graded-bookkeeping-control-tools-non-maskable.md)).
 `poll`/`ask_user`/`update_tasks`/`request_mode` and the discovery tools are
-never asked about; `propose_plan` is (by its `plan` class). A tenant-keyed resolver is a couple of
-lines:
+never asked about; `propose_plan` is (by its `plan` class). A tenant-keyed
+resolver grades each tenant's rules as a `Mode`, so they follow the one
+precedence every rule set uses (deny > prompt > allow, first match, #936):
 
 ```rust
 struct TenantResolver {
-    tenants: HashMap<&'static str, PermissionProfile>,
+    // Each tenant's rules: `Mode::from_permission_profile(&profile)`.
+    tenants: HashMap<&'static str, Mode>,
     // The live registry the executor dispatches against — the same
     // `shared()` handle passed to `ToolExecutor::builder`, never a clone.
     tools: SharedRegistry,
@@ -169,17 +182,21 @@ struct TenantResolver {
 
 #[async_trait]
 impl PermissionResolver for TenantResolver {
-    async fn resolve(&self, session: &SessionId, tool: &str, input: &str) -> Grade {
-        // Each tool declares its own argument (#962), so ask the registry.
-        let arg = {
-            let tools = self.tools.read().expect("tool registry lock poisoned");
-            permission_arg(&tools, tool, input)
+    async fn resolve(&self, ctx: &ResolveCtx<'_>, tool: &str, input: &str) -> Grade {
+        // Fail closed on an unknown tenant, and say why.
+        let Some(mode) = self.tenants.get(tenant_of(ctx.session)) else {
+            return Grade::deny(format!("tool `{tool}` denied: unknown tenant"));
         };
-        match self.tenants.get(tenant_of(session)) {
-            Some(profile) => profile.resolve(tool, arg.as_deref()).into(),
-            // Fail closed on an unknown tenant, and say why.
-            None => Grade::deny(format!("tool `{tool}` denied: unknown tenant")),
-        }
+        // Each tool declares its own argument and capabilities (#962).
+        let tools = self.tools.read().expect("tool registry lock poisoned");
+        // A per-call capability override (ADR-0249) wins.
+        let caps = match ctx.capabilities {
+            Some(caps) => caps,
+            None => capability_of(tool, &tools).unwrap_or(&[]),
+        };
+        let arg = permission_arg(&tools, tool, input);
+        let kind = permission_scope(&tools, tool).arg;
+        mode.resolve(tool, caps, arg.as_deref(), kind, None).into()
     }
 }
 ```

@@ -8,8 +8,8 @@
 #
 # That set includes the broad `gh api *`/`glab api *` (most API calls are
 # reads); a second shared list, `readonly_exec_prompt.yml`, is spliced into
-# `prompt` below with the longer, more specific rules that out-rank it for
-# a mutating method — so `gh api -X DELETE ...` still asks even though
+# `prompt` below with the rules for a mutating method — a prompt always wins
+# over an allow (#936), so `gh api -X DELETE ...` still asks even though
 # `gh api *` is allowed.
 default: prompt
 deny: [write, plan]

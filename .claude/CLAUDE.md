@@ -160,12 +160,13 @@ doc, never here**:
   session's first resolution, identical on every wire, never changed
   mid-session (any change busts the prompt cache); no mode, no knob
   ([gates §one surface](../docs/architecture/gates/one-surface.md), [ADR-0226](../docs/adr/archive/0226-one-advertised-surface-mcp-envelope-registered-is-available.md)/[ADR-0202](../docs/adr/archive/0202-prompt-cache-discipline-anchors-deferral-replay-compaction-date.md)).
-- **Authority is the session's permission mode, not the agent** —
+- **Authority is the session's permission mode; an agent only narrows it** —
   `research`/`plan`/`build`/`auto` (`auto` = allow all but its deny/prompt lists),
-  graded at the runtime's dispatch gate (a rule naming the tool outranks a
-  class rule; a `*` rule meets a named one by length, a class one by
-  strictness; longest within a kind; a rule naming a non-maskable tool never
-  matches; `agent`/`agent_send` scope on their target); there is no agent tool mask
+  graded at the runtime's dispatch gate with one precedence, deny > prompt >
+  allow, first match (#936; a rule naming a non-maskable tool never
+  matches; `agent`/`agent_send` scope on their target); an agent's
+  `disallowed_tools` deny on top of any resolver, in its sub-agents too, and
+  a resolver is asked per ancestor with the calling session as `origin`
   ([agents & permissions §3](../docs/architecture/agents/modes.md), [ADR-0207](../docs/adr/archive/0207-permission-modes-replace-agent-borne-authority.md)/[ADR-0209](../docs/adr/archive/0209-auto-mode-defaults-to-prompt-not-deny.md)/[ADR-0218](../docs/adr/archive/0218-agent-default-mode-is-a-starting-hint.md)/[ADR-0228](../docs/adr/archive/0228-rhai-path-and-args-skill-tools-frontmatter-removed.md)/[ADR-0232](../docs/adr/archive/0232-spawning-is-graded-bookkeeping-control-tools-non-maskable.md)/[ADR-0235](../docs/adr/archive/0235-scoped-spawn-rules-grade-the-target.md)).
 - **Trusted/untrusted frame split** — `Holly::send` is privileged;
   `send_from_wire` is a fail-closed allowlist (`InMsg::wire_allowed`); every

@@ -74,9 +74,9 @@ changes:
   veto grades the call `Deny` with the hook's reason, so the model gets the
   same `tool X blocked by pre_tool_use hook: …` text as in 0.7. The hooks
   run wherever the resolver is asked (`propose_plan` and an in-call
-  redirect hop included). Known limitation until #936: a sub-agent's call
-  runs them once per session in its ancestor chain, each run naming that
-  ancestor. They match the graded tool name (`read_raw` → `read` inside
+  redirect hop included), once per call on the calling session's ask
+  (#936; before it, once per ancestor, each run naming that ancestor).
+  They match the graded tool name (`read_raw` → `read` inside
   the root, `glob_json` → `glob`, `grep_json` → `grep`, a `call_grading`
   target), so a `tools: [read_raw]` filter matches only an out-of-root
   `read_raw`, which fails. `post_tool_use` is observe-only

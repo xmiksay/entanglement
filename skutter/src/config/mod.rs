@@ -40,8 +40,8 @@
 //!   *raise* an `Ask` live in a [`crate::policy::GrantStore`], not here.
 //! - `modes` — per-mode tuning (ADR-0207 §5): adds `allow`/`deny`/`prompt`
 //!   rules onto one of the four built-in modes (there is no syntax to define
-//!   a fifth, or to remove a shipped rule — longest-match already makes a
-//!   removal syntax unnecessary). Applied over
+//!   a fifth, or to remove a shipped rule — an added deny or prompt narrows
+//!   a shipped allow, #936). Applied over
 //!   [`crate::mode::ModeTable::builtin`] once a live tool registry exists to
 //!   validate a tuning rule's capability against ([`mode::apply_tuning`]). A
 //!   rule — here or in `permissions:` — naming a tool outside the

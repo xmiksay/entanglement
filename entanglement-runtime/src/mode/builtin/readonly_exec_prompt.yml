@@ -5,12 +5,12 @@
 #
 # Every entry here is a mutating `gh api`/`glab api` call: `readonly_exec.yml`
 # allows the broad `bash(gh api *)`/`bash(glab api *)` (most `api` calls are
-# reads), and these longer, more specific rules out-rank that allow under
-# longest-match (`rules.rs`) whenever the command actually names a mutating
-# method — a network write is a network write whether it goes through
-# `gh pr create` or a raw `gh api -X DELETE ...`.
+# reads), and these rules win over that allow (a prompt always does, #936,
+# `rules.rs`) whenever the command actually names a mutating method — a
+# network write is a network write whether it goes through `gh pr create`
+# or a raw `gh api -X DELETE ...`.
 #
-# Three consumers, three different broader rules being out-ranked:
+# Three consumers, three different broader allows being narrowed:
 #   - `research`/`plan`: the shared `bash(gh api *)`/`bash(glab api *)`
 #     allow from `readonly_exec.yml`.
 #   - `build`: its own bare `exec` class allow (`build.yml` allows the whole
@@ -22,9 +22,8 @@
 # this comment as the pointer back, beats a same-file three-grade mechanism).
 #
 # Both flag spellings are covered separately (`-X POST` and `--method POST`,
-# and so on for PUT/PATCH/DELETE) — `gh`/`glab` accept either, and
-# longest-match only helps when the actual spelling used is the one
-# enumerated here.
+# and so on for PUT/PATCH/DELETE) — `gh`/`glab` accept either, and a rule
+# only matches the spelling it enumerates.
 - "bash(gh api -X POST*)"
 - "bash(gh api -X PUT*)"
 - "bash(gh api -X PATCH*)"

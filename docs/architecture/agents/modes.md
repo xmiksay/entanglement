@@ -21,8 +21,8 @@ persona, or persona without changing posture
 all superseded).
 
 A session runs under exactly one core [`Agent`][profile], now
-**identity only**: `{ name, description, system_prompt, model?, provider?,
-default_mode? }`.
+**identity plus narrowing**: `{ name, description, system_prompt, model?,
+provider?, default_mode?, disallowed_tools }`.
 `description` drives delegation matching (§8, the only field a spawning model
 sees); `model`/`provider` are the existing per-profile model pin ([definitions](definitions.md),
 unaffected by ADR-0207). The file-level definition (frontmatter + body, [definitions](definitions.md))
@@ -34,6 +34,12 @@ agent may be a session root or a spawn target now; there is no more
 Authority lives entirely in the runtime, as the session's **permission mode**
 — see §permission modes below for the full rule engine
 ([ADR-0207](../../adr/archive/0207-permission-modes-replace-agent-borne-authority.md)).
+An agent can only **narrow** it (#936): `disallowed_tools` are rule keys in
+the mode grammar that deny a matching call in the agent's session and in
+every session below it, on top of whatever the resolver grades. The executor
+wraps every resolver — the default `ModeResolver` and an embedder's own — in
+that narrowing (`policy::AgentNarrowing`), so an agent never widens its mode
+whoever grades. A narrowing deny tells the model which agent refused it.
 
 **Starting mode** ([ADR-0218](../../adr/archive/0218-agent-default-mode-is-a-starting-hint.md),
 #752/#763). `default_mode` is a starting hint, not authority.
@@ -179,9 +185,9 @@ below realize one model:
   tool, since a spawn starts a session that runs tools
   ([ADR-0232](../../adr/archive/0232-spawning-is-graded-bookkeeping-control-tools-non-maskable.md)) — the built-in modes class-allow `control`, so spawning
   runs unprompted unless a rule says otherwise. The `control` class key
-  matches only a tool whose capabilities are exactly `[Control]`: as the
-  longest class name it would otherwise out-rank `write`/`exec` and widen a
-  mixed tool past the mode's class deny. `request_mode` is the one
+  matches only a tool whose capabilities are exactly `[Control]`: its allow
+  would otherwise lift a mixed tool (`exec` + `control`) off the mode's
+  `default`. `request_mode` is the one
   ungraded Control tool whose semantics still force-park an approval
   (§permission-widening, [advertisement & enforcement](advertisement-and-enforcement.md)), mirroring `propose_plan`.
   **Grading**: a mode's `rules` is one flat list of `deny`/`allow`/`prompt`
@@ -211,28 +217,21 @@ below realize one model:
   `bash(git *){/x}` matches nothing and warns too), or a bare
   capability-class name
   (`read`/`write`/`exec`/`plan`/`control` — a scoped key always names the
-  literal tool instead, since scoping has no class grammar; this is how
-  `plan` mode's plans-folder carve-out is written: `write(.entanglement/plans/*.md):
-  allow` out-ranking the class `deny: [write]`). Both scoped grammars still
-  run through core's own tested matcher (`mode::rules::tool_rule_matches`
-  delegates to a single-rule `PermissionProfile::resolve_scoped`, so the
-  glob/scope semantics are provably unchanged, not reimplemented).
-  **The longest matching key wins** — not a tier order, not first-or-last
-  declared: `write(docs/*)` (13 chars) out-ranks bare `write` (5 chars) with
-  no separate "scoped beats bare" rule needed, and a reader determines the
-  outcome by inspection alone. Refined by
-  [ADR-0228](../../adr/archive/0228-rhai-path-and-args-skill-tools-frontmatter-removed.md)
-  (amending ADR-0207 §4), for modes and the `permissions:` ceiling alike:
-  **a rule naming the tool outranks a capability-class rule; a `*` rule
-  competes with a named rule by key length and with a class rule by
-  strictness (the stricter wins); within each kind the longest key wins;
-  ties go to the stricter grade** (`deny` > `prompt` > `allow`). Otherwise a
-  multi-capability tool like `rhai` (read+write+exec) would be decided by
-  whichever class key is longer, and `build` could never ask for scripts
-  while allowing writes. A key spelling a tool's own name counts as naming
-  it even when it is also a class (`read` for the `read` tool); the tuning
-  guard refuses a scoped `*` allow/prompt in a mode that class-denies such
-  a class. The `rhai` launch is graded like any tool, on its canonical
+  literal tool instead, since scoping has no class grammar). Both scoped
+  grammars run through core's one matcher, `entanglement_core::rule_matches`.
+  **One precedence (#936): deny > prompt > allow, first match** — any
+  matching `deny` wins, else any matching `prompt`, else any matching
+  `allow`, else the mode's `default`; within the winning grade the first
+  declared rule decides (the key a repeat escalation keys on, ADR-0247).
+  The same rule grades a mode, a `config.yml` `modes:` tuning, the
+  `permissions:` ceiling and an agent's `disallowed_tools`. Key length,
+  kind and order weigh nothing, so an `allow` never carves an exception out
+  of a `deny` or a `prompt`: `build`'s bare `prompt: [rhai]` asks for every
+  script although `write`/`exec` are class-allowed, and only a grant or a
+  `rhai.trusted` folder lifts it; `plan` mode has no plans-folder write
+  carve-out — its plan is written through `propose_plan` (the `plan`
+  class). The tuning guard refuses an `allow`/`prompt` a class deny of the
+  same mode shadows, since it could never take effect. The `rhai` launch is graded like any tool, on its canonical
   script `path` (`rhai(scripts/deploy/*)`; an inline script matches only a
   bare `rhai` rule), and a script's nested calls by the same rules as direct
   calls — one rule set. A compound command — the argument of any tool

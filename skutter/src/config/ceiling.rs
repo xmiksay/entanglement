@@ -4,16 +4,12 @@
 //! ([`crate::agents::permission_from_value`], now dead for this call site).
 //!
 //! The parsed [`RawCeiling`] is turned into a plain
-//! [`entanglement_core::PermissionProfile`] — the type every dispatch call
-//! site already threads (`ToolExecutor::builder`, ~30 test fixtures) — by pushing each `deny`/`allow`/`prompt` entry as a rule.
-//! Declaration order no longer matters the way it used to: grading now goes
-//! through [`crate::mode::Mode::from_permission_profile`] at every real use
-//! site ([`crate::permission::clamp_to_base`]), which re-sorts by
-//! longest-match, not by insertion order — so building the profile is a
-//! trivial bucket-and-flatten with no capability-class expansion needed
-//! here at all (a bare `write`/`read`/`exec`/`plan`/`control` key rides
-//! through unmodified and is recognized as a class by
-//! `mode::rules::capability_class` the moment it's graded).
+//! [`entanglement_core::PermissionProfile`] — rule data, graded as a mode
+//! ([`crate::mode::Mode::from_permission_profile`], deny > ask > allow,
+//! #936) by [`crate::permission::clamp_to_base`] — by pushing each
+//! `deny`/`allow`/`prompt` entry as a rule. A bare `write`/`read`/`exec`/
+//! `plan`/`control` key rides through unmodified and is recognized as a
+//! class by `mode::rules::capability_class` the moment it's graded.
 
 use anyhow::Result;
 use entanglement_core::{Permission, PermissionProfile};

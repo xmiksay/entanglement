@@ -149,7 +149,7 @@
 # file exists to keep behind a prompt (or a hard deny in `auto`). `gh api *`/
 # `glab api *` stay broad on purpose — most `api` calls are GETs — but every
 # mutating-method spelling (`-X POST/PUT/PATCH/DELETE`, `--method POST/...`)
-# has a longer, more specific rule that out-ranks it under longest-match:
+# has a rule that wins over it (a prompt or deny always beats an allow):
 # `readonly_exec_prompt.yml` (spliced into `research`/`plan`/`build`'s
 # `prompt` list) and `auto.yml`'s own `deny` list (spliced lists are all one
 # grade; `auto` needs a different one, so it can't reuse the same file).

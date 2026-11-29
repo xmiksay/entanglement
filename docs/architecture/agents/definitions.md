@@ -35,10 +35,12 @@
   (the fix-and-verify persona; what it may run is the session's mode) are
   the only two carried forward, plus `plan`. A
   definition naming any of the now-deleted authority keys (`tools`,
-  `disallowed_tools`, `permission`, `sandbox`, `can_spawn`,
-  `spawnable_agents`, `mode`) fails to parse like any other unrecognized key
-  — `deny_unknown_fields` catches a stale file the same way as a typo; the
-  file is never rewritten (#920). **Any agent may be a session root or a spawn target now** — the
+  `permission`, `sandbox`, `can_spawn`, `spawnable_agents`, `mode`) fails to
+  parse like any other unrecognized key — `deny_unknown_fields` catches a
+  stale file the same way as a typo; the file is never rewritten (#920).
+  `disallowed_tools:` is back as the one key an agent narrows with (#936):
+  rule keys in the mode grammar, denied in its session and every session
+  below it ([modes](modes.md)). **Any agent may be a session root or a spawn target now** — the
   old `primary`/`subagent`/`all` distinction goes with the deleted `mode`
   field, since there is no more per-agent authority to gate a spawn boundary
   on (spawning is bounded by the session's permission mode instead, [spawn, tasks & plans](spawn-tasks-plans.md)).
@@ -62,8 +64,8 @@
   | Mode | default | notable rules | run limits |
   | --- | --- | --- | --- |
   | `research` | `prompt` | `deny: [write, plan]`; `allow: [read]` + the shared read-only exec set; `prompt` + the shared api-mutating escalation set — read-only investigation, no plan authorship | `max_depth: 2`, `max_agents: 4` |
-  | `plan` | `prompt` | `deny: [write]`; `allow: [read, plan, "write(.entanglement/plans/*.md)"]` + the shared read-only exec set; `prompt` + the shared api-mutating escalation set — the plans-folder carve-out out-ranks the class deny by longest match; anything outside the shared set falls through to `prompt` | `max_depth: 2`, `max_agents: 4` |
-  | `build` (default) | `prompt` — a deliberate change from the old `build` agent's `default: allow` | `deny: [plan, "bash(rm -rf /*)", "bash(rm -rf ~*)", "bash(git push --force*)", "bash(git push -f*)", "bash(git reset --hard*)", "bash(git clean -f*)", "bash(git branch -D*)"]`; `allow: [read, write, exec]`; `prompt: [rhai, "bash(git push*)", gh/glab issue-or-PR/MR "create"/"merge", "bash(npm publish*)", "bash(cargo publish*)"]` + the shared api-mutating escalation set — broad allow, a short destructive-command deny list stays absolute regardless, and the network-mutating `prompt` entries out-rank the bare `exec` allow the same way; plan authorship denied (revise via `/mode plan`, not a mid-build overwrite); a `rhai` launch asks (the bare `rhai` rule names the tool, so it outranks the class allows) | `max_depth: 4`, `max_agents: 8` |
+  | `plan` | `prompt` | `deny: [write]`; `allow: [read, plan]` + the shared read-only exec set; `prompt` + the shared api-mutating escalation set — every write is denied, the plan is written through `propose_plan` (the `plan` class, #936); anything outside the shared set falls through to `prompt` | `max_depth: 2`, `max_agents: 4` |
+  | `build` (default) | `prompt` — a deliberate change from the old `build` agent's `default: allow` | `deny: [plan, "bash(rm -rf /*)", "bash(rm -rf ~*)", "bash(git push --force*)", "bash(git push -f*)", "bash(git reset --hard*)", "bash(git clean -f*)", "bash(git branch -D*)"]`; `allow: [read, write, exec]`; `prompt: [rhai, "bash(git push*)", gh/glab issue-or-PR/MR "create"/"merge", "bash(npm publish*)", "bash(cargo publish*)"]` + the shared api-mutating escalation set — broad allow, a short destructive-command deny list stays absolute regardless, and the network-mutating `prompt` entries win over the bare `exec` allow (a prompt always beats an allow); plan authorship denied (revise via `/mode plan`, not a mid-build overwrite); a `rhai` launch asks (the bare `rhai` prompt wins over the class allows) | `max_depth: 4`, `max_agents: 8` |
   | `auto` | `allow` — everything runs but what the deny and prompt lists catch ([ADR-0228](../../adr/archive/0228-rhai-path-and-args-skill-tools-frontmatter-removed.md), amending [ADR-0209](../../adr/archive/0209-auto-mode-defaults-to-prompt-not-deny.md)); `question_timeout` bounds whatever asks | `deny: [plan, "bash(rm -rf /*)", "bash(rm -rf ~*)", "bash(git push*)", "bash(git reset --hard*)", "bash(git clean -f*)", "bash(git branch -D*)", gh/glab issue-or-PR/MR "create"/"merge", every mutating `gh api`/`glab api` spelling, "bash(npm publish*)", "bash(cargo publish*)"]`; `allow: [read, write, "bash(cargo *)", "bash(make *)"]` + the shared read-only exec set (documentation now — the default already allows); an unenumerated command, tool, MCP call, `web_fetch` or `rhai` launch runs. What still asks: its own `prompt` rules (below), what no rule grades — the escape-root gate and a credentialed `http()` host — the write floor, and any `prompt:` rule a user adds. Unattended — no head watches the session or an ancestor ([ADR-0247](../../adr/archive/0247-attended-sessions-wait-for-their-approver.md)) — such a rule's call collapses to a refusal first and parks a bounded approval on a repeat graded by the same rule (`run_limits`); an escape-root card parks bounded at once; a credentialed host is refused unless an explicit user-layer `http(...)` allow names it — every park expiring as a denial after 60s. Attended (the TUI, a `serve` client owning the root), it parks at once like `build` and waits for the answer. The explicit `deny` list — destructive and network-mutating commands — stays absolute. `prompt` rules ask for destructive families that must not run silently (`gh`/`glab` `* delete`, `cargo yank`, `npm unpublish`, `docker push`, recursive `rm`). The trusted-script / skill-file write floor applies here too | `max_depth: 2`, `max_agents: 4`, `question_timeout: 60` |
 
   None of the four declares `sandbox` — ADR-0104 shipped bubblewrap
@@ -96,8 +98,8 @@
 
   **The shared api-mutating escalation set**
   (`entanglement-runtime/src/mode/builtin/readonly_exec_prompt.yml`, spliced
-  into `research`/`plan`/`build`'s `prompt` list) holds the longer, more
-  specific rules that out-rank a broader allow for one narrow case: a
+  into `research`/`plan`/`build`'s `prompt` list) holds the rules that win
+  over a broader allow for one narrow case (a prompt always does): a
   mutating `gh api`/`glab api` call (`-X`/`--method` `POST`/`PUT`/`PATCH`/
   `DELETE`, both spellings). Without it, `gh api -X DELETE ...` would ride
   the broad `gh api *` allow (`research`/`plan`) or the bare `exec` class
@@ -119,8 +121,8 @@
   mid-turn can no longer disarm editing (the #554 footgun); the control is the
   session's permission mode alone. **(3)** the user-config `permissions:`
   ceiling defaults to `default: allow` — a no-op clamp until the user tightens
-  it (#172) — and grades through the identical longest-match engine as a real
-  mode (`Mode::from_permission_profile`), so it still clamps least-privilege
+  it (#172) — and grades with the same deny > prompt > allow precedence as a
+  real mode (`Mode::from_permission_profile`), so it still clamps least-privilege
   over every mode's own grade. **(4)** advertisement is universal and
   session-stable regardless of mode — every session sees the same tool specs
   (§permission modes in [modes](modes.md)); a `Deny`'d tool is still advertised, and a call

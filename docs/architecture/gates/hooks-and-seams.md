@@ -53,12 +53,12 @@ pluggable decision every call passes.
   (denies the call) rather than letting it through.
 - **`pre_tool_use` is a grade.** `HookResolver` returns
   `Grade::deny(reason)` on a veto, and the executor hands that reason to the
-  model in place of the mode-deny text (below). Known limitation, fixed by
-  #936: the executor asks the resolver once per session in a call's
-  ancestor chain, so a sub-agent's call runs the hooks once per ancestor —
-  N sequential hook processes at depth N, each with
-  `ENTANGLEMENT_SESSION_ID` naming an ancestor that did not make the call
-  (an audit hook logs phantom calls); a veto from any of them denies. A
+  model in place of the mode-deny text (below). The executor asks the
+  resolver once per session in a call's ancestor chain, with a
+  `ResolveCtx` naming the session being graded and the calling session
+  (#936); the hooks run only on the caller's own ask, so a sub-agent's call
+  runs them once, with `ENTANGLEMENT_SESSION_ID` naming the session that
+  made the call. A
   `Control` tool that bypasses grading (the discovery tools, `ask_user`,
   `update_tasks`, …) never reaches it. The hook sees the
   call's **grade identity**, not the raw call: `read_raw`/`glob_json`/
@@ -75,8 +75,8 @@ pluggable decision every call passes.
   on the watcher after the result folded back, racing the agent's next
   call: keep a workspace-changing hook to `skutter`'s tools.
 - **Changed from 0.7 (signed off on #964).** Each follows from decision B
-  (no hook seam in the executor): (b) the per-ancestor `pre_tool_use` runs
-  above, until #936; (c)/(d) — `post_tool_use` skipping a script's nested
+  (no hook seam in the executor): (b) the per-ancestor `pre_tool_use` runs,
+  fixed by #936 (above); (c)/(d) — `post_tool_use` skipping a script's nested
   calls and running after the result folded back — held between #964 and
   #968 and now remain only for an MCP tool's call. `pre_tool_use` also runs
   on `propose_plan` and redirect-hop grades and matches the graded name
@@ -116,9 +116,13 @@ embedder that stores rules per user in its own DB swaps both without forking the
 ~350-line executor — keeping the shared interception ladder, spawn bounds,
 rhai, and plan/tasks tools.
 
-- **`PermissionResolver::resolve(session, tool, input) → Grade`** decides one
+- **`PermissionResolver::resolve(ctx, tool, input) → Grade`** decides one
   session's `Allow|Ask|Deny` grade (async — a real embedder hits a DB, and the
-  ladder already runs in a detached task). A `Grade::Deny(Some(reason))`
+  ladder already runs in a detached task). `ResolveCtx` (#936) carries the
+  `session` being graded, the `origin` session that made the call (a
+  resolver with a per-call side effect runs it when `ctx.is_origin()`), and
+  the call's per-call `capabilities` (ADR-0249 `Tool::call_grading`; `None`
+  means the registered tool's own). A `Grade::Deny(Some(reason))`
   reaches the model verbatim as the call's result — from the dispatch gate,
   the `rhai` launch and `propose_plan`; a redirect hop's refusal quotes it —
   in place of the `denied by mode … use /mode to switch` text a `Deny(None)`
@@ -136,7 +140,11 @@ rhai, and plan/tasks tools.
   and the `CardReason` on the approval card (a plain `Ask(None)` card says
   the mode graded it `Ask`); a reasoned `rhai` launch is refused when its
   card times out, where a plain one runs Ask per command. Across the chain
-  a reasoned `Ask` replaces a plain one, so the card says why.
+  a reasoned `Ask` replaces a plain one, so the card says why. The executor
+  wraps every resolver, default or custom, in the agent narrowing (#936,
+  `policy::AgentNarrowing`): the graded session's agent `disallowed_tools`
+  deny a matching call on top of the resolver's grade, with a reason naming
+  the agent.
 - **`GrantStore`** persists + reads "always allow" grants (§ agents-and-permissions
   #174). `record(session, tool, arg, scope, mode)` is async so an `ApprovalScope::Always`
   can hit a DB; `is_granted(session, tool, arg, mode)` is a sync fast check. Both

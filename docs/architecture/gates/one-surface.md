@@ -82,7 +82,7 @@ the registry lock, so every head drops it
 ([ADR-0240](../../adr/archive/0240-approval-resolved-event.md)). The script itself is not aborted
 ([ADR-0185](../../adr/archive/0185-rhai-joins-background-and-poll.md)): its nested call
 fails with "rhai run stopped" and the run ends. The built-in modes class-allow `control`, so a spawn runs
-unprompted by default and a rule naming `agent` outranks that.
+unprompted by default and a `deny`/`prompt` rule naming `agent` wins over that.
 `propose_plan` grades only its own `plan` class (`resolve_effective`, before
 any file is touched): that, not the Control path, keeps it in `plan` mode.
 

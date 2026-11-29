@@ -92,7 +92,7 @@ What differs now is the session's **mode**, not the agent, and it carves the
 exec surface differently per mode: `build` mode auto-allows
 `edit`/`write`/`apply_patch`/`bash` (`allow: [read, write, exec]`) bar
 a short destructive-command deny list; `plan` mode denies the `write` class
-outright except the plans-folder carve-out (ADR-0142), with exec ungraded
+outright (no plans-folder carve-out since #936), with exec ungraded
 (falls through to `default: prompt`); `research` mode denies `write` and
 `plan` outright while curated-allowing a read-only `bash` verb list
 and prompting on everything else; `auto` mode allows by default, bar a

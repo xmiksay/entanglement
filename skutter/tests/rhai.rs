@@ -456,11 +456,10 @@ fn one_profile(name: &str, _permission: PermissionProfile) -> AgentCatalog {
 /// Named `"build"` — not the caller's agent name — because a session's mode
 /// is `DEFAULT_MODE` ("build") unless something sends `SetMode`, which none
 /// of these tests do; the *agent* profile name is now identity only and no
-/// longer where grading comes from. `PermissionProfile`'s "last matching rule
-/// wins" and `mode::Rules`' "longest key wins" agree for every rule set these
-/// tests build (a single rule, or two same-length rules on different tools),
-/// so the conversion is behavior-preserving for these fixtures — with one
-/// deliberate exception: a bare key spelled like one of the five capability
+/// longer where grading comes from. Every rule set these tests build is a
+/// single rule, or rules on different tools, so the one precedence (#936)
+/// grades them as the fixtures mean — with one deliberate exception: a bare
+/// key spelled like one of the five capability
 /// classes (`read`/`write`/`exec`/`plan`/`control`) means the *class* under
 /// `mode::Rules` (ADR-0207 §4), not the literal tool the old flat-string
 /// `PermissionProfile` meant, and `rhai` itself declares all three of

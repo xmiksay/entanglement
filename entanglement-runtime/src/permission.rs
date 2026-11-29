@@ -25,10 +25,10 @@
 //!
 //! The **tool mask** (#116, ADR-0038: `tools`/`disallowed_tools` making a
 //! tool not *exist* for a session) is retired (ADR-0207 §8, "the mask
-//! machinery is deleted"): `tool_masked`/`tool_mask_source` are gone.
-//! `Agent` carries none of `tools`/`disallowed_tools`/`permission`/
-//! `can_spawn`/`spawnable_agents`/`sandbox`/`mode` any more (stage 4c/5b) —
-//! identity only.
+//! machinery is deleted"). `Agent` carries none of `tools`/`permission`/
+//! `can_spawn`/`spawnable_agents`/`sandbox`/`mode` any more; its
+//! `disallowed_tools` only narrow at dispatch (#936,
+//! `policy::AgentNarrowing`).
 //!
 //! Both live in the runtime tool executor's single-threaded loop, folded
 //! from the same lifecycle events as permission dispatch — zero core surface.

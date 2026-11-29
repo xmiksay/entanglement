@@ -235,7 +235,7 @@
   as it never read `PermissionProfile` before. The runtime's
   `ModeResolver` (`policy.rs`) tracks each session's live permission mode
   against a `ModeTable` it holds, resolves the grade through
-  `Mode::resolve`'s longest-match engine, and — for `Ask` — emits the
+  `Mode::resolve` (deny > prompt > allow, first match, #936), and — for `Ask` — emits the
   `ToolRequest` prompt and awaits `Approve`/`Reject`/`Stop`, so every head
   stays a thin protocol adapter (it just sends the same frames; the runtime,
   not core, acts on them).

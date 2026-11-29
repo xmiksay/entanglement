@@ -143,13 +143,12 @@
   "non-interactive head" reason — unconditionally, `--mode auto` included, so
   an unattended run never starts auto-accepting its own plans.
   Built-in `plan` mode (§the four built-in modes in [definitions](definitions.md)) is physically
-  read-only apart from one carve-out (#524,
-  [ADR-0142](../../adr/archive/0142-trusted-scratch-dir-and-plans-folder-carve-outs.md)):
-  `deny: [write]` plus the argument-scoped `write(.entanglement/plans/*.md):
-  allow` — out-ranking the class deny by longest match — grades every write
-  outside `.entanglement/plans/*.md` as `Deny`, the opencode-style
-  plans-folder exception `propose_plan`'s `content` mode writes into,
-  everything else stays physically unreachable. Exec in `plan` mode gets
+  read-only: `deny: [write]` grades every write `Deny`, the plans folder
+  included — a deny always wins (#936), so the plans-folder write carve-out
+  of [ADR-0142](../../adr/archive/0142-trusted-scratch-dir-and-plans-folder-carve-outs.md)
+  is gone. The plan is written through `propose_plan` itself: its `content`
+  mode materializes `.entanglement/plans/<id>.md`, graded only by the
+  `plan` class `plan` mode allows. Exec in `plan` mode gets
   the same shared read-only exec set as `research`/`auto` (spliced in from
   `readonly_exec.yml`, [definitions](definitions.md)); any other command falls through to `default:
   prompt`. Because mode now

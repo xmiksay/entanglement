@@ -4,22 +4,21 @@
 
 - **Tuning — `config.yml` `modes:`** ([ADR-0207](../../adr/archive/0207-permission-modes-replace-agent-borne-authority.md)
   §5): adds rules to one built-in mode in the same grammar, keyed by mode
-  name; **no removal syntax** — longest-match already makes a shipped rule
-  overridable by adding a longer, more specific one (to stop `bash(wc *)`
-  being pre-allowed, add a longer `deny` covering the case, rather than
-  deleting the shipped `allow`). Tuning may never set `default` (a loud
-  error) and may never **weaken a capability-class `deny`**: because
-  longest-match lets a long scoped rule out-rank a short class name,
-  `research: allow: ["write(*)"]` would otherwise grant exactly what
-  `deny: [write]` forbids. `mode::tune::apply` closes this by resolving each
-  tuned rule's named tool to its real `Capability` set (via a live
-  `ToolRegistry`-backed resolver — `skutter inspect modes` uses the same
-  no-registry static capability fallback) and rejecting
-  the rule outright if any of them is class-denied in that mode. The
-  `config.yml` `permissions:` ceiling is a `PermissionProfile` re-interpreted
-  through `Mode::from_permission_profile` into the identical longest-match
-  engine (not its own struct's older last-matching-rule-wins `resolve`), so
-  it grades by capability class exactly like a real mode and still clamps
+  name; **no removal syntax** — under the one precedence (#936: deny >
+  prompt > allow, first match) an added `deny` or `prompt` narrows a shipped
+  `allow` (to stop `bash(wc *)` being pre-allowed, add a `deny` or `prompt`
+  covering it), and nothing added can reopen a shipped `deny` or `prompt`.
+  Tuning may never set `default` (a loud error), and an `allow`/`prompt` a
+  capability-class `deny` of the same mode shadows is refused as a rule
+  that can never take effect: `research: allow: ["write(*)"]` names no
+  class, but every call it covers is a `write`-capable one `deny: [write]`
+  refuses first. `mode::tune::apply` resolves each tuned rule's named tool
+  to its real `Capability` set (via a live `ToolRegistry`-backed resolver —
+  `skutter inspect modes` uses the same no-registry static capability
+  fallback) to tell. The `config.yml` `permissions:` ceiling is a
+  `PermissionProfile` (plain rule data) graded through
+  `Mode::from_permission_profile` with the same precedence, so it grades by
+  capability class exactly like a real mode and still clamps
   least-privilege over every mode's own grade.
 - **Lag-proof decision delivery (✅ #156, [ADR-0070](../../adr/archive/0070-authoritative-tool-exec-profile-and-fail-closed-fallback.md)):**
   the `Ask` park (and `ask_user`/`propose_plan`/each `rhai` binding) no longer holds

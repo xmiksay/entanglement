@@ -64,8 +64,9 @@ and [`mcp_http.rs`](entanglement-runtime/examples/mcp_http.rs).
 A session is a pair **(agent, mode)** — two independent axes
 ([ADR-0207](docs/adr/archive/0207-permission-modes-replace-agent-borne-authority.md)).
 
-An **agent** is *identity only* — `{ name, description, system_prompt,
-model?, provider?, default_mode? }` (opencode-style `.md` files; frontmatter may also set
+An **agent** is identity plus narrowing — `{ name, description, system_prompt,
+model?, provider?, default_mode?, disallowed_tools }` (opencode-style `.md`
+files; `disallowed_tools` only ever denies, on top of the mode; frontmatter may also set
 `include_brief`/`skills`, baked into the prompt at load time, and an optional
 `default_mode` starting hint — below). It is chosen
 once — `--agent`, `config.yml` `agent:`, or the `agent` tool's argument for a
@@ -79,17 +80,17 @@ A **permission mode** carries every permission fact: `research` | `plan` |
 `config.yml` `modes:`; `skutter inspect modes` shows the resolved rules).
 Each mode grades a call `Allow`/`Ask`/`Deny` from its rule table — keys are a
 tool name, `*`, argument-scoped `tool(pattern)`, workdir-scoped
-`tool{pattern}`, or a capability class (`read`/`write`/`exec`/`plan`). A
-rule naming the tool outranks a capability-class rule; a `*` rule competes
-with a named rule by key length and with a class rule by strictness (the
-stricter wins); within each kind the longest key wins; ties go to the
-stricter grade. The `permissions:` ceiling grades the same way:
+`tool{pattern}`, or a capability class (`read`/`write`/`exec`/`plan`). One
+precedence: any matching deny wins, else any matching prompt, else any
+matching allow, else the mode's default. The `permissions:` ceiling grades
+the same way, and an agent can only narrow its mode with
+`disallowed_tools:` (rules denied in its session and its sub-agents):
 
 - `research` — read-only Q&A: `read` allowed, `write` and `plan` denied, a
   curated read-only shell set allowed, everything else asks.
-- `plan` — like `research`, but `propose_plan` is allowed and only the
-  `write` tool may create `.entanglement/plans/*.md`; `edit` and every other
-  write is denied (ADR-0142/ADR-0145).
+- `plan` — like `research`, but `propose_plan` is allowed; the plan is
+  written through it (`.entanglement/plans/<id>.md`), every write tool is
+  denied (ADR-0145).
 - `build` (the default) — `read`/`write`/`exec` allowed outright, bar a short
   destructive-command deny list (`rm -rf /`, `git push --force`,
   `git reset --hard`, …) and a list that asks (`git push`,

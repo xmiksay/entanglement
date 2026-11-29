@@ -463,11 +463,9 @@ async fn write_tool_denied_under_research_mode() {
 }
 
 #[tokio::test]
-async fn write_tool_denied_outside_plans_folder_under_plan_mode() {
-    // #524, ADR-0142: `plan` mode carves out `.entanglement/plans/*.md` for
-    // the plan tool (#513) with a longer, scoped `allow` rule, but its bare
-    // `write` grade is class-`deny` (ADR-0207 §4) — a write anywhere else is
-    // refused outright, no approval offered.
+async fn write_tool_denied_under_plan_mode() {
+    // `plan` mode class-denies `write` (ADR-0207 §4): a write is refused
+    // outright, no approval offered.
     let id = std::process::id();
     let root = std::env::temp_dir().join(format!("entanglement-write-plan-mask-{id}"));
     std::fs::create_dir_all(&root).unwrap();

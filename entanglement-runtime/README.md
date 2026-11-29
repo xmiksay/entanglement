@@ -27,8 +27,9 @@ their tools as `mcp__<server>__<tool>`; credentials come only through a
 The session's permission **mode** (`research` | `plan` | `build` | `auto`;
 `Allow | Ask | Deny` per tool, capability class, or argument-scoped rule) plus
 "always allow" grants, a ceiling and the embedder's `PermissionResolver`
-govern every tool — an agent profile is identity only (prompt + model pin)
-and carries no authority (ADR-0207). A resolver may deny or ask for its own
+govern every tool — an agent profile carries no authority (ADR-0207) and
+can only narrow it: its `disallowed_tools` deny on top of whatever is graded
+(#936). A resolver may deny or ask for its own
 reason (`Grade::deny`, `Grade::Ask(Some(AskReason))`), which the model or the approval card
 then shows. The library runs no lifecycle hooks (#964).
 Every session advertises one surface, identical on every wire and pinned for

@@ -184,8 +184,8 @@ A `Session`/`Always` approval of an `Ask` card records a grant for the
 **exact path** (`rhai`, the canonical root-relative path), so the next
 launch grades Allow — no card, Ask per command; an inline script's
 approval is once only, and `run_all` is never recorded. Built-in grades:
-`build` asks (`prompt: [rhai]` — a rule naming the tool outranks the class
-allows, [agents & permissions](../agents-and-permissions.md)), `research`/`plan`
+`build` asks (`prompt: [rhai]` — a prompt wins over the class allows,
+[agents & permissions](../agents-and-permissions.md)), `research`/`plan`
 deny (class `write` deny), `auto` allows. **No answerer**: an `Ask` card
 waits for the head unless the mode has `question_timeout` and no head
 watches the session (ADR-0247); on that timeout it runs Ask per command —

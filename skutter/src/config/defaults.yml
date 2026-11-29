@@ -38,10 +38,9 @@ verbose: false
 # default/allow/deny/prompt grammar a permission mode body uses: `default` sets
 # the fallback grade, `allow`/`deny`/`prompt` add rules (a tool name, `*`, a
 # capability class read|write|exec|plan|control, or a scoped `tool(pattern)`/
-# `tool{pattern}`). A rule naming the tool outranks a capability-class rule;
-# a `*` rule competes with a named rule by key length and with a class rule
-# by strictness (the stricter wins); within each kind the longest key wins;
-# ties go to the stricter grade. This is a global ceiling clamped
+# `tool{pattern}`). One precedence (#936): any matching deny wins, else any
+# matching prompt, else any matching allow, else `default`. This is a global
+# ceiling clamped
 # least-privilege against the session's own permission mode: a rule here can
 # only *tighten* what a mode allows, never loosen it. The embedded default is
 # allow-all, so an untouched config changes nothing. This block is a pure
@@ -52,8 +51,9 @@ permissions:
 
 # Per-mode tuning (ADR-0207 §5) — adds allow/deny/prompt rules onto one of the
 # four built-in modes (research/plan/build/auto). There is no syntax to define
-# a fifth mode, or to remove a shipped rule (a longer, more specific rule you
-# add simply out-ranks a shorter shipped one). Empty by default (no tuning).
+# a fifth mode, or to remove a shipped rule: a deny or prompt you add narrows
+# a shipped allow, and nothing you add reopens a shipped deny or prompt.
+# Empty by default (no tuning).
 # Example:
 #   modes:
 #     research:

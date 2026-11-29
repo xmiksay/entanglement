@@ -44,12 +44,12 @@ deny:
   - "bash(git branch -D*)"
   # Network-mutating commands: outward effects nobody is watching to
   # approve, so `auto` denies them outright rather than prompting (a prompt
-  # would just time out unanswered, ADR-0207 §11). Each entry outranks the
-  # broader allow it would otherwise fall through to under longest-match —
-  # `gh api *`/`glab api *` (`readonly_exec.yml`, spliced into `allow` here)
-  # for the two `api` families, `cargo *` (this file's own `allow`) for
-  # `cargo publish`. `git push*` above already covers plain push; the rest
-  # have no broader allow to out-rank but are listed for the same reason the
+  # would just time out unanswered, ADR-0207 §11). A deny always wins (#936)
+  # over the broader allow a call also matches — `gh api *`/`glab api *`
+  # (`readonly_exec.yml`, spliced into `allow` here) for the two `api`
+  # families, `cargo *` (this file's own `allow`) for `cargo publish`.
+  # `git push*` above already covers plain push; the rest match no broader
+  # allow but are listed for the same reason the
   # destructive entries above are: cheap, and still holding if a user tunes
   # `exec` on. This is the `deny` twin of `readonly_exec_prompt.yml`
   # (`build.yml` and the `research`/`plan` splice use `prompt` for the same
@@ -82,11 +82,11 @@ deny:
   - "bash(glab api --method DELETE*)"
   - "bash(npm publish*)"
   - "bash(cargo publish*)"
-# Destructive, silent under `default: allow` without these. Each out-ranks
-# the broader allow it would otherwise match (the shared `gh`/`glab` read
-# set, `bash(cargo *)`) by length; the absolute `rm -rf /*`/`~*` denies above
-# out-rank the `rm` entries the same way. The `rm` spellings are a
-# best-effort list — a shell command line cannot be fully enumerated.
+# Destructive, silent under `default: allow` without these. A prompt wins
+# over the broader allow a call also matches (the shared `gh`/`glab` read
+# set, `bash(cargo *)`), and the absolute `rm -rf /*`/`~*` denies above win
+# over the `rm` prompts (#936). The `rm` spellings are a best-effort list —
+# a shell command line cannot be fully enumerated.
 prompt:
   - "bash(gh issue delete*)"
   - "bash(gh repo delete*)"

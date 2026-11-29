@@ -62,7 +62,11 @@ impl PermissionResolver for TenantResolver {
             return Grade::deny(format!("tool `{tool}` denied: unknown tenant"));
         };
         let tools = self.tools.read().expect("tool registry lock poisoned");
-        let caps = capability_of(tool, &tools).unwrap_or(&[]);
+        // A per-call capability override (ADR-0249) wins.
+        let caps = match ctx.capabilities {
+            Some(caps) => caps,
+            None => capability_of(tool, &tools).unwrap_or(&[]),
+        };
         let arg = permission_arg(&tools, tool, input);
         let kind = permission_scope(&tools, tool).arg;
         mode.resolve(tool, caps, arg.as_deref(), kind, None).into()
