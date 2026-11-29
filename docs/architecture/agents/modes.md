@@ -225,7 +225,8 @@ below realize one model:
   capability-class name
   (`read`/`write`/`exec`/`plan`/`control` — a scoped key always names the
   literal tool instead, since scoping has no class grammar). Both scoped
-  grammars run through core's one matcher, `entanglement_core::rule_matches`.
+  grammars run through the runtime's one matcher,
+  `entanglement_runtime::mode::rule_matches`.
   **One precedence (#936): deny > prompt > allow, first match** — any
   matching `deny` wins, else any matching `prompt`, else any matching
   `allow`, else the mode's `default`; within the winning grade the first

@@ -11,7 +11,7 @@
 //! match? any prompt? any allow?" — no lengths, kinds or order to weigh.
 //!
 //! A key matches either by tool (`bash`, `*`, `bash(git *)`, `bash{/tmp/*}`,
-//! [`entanglement_core::rule_matches`]) or, spelled bare as one of the five
+//! [`rule_matches`]) or, spelled bare as one of the five
 //! capability classes (`read`/`write`/`exec`/`plan`/`control`), by any tool
 //! carrying that capability ([`capability_class`]). A rule naming a
 //! non-maskable tool never matches (ADR-0232), and `control` reaches only a
@@ -23,12 +23,15 @@
 //! ([`crate::shell_split::SplitOutcome::Opaque`]) grades at the mode's
 //! `default` outright — no whole-string fallback guess.
 
-use entanglement_core::{rule_matches, Permission};
+use entanglement_core::Permission;
 
 use crate::capability::Capability;
 use crate::permission::min_permission;
 use crate::shell_split::{self, SplitOutcome};
 use crate::tools::ArgKind;
+
+mod key;
+pub use key::rule_matches;
 
 /// One graded entry: the raw key exactly as written, the grade it carries,
 /// and — for a bare capability-class key — which class it names, so a call

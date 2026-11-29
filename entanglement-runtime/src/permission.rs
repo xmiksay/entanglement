@@ -193,7 +193,9 @@ pub(crate) fn ancestor_chain(guard: &SpawnGuard, session: &SessionId) -> Vec<Ses
 }
 
 /// The least-privileged of two permissions, ordered `Deny < Ask < Allow`.
-pub(crate) fn min_permission(a: Permission, b: Permission) -> Permission {
+/// Public so an embedder's own config checks rank grades the way dispatch
+/// does.
+pub fn min_permission(a: Permission, b: Permission) -> Permission {
     if rank(a) <= rank(b) {
         a
     } else {

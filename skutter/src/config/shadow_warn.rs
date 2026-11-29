@@ -10,7 +10,8 @@ use entanglement_core::Permission;
 use serde_yaml::Value;
 
 use super::RawLayer;
-use crate::mode::{capability_class, rule_tool_name, ModeTable};
+use crate::mode::{capability_class, grade_word, rule_tool_name, ModeTable};
+use crate::permission::min_permission;
 
 /// A tuning entry a shipped rule shadows: `(source, mode, entry, shipped
 /// grade)`.
@@ -41,12 +42,16 @@ pub(super) fn shadowed_tuning_rules(layers: &[RawLayer]) -> Vec<Shadowed> {
                         continue;
                     }
                     match mode.rules.bare_tool_grade(rule_tool_name(entry)) {
-                        Some(shipped) if stricter(shipped, grade) => out.push((
-                            layer.source.clone(),
-                            name.to_string(),
-                            entry.to_string(),
-                            shipped,
-                        )),
+                        Some(shipped)
+                            if shipped != grade && min_permission(shipped, grade) == shipped =>
+                        {
+                            out.push((
+                                layer.source.clone(),
+                                name.to_string(),
+                                entry.to_string(),
+                                shipped,
+                            ))
+                        }
                         _ => {}
                     }
                 }
@@ -54,15 +59,6 @@ pub(super) fn shadowed_tuning_rules(layers: &[RawLayer]) -> Vec<Shadowed> {
         }
     }
     out
-}
-
-fn stricter(a: Permission, b: Permission) -> bool {
-    let rank = |p| match p {
-        Permission::Deny => 0,
-        Permission::Ask => 1,
-        Permission::Allow => 2,
-    };
-    rank(a) < rank(b)
 }
 
 /// Log one warning per shadowed tuning rule new since this root's previous
@@ -80,11 +76,7 @@ pub(super) fn warn_shadowed_tuning_rules(
     let mut logged = 0;
     for ((source, mode, entry, shipped), _) in shadowed.into_iter().zip(fresh).filter(|(_, f)| *f) {
         logged += 1;
-        let shipped = match shipped {
-            Permission::Deny => "deny",
-            Permission::Ask => "prompt",
-            Permission::Allow => "allow",
-        };
+        let shipped = grade_word(shipped);
         tracing::warn!(
             %source,
             %mode,

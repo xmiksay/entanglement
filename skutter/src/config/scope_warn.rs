@@ -10,10 +10,8 @@
 //! - a scope the matcher can't read at all, `bash(git *){/x}` (one scope
 //!   per key, closed at its end).
 
-use entanglement_core::rule_matches;
-
 use super::Config;
-use crate::mode::{capability_class, rule_tool_name};
+use crate::mode::{capability_class, rule_matches, rule_tool_name};
 use crate::permission::permission_scope;
 use crate::tools::{ArgKind, PermissionScope, ToolRegistry};
 
@@ -116,7 +114,7 @@ fn instead(tool: &str, scope: PermissionScope) -> String {
     }
 }
 
-/// Which scope a rule key carries, as core's matcher reads it.
+/// Which scope a rule key carries, as the runtime's matcher reads it.
 #[derive(Debug, PartialEq)]
 enum KeyScope {
     None,
@@ -127,8 +125,8 @@ enum KeyScope {
     Malformed,
 }
 
-/// Probed through core's public [`rule_matches`] — the matcher
-/// `mode::rules` grades through — rather than re-parsing core's private
+/// Probed through the runtime's public [`rule_matches`] — the matcher
+/// `mode::rules` grades through — rather than re-parsing its private
 /// `split_rule_key`: a glob always matches itself, so a well-formed key
 /// matches its own scope text offered as the argument or as the workdir,
 /// and a malformed one matches neither.
@@ -344,7 +342,7 @@ mod tests {
         assert!(found.is_empty(), "{found:?}");
     }
 
-    /// #881: core's matcher reads one closing scope per key, so a combined,
+    /// #881: the runtime matcher reads one closing scope per key, so a combined,
     /// reordered, unclosed or trailing-text key matches nothing and warns —
     /// a multi-byte last char included, without panicking on the slice.
     #[test]
@@ -367,7 +365,7 @@ mod tests {
         assert!(why.contains("at most one scope"), "{why}");
     }
 
-    /// The probe agrees with core's matcher on every shape above.
+    /// The probe agrees with the runtime matcher on every shape above.
     #[test]
     fn key_scope_reads_keys_like_the_matcher() {
         assert_eq!(key_scope("bash"), KeyScope::None);

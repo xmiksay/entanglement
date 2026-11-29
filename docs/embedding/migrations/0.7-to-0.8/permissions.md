@@ -19,14 +19,17 @@ which session made the call. See
     `scoped_grades`, `explicit_bare_deny` — `PermissionProfile` is plain
     rule data (`rules`, `default`, `new`, `with`) now. Grade one with
     `Mode::from_permission_profile(&profile).resolve(tool, caps, arg, kind,
-    workdir)`; match a single key with the new `entanglement_core::rule_matches`.
+    workdir)`; match a single key with the new
+    `entanglement_runtime::mode::rule_matches`.
   - `PermissionResolver::resolve_with_capabilities` — the per-call
     capabilities ride on `ResolveCtx::capabilities`.
   - the `entanglement_runtime::tool_state` module (`ToolState`,
     `DispatchState`, `graded`).
   - `plan` mode's `write(.entanglement/plans/*.md)` allow — the plan is
     written through `propose_plan` (`content`), every write is denied.
-- **New:** `entanglement_core::rule_matches(key, tool, arg, workdir)`;
+- **New:** `entanglement_runtime::mode::rule_matches(key, tool, arg,
+  workdir)` — the rule-key matcher, which was private to core's
+  `PermissionProfile::resolve` and is runtime policy now;
   `entanglement_runtime::policy::ResolveCtx { session, origin, capabilities }`
   with `ResolveCtx::new(session)` and `is_origin()`;
   `Agent::disallowed_tools: Vec<String>` (serde default, skipped when
@@ -63,6 +66,14 @@ which session made the call. See
     `skutter inspect modes <name>`.
   - A named rule no longer beats a class rule: `deny: [write]` +
     `allow: [edit]` denies `edit`.
+  - An old mask-style `disallowed_tools:` list in a `skutter` agent file
+    (rejected since ADR-0207) loads again, as deny rules in the mode
+    grammar that bind the agent's session and its sub-agents — `bash`,
+    `write`, `mcp__docs__search` keep meaning what they said. An entry that
+    can never match — a tool-name glob (`mcp__docs__*`: the tool part is
+    matched exactly), a non-maskable tool (`propose_plan`, `mcp`), an
+    unknown name — is a load error naming the agent; spell the glob as one
+    key per tool, or deny the class it belongs to.
   - Last-match code over `PermissionProfile` (put `*` first, specifics
     after) must become: deny/prompt what you mean to restrict, allow the
     rest.

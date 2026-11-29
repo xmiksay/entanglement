@@ -131,7 +131,7 @@ pub(crate) fn rule_never_matches(entry: &str) -> Option<String> {
 
 /// Why a rule whose tool part is a *known* spelling still never matches: a
 /// non-maskable name, a tool-name glob — rule keys match the tool part
-/// exactly, only a bare `*` is a wildcard (the core matcher's
+/// exactly, only a bare `*` is a wildcard (the runtime matcher's
 /// `rule_matches`) — or the removed `call` tool.
 fn no_match_reason(entry: &str) -> Option<String> {
     let tool = rule_tool_name(entry);

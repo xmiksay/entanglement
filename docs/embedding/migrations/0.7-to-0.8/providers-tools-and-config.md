@@ -269,10 +269,12 @@ an embedder or user has to change:
 - **`providers.yml`:** `advertise_discovered`, `discovery` and
   `tool_advertising` on a provider or model are rejected at load. Delete them.
 - **Agent files:** a native agent definition still naming a pre-ADR-0207
-  authority key (`tools`, `disallowed_tools`, `permission`, `mode`,
-  `can_spawn`, `spawnable_agents`, `sandbox`) is no longer backed up to
-  `<file>.md.bak` and rewritten — the load fails naming the file. Delete the
-  keys; the session's permission mode (`--mode`, `/mode`) is the authority.
+  authority key (`tools`, `permission`, `mode`, `can_spawn`,
+  `spawnable_agents`, `sandbox`) is no longer backed up to `<file>.md.bak`
+  and rewritten — the load fails naming the file. Delete the keys; the
+  session's permission mode (`--mode`, `/mode`) is the authority.
+  `disallowed_tools` loads again with new semantics (#936): deny rule keys
+  that narrow the mode — see [one permission precedence](permissions.md).
 - **Skill files:** a native `SKILL.md` still declaring `tools:` (ADR-0228) is
   no longer skipped with an error log, and `user_only:` (ADR-0229) and
   `allowed_tools:` (ADR-0194) no longer load with a warning — any of them

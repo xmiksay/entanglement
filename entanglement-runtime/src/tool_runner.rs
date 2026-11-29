@@ -133,8 +133,6 @@ fn spawn_executor(b: ToolExecutorBuilder) -> tokio::task::JoinHandle<()> {
             root.clone(),
         ))
     });
-    // #936: an agent only narrows — whoever grades, its `disallowed_tools`
-    // deny on top.
     // Answer + timing per launched sub-agent, keyed by its handle (#89).
     // Shared with the detached launch watchers and `poll` tasks (#605), and
     // with the narrowing, which reads the agent a sub-agent was spawned under.
@@ -144,6 +142,8 @@ fn spawn_executor(b: ToolExecutorBuilder) -> tokio::task::JoinHandle<()> {
         spawned: registry.clone(),
         catalog: agents.clone(),
     };
+    // #936: an agent only narrows — whoever grades, its `disallowed_tools`
+    // deny on top.
     let resolver: Arc<dyn crate::policy::PermissionResolver> = Arc::new(
         crate::policy::AgentNarrowing::new(resolver, narrowing_agents, tools.clone(), root.clone()),
     );

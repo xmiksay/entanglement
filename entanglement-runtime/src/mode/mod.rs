@@ -27,7 +27,7 @@ mod tune;
 pub use limits::{Limits, OnTimeout};
 // `rule_tool_name`/`capability_class` are public purely for an embedder's
 // config checks (`skutter`'s stale rule-name warning, #967).
-pub use rules::{capability_class, rule_tool_name};
+pub use rules::{capability_class, rule_matches, rule_tool_name};
 pub use rules::{Rules, PRECEDENCE};
 pub use tune::{apply as apply_tuning, build_table, ModeTuning};
 
@@ -59,6 +59,16 @@ where
         other => Err(serde::de::Error::custom(format!(
             "invalid grade '{other}': expected 'allow', 'deny', or 'prompt'"
         ))),
+    }
+}
+
+/// The config-surface word for a grade — the inverse of
+/// [`deserialize_grade`]: `allow`/`deny`/`prompt`.
+pub fn grade_word(grade: Permission) -> &'static str {
+    match grade {
+        Permission::Allow => "allow",
+        Permission::Deny => "deny",
+        Permission::Ask => "prompt",
     }
 }
 
@@ -117,7 +127,7 @@ impl Mode {
     /// Resolve the grade for one call under this mode. `capabilities` is the
     /// tool's own [`Capability`] slice ([`crate::capability::capability_of`]);
     /// `arg`/`workdir` scope a `tool(pattern)`/`tool{pattern}` rule
-    /// ([`entanglement_core::rule_matches`]);
+    /// ([`rule_matches`]);
     /// `kind` is the tool's declared argument kind — a
     /// [`ArgKind::Command`] grades per compound segment (ADR-0197).
     pub fn resolve(
@@ -239,6 +249,14 @@ mod tests {
             Permission::Ask,
             "bash curl x -> Ask (the default)"
         );
+    }
+
+    #[test]
+    fn grade_word_round_trips_through_deserialize_grade() {
+        for grade in [Permission::Allow, Permission::Ask, Permission::Deny] {
+            let yaml = serde_yaml::Value::String(grade_word(grade).to_string());
+            assert_eq!(deserialize_grade(yaml).expect("parses"), grade);
+        }
     }
 
     #[test]
