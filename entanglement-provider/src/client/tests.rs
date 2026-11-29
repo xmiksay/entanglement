@@ -173,6 +173,7 @@ async fn header_timeout_retries_and_recovers_when_the_server_replies_late() {
             RequestLimits::default(),
             0,
             None,
+            &[],
             || http.client().get(&url).send(),
         ),
     )
@@ -219,6 +220,7 @@ async fn header_timeout_exhausted_after_max_attempts_returns_a_typed_error() {
             RequestLimits::default(),
             0,
             None,
+            &[],
             || http.client().get(&url).send(),
         ),
     )
@@ -263,6 +265,7 @@ async fn minimal_retry_config_gives_up_fast_against_a_dead_endpoint() {
             RequestLimits::default(),
             0,
             Some(RetryConfig::minimal()),
+            &[],
             || http.client().get(&url).send(),
         ),
     )
@@ -323,6 +326,7 @@ async fn header_timeout_does_not_apply_once_headers_have_arrived() {
             RequestLimits::default(),
             0,
             None,
+            &[],
             || http.client().get(&url).send(),
         ),
     )
@@ -428,9 +432,16 @@ async fn a_429_parks_the_endpoint_for_retry_after_then_succeeds() {
     let url = format!("http://{addr}/");
     let (response, _guard) = tokio::time::timeout(
         Duration::from_secs(20),
-        http.execute_with_retry(&url, None, "m", RequestLimits::default(), 0, None, || {
-            http.client().get(&url).send()
-        }),
+        http.execute_with_retry(
+            &url,
+            None,
+            "m",
+            RequestLimits::default(),
+            0,
+            None,
+            &[],
+            || http.client().get(&url).send(),
+        ),
     )
     .await
     .expect("must not hang")
@@ -457,15 +468,100 @@ async fn a_retry_after_past_the_budget_surfaces_the_429() {
     let url = format!("http://{addr}/");
     let (response, _guard) = tokio::time::timeout(
         Duration::from_secs(10),
-        http.execute_with_retry(&url, None, "m", RequestLimits::default(), 0, None, || {
-            http.client().get(&url).send()
-        }),
+        http.execute_with_retry(
+            &url,
+            None,
+            "m",
+            RequestLimits::default(),
+            0,
+            None,
+            &[],
+            || http.client().get(&url).send(),
+        ),
     )
     .await
     .expect("gives up instead of sleeping an hour")
     .expect("the 429 itself comes back for the caller to report");
     assert_eq!(response.status(), reqwest::StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(arrivals.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn non_retryable_429_matches_the_documented_billing_shapes() {
+    let codes = ["1113", "insufficient_quota", "enforced_spend_limit_reached"];
+    // z.ai: `error.code` string; also tolerated as a number.
+    let zai = br#"{"error":{"code":"1113","message":"Insufficient balance"}}"#;
+    assert!(is_non_retryable_429(zai, &codes));
+    assert!(is_non_retryable_429(br#"{"error":{"code":1113}}"#, &codes));
+    // OpenAI: `error.type`.
+    let openai = br#"{"error":{"type":"insufficient_quota","code":null}}"#;
+    assert!(is_non_retryable_429(openai, &codes));
+    // Anthropic spend cap: `error.details.error_code` on a `rate_limit_error`.
+    let anthropic = br#"{"type":"error","error":{"type":"rate_limit_error","details":{"error_code":"enforced_spend_limit_reached"}}}"#;
+    assert!(is_non_retryable_429(anthropic, &codes));
+    // Plain rate limits, odd bodies and an empty list stay retryable.
+    let plain = br#"{"error":{"type":"rate_limit_error","message":"slow down"}}"#;
+    assert!(!is_non_retryable_429(plain, &codes));
+    assert!(!is_non_retryable_429(
+        br#"{"error":{"code":"1302"}}"#,
+        &codes
+    ));
+    assert!(!is_non_retryable_429(br#"{"error":"slow down"}"#, &codes));
+    assert!(!is_non_retryable_429(b"Too Many Requests", &codes));
+    assert!(!is_non_retryable_429(b"", &codes));
+    assert!(!is_non_retryable_429(zai, &[]));
+}
+
+#[tokio::test]
+async fn a_billing_429_comes_back_on_the_first_attempt_with_its_body() {
+    let (addr, arrivals) = serve_then_ok(
+        b"HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\nContent-Length: 33\r\nConnection: close\r\n\r\n{\"error\":{\"code\":\"1113\",\"m\":\"x\"}}",
+    );
+    let http = test_http_client();
+    let url = format!("http://{addr}/");
+    let (response, _guard) = tokio::time::timeout(
+        Duration::from_secs(2),
+        http.execute_with_retry(
+            &url,
+            None,
+            "m",
+            RequestLimits::default(),
+            0,
+            None,
+            &["1113"],
+            || http.client().get(&url).send(),
+        ),
+    )
+    .await
+    .expect("no retry wait")
+    .expect("the 429 itself comes back for the caller to report");
+    assert_eq!(response.status(), reqwest::StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(
+        response.headers()["content-type"],
+        "application/json",
+        "headers survive the body read"
+    );
+    let body = response.text().await.expect("rebuilt body reads");
+    assert_eq!(body, r#"{"error":{"code":"1113","m":"x"}}"#);
+    assert_eq!(arrivals.lock().unwrap().len(), 1, "never retried");
+    // Not parked: an immediate sibling call is admitted and gets the 200.
+    let (ok, _guard) = tokio::time::timeout(
+        Duration::from_secs(1),
+        http.execute_with_retry(
+            &url,
+            None,
+            "m",
+            RequestLimits::default(),
+            0,
+            None,
+            &["1113"],
+            || http.client().get(&url).send(),
+        ),
+    )
+    .await
+    .expect("the endpoint is not parked")
+    .expect("sibling succeeds");
+    assert_eq!(ok.status(), reqwest::StatusCode::OK);
 }
 
 #[tokio::test]
@@ -499,7 +595,7 @@ async fn a_caller_queued_on_its_model_holds_no_shared_lease() {
     let http2 = http.clone();
     let blocked = tokio::spawn(async move {
         let _ = http2
-            .execute_with_retry(key, None, "glm-4.7-flash", limits, 0, None, || async {
+            .execute_with_retry(key, None, "glm-4.7-flash", limits, 0, None, &[], || async {
                 std::future::pending::<Result<reqwest::Response, reqwest::Error>>().await
             })
             .await;

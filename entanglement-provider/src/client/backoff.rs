@@ -1,5 +1,5 @@
 //! Retry policy helpers: backoff growth, retryable-status / transient-error
-//! classification and `Retry-After` parsing.
+//! / non-retryable-429 classification and `Retry-After` parsing.
 
 use std::time::Duration;
 
@@ -27,6 +27,24 @@ pub(super) fn jitter_unit() -> f64 {
 /// A retryable HTTP status: server errors and 429 Too Many Requests.
 pub(super) fn is_retryable_status(status: reqwest::StatusCode) -> bool {
     status.is_server_error() || status.as_u16() == 429
+}
+
+/// Whether a 429 body names a condition waiting won't clear (billing, quota):
+/// its `error.code`, `error.type` or `error.details.error_code` (Anthropic's
+/// spend-cap code) is one of the wire's `non_retryable` values. A z.ai code
+/// is a JSON string, but a number is accepted too.
+pub(super) fn is_non_retryable_429(body: &[u8], non_retryable: &[&str]) -> bool {
+    let Ok(json) = serde_json::from_slice::<serde_json::Value>(body) else {
+        return false;
+    };
+    ["/error/code", "/error/type", "/error/details/error_code"]
+        .iter()
+        .filter_map(|pointer| match json.pointer(pointer)? {
+            serde_json::Value::String(s) => Some(s.clone()),
+            serde_json::Value::Number(n) => Some(n.to_string()),
+            _ => None,
+        })
+        .any(|value| non_retryable.contains(&value.as_str()))
 }
 
 /// Check if a transport error is transient and should be retried.

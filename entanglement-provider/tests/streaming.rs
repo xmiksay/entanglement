@@ -470,6 +470,77 @@ async fn huge_retry_after_does_not_park_a_sibling_caller_for_the_full_duration()
 }
 
 #[tokio::test]
+async fn billing_429_fails_fast_and_does_not_park_the_endpoint() {
+    // #982: z.ai's "insufficient balance" 429 never clears by waiting. It must
+    // fail the request on the first attempt with the provider's message, and
+    // leave the endpoint unparked for a sibling caller.
+    let billing_429 = b"HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{\"error\":{\"code\":\"1113\",\"message\":\"Insufficient balance or no resource package. Please recharge.\"}}".to_vec();
+    let ok = sse_response(&ok_body());
+    let base_url = serve_raw_seq(vec![billing_429, ok]).await;
+
+    // The default schedule: a retry would wait ≈5s, a park ≈5s for B.
+    let http = test_http_client();
+    let messages = vec![Message::user("hi")];
+    let req = || LlmRequest {
+        system: "s",
+        model: None,
+        messages: &messages,
+        tools: &[],
+        generation: None,
+        cache_key: None,
+        trailing_notice: None,
+        retry: None,
+    };
+    let llm = || {
+        OpenAiLlm::new(
+            base_url.as_str(),
+            Some("k".into()),
+            "glm-5.2",
+            fixed_limits(RateLimits::default()),
+            false,
+            fixed_thinking_spec(ThinkingSpec::default()),
+            http.clone(),
+        )
+    };
+
+    let start = Instant::now();
+    let err = match tokio::time::timeout(Duration::from_secs(2), llm().stream(req()))
+        .await
+        .expect("a billing 429 must fail fast, not retry")
+    {
+        Ok(_) => panic!("a billing 429 must fail the request"),
+        Err(e) => e.to_string(),
+    };
+    assert!(err.contains("429"), "{err}");
+    assert!(err.contains("Insufficient balance"), "{err}");
+
+    // Caller B on the same endpoint (same limiter) is admitted at once.
+    let events = tokio::time::timeout(Duration::from_secs(2), llm().stream(req()))
+        .await
+        .expect("the endpoint must not be parked by a billing 429")
+        .expect("stream should start")
+        .collect::<Vec<_>>()
+        .await;
+    assert!(
+        start.elapsed() < Duration::from_secs(1),
+        "no retry and no park, elapsed {:?}",
+        start.elapsed()
+    );
+    assert!(events.iter().all(|r| r.is_ok()));
+}
+
+#[tokio::test]
+async fn zai_rate_limit_429_code_still_parks_and_retries() {
+    // z.ai's own rate-limit code (`1302`) is a plain 429: it keeps the
+    // park-and-retry path, unlike its billing codes (#982).
+    let rate_429 = b"HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{\"error\":{\"code\":\"1302\",\"message\":\"Rate limit reached for requests\"}}".to_vec();
+    let base_url = serve_raw_seq(vec![rate_429, sse_response(&ok_body())]).await;
+
+    let events = collect_events_with(&base_url, fast_rate_limit_config()).await;
+    assert_eq!(streamed_text(&events), "ok");
+}
+
+#[tokio::test]
 async fn retryable_500_then_success_retries_and_streams() {
     // #193/#217: a 500 *response* (not a reqwest::Error) is now classified inside
     // the retry loop and retried per endpoint. The first connection gets a 500,

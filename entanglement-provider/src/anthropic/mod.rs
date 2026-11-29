@@ -32,6 +32,12 @@ pub(crate) use request::{append_final_user_block, coalesce_same_role};
 /// URL was hard-coded and `base_url` silently ignored.
 pub const ANTHROPIC_BASE: &str = "https://api.anthropic.com";
 const ANTHROPIC_VERSION: &str = "2023-06-01";
+
+/// A 429 `rate_limit_error` that is the monthly spend cap, not a rate limit
+/// (#982): it carries this `error.details.error_code` and keeps failing until
+/// access resumes, so it fails fast. Anthropic's other billing errors are
+/// 400/402, never retried anyway.
+const NON_RETRYABLE_429: &[&str] = &["enforced_spend_limit_reached"];
 /// Fallback output cap when the request carries no
 /// [`GenerationParams::max_output_tokens`] (Anthropic *requires* `max_tokens`).
 const DEFAULT_MAX_TOKENS: u32 = 16_384;
@@ -114,7 +120,7 @@ async fn ensure_success(response: reqwest::Response) -> anyhow::Result<reqwest::
     if status.as_u16() == 429 {
         if let Some(retry_after) = retry_after {
             tracing::warn!(retry_after = ?retry_after, "rate limited, backing off");
-            anyhow::bail!("anthropic rate limited, retry after {:?}", retry_after);
+            anyhow::bail!("anthropic rate limited, retry after {retry_after:?}: {text}");
         }
     }
     anyhow::bail!("anthropic HTTP {status}: {text}");
@@ -171,6 +177,7 @@ impl Llm for AnthropicLlm {
                     limits,
                     limits.estimate_tokens(&body),
                     retry,
+                    NON_RETRYABLE_429,
                     || {
                         http.client()
                             .post(&url)

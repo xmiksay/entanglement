@@ -127,6 +127,7 @@ impl Llm for OpenAiResponsesLlm {
                 limits,
                 limits.estimate_tokens(&body),
                 req.retry,
+                crate::openai::NON_RETRYABLE_429,
                 || {
                     let mut request = self.http.client().post(&url);
                     if let Some(key) = &self.api_key {
@@ -162,7 +163,7 @@ impl Llm for OpenAiResponsesLlm {
                 if let Some(retry_after) = retry_after {
                     tracing::warn!(retry_after = ?retry_after, "rate limited, backing off");
                     return Err(anyhow::anyhow!(
-                        "openai-responses rate limited, retry after {:?}",
+                        "openai-responses rate limited, retry after {:?}: {text}",
                         retry_after
                     ));
                 }

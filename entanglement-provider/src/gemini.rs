@@ -135,6 +135,9 @@ impl Llm for GeminiLlm {
                 limits,
                 limits.estimate_tokens(&body),
                 req.retry,
+                // Gemini answers quota and rate limits alike with a 429
+                // `RESOURCE_EXHAUSTED` and no code to tell them apart.
+                &[],
                 || {
                     self.http
                         .client()

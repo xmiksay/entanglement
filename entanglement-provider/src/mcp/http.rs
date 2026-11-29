@@ -246,6 +246,7 @@ impl McpHttpClient {
                 RequestLimits::default(),
                 0,
                 None,
+                &[],
                 || {
                     self.http
                         .client()

@@ -1,11 +1,13 @@
 //! The retrying request driver ([`HttpClient::execute_with_retry`]); its
 //! backoff / `Retry-After` / error-classification helpers live in `backoff.rs`.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use tokio::time::{sleep, timeout};
 
-use super::backoff::{is_retryable_status, is_transient_error, next_backoff, parse_retry_after};
+use super::backoff::{
+    is_non_retryable_429, is_retryable_status, is_transient_error, next_backoff, parse_retry_after,
+};
 use super::endpoint::pool_key;
 use super::{HttpClient, RequestLimits, RetryConfig, RetryError, StreamGuard};
 
@@ -28,6 +30,11 @@ impl HttpClient {
     /// (`RetryError::RateLimited`). Transport faults and 5xx retry up to
     /// `max_attempts`; a permanent 4xx or an exhausted retryable is `Ok`.
     ///
+    /// A 429 whose JSON body's `error.code` / `error.type` is one of
+    /// `non_retryable_429` (the wire's billing/quota codes, #982) is not a
+    /// rate limit: it comes back as `Ok` on the first attempt, without parking
+    /// the endpoint, for the caller to error on with the body's message.
+    ///
     /// `retry` overrides the pool's [`RetryConfig`] for this call only (a
     /// display-only aux request that must fail fast); admission is unaffected.
     #[allow(clippy::too_many_arguments)]
@@ -39,6 +46,7 @@ impl HttpClient {
         limits: RequestLimits,
         tokens: u32,
         retry: Option<RetryConfig>,
+        non_retryable_429: &[&str],
         request_fn: F,
     ) -> Result<(reqwest::Response, StreamGuard), RetryError>
     where
@@ -119,6 +127,16 @@ impl HttpClient {
                     // — until it clears or the overall `rate_limit_max_elapsed`
                     // budget is spent, at which point surface it as an error.
                     if status.as_u16() == 429 {
+                        let (response, fatal) =
+                            read_429(response, non_retryable_429, config.response_header_timeout)
+                                .await;
+                        if fatal {
+                            tracing::error!(
+                                status = %status,
+                                "429 names a non-retryable condition (billing/quota): not retrying"
+                            );
+                            return Ok((response, guard));
+                        }
                         let delay = retry_after
                             .unwrap_or_else(|| rl_backoff.min(config.rate_limit_max_backoff));
                         // The endpoint-wide park (every other caller waits on
@@ -202,4 +220,26 @@ impl HttpClient {
             }
         }
     }
+}
+
+/// Read a 429's body to classify it, and hand back an equivalent response
+/// (status, headers, body) for the caller to report — reading consumes the
+/// original. The read is bounded like the header phase so a trickling body
+/// can't hang the loop; an unreadable body counts as a plain rate limit.
+async fn read_429(
+    response: reqwest::Response,
+    non_retryable: &[&str],
+    read_timeout: Duration,
+) -> (reqwest::Response, bool) {
+    let status = response.status();
+    let headers = response.headers().clone();
+    let body = match timeout(read_timeout, response.bytes()).await {
+        Ok(Ok(body)) => body,
+        _ => Default::default(),
+    };
+    let fatal = is_non_retryable_429(&body, non_retryable);
+    let mut rebuilt = http::Response::new(body);
+    *rebuilt.status_mut() = status;
+    *rebuilt.headers_mut() = headers;
+    (reqwest::Response::from(rebuilt), fatal)
 }

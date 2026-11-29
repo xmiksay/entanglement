@@ -49,6 +49,33 @@ use async_trait::async_trait;
 use sse::PendingTool;
 use think::ThinkSplitter;
 
+/// 429 `error.code` / `error.type` values that mean billing or quota, not a
+/// rate limit (#982): waiting won't clear them, so the request fails on the
+/// first attempt instead of parking the endpoint. z.ai's balance / quota /
+/// plan group (`1113`, `1308`–`1321`; its rate limits are `1302`/`1305`) and
+/// OpenAI's billing shapes — per both providers' error-code docs.
+pub(crate) const NON_RETRYABLE_429: &[&str] = &[
+    "1113",
+    "1308",
+    "1309",
+    "1310",
+    "1311",
+    "1313",
+    "1314",
+    "1315",
+    "1316",
+    "1317",
+    "1318",
+    "1319",
+    "1320",
+    "1321",
+    "insufficient_quota",
+    "credit_balance_exhausted",
+    "organization_spend_limit_exceeded",
+    "project_spend_limit_exceeded",
+    "organization_usage_limit_exceeded",
+];
+
 /// z.ai GLM Coding Plan (dedicated tier) — entanglement's default base URL.
 pub const ZAI_CODING_PLAN_BASE: &str = "https://api.z.ai/api/coding/paas/v4";
 /// z.ai general (pay-as-you-go) tier.
@@ -181,6 +208,7 @@ impl Llm for OpenAiLlm {
                 limits,
                 limits.estimate_tokens(&body),
                 req.retry,
+                NON_RETRYABLE_429,
                 || {
                     let mut request = self.http.client().post(&url);
                     if let Some(key) = &self.api_key {
@@ -217,7 +245,7 @@ impl Llm for OpenAiLlm {
                 if let Some(retry_after) = retry_after {
                     tracing::warn!(retry_after = ?retry_after, "rate limited, backing off");
                     return Err(anyhow::anyhow!(
-                        "openai-compat rate limited, retry after {:?}",
+                        "openai-compat rate limited, retry after {:?}: {text}",
                         retry_after
                     ));
                 }

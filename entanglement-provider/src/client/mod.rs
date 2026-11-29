@@ -23,6 +23,8 @@
 //! for the server's `Retry-After` (or a patient self-computed wait, ≈5 s
 //! ramping to ≈10 min) and retries until it clears or
 //! `rate_limit_max_elapsed` is spent — never consuming the failure budget.
+//! A 429 whose body names a billing/quota code the wire lists (#982) is no
+//! rate limit: it fails on the first attempt and parks nothing.
 //! The cool-down lives in the limiter, so every caller of the endpoint waits
 //! it out together.
 
