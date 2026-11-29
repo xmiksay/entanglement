@@ -104,7 +104,7 @@ fn wire_config(
     catalog: &Catalog,
     user_config: &config::Config,
 ) -> Option<(EngineConfig, ModelInfo)> {
-    let model = resolve_model(entry, user_config);
+    let model = model_for(entry, user_config);
     // The same resolution as a live switch (#218), so startup and `SetModel`
     // bind wire/base/key identically.
     let resolved = resolve_entry(entry, &model, http_client).ok()?;
@@ -124,7 +124,7 @@ fn wire_config(
 
 /// Model id from `{NAME}_MODEL` env, else the user config's `model`, else the
 /// entry's `default_model` (env > config > catalog default).
-fn resolve_model(entry: &ProviderEntry, user_config: &config::Config) -> String {
+fn model_for(entry: &ProviderEntry, user_config: &config::Config) -> String {
     let name = entry.name.to_uppercase();
     env_nonempty(&format!("{name}_MODEL"))
         .or_else(|| user_config.model.clone())

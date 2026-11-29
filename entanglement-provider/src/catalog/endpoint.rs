@@ -60,13 +60,14 @@ impl ProviderEntry {
         })
     }
 
-    /// This entry over its [twin](Self::builtin_twin)'s facts: what the
-    /// entry sets wins, what it leaves unset comes from the twin — limit
-    /// axes, the thinking dialect, each model field, and every model it
-    /// doesn't list. The twin's flags are facts about its own endpoint, so an
-    /// entry can add to them but not switch them off (`prompt_cache_key`, a
-    /// model's thinking/vision support, a sampling ban). An entry that went
-    /// through the catalog merge already carries them; this is a no-op there.
+    /// This entry over its [twin](Self::builtin_twin)'s facts: every field
+    /// the entry leaves unset (`None`) comes from the twin — limit axes, the
+    /// thinking dialect, each optional model field — and so does every model
+    /// it doesn't list. A flag (`prompt_cache_key`, a listed model's
+    /// `supports_*`/`thinking_required`) has no unset state, so the entry's
+    /// own value stands. An entry that went through the catalog merge
+    /// already carries the twin's values, so a user override there keeps
+    /// working.
     pub(crate) fn with_builtin_facts(&self) -> ProviderEntry {
         let mut entry = self.clone();
         let Some(twin) = self.builtin_twin() else {
@@ -74,7 +75,6 @@ impl ProviderEntry {
         };
         entry.limits = entry.limits.or(twin.limits);
         entry.thinking_control = entry.thinking_control.or(twin.thinking_control);
-        entry.prompt_cache_key |= twin.prompt_cache_key;
         for known in &twin.models {
             match entry.models.iter_mut().find(|m| m.id == known.id) {
                 Some(model) => model.fill_from(known),
@@ -89,23 +89,24 @@ impl ModelEntry {
     /// Take every field this entry leaves unset from `known`, the embedded
     /// catalog's entry for the same model on the same endpoint.
     fn fill_from(&mut self, known: &ModelEntry) {
-        // Destructured so a new field can't be skipped silently.
+        // Destructured so a new field can't be skipped silently. The flags
+        // are the entry's own claim: a `bool` has no unset state to fill.
         let ModelEntry {
             id: _,
             display_name,
             context_window,
             max_output_tokens,
-            supports_thinking,
-            supports_vision,
+            supports_thinking: _,
+            supports_vision: _,
             thinking_budget_tokens,
             thinking_style,
             thinking_format,
             replay_thinking,
-            supports_temperature,
+            supports_temperature: _,
             default_temperature,
             default_reasoning_effort,
             effort_tiers,
-            thinking_required,
+            thinking_required: _,
             limits,
             pricing,
         } = known;
@@ -114,18 +115,13 @@ impl ModelEntry {
         }
         self.context_window = self.context_window.or(*context_window);
         self.max_output_tokens = self.max_output_tokens.or(*max_output_tokens);
-        self.supports_thinking |= supports_thinking;
-        self.supports_vision |= supports_vision;
         self.thinking_budget_tokens = self.thinking_budget_tokens.or(*thinking_budget_tokens);
         self.thinking_style = self.thinking_style.or(*thinking_style);
         self.thinking_format = self.thinking_format.or(*thinking_format);
         self.replay_thinking = self.replay_thinking.or(*replay_thinking);
-        // Defaults to true: only the known model's ban carries information.
-        self.supports_temperature &= supports_temperature;
         self.default_temperature = self.default_temperature.or(*default_temperature);
         self.default_reasoning_effort = self.default_reasoning_effort.or(*default_reasoning_effort);
         self.effort_tiers = self.effort_tiers.or(*effort_tiers);
-        self.thinking_required |= thinking_required;
         self.limits = self.limits.or(*limits);
         self.pricing = self.pricing.or(*pricing);
     }
@@ -169,7 +165,7 @@ mod tests {
     }
 
     #[test]
-    fn the_entrys_own_values_win_and_listed_models_keep_the_known_facts() {
+    fn the_entrys_own_values_win_and_listed_models_take_the_unset_facts() {
         // nexial's shape: the row lists the model with its window only.
         let row = entry(
             "name: row-1\nwire: anthropic\ndefault_model: claude-sonnet-5\n\
@@ -184,8 +180,10 @@ mod tests {
         let known = catalog
             .model("anthropic", "claude-sonnet-5")
             .expect("embedded");
-        assert_eq!(own.anthropic_spec(), known.anthropic_spec());
-        assert!(!own.supports_temperature, "the known sampling ban stays");
+        assert_eq!(own.thinking_style, known.thinking_style);
+        assert_eq!(own.effort_tiers, known.effort_tiers);
+        assert_eq!(own.max_output_tokens, known.max_output_tokens);
+        assert!(own.supports_temperature, "a flag is the row's own claim");
         assert!(full.model("claude-fable-5-1").is_some());
     }
 
@@ -199,6 +197,17 @@ mod tests {
         let full = row.with_builtin_facts();
         assert_eq!(full.thinking_control, Some(ThinkingControl::Zai));
         assert!(full.model("glm-5.3").is_some());
+    }
+
+    #[test]
+    fn a_user_override_of_a_flag_survives() {
+        // skutter's merged `openai` entry with the hint switched off.
+        let mut openai = Catalog::builtin()
+            .provider("openai")
+            .cloned()
+            .expect("openai");
+        openai.prompt_cache_key = false;
+        assert!(!openai.with_builtin_facts().prompt_cache_key);
     }
 
     #[test]

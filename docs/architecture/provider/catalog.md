@@ -69,16 +69,16 @@ key — it never names a wire client, a base-URL constant or a resolver.
 `ProviderEntry::endpoint()` is the base requests go to (`base_url`, else the
 wire's default). An entry on an endpoint the embedded catalog knows — same
 `wire`, same normalized base URL, whatever its `name` — takes from the
-embedded entry whatever it leaves unset: unset `limits` axes,
-`thinking_control`, and **every model it does not list** (with that model's
-limits, thinking/effort facts, context window); a model it does list keeps
-its own values and takes each unset field from the embedded model. The
-embedded flags are facts about that endpoint, so an entry can add to them but
-not switch them off: `prompt_cache_key`, a model's
-`supports_thinking`/`supports_vision`/`thinking_required`, and a
-`supports_temperature: false` sampling ban. For an entry that already went
-through the merge above (skutter's catalog) this adds nothing. An unknown
-endpoint (a proxy) gets only what its entry says.
+embedded entry everything it leaves unset (`None`): `limits` axes,
+`thinking_control`, each optional field of a model it lists (context window,
+thinking style/format, effort tiers, …), and **every model it does not list**
+whole. A flag has no unset state, so the entry's own value stands:
+`prompt_cache_key`, and a listed model's `supports_thinking`/
+`supports_vision`/`supports_temperature`/`thinking_required` — list a model
+only to describe or override it, flags included. An entry that already went
+through the merge above (skutter's catalog) carries the embedded values, so a
+user override there keeps working. An unknown endpoint (a proxy) gets only
+what its entry says.
 
 ### Advanced catalog (wire facts)
 

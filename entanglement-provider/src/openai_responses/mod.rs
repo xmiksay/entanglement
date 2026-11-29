@@ -43,7 +43,7 @@ pub(crate) struct OpenAiResponsesLlm {
     default_model: String,
     limits: LimitsResolver,
     /// Resolves the request model's thinking facts per request (#550 shape,
-    /// mirroring [`crate::OpenAiLlm`]) — here only the effort clamp is used.
+    /// mirroring [`crate::openai::OpenAiLlm`]) — here only the effort clamp is used.
     thinking_spec: crate::ThinkingSpecResolver,
     http: HttpClient,
 }
