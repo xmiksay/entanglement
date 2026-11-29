@@ -20,8 +20,9 @@ streaming LLM queries.
 | Anthropic | `/v1/messages` | `ANTHROPIC_API_KEY` | `ANTHROPIC_MODEL` (`claude-sonnet-5`) |
 | Gemini | `:streamGenerateContent` | `GEMINI_API_KEY` | `GEMINI_MODEL` (`gemini-2.5-flash`) |
 
-z.ai / OpenAI / Ollama share one `OpenAiLlm` client; Anthropic and Gemini each
-have their own client (distinct content-block formats). `EchoLlm` is a
+Build a backend from a `ProviderEntry` and its key with
+`factory_for(&entry, key, &http)` / `resolve_model(&entry, model, key, &http)`;
+the wire clients themselves are private. `EchoLlm` is a
 deterministic offline backend for tests and demos; an embedder opts into it
 explicitly (`skutter` selects it only with `ENTANGLEMENT_PROVIDER=echo`).
 

@@ -109,7 +109,7 @@ fn wire_config(
     // bind wire/base/key identically.
     let resolved = resolve_entry(entry, &model, http_client).ok()?;
     eprintln!("skutter: provider={} model={model}", entry.name);
-    let info = model_info_for(entry, &model, catalog, &resolved);
+    let info = model_info_for(entry, &model);
     Some((
         EngineConfig {
             llm_factory: resolved.llm_factory,
@@ -148,10 +148,15 @@ fn resolve_entry(
         ),
         None => None,
     };
+    entanglement_provider::resolve_model(&with_env_base(entry), model, key.as_deref(), http_client)
+        .map_err(|e| e.to_string())
+}
+
+/// `entry` with its base URL as [`base_from`] resolves it.
+fn with_env_base(entry: &ProviderEntry) -> ProviderEntry {
     let mut entry = entry.clone();
     entry.base_url = base_from(env_nonempty, &entry);
-    entanglement_provider::resolve_model(&entry, model, key.as_deref(), http_client)
-        .map_err(|e| e.to_string())
+    entry
 }
 
 /// Endpoint base URL: `{NAME}_API_BASE` env > the entry's `base_url` (the
@@ -179,18 +184,12 @@ pub(crate) fn build_model_resolver(catalog: Catalog, http_client: HttpClient) ->
     })
 }
 
-/// Summarize the chosen model against the catalog (display name), its context
-/// window from the resolution — which, like a live switch, fills in the
-/// embedded facts of a known endpoint the entry doesn't list.
-fn model_info_for(
-    entry: &ProviderEntry,
-    model: &str,
-    catalog: &Catalog,
-    resolved: &ResolvedModel,
-) -> ModelInfo {
-    let mut info = ModelInfo::from_catalog(catalog.model(&entry.name, model), model);
-    info.context_window = resolved.context_window.and_then(|w| u32::try_from(w).ok());
-    info
+/// Summarize the chosen model from the entry the resolution sees — its
+/// endpoint's embedded facts filled in — so a model known only through the
+/// endpoint gets both its display name and its window.
+fn model_info_for(entry: &ProviderEntry, model: &str) -> ModelInfo {
+    let full = with_env_base(entry).with_builtin_facts();
+    ModelInfo::from_catalog(full.model(model), model)
 }
 
 /// Per-model USD pricing keyed by model id, flattened across every provider in
@@ -297,5 +296,22 @@ mod tests {
         );
         let zai = user.provider("zai").unwrap();
         assert_eq!((zai.limits.rpm, zai.limits.concurrency), (Some(7), Some(2)));
+    }
+
+    #[test]
+    fn model_info_takes_name_and_window_from_the_endpoints_facts() {
+        // A user entry under its own name on Anthropic's endpoint, listing
+        // nothing: both fields come from the same filled entry.
+        let user = catalog_with_user(
+            "providers:\n  - name: my_claude\n    wire: anthropic\n    \
+             key_env: MY_CLAUDE_KEY\n    default_model: claude-sonnet-5\n",
+        );
+        let entry = user.provider("my_claude").unwrap();
+        let info = model_info_for(entry, "claude-sonnet-5");
+        assert_eq!(info.display_name, "Claude Sonnet 5");
+        assert_eq!(info.context_window, Some(1_000_000));
+        let unknown = model_info_for(entry, "claude-next");
+        assert_eq!(unknown.display_name, "claude-next");
+        assert_eq!(unknown.context_window, None);
     }
 }
