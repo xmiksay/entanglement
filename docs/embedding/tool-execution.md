@@ -48,7 +48,8 @@ file-backed `state::FileGrantStore` (the managed `grants.yml`) from the
 `state::Stores` it builds at boot. The same holds for MCP state: `AvailableMcp` keeps OAuth
 credentials and last-seen tool names in memory unless the head passes
 `.with_token_store(..)` / `.with_tool_cache(..)`. The global server roster
-answering `McpList`/`McpAdd`/`McpRemove`/`McpAuth`, live add/remove and the
+answering `McpList`/`McpAdd`/`McpRemove`/`McpAuth` — frames of `skutter`'s
+own protocol, not the engine's (#939) — live add/remove and the
 OAuth browser/device flows are `skutter`'s (`skutter::mcp`, #932); an
 embedder connects through `AvailableMcp` or `McpScopes`, and a head that
 manages servers live builds on `mcp::connect_client` and

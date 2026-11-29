@@ -23,13 +23,12 @@ table below.
 ```
 InMsg    : Prompt | Approve | Reject | ToolResult | AnswerQuestion | Stop
           | SetMode | SetModel | SetGeneration | SetSessionMeta | Oneshot | Spawn
-          | ListSessions | ListQuestions | ListOperations | ListPending | ReplayFrom | CloseSession
-          | McpList | McpAdd | McpRemove | McpAuth
+          | ListSessions | ListQuestions | ListOperations | ListPending | CloseSession
           | RevertFiles | ForkSession | SetWorkdir | HibernateSession (trusted-only) | Resume (internal, not serialized) (harness → engine)
-OutEvent : SessionStarted | SessionEnded | SessionHibernated | SessionList | QuestionList | OperationList | PendingList | History | Status
+OutEvent : SessionStarted | SessionEnded | SessionHibernated | SessionList | QuestionList | OperationList | PendingList | Status
           | AgentChanged | ModeChanged | ModelChanged | GenerationChanged | SessionMetaChanged | WorkdirChanged
           | ParentChanged
-          | McpList | McpChanged | McpAuthChanged | Throttle | PersistenceDegraded | PersistenceRecovered
+          | Throttle | PersistenceDegraded | PersistenceRecovered
           | Plan | TextDelta | ReasoningDelta
           | ToolCallDelta | ToolCall | ToolRequest | ApprovalResolved | ToolExec | UserQuestion
           | ToolOutput | TaskList | Usage | Error | Done | Compacted | FileChange | PlanChanged
@@ -39,6 +38,9 @@ OutEvent : SessionStarted | SessionEnded | SessionHibernated | SessionList | Que
 
 Every frame is **session-scoped** (one connection multiplexes many sessions via
 `SessionId`) and content frames carry a monotonic `seq` for dedup/ordering.
+`skutter`'s own frames — the MCP admin ops (`McpList`/`McpAdd`/`McpRemove`/
+`McpAuth`) and the history query (`ReplayFrom` → `History`) — are its coding
+protocol extension, not engine variants (#939).
 
 ## Four interfaces, one ABI
 

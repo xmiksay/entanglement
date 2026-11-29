@@ -83,11 +83,14 @@ and [ADR-0007](../adr/archive/0007-streaming-llm-and-provider-crate.md)): provid
   the runtime's public API only. Its library (`host`, `serve`,
   `slash_commands`, `hooks`, `state`, `config`, `watch`, `session_store`,
   `persistence`, `history`, `file_backup`, `agents`, `skills`, `layers`,
-  `system_prompt`, `aux_llm`, `session_title`, `narrate`, `mcp`, `inspect`,
-  `logging`, `tool_vocab`) is
+  `system_prompt`, `aux_llm`, `session_title`, `narrate`, `mcp`, `protocol`,
+  `inspect`, `logging`, `tool_vocab`) is
   what its integration tests drive; the binary holds the heads (`pipe`/`run`/`tui`, dispatched by
   `heads`), the clap surface (`args`) and the startup wiring (`providers`/
-  `factories` → `engine_setup` → `boot` → `services`, #737).
+  `factories` → `engine_setup` → `boot` → `services`, #737). Its own frames —
+  the MCP admin ops and the history query — are `protocol`'s coding
+  extension on a `CodingBus` beside the engine's (#939,
+  [heads §6](heads/stdio-and-serve.md#skutters-coding-protocol-extension-939)).
 
 **Responsibility relocation is mostly landed:** the host-tool *implementations*
 now live in `entanglement-runtime` (✅ #57, §8) — as does the `Tool` trait +
@@ -129,4 +132,6 @@ and the loop counters — no cached tool set (the schemas come from
   calls it at teardown, before the bounded persistence drain (#545).
 
 This **is** the ABI. The other three heads are adapters that translate their
-wire format to/from `InMsg`/`OutEvent`. Adding a head never touches the engine.
+wire format to/from `InMsg`/`OutEvent`. Adding a head never touches the engine;
+a frame only one head answers is that head's own, never an engine variant
+(#939: `skutter`'s coding extension).

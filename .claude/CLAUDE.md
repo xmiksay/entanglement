@@ -33,7 +33,7 @@ Four crates, dependency direction `provider (leaf) ← core ← runtime ← skut
 | `entanglement-provider` | leaf: the `Llm` trait + DTOs, all LLM clients (OpenAI-compat, Anthropic, Gemini, Responses — crate-private; a backend is built only by `factory_for`/`resolve_model` from a catalog entry + key, #940), per-endpoint pool/retry/rate-limit, the YAML catalog, the MCP client mechanism (HTTP transport + OAuth). [provider](../docs/architecture/provider.md) | no `entanglement-*` deps; owns `reqwest`. |
 | `entanglement-core` | actor engine: `Holly`, protocol, turn loop, `Context`. Advertises tool *schemas* only — no executable tools, no policy. Re-exports the provider ABI. [engine](../docs/architecture/engine.md) | no UI/web-server deps (`clap`/`axum`/`crossterm`/`ratatui`); `make tree` enforces. |
 | `entanglement-runtime` | embedder library: `Tool`/`ToolRegistry`, permission dispatch, sub-agents, the persistence tap over a `RecordSink` + the log record types. Ships no host tool and keeps no filesystem-root logic (#968). Reads no config/env file and resolves no user dir — the embedder hands it plain values (#967). Stores no session log, loads no agent/skill file, runs no aux model, keeps no global MCP roster (#932). No binary. Features `provider`/`mcp-http`, both default ([ADR-0025](../docs/adr/archive/0025-runtime-cargo-feature-gates.md), changed by #931, #968, #932, #933); `rhai` is native (#933). [gates & host tools](../docs/architecture/gates-and-host-tools.md) | default and `--no-default-features` stay CLI/TUI/web-server-free; `make check-lean` enforces. |
-| `skutter` | the coding CLI (binary `skutter`, `publish = false`): `run`/`pipe`/`tui`/`serve` + `sessions`/`inspect`/`config set-key`, the host tools with their containment, escape-root check, `/cd` and bwrap sandbox (#968), user slash commands, lifecycle hooks (#964), the file-backed grants/MCP/escape-root stores (#966), the layered `config.yml` + managed pin files + definitions watcher + key writer (#967), the on-disk session store + file sink + `ReplayFrom` answerer + per-write backups, file-based agents/skills + system-prompt assembly, the aux models (titles, narrator), the global MCP roster + live add/remove + OAuth flows (#932), log setup. Built on the runtime's public API. [heads & persistence](../docs/architecture/heads-and-persistence.md) | the only crate allowed `clap`/`axum`/`ratatui`/`crossterm`. |
+| `skutter` | the coding CLI (binary `skutter`, `publish = false`): `run`/`pipe`/`tui`/`serve` + `sessions`/`inspect`/`config set-key`, the host tools with their containment, escape-root check, `/cd` and bwrap sandbox (#968), user slash commands, lifecycle hooks (#964), the file-backed grants/MCP/escape-root stores (#966), the layered `config.yml` + managed pin files + definitions watcher + key writer (#967), the on-disk session store + file sink + `ReplayFrom` answerer + per-write backups, file-based agents/skills + system-prompt assembly, the aux models (titles, narrator), the global MCP roster + live add/remove + OAuth flows (#932), its coding protocol extension — the MCP admin and `ReplayFrom` frames on a `CodingBus` (#939), log setup. Built on the runtime's public API. [heads & persistence](../docs/architecture/heads-and-persistence.md) | the only crate allowed `clap`/`axum`/`ratatui`/`crossterm`. |
 
 ## Commands — drive through `make`
 
@@ -130,17 +130,19 @@ The permission **mode** has no env var by design (`--mode` > `config.yml`
 ## The contract (read before touching the engine)
 
 `entanglement-core/src/protocol/in_msg.rs` and `out_event.rs` are the single
-set of types every head uses ([protocol](../docs/architecture/protocol.md)):
+set of engine types every head uses ([protocol](../docs/architecture/protocol.md));
+`skutter`'s own frames (MCP admin, `ReplayFrom`/`History`) are its coding
+extension `skutter::protocol` on a `CodingBus`, never engine variants (#939,
+[heads §6](../docs/architecture/heads/stdio-and-serve.md#skutters-coding-protocol-extension-939)):
 
 ```
 InMsg    : Prompt | Approve | Reject | ToolResult | AnswerQuestion | Stop
           | SetMode | SetModel | SetGeneration | SetSessionMeta | Oneshot | Spawn
-          | ListSessions | ListQuestions | ListOperations | ListPending | ReplayFrom | CloseSession
-          | McpList | McpAdd | McpRemove | McpAuth
+          | ListSessions | ListQuestions | ListOperations | ListPending | CloseSession
           | RevertFiles | ForkSession | SetWorkdir | HibernateSession | Resume (internal, not serialized)
 OutEvent : SessionStarted | SessionEnded | SessionHibernated | SessionList | QuestionList | OperationList | PendingList
-          | History | Status | AgentChanged | ModeChanged | ModelChanged | GenerationChanged | SessionMetaChanged
-          | WorkdirChanged | ParentChanged | McpList | McpChanged | McpAuthChanged | Throttle
+          | Status | AgentChanged | ModeChanged | ModelChanged | GenerationChanged | SessionMetaChanged
+          | WorkdirChanged | ParentChanged | Throttle
           | PersistenceDegraded | PersistenceRecovered
           | Plan | TextDelta | ReasoningDelta | ToolCallDelta | ToolCall | ToolRequest | ApprovalResolved
           | ToolExec | UserQuestion | ToolOutput | TaskList | Usage | Error | Done | Compacted | FileChange | PlanChanged
@@ -175,7 +177,7 @@ doc, never here**:
   refused variant + why: [protocol §2 trusted/untrusted split](../docs/architecture/protocol/sessions.md) ([ADR-0069](../docs/adr/archive/0069-trusted-untrusted-wire-frame-split.md)).
 - **Session-multiplexed** — every frame carries `SessionId`; `(session, seq)`
   is unique per authored event and delivered in seq order; one task per id;
-  `List*`/`McpList` are correlation-id queries
+  `List*` are correlation-id queries
   ([protocol](../docs/architecture/protocol.md), [ADR-0068](../docs/adr/archive/0068-shared-per-session-seq-counter.md)/[ADR-0239](../docs/adr/archive/0239-retired-session-keeps-a-seq-high-water.md)/[ADR-0244](../docs/adr/archive/0244-seq-order-leases-and-one-task-per-id.md)).
 - **Model/generation switching is live; aux models resolve per purpose**
   ([engine](../docs/architecture/engine.md), [heads §6d](../docs/architecture/heads/keys-and-aux-models.md), [ADR-0063](../docs/adr/archive/0063-realtime-model-provider-switch.md)/[ADR-0154](../docs/adr/archive/0154-per-purpose-auxiliary-models.md)).

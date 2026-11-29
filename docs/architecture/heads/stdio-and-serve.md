@@ -27,7 +27,8 @@ split, pluggable persistence/policy, approval-across-restart) is covered in
 - **ABI** — `holly.send()` / `holly.subscribe()`. Done.
 - **stdio** (`skutter run` / `skutter pipe`): one-shot `run [--format text|json]
   [--agent <name>] [--session <id> | --resume <id>] [--mode <mode>]`; bidirectional
-  `pipe` NDJSON (`InMsg` in, `OutEvent` out). `skutter sessions` lists past root
+  `pipe` NDJSON (`InMsg` in, `OutEvent` out — plus `skutter`'s coding
+  extension, below). `skutter sessions` lists past root
   sessions for the cwd (see §6b). `run` has no interactive user to answer a
   `ToolRequest` (most commonly the escape-root gate forcing a prompt for an
   out-of-root path even under a profile's `Allow`, ADR-0109) or a `propose_plan`
@@ -135,7 +136,8 @@ split, pluggable persistence/policy, approval-across-restart) is covered in
   frames (every event, so a client sees `ApprovalResolved` for a card another
   socket or the TUI answered, [ADR-0240](../../adr/archive/0240-approval-resolved-event.md)), each inbound text frame parsed into an `InMsg` and routed through the
   **untrusted** `send_from_wire` (#155) so a forged `ToolResult`/`Spawn`/`Resume`
-  is refused per-frame (a non-JSON line falls back to a `Prompt` on the socket's
+  is refused per-frame (a coding-extension frame instead goes to the coding bus
+  when wire-allowed, below) (a non-JSON line falls back to a `Prompt` on the socket's
   own default session, `pipe` parity); a 30s ping keeps an idle socket alive and
   a `broadcast::Lagged` is a dropped-events gap → `continue`, never a silent
   relay death (#158). Graceful shutdown on Ctrl-C **or SIGTERM**; a live
@@ -208,3 +210,35 @@ split, pluggable persistence/policy, approval-across-restart) is covered in
 ---
 
 Next: [§6 — The TUI head](tui.md)
+
+### `skutter`'s coding protocol extension (#939)
+
+The engine's `InMsg`/`OutEvent` carry only what an embedder uses. The frames
+only `skutter` answers — the global MCP roster's admin ops and the
+session-log history query — are its own protocol, `skutter::protocol`:
+
+```
+CodingMsg   = McpList{correlation_id}                     // → McpList; wire-allowed
+            | McpAdd{name,config:McpServerSpec}           // → McpChanged; trusted-only (ADR-0124)
+            | McpRemove{name}                             // → McpChanged; trusted-only
+            | McpAuth{name,action}                        // → McpAuthChanged; trusted-only (ADR-0153)
+            | ReplayFrom{session,correlation_id,after_seq}  // → History; wire-allowed (#160)
+CodingEvent = McpList{correlation_id,servers:[McpServerStatus]}
+            | McpChanged{name,action,error?}
+            | McpAuthChanged{status}
+            | History{correlation_id,session,events:[OutEvent]}
+```
+
+The JSON shape of each frame is the one 0.7 carried as an engine frame, so a
+wire client sees no change. In process they ride a `CodingBus` — the twin of
+`Holly`'s inbox/outbox, a `broadcast` pair built in `services`: the TUI's
+`/mcp` sends on it directly (trusted, in process), the MCP responder
+(`mcp::spawn_mcp_responder`), the `config.yml` writer and the history
+responder (`history::spawn_history_responder`) answer on it. The wire heads
+(`pipe`, `serve`) parse a line with `protocol::Frame::parse` — engine first;
+the kinds never overlap — relay a coding frame only when
+`CodingMsg::wire_allowed` (the two read-only queries; a `ReplayFrom` claims
+its session on `serve` like any session frame), and relay the bus's events
+beside the engine's. A coding event never reaches the engine's outbox, so the
+persistence tap never logs one (a 0.7 tap logged `History` replies; those
+records read back as retired kinds).

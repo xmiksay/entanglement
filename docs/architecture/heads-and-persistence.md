@@ -6,7 +6,7 @@ This module is split into the pages below, one per seam; each stays under the 40
 
 | page | covers |
 | --- | --- |
-| [stdio-and-serve](heads/stdio-and-serve.md) | §6 — Heads: ABI, stdio & WebSocket |
+| [stdio-and-serve](heads/stdio-and-serve.md) | §6 — Heads: ABI, stdio & WebSocket; `skutter`'s coding protocol extension (#939) |
 | [tui](heads/tui.md) | §6 — The TUI head |
 | [tui-controls](heads/tui-controls.md) | §6 — The TUI head: lifecycle controls, commands & editor |
 | [keys-and-aux-models](heads/keys-and-aux-models.md) | §6c–§6d — Managed key file, onboarding & auxiliary models |

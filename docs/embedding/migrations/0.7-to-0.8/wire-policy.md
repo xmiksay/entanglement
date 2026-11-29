@@ -31,7 +31,8 @@ let cfg = EngineConfig {
   `..EngineConfig::default()` needs nothing. A `match` over `ConfigError`
   gains the `NotWireAdmittable` arm.
 - **Unchanged:** `ListSessions`, `ListQuestions`, `ListOperations`,
-  `ListPending` and `McpList` stay wire frames. #937 first proposed turning
+  `ListPending` and `McpList` stay wire frames (`McpList` as a `skutter`
+  frame since #939, [protocol split](protocol-split.md)). #937 first proposed turning
   them into `Holly` methods; that part was dropped, so the `skutter serve`
   reconnect/wake path (ADR-0247), nexial's listing and the
   `ListPending`-after-`Approve` ordering stay as in 0.7.

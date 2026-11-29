@@ -68,7 +68,7 @@ loop {
 ```
 
 `OutEvent::session()` returns `None` for the supervisor-global query replies
-(`SessionList`, `QuestionList`, `OperationList`, `PendingList`, `McpList` —
+(`SessionList`, `QuestionList`, `OperationList`, `PendingList` —
 [ADR-0072](../adr/archive/0072-protocol-warts-settled-before-serve.md)), so the filter
 above passes none of them. Several of these replies **do carry tenant data**,
 and an unscoped query covers every session in the process:

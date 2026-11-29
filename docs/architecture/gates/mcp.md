@@ -110,8 +110,8 @@ same permission modes as `read`/`bash`. Their schemas are **never advertised**
     discovery/registration entirely — those run only during an explicit
     `/mcp connect`. Tokens refresh on expiry and once more on a `401`; every
     `Debug` impl redacts secrets. Driven by the trusted-only, **wire-refused**
-    `InMsg::McpAuth { name, action: Connect|Check|Disconnect }` →
-    `OutEvent::McpAuthChanged` (a forged connect would open a browser and mint a
+    `CodingMsg::McpAuth { name, action: Connect|Check|Disconnect }` →
+    `CodingEvent::McpAuthChanged` (`skutter`'s coding protocol, #939; a forged connect would open a browser and mint a
     durable credential; even `Check` mutates state by refreshing), answered by the
     same `skutter::mcp::spawn_mcp_responder` that answers `McpList` (the flows are
     `skutter::mcp::oauth_ops`, #932) — each op detached, since

@@ -4,7 +4,10 @@
 
 ## 2. Wire protocol (`protocol.rs` + `protocol/`) — [ADR-0002](../../adr/archive/0002-session-multiplexed-protocol.md)
 
-One set of serde-tagged types crosses every transport:
+One set of serde-tagged types crosses every transport. It carries only the
+engine protocol: a head's own frames live in that head — `skutter`'s MCP
+admin ops and history query are its coding extension (#939,
+[heads §6](../heads/stdio-and-serve.md#skutters-coding-protocol-extension-939)).
 
 ```
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -33,11 +36,6 @@ InMsg    = Prompt{session,content:[ContentPart]} | Approve{session,request_id,sc
          | ListQuestions{correlation_id,session?}   // supervisor-global query; every open ask_user question, or one session's when session is set → QuestionList reply (#515, ADR-0146)
          | ListOperations{correlation_id,session?}   // supervisor-global query; every pending job/script/sub-agent, or one session's when session is set → OperationList reply (#607, ADR-0161 §6); wire-allowed — reads the caller's own outstanding work, mutates nothing
          | ListPending{correlation_id,root?}   // supervisor-global query; every tool call parked awaiting Approve/Reject, or only root's live spawn sub-tree when root is set → PendingList reply (#726, ADR-0217); wire-allowed — read-only
-         | McpList{correlation_id}   // supervisor-global query; live MCP servers → McpList reply (#375)
-         | McpAdd{name,config:McpServerSpec}   // hot-connect: changes only the in-memory server set → McpChanged (#375); persisting is the head's, on McpChanged (skutter writes config.yml, #966, gates/mcp-config-and-live.md); trusted-only, wire-refused (ADR-0124)
-         | McpRemove{name}   // hot-disconnect: changes only the in-memory server set → McpChanged (#375); persisting the removal is the head's (#966); trusted-only, wire-refused (ADR-0124)
-         | McpAuth{name,action}   // OAuth Connect|Check|Disconnect for an MCP server → McpAuthChanged (ADR-0153); trusted-only, wire-refused — a forged Connect opens a browser and mints a durable credential
-         | ReplayFrom{session,correlation_id,after_seq}   // late-subscriber history fetch → History (#160, ADR-0072)
          | CloseSession{session}   // explicit destroy → SessionEnded, tombstones the id (#21)
          | HibernateSession{session}   // trusted-only: evict memory, NO tombstone → SessionHibernated, resumable (#318, ADR-0077)
          | Resume{session,records}   // internal, not serialized (#[serde(skip)]); replay log → session (§6b); refused with a supervisor Error for a closed, live, or compacted-away id (the last names the end of its chain to resume instead, ADR-0243)
@@ -49,13 +47,9 @@ OutEvent = SessionStarted{session,parent?,predecessor?,agent,model?,root,ts,user
          | QuestionList{correlation_id,questions:[PendingQuestion]}   // reply to InMsg::ListQuestions, no seq/session (#515, ADR-0146); PendingQuestion = {session,request_id,questions:[Question]}
          | OperationList{correlation_id,operations:[OperationInfo]}   // reply to InMsg::ListOperations, no seq/session (#607, ADR-0161 §6); OperationInfo = {session,kind:"job"|"agent"|"script",handle,launched_by,elapsed_secs,status:"running"|"complete"}
          | PendingList{correlation_id,approvals:[PendingApproval]}   // reply to InMsg::ListPending, no seq/session (#726, ADR-0217); PendingApproval = {session,request_id,kind:"tool"|"plan"|"mode"|"rhai",tool,input,reason,scopes:[ApprovalScope],since_ms,card_reason?,detached?} — tool/input/scopes/card_reason/detached identical to the ToolRequest that prompted (its reason/scopes); ask_user parks excluded (ListQuestions lists those)
-         | McpList{correlation_id,servers:[McpServerStatus]}   // reply to InMsg::McpList, no seq/session (#375); every registered server, connected or not (ADR-0226: registered = available); McpServerStatus.auth? = OAuth posture (ADR-0153)
-         | McpChanged{name,action,error?}   // MCP server hot-added/removed, no seq; reply to McpAdd/McpRemove (#375); `error` set = refused/failed, nothing changed (ADR-0226) — or, when it follows a success for the same server, the head could not persist the change, which then holds for this process only (#966, gates/mcp-config-and-live.md)
-         | McpAuthChanged{status}   // MCP OAuth state change, no seq/session; reply to McpAuth — a Connect emits twice, interim authorize_url then outcome (ADR-0153)
          | Throttle{endpoint,throttled,in_flight,cap,waiters,shared_leases?,retry_in_ms?,pacing_in_ms?}   // LLM endpoint throttle transition, no seq/session — per-endpoint not per-session (#517, ADR-0141); emitted only on enter/exit, not every poll
          | PersistenceDegraded{root,error}   // the persistence tap can't append to root's session log, no seq/session — root is payload, not routing (#767, ADR-0141's model); once per outage, on its first failure
          | PersistenceRecovered{root,lost}   // root's outage ended: its gap tombstone landed recording `lost` records, no seq/session (#767); none if the outage never ends
-         | History{correlation_id,session,events:[OutEvent]}   // reply to ReplayFrom; content past the cursor, no seq (#160, ADR-0072)
          | Status{session,state}              // point-in-time, no seq
          | ModeChanged{session,mode}   // point-in-time, no seq; reply to SetMode and, unconditionally, once at session start mirroring AgentChanged — core carries mode as an opaque String and never evaluates it (#560, ADR-0207 §2/§9)
          | WorkdirChanged{session,dir}   // point-in-time, no seq; the validated absolute workdir — reply to SetWorkdir, and at session start/resume whenever the session has one; replay-folded by overwrite. The model learns it from the per-round trailing notice, never Context or the system prompt (#764, ADR-0224)
@@ -94,7 +88,7 @@ OutEvent = SessionStarted{session,parent?,predecessor?,agent,model?,root,ts,user
 `NestedCall`/`NestedCallSummary` carry `session` (so every head routes them
 like any session event) but no `seq`, and `OutEvent::is_live_only()` is true
 for exactly these two: the persistence tap skips them, so they never reach a
-session log, `ReplayFrom`'s `History` or `Context`. They are derived display
+session log, `skutter`'s `ReplayFrom` history or `Context`. They are derived display
 data — the outer `rhai` `ToolExec`/`ToolOutput` stays the content record — and
 the runtime emits them through `Holly::emit_live`, which refuses any other
 variant. `parent_request_id` (not `request_id`) names the `rhai` call, so no
@@ -133,7 +127,7 @@ order.
 **List the open questions** (#515,
 [ADR-0146](../../adr/archive/0146-ask-user-list-retract-replace.md); its
 retract/replace frames were cut by #922).
-`ListQuestions{correlation_id,session?}` mirrors `ListSessions`/`McpList`: a
+`ListQuestions{correlation_id,session?}` mirrors `ListSessions`: a
 session-less snapshot query (`session()` is `None` for it — the optional
 `session` field is a result *filter*, not a routing target) answered by a
 runtime-owned `OpenQuestions` registry (`entanglement-runtime/src/questions.rs`)

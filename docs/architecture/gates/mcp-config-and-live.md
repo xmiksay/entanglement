@@ -45,34 +45,30 @@ replaces the owned `ToolRegistry` as the executor's tool input
 snapshot it fresh every turn — so the tools a live add/remove registers reach
 both dispatch and model-advertised schemas with no engine restart.
 
-- **`InMsg::McpList { correlation_id }` / `McpAdd { name, config }` /
-  `McpRemove { name }`** are engine-global, exactly like `ListSessions`:
-  `session()` is `None` and `msg_to_cmd` routes them to no session task. Only
-  the read-only `McpList` is wire-allowed; `McpAdd`/`McpRemove` are
-  **trusted-only** (#472,
+- **`CodingMsg::McpList { correlation_id }` / `McpAdd { name, config }` /
+  `McpRemove { name }`** are frames of `skutter`'s coding protocol extension
+  (#939, [heads §6](../heads/stdio-and-serve.md#skutters-coding-protocol-extension-939)),
+  not the engine's: core never sees them. Only the read-only `McpList` is
+  wire-allowed; `McpAdd`/`McpRemove` are **trusted-only** (#472,
   [ADR-0124](../../adr/archive/0124-wire-refused-mcp-mutation-and-stdio-key-scrub.md),
   reversing #375's wire tier — an unapproved `McpAdd` spawns an arbitrary
   local subprocess, and ADR-0047's "enabling is consent" covers the trusted
-  config file, not an unauthenticated wire frame). The TUI `/mcp` command is
-  unaffected: it sends over the privileged `Holly::send`.
-  `McpAdd`'s `config` is a core-owned `McpServerSpec` DTO — core cannot depend
-  on the runtime crate, so it never carries the runtime's `McpServerConfig`
-  directly; a `From<McpServerSpec>` conversion happens runtime-side. Answered
-  by `OutEvent::McpList { correlation_id, servers: Vec<McpServerStatus> }` /
-  `McpChanged { name, action: McpAction }` — no `seq`, point-in-time.
-- **`skutter::mcp::spawn_mcp_responder`** subscribes to `Holly::subscribe_inbound()` and
-  answers these three (and `McpAuth`), mirroring
-  `skutter::history::spawn_history_responder`'s answer to `ReplayFrom`: the
-  head, not core, owns the global roster, so a head-side service is the sole
-  answerer rather than the core supervisor (unlike `ListSessions`, which the
-  supervisor answers directly from its own live-session directory). Two
-  `Holly::emit_mcp_list`/`emit_mcp_changed` helpers mirror `emit_history`.
+  config file, not an unauthenticated wire frame): `pipe`/`serve` drop them,
+  the TUI `/mcp` command sends them on the in-process `CodingBus`.
+  `McpAdd`'s `config` is the `skutter::protocol::McpServerSpec` DTO, converted
+  into the runtime's `McpServerConfig` with `From`. Answered by
+  `CodingEvent::McpList { correlation_id, servers: Vec<McpServerStatus> }` /
+  `McpChanged { name, action: McpAction, error? }` — no `seq`, point-in-time.
+- **`skutter::mcp::spawn_mcp_responder`** subscribes to the `CodingBus` and
+  answers these three (and `McpAuth`), like
+  `skutter::history::spawn_history_responder` answers `ReplayFrom`: the
+  head, not core, owns the global roster, so it is the sole answerer.
   The library carries none of this (#932): an embedder with per-user servers
   uses `McpScopes` instead.
 - **What is connected** is the library's `mcp::active`: `ActiveServers`
   (`name → { client: Arc<McpClient>, tools, transport }`), changed only
   through `install_server`/`drop_server`, which swap exactly the tools a
-  connection registered; `mcp_list` snapshots it. **What is configured** is
+  connection registered. **What is configured** is
   `skutter::mcp::live`'s wider `ServerConfigs` (every *configured* server,
   including a `disabled` or failed-to-connect one — the full set a persist
   write must round-trip). `mcp_add` upserts (drops any prior tools/connection under the same name
@@ -88,7 +84,7 @@ both dispatch and model-advertised schemas with no engine restart.
 - **Persistence is the head's** (#966): `mcp_add`/`mcp_remove` change only
   the in-memory `ServerConfigs`. `skutter` writes it back to `config.yml`
   from a subscriber (`state::spawn_mcp_config_writer`) when a successful
-  `OutEvent::McpChanged` changed the set — `state::save_mcp`, a **surgical
+  `CodingEvent::McpChanged` changed the set — `state::save_mcp`, a **surgical
   `serde_yaml::Value` edit** of just the top-level `mcp` key (not the typed
   `Config`, which would drop unknown keys under `deny_unknown_fields`),
   locked (§ADR-0084) and atomic. A lagged subscriber re-checks the set but
@@ -193,26 +189,25 @@ namespaced form; `disabled_decline` renders the one truthful-decline string.
 
 `Command::Mcp` (`tui/commands.rs`) joins `all_commands()`; its subcommand
 parsing (`McpCommand::List`/`Add`/`Remove`, `parse_mcp_args`) and the async
-`send_mcp`/`send_mcp_list` wire-dispatch helpers live in a new sibling
+`send_mcp`/`send_mcp_list` dispatch helpers live in a new sibling
 `tui/mcp_command.rs` — `commands.rs` and `event_loop.rs` were already past the
 400-line cap, mirroring how `CommandPalette` was split out of `commands.rs`
 (§ADR-0095). `/mcp list` (or a bare `/mcp`, or picking `/mcp` from the command
-palette, which carries no trailing text) sends `InMsg::McpList` with a fresh
+palette, which carries no trailing text) sends `CodingMsg::McpList` with a fresh
 correlation id recorded on `tui::mcp_panel::McpPanel`; the matching
-`OutEvent::McpList` opens a read-only popup (`modals::draw_mcp_panel`, `Esc`
+`CodingEvent::McpList` opens a read-only popup (`modals::draw_mcp_panel`, `Esc`
 closes) listing every registered server's name, transport, state
 (`connected`, `available`, or `auth required (/mcp connect <name>)`), and
 namespaced tools — a stray reply for a different correlation id (e.g. another
 head sharing the engine) is ignored, never opening the panel with the wrong
 snapshot. `/mcp add <name> -- <command> [args...]` (stdio) / `/mcp add <name>
 --url <url> [--header KEY:VALUE]...` (streamable HTTP) and `/mcp remove
-<name>` send `InMsg::McpAdd`/`McpRemove` directly; the confirming
-`OutEvent::McpChanged` (or a parse error, caught before the engine is
-touched) renders as a transcript status line via `App::handle_mcp_changed`/
+<name>` send `CodingMsg::McpAdd`/`McpRemove` directly; the confirming
+`CodingEvent::McpChanged` (or a parse error, caught before anything is
+sent) renders as a transcript status line via `App::handle_mcp_changed`/
 `record_mcp_error`, mirroring `/key`'s save notice. The panel has no enable key
-any more ([ADR-0226](../../adr/archive/0226-one-advertised-surface-mcp-envelope-registered-is-available.md)); `/mcp connect` (OAuth) stays. No new wire surface — this
-is entirely a head-side consumer of the `InMsg`/`OutEvent` pair #375 already
-shipped.
+any more ([ADR-0226](../../adr/archive/0226-one-advertised-surface-mcp-envelope-registered-is-available.md)); `/mcp connect` (OAuth) stays. The frames are
+`skutter`'s coding extension (#939), sent on the in-process `CodingBus`.
 
 [holly]: ../../../entanglement-core/src/holly.rs
 [profile]: ../../../entanglement-core/src/protocol/permission.rs
