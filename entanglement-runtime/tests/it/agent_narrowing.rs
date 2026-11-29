@@ -1,6 +1,8 @@
 //! An agent only narrows its session's mode (#936): its `disallowed_tools`
 //! deny a matching call on top of whatever the mode — or an embedder's own
 //! resolver — grades, in its own session and in every sub-agent below it.
+//! An MCP key (`mcp__docs__search`) denies the call made through the `mcp`
+//! envelope, which core unwraps to that name before dispatch grades it.
 
 use std::borrow::Cow;
 use std::sync::{Arc, Mutex};
@@ -33,6 +35,19 @@ impl Tool for Peek {
     }
     async fn run(&self, _input: &str) -> anyhow::Result<String> {
         Ok("peeked".into())
+    }
+}
+
+/// Stands in for MCP server `docs`'s `search` tool once connected.
+struct DocsSearch;
+
+#[async_trait]
+impl Tool for DocsSearch {
+    fn name(&self) -> Cow<'static, str> {
+        "mcp__docs__search".into()
+    }
+    async fn run(&self, _input: &str) -> anyhow::Result<String> {
+        Ok("searched".into())
     }
 }
 
@@ -93,6 +108,10 @@ fn engine(disallowed: &[&str], parent_calls: Vec<ToolCall>) -> Holly {
     }
     let mut tools = ToolRegistry::new();
     tools.register(Peek);
+    tools.register(DocsSearch);
+    // Advertising `mcp` is what makes core unwrap an envelope call.
+    let mut specs = tools.specs();
+    specs.push(entanglement_runtime::discover::mcp_spec());
     let cfg = EngineConfig {
         llm_factory: Arc::new(move || {
             Box::new(Scripted {
@@ -100,7 +119,7 @@ fn engine(disallowed: &[&str], parent_calls: Vec<ToolCall>) -> Holly {
                 child_called: Mutex::new(false),
             }) as Box<dyn Llm>
         }),
-        tool_specs: tools.specs(),
+        tool_specs: specs,
         agents: agents.clone(),
         ..EngineConfig::default()
     };
@@ -112,8 +131,8 @@ fn engine(disallowed: &[&str], parent_calls: Vec<ToolCall>) -> Holly {
     holly
 }
 
-/// Every `peek` result in `events`, as `(is_error, output)`.
-fn peeks(events: &[OutEvent]) -> Vec<(bool, String)> {
+/// Every `name` result in `events`, as `(is_error, output)`.
+fn outputs(events: &[OutEvent], name: &str) -> Vec<(bool, String)> {
     events
         .iter()
         .filter_map(|e| match e {
@@ -122,10 +141,14 @@ fn peeks(events: &[OutEvent]) -> Vec<(bool, String)> {
                 output,
                 is_error,
                 ..
-            } if tool == "peek" => Some((*is_error, output.clone())),
+            } if tool == name => Some((*is_error, output.clone())),
             _ => None,
         })
         .collect()
+}
+
+fn peeks(events: &[OutEvent]) -> Vec<(bool, String)> {
+    outputs(events, "peek")
 }
 
 #[tokio::test]
@@ -160,5 +183,33 @@ async fn an_ancestor_agents_narrowing_binds_its_sub_agents() {
     assert!(
         peeks[0].0 && peeks[0].1.contains("disallowed for agent `general`"),
         "{peeks:?}"
+    );
+}
+
+/// The MCP key the docs advertise denies the call the model makes through
+/// the `mcp` envelope — graded under the unwrapped `mcp__docs__search`.
+#[tokio::test]
+async fn an_mcp_key_denies_a_call_through_the_envelope() {
+    let envelope = r#"{"server":"docs","tool":"search","args":{"q":"x"}}"#;
+    let holly = engine(&["mcp__docs__search"], vec![call("mcp", envelope)]);
+    let events = run_turn(&holly, &SessionId::new("s1")).await;
+    let searches = outputs(&events, "mcp__docs__search");
+    assert_eq!(searches.len(), 1, "{events:?}");
+    assert!(
+        searches[0].0 && searches[0].1.contains("disallowed for agent `general`"),
+        "{searches:?}"
+    );
+}
+
+/// Unlisted, the same envelope call runs — the deny above is the key's.
+#[tokio::test]
+async fn an_envelope_call_runs_when_its_key_is_unlisted() {
+    let envelope = r#"{"server":"docs","tool":"search"}"#;
+    let holly = engine(&["mcp__docs__other"], vec![call("mcp", envelope)]);
+    let events = run_turn(&holly, &SessionId::new("s1")).await;
+    assert_eq!(
+        outputs(&events, "mcp__docs__search"),
+        vec![(false, "searched".into())],
+        "{events:?}"
     );
 }
