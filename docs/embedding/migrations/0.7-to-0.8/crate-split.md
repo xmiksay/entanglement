@@ -282,17 +282,20 @@ the key writer are `skutter`'s now (`skutter::config`, `skutter::watch`,
   `ENTANGLEMENT_AGENTS_DIR`/`ENTANGLEMENT_SKILLS_DIR` or `~/.claude/<kind>`
   and `${config_dir}/entanglement/<kind>`. The library reads none of
   `ENTANGLEMENT_CONFIG_FILE`, `ENTANGLEMENT_ENV_FILE`,
-  `ENTANGLEMENT_STATE_DIR`, `ENTANGLEMENT_*_DIR`. It still reads the process
-  env for `ENTANGLEMENT_PREAMBLE_FILE`/`ENTANGLEMENT_BRIEF_FILE` (#975; no
-  longer since #932, which moved the prompt assembly to `skutter`) and
-  an `http_auth` entry's `${VAR}` secrets (#976); each is a follow-up.
+  `ENTANGLEMENT_STATE_DIR`, `ENTANGLEMENT_*_DIR`, nor (since #932 moved the
+  prompt assembly to `skutter`, #975) `ENTANGLEMENT_PREAMBLE_FILE`/
+  `ENTANGLEMENT_BRIEF_FILE`. It still reads an `http_auth` entry's `${VAR}`
+  secrets from the process env (#976, a follow-up).
   (`ENTANGLEMENT_SANDBOX*` left with the sandbox, #968.)
 - **Changed behaviour (`skutter`):** every file, env var and reload works as
   in 0.7; the warning for an `ENTANGLEMENT_*_DIR` that points at a missing
   dir names the kind and the path, no longer the env var.
 - **Instead:** pass `UserLayer::Dir(path)` or `UserLayer::Home { home,
-  config }` to the `*_in` loaders; build `PromptContext::load_with(root,
-  &sessions)` and `SessionStore::at(dir)` (or `for_cwd(base, cwd)`); fill an
+  config }` to the `*_in` loaders; build `SessionStore::at(dir)` (or
+  `for_cwd(base, cwd)`); assemble the system prompt yourself —
+  `PromptContext` left the library with #932 (`skutter`'s
+  `load_with(root, scratch)` reads the two override vars, see
+  [coding layer](coding-layer.md)); fill an
   `AuxModelStore::in_memory(pins)` from your own storage; build
   `BackupLimits`, `HttpAuth` and `TrustedFolders` from your own config; call
   `watch::spawn_debounced_watcher` for your own reloads. The scope warnings
