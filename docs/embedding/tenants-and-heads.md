@@ -113,10 +113,10 @@ variant instead of re-sending it over `send` (#937) — e.g. a head that checks
 which mode the authenticated user may switch to:
 
 ```rust
-let cfg = EngineConfig {
-    wire_policy: WirePolicy::default().allow("set_mode")?,
-    ..EngineConfig::default()
-};
+let engine = Engine::builder(llm, tools, resolver, sink)
+    .wire_policy(WirePolicy::default().allow("set_mode")?)
+    /* … */
+    .build()?;
 ```
 
 Core then routes an admitted frame from the wire as if your server had sent

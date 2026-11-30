@@ -150,10 +150,10 @@ impl SessionLoader for DbLoader {
     }
 }
 
-let cfg = EngineConfig {
-    unknown_session: UnknownSession::Resume(Arc::new(DbLoader { db })),
-    ..cfg
-};
+let engine = Engine::builder(llm, tools, resolver, sink)
+    .unknown_session(UnknownSession::Resume(Arc::new(DbLoader { db })))
+    /* … */
+    .build()?;
 ```
 
 `Some(records)` resumes the session (its spawn sub-tree too, ADR-0112, with

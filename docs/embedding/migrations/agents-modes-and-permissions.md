@@ -72,7 +72,7 @@ permission mode (next section).
 
   Pass the executor the same catalog through `.agents(AgentCatalog)`, or
   `.live_agents(Arc<RwLock<AgentCatalog>>)` if a watcher hot-swaps it
-  ([§4](../tool-execution.md#constructing-the-executor--toolexecutorbuilder)).
+  ([§4](../tool-execution.md#building-the-engine--enginebuilder)).
 - **Config:** agent frontmatter keeps `name`, `description`, `model`,
   `provider`, `include_brief`, `skills` and `default_mode`. A native user or
   project agent file that still names one of the retired keys (`tools`,
@@ -310,7 +310,7 @@ permission mode (next section).
   `ProfileRegistry`. `_with_policy` lost its `sandbox` argument and gained
   `jobs`/`retained`/`scripts`/`perm_modes`/`mode_table`/`plan_files`/
   `mcp_scopes`/`catalog`/`discovery`. The full mapping is in
-  [§4](../tool-execution.md#constructing-the-executor--toolexecutorbuilder).
+  [§4](../tool-execution.md#building-the-engine--enginebuilder).
 - **Behaviour:** the 0.6.0 `spawn_tool_executor`/`_with_hooks` persisted
   `Always` grants to `grants.yml`. Those shims and the builder now keep
   grants in memory unless you pass
