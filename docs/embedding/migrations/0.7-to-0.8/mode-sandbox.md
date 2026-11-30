@@ -14,7 +14,9 @@ concern, and the library ships no host tool (#968).
   sandbox_network}`. A `Mode { .. }` literal drops both lines: nexial's
   `sandbox: None, sandbox_network: false` (`src/ai/engine/modes.rs`), site's
   `sandbox: None` (`src/ai/engine/profiles.rs`, on 0.6). An embedder that
-  wants per-mode confinement keeps that posture in its own tool.
+  wants per-mode confinement keeps that posture in its own tool. The 0.7
+  `Mode::sandbox_policy()` (moved to `host::sandbox::mode_policy` by #930)
+  has no 0.8 replacement either.
 - **Removed (`skutter`, `publish = false`):** `host::sandbox::{SandboxResolver,
   ModeSandboxResolver, SandboxConfig, mode_policy}`,
   `SandboxPolicy::{most_confined, resolve_profile_override}` and

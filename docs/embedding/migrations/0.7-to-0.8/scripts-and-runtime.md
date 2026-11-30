@@ -107,14 +107,17 @@ Nexial uses none of these items; site (0.6) names only
   `host::JobRegistry` → `jobs` / `jobs::JobRegistry`; `host::HttpTool`
   (`host::http`) → `http_tool::HttpTool`; `policy::{SandboxResolver,
   ModeSandboxResolver, SandboxConfig}` → `host::sandbox::…` (also
-  `host::SandboxResolver`, `host::SandboxConfig`);
+  `host::SandboxResolver`, `host::SandboxConfig`; all later removed, #978);
   `file_backup::with_exec_seq` → `exec_scope::with_exec_seq`;
   `workdir::SessionWorkdirs` → `path_grading::SessionWorkdirs`;
   `host::{resolve_under_root, escaping_path}` →
   `path_grading::{resolve_under_root, escaping_path}`.
-- **Removed API:** `Mode::sandbox_policy()` — call
-  `host::sandbox::mode_policy(&mode)`; `permission::escape_root_target` —
-  the escape-root target is now the tool's own answer (below).
+- **Removed API:** `Mode::sandbox_policy()` — no 0.8 replacement: the
+  interim `host::sandbox::mode_policy` was removed too, because a mode
+  carries no sandbox posture
+  ([mode sandbox (#978)](mode-sandbox.md#a-mode-carries-no-sandbox-posture-978));
+  `permission::escape_root_target` — the escape-root target is now the
+  tool's own answer (below).
 - **New trait methods (defaulted):** `Tool::join_workdir(args, base)` (which
   relative path arguments join onto a session workdir, ADR-0224) and
   `Tool::escape_target(input)` (the path the escape-root gate checks,
