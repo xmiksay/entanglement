@@ -54,7 +54,7 @@ pub async fn run(
             // Drop the live connection too: its token source would now fail on
             // every request.
             if outcome == AuthOutcome::Disconnected {
-                mcp.evict();
+                mcp.evict(server);
             }
             Ok(outcome)
         }

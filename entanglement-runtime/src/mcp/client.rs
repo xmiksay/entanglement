@@ -47,10 +47,10 @@ pub enum McpClient {
 impl McpClient {
     /// Connect to the server described by `cfg`, resolving its transport from
     /// the `command` XOR `url` fields; `secret_env` is scrubbed from a stdio
-    /// server's child environment (#164 parity). `auth` is the OAuth token
-    /// source for the HTTP transport (ADR-0153). `auth` is ignored by the stdio transport, which authenticates
-    /// (if at all) through its own environment. `http` is the shared endpoint
-    /// pool (#559) the HTTP transport's traffic rides.
+    /// server's child environment (#164 parity). `auth` is the HTTP
+    /// transport's OAuth token source (ADR-0153); the stdio transport ignores
+    /// it and authenticates, if at all, through its own environment. `http`
+    /// is the shared endpoint pool (#559) the HTTP transport's traffic rides.
     #[cfg(feature = "mcp-http")]
     pub async fn connect_with_auth(
         server: &str,

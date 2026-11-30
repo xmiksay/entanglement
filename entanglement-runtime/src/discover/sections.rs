@@ -36,7 +36,7 @@ fn row(name: String, description: &str, source: String, kind: &'static str) -> I
 
 /// The full index, name-sorted within each source. `mcp` is the session's
 /// scope rows ([`McpScopes::rows`][crate::mcp::McpScopes::rows]); a connected
-/// server's tools carry the server's description.
+/// server's tools carry their own descriptions.
 pub fn index_rows(
     registry: &ToolRegistry,
     mcp: &[ServerRow],
@@ -61,9 +61,13 @@ pub fn index_rows(
     for server in mcp {
         let source = format!("mcp:{}", server.name);
         if server.connected {
-            let description = server.description.clone().unwrap_or_default();
             for tool in &server.tools {
-                rows.push(row(tool.clone(), &description, source.clone(), "mcp"));
+                rows.push(row(
+                    tool.name.clone(),
+                    &tool.description,
+                    source.clone(),
+                    "mcp",
+                ));
             }
         } else {
             let description = server
@@ -117,12 +121,29 @@ mod tests {
             oauth: false,
             auth_required: false,
         };
-        let rows = index_rows(&registry, &[kb], &SkillRegistry::default());
+        let gh = ServerRow {
+            name: "gh".into(),
+            description: Some("GitHub".into()),
+            connected: true,
+            tools: vec![crate::mcp::ServerTool {
+                name: "mcp__gh__search".into(),
+                description: "search issues".into(),
+            }],
+            ..kb.clone()
+        };
+        let rows = index_rows(&registry, &[kb, gh], &SkillRegistry::default());
         let kind = |name: &str| rows.iter().find(|r| r.name == name).map(|r| r.kind);
         assert_eq!(kind("glob"), Some("tool"));
         assert_eq!(kind("list_mcp"), Some("tool"));
         assert_eq!(kind("kb"), Some("mcp"));
         let glob = rows.iter().find(|r| r.name == "glob").unwrap();
         assert_eq!(glob.description, "first line");
+        // A connected server's tool carries its own description, not the
+        // server's.
+        let search = rows.iter().find(|r| r.name == "mcp__gh__search").unwrap();
+        assert_eq!(
+            (search.description.as_str(), search.source.as_str()),
+            ("search issues", "mcp:gh")
+        );
     }
 }

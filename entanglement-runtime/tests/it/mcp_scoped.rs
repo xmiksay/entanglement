@@ -270,7 +270,8 @@ async fn prewarm_connects_and_list_rows_show_the_scope_tools() {
     assert!(failures.is_empty(), "{failures:?}");
     let after = scopes.rows(&session);
     assert!(after[0].connected);
-    assert_eq!(after[0].tools, vec!["mcp__kb__search".to_string()]);
+    let names: Vec<&str> = after[0].tools.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(names, ["mcp__kb__search"]);
 }
 
 /// ADR-0188 scoping for the discovery pair: a session's `list_mcp` shows its

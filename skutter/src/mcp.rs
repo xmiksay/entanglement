@@ -66,10 +66,10 @@ impl LocalMcp {
         self.scopes.scope_rows(&self.scope())
     }
 
-    /// Drop every connection, so the next call reconnects with the current
-    /// configs and credentials.
-    pub fn evict(&self) {
-        self.scopes.evict_scope(SCOPE_KEY);
+    /// Drop `server`'s connection, so its next call reconnects with the
+    /// current config and credential; the other servers stay connected.
+    pub fn evict(&self, server: &str) {
+        self.scopes.evict_server(SCOPE_KEY, server);
     }
 }
 

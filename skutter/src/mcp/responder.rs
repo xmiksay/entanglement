@@ -216,7 +216,7 @@ fn full_list(mcp: &LocalMcp) -> Vec<McpServerStatus> {
             name: row.name,
             transport: row.transport,
             connected: row.connected,
-            tools: row.tools,
+            tools: row.tools.into_iter().map(|t| t.name).collect(),
             error: None,
         })
         .collect()

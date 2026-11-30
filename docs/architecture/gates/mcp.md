@@ -183,15 +183,18 @@ graded by the same permission modes as `read`/`bash`. Their schemas are **never 
   `mcp__<server>__<tool>` names. Connections are lazy, cached per
   `(scope key, server)` with the #556 double-checked guard, and live for the
   process lifetime; eviction is the embedder's explicit `evict_scope` (logout,
-  a changed server set or credential — an eviction bumps the scope's
-  generation, so a connect begun before it never caches after it).
+  a changed server set or credential) or `evict_server(key, server)` (one
+  server's change) — an eviction bumps the scope's (or the server's)
+  generation, so a connect begun before it never caches after it.
   `prewarm(&session)` between `Spawn` and the first prompt connects the
   scope's servers so `list_mcp` already shows their tools (optional —
   `mcp_tools` and dispatch connect lazily anyway); `connect(&scope, server)`
   connects one server now and returns its tool names (a head's live add or
   re-authorization); `scope_rows(&scope)` lists a scope without a session
-  (a head's own `/mcp` panel); `clash_warnings(&servers)` names the servers a
-  tool-name clash knocks out (below). A `disabled` server is never listed or
+  (a head's own `/mcp` panel; each `ServerRow` carries a connected server's
+  tools as `ServerTool { name, description }`); `clash_warnings(&servers)`
+  names the servers a tool-name clash knocks out (below) and
+  `usable_server_names(&servers)` the ones a scope keeps. A `disabled` server is never listed or
   connected — to the model it is no server at all. An `oauth:` server with no
   stored credential in the scope's slice fails as a clean auth-required
   *tool error* before any connect — the embedder's cue to run its OAuth flow;

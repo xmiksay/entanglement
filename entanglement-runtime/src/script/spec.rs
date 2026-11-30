@@ -39,7 +39,7 @@ const HTTP_AND_BUDGET: &str = r#"  http(method, url) / http(method, url, #{heade
 
 /// Everything after the host bindings: namespaces, input, converters.
 const NAMESPACES_AND_REST: &str = r#"Generated namespaces:
-  mcp::<server>::<tool>(#{arg: value, ...}) / mcp::<server>::<tool>() -> the MCP tool's text result (parse_json it if JSON); a failure throws. Names map to identifiers: other characters become _, a name not starting with a letter gets a t_ prefix (2fa -> t_2fa), a reserved word a _ suffix — mcp_tools shows each tool's rhai name.
+  mcp::<server>::<tool>(#{arg: value, ...}) / mcp::<server>::<tool>() -> the MCP tool's text result (parse_json it if JSON); a failure throws. Names map to identifiers: other characters become _, a name not starting with a letter gets a t_ prefix (2fa -> t_2fa), a reserved word a _ suffix — mcp_tools shows each tool's rhai name. A server's functions exist only once it is connected: the launch connects the servers the script (and the skill libs it calls) names; mcp_tools {"name": "<server>"} connects one the launch could not.
   <host>::<fn>(#{arg: value, ...}) / <host>::<fn>() -> a host-registered namespace; each call dispatches to the backing tool with {"tool": "<fn>", "args": {...}} and is graded as the target function. Available functions depend on the session.
   skill::<skill>::<fn>(...) -> a function from a skill's lib.rhai; load_skill lists them.
   Nested rhai, the mcp envelope and the session tools (agent, ask_user, poll, list_*, load_skill, ...) cannot be called from a script.

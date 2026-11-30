@@ -1,8 +1,9 @@
 //! The per-run generated namespaces (ADR-0227): `mcp::<server>::<tool>(#{…})`
 //! for every MCP tool the session can see, and `skill::<skill>::<fn>(…)` for
 //! every skill's compiled `lib.rhai`. Generated from the session's MCP scope
-//! at launch — a server's tools are there once it is connected (`mcp_tools`
-//! or an `mcp(...)` call connects it); each MCP call is graded under its
+//! at launch — a server's tools are there once it is connected (the launch
+//! connects the servers the script names, [`super::mcp_launch`]; `mcp_tools`
+//! or an `mcp(...)` call connects one too); each MCP call is graded under its
 //! real registered `mcp__<server>__<tool>` name at the seam. Names come from
 //! the shared [`plan_mcp`]/
 //! [`plan_skills`] pass the listings use too, so a colliding (skipped) entry
@@ -34,8 +35,31 @@ pub(super) struct McpEntry {
 /// Every server the session can see plus the MCP tools it can call: its
 /// scope's connected servers' tools.
 pub(super) struct McpView {
-    servers: Vec<String>,
+    pub(super) servers: Vec<String>,
     entries: Vec<McpEntry>,
+}
+
+impl McpView {
+    /// Whether a connected server's tools sit under `mcp::<seg>`.
+    pub(super) fn connected_segment(&self, seg: &str) -> bool {
+        self.entries.iter().any(|e| rhai_ident(&e.server) == seg)
+    }
+
+    /// `servers`, of which `connected` hold one tool `t` each.
+    #[cfg(test)]
+    pub(super) fn for_test(servers: &[&str], connected: &[&str]) -> Self {
+        McpView {
+            servers: servers.iter().map(|s| s.to_string()).collect(),
+            entries: connected
+                .iter()
+                .map(|s| McpEntry {
+                    server: s.to_string(),
+                    tool: "t".into(),
+                    registered: entanglement_core::mcp_tool_name(s, "t"),
+                })
+                .collect(),
+        }
+    }
 }
 
 pub(super) fn mcp_entries(d: &Dispatcher) -> McpView {
@@ -53,7 +77,7 @@ fn entries_from(rows: Vec<crate::mcp::ServerRow>) -> McpView {
     let mut out = Vec::new();
     for row in rows {
         let prefix = entanglement_core::mcp_tool_name(&row.name, "");
-        for registered in &row.tools {
+        for registered in row.tools.iter().map(|t| &t.name) {
             let tool = registered.strip_prefix(&prefix).unwrap_or(registered);
             out.push(McpEntry {
                 registered: registered.clone(),
@@ -262,7 +286,13 @@ mod tests {
             description: None,
             transport: "http".into(),
             connected,
-            tools: tools.iter().map(|t| t.to_string()).collect(),
+            tools: tools
+                .iter()
+                .map(|t| crate::mcp::ServerTool {
+                    name: t.to_string(),
+                    description: String::new(),
+                })
+                .collect(),
             oauth: false,
             auth_required: false,
         }

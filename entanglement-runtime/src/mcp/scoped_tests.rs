@@ -218,7 +218,8 @@ async fn cached_scope_tools_are_listed_and_dispatched_and_evicted() {
     seed(&scopes, "user-a", "mcp__kb__lookup");
     let rows = scopes.rows(&session);
     assert!(rows[0].connected && !rows[0].auth_required);
-    assert_eq!(rows[0].tools, vec!["mcp__kb__lookup".to_string()]);
+    assert_eq!(rows[0].tools.len(), 1);
+    assert_eq!(rows[0].tools[0].name, "mcp__kb__lookup");
 
     let reg = scopes
         .overlay_registry_for_call(&session, base_registry(), "read")

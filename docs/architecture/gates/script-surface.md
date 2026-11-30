@@ -55,9 +55,16 @@ resumed transcript shows the script's call and result without them.
 
 **Namespaces** (`script::namespaces`), generated per run:
 `mcp::<server>::<tool>(#{…})` for every tool of a server of the session's
-MCP scope connected at launch (ADR-0188, #941; `mcp_tools` or an `mcp(...)`
-call connects one) — graded and executed under the real
-`mcp__<server>__<tool>` name. `skill::<skill>::<fn>(…)` for every
+MCP scope connected at launch (ADR-0188, #941) — graded and executed under
+the real `mcp__<server>__<tool>` name. The launch (`script::mcp_launch`)
+first connects, concurrently and within half the run's budget, the scope
+servers whose `mcp::<segment>` the script's text names, following its
+`skill::<skill>` calls into those skills' `lib.rhai` (a text scan; a match in
+a comment only connects early) — so a skill library wrapping an MCP tool
+works in a fresh process. A server still unconnected has no module: the
+script's "module/function not found" error for an `mcp::<segment>` path
+becomes a runtime error naming `mcp_tools {"name": "<server>"}` (or
+`list_mcp`, for a segment no server maps to). `skill::<skill>::<fn>(…)` for every
 skill's `lib.rhai` — every skill is model-visible, there is no hidden-skill
 filter ([ADR-0229](../../adr/archive/0229-every-skill-is-model-visible-user-only-removed.md)). Identifier mapping (`rhai_ident`): non-identifier
 characters → `_`, a result with no letter before its first digit (or no

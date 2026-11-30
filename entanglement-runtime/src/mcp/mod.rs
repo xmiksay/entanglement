@@ -47,7 +47,10 @@ pub(crate) mod tool;
 use client::{McpClient, McpToolDef};
 pub use connect_impl::transport_label;
 pub use memory::InMemoryTokenStore;
-pub use scoped::{clash_warnings, McpScope, McpScopeResolver, McpScopes, ServerRow};
+pub use scoped::{
+    clash_warnings, usable_server_names, McpScope, McpScopeResolver, McpScopes, ServerRow,
+    ServerTool,
+};
 pub(crate) use scoped::{server_name_of, unknown_server_decline};
 pub use tool::names_clash;
 pub(crate) use tool::McpTool;

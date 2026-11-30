@@ -20,7 +20,8 @@
 //!
 //! Connections are lazy and cached per `(scope key, server)` for the process
 //! lifetime — eviction is the embedder's explicit [`McpScopes::evict_scope`]
-//! call (logout, a changed server set or credential). The resolver runs per
+//! call (logout, a changed server set or credential), or
+//! [`McpScopes::evict_server`] for one server's change. The resolver runs per
 //! discovery read and per MCP dispatch, so it must be cheap and non-blocking
 //! — an in-memory map lookup, never I/O.
 
@@ -77,9 +78,16 @@ pub struct McpScopes {
     /// Per-`(scope key, server)` connect guard — the #556 double-checked
     /// pattern, so two concurrent first calls connect once.
     connecting: Mutex<ConnectGuards>,
-    /// Scope key → eviction count; a connect caches its entry only if the
-    /// count is unchanged since it started.
-    generations: Mutex<HashMap<String, u64>>,
+    /// Scope key → eviction counts; a connect caches its entry only if
+    /// neither its scope's nor its server's count changed since it started.
+    generations: Mutex<HashMap<String, Generations>>,
+}
+
+/// One scope's eviction counts: the whole scope's and each server's.
+#[derive(Default)]
+struct Generations {
+    scope: u64,
+    servers: HashMap<String, u64>,
 }
 
 /// `(scope key, server)` → connected entry.
@@ -106,39 +114,6 @@ impl McpScopes {
     /// The session's scope, per the embedder's resolver.
     pub fn scope_of(&self, session: &SessionId) -> Option<McpScope> {
         (self.resolver)(session)
-    }
-
-    /// Connect every server in the session's scope, concurrently and
-    /// best-effort, so `list_mcp` shows their tools before the first prompt.
-    /// Returns per-server failures — empty means every server connected.
-    /// Optional: `mcp_tools` and a dispatch connect a server lazily anyway.
-    pub async fn prewarm(self: &Arc<Self>, session: &SessionId) -> Vec<(String, anyhow::Error)> {
-        let Some(scope) = self.scope_of(session) else {
-            return Vec::new();
-        };
-        for warning in clash_warnings(&scope.servers) {
-            tracing::warn!("MCP scope `{}`: {warning}", scope.key);
-        }
-        let scope = Arc::new(scope);
-        let mut pending = tokio::task::JoinSet::new();
-        for name in usable_servers(&scope.servers).0 {
-            let this = self.clone();
-            let scope = scope.clone();
-            let name = name.to_string();
-            pending.spawn(async move {
-                let result = this.ensure_server(&scope, &name).await;
-                (name, result)
-            });
-        }
-        let mut failures = Vec::new();
-        while let Some(joined) = pending.join_next().await {
-            match joined {
-                Ok((_, Ok(_))) => {}
-                Ok((name, Err(e))) => failures.push((name, e)),
-                Err(e) => failures.push(("<join>".to_string(), e.into())),
-            }
-        }
-        failures
     }
 
     /// Connect `server` in `scope` now (or return its cached connection) and
@@ -185,18 +160,41 @@ impl McpScopes {
         let mut cache = self.cache.lock().expect("scope cache lock poisoned");
         // Bumped under the cache lock: a connect that started before this
         // eviction cannot land after it.
-        *self
-            .generations
+        self.generations
             .lock()
             .expect("scope generation lock poisoned")
             .entry(key.to_string())
-            .or_default() += 1;
+            .or_default()
+            .scope += 1;
         cache.retain(|(k, _), _| k != key);
         drop(cache);
         self.connecting
             .lock()
             .expect("scope connect-guard lock poisoned")
             .retain(|(k, _), _| k != key);
+    }
+
+    /// Drop one server's cached connection in a scope — a live add, remove
+    /// or re-authorization of `server` — leaving the scope's other
+    /// connections (and a stdio server's state) alone.
+    pub fn evict_server(&self, key: &str, server: &str) {
+        let mut cache = self.cache.lock().expect("scope cache lock poisoned");
+        *self
+            .generations
+            .lock()
+            .expect("scope generation lock poisoned")
+            .entry(key.to_string())
+            .or_default()
+            .servers
+            .entry(server.to_string())
+            .or_default() += 1;
+        let cache_key = (key.to_string(), server.to_string());
+        cache.remove(&cache_key);
+        drop(cache);
+        self.connecting
+            .lock()
+            .expect("scope connect-guard lock poisoned")
+            .remove(&cache_key);
     }
 
     /// Swap the snapshot's `mcp__*` tools for the scope's cached ones.
@@ -241,6 +239,12 @@ fn usable_servers(servers: &HashMap<String, McpServerConfig>) -> (Vec<&str>, Vec
         }
     }
     (kept, skipped)
+}
+
+/// The servers of `servers` a scope can use — not `disabled` and not
+/// ignored over a tool-name clash ([`clash_warnings`]) — name-sorted.
+pub fn usable_server_names(servers: &HashMap<String, McpServerConfig>) -> Vec<&str> {
+    usable_servers(servers).0
 }
 
 /// One line per server in `servers` a scope ignores because its tool names
@@ -294,8 +298,8 @@ mod connect;
 // reachable).
 #[path = "scoped_list.rs"]
 mod list;
-pub use list::ServerRow;
 pub(crate) use list::{server_name_of, unknown_server_decline};
+pub use list::{ServerRow, ServerTool};
 
 #[cfg(test)]
 #[path = "scoped_tests.rs"]

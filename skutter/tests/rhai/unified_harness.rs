@@ -2,7 +2,7 @@
 //! whose scripted model calls `rhai`, against a configurable executor.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock, RwLock};
 use std::time::Duration;
 
 use entanglement_core::{
@@ -12,6 +12,7 @@ use entanglement_core::{
 use entanglement_runtime::http_gate::HttpGate;
 use entanglement_runtime::mcp::{McpScope, McpScopes, McpServerConfig};
 use entanglement_runtime::mode::{Limits, Mode, ModeTable, Rules};
+use entanglement_runtime::skills::SkillRegistry;
 use entanglement_runtime::tool_names::RHAI_TOOL;
 use entanglement_runtime::tool_runner::{DiscoverySurface, ToolExecutor};
 use skutter::host::{host_tools, BashTool};
@@ -44,9 +45,13 @@ pub(super) struct Setup {
     pub(super) gate: Arc<HttpGate>,
     /// The MCP servers of the session's one scope.
     pub(super) mcp: HashMap<String, McpServerConfig>,
-    /// Connect every server before the session starts, so the script's
-    /// `mcp::` namespaces hold their tools.
+    /// Connect every server before the session starts — outside any
+    /// script's budget (a launch connects the servers its script names).
     pub(super) prewarm: bool,
+    /// Filled with the session's MCP scopes once built.
+    pub(super) scopes: Arc<OnceLock<Arc<McpScopes>>>,
+    /// The skills whose `lib.rhai` the script can call.
+    pub(super) skills: SkillRegistry,
     /// Register the host `bash` tool too.
     pub(super) bash: bool,
     /// Replace `grep` with one that takes 30 s, to trip the bridge clock.
@@ -80,6 +85,8 @@ impl Setup {
             gate: Arc::default(),
             mcp: HashMap::new(),
             prewarm: false,
+            scopes: Arc::default(),
+            skills: SkillRegistry::default(),
             bash: false,
             slow_grep: false,
             slow_grep_entered: Arc::default(),
@@ -156,6 +163,7 @@ pub(super) async fn start(
         .unwrap(),
         Vec::new(),
     );
+    let _ = setup.scopes.set(scopes.clone());
     let sid = SessionId::new("s1");
     if setup.prewarm {
         let failures = scopes.prewarm(&sid).await;
@@ -167,6 +175,7 @@ pub(super) async fn start(
         .mode_table(table)
         .http_gate(setup.gate)
         .mcp_scopes(scopes)
+        .live_skills(Arc::new(RwLock::new(Arc::new(setup.skills))))
         .discovery(DiscoverySurface::default())
         .spawn();
     if let Some(sink) = setup.sink {

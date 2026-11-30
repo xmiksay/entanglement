@@ -123,8 +123,12 @@ the `mcp__<server>__<tool>` tool it is; its text result comes back (call
 identifiers: other characters become `_`, a name that does not start with a
 letter (after any leading `_`) gets a `t_` prefix (`2fa` → `t_2fa`), a
 reserved word (`call`, `print`, `type_of`, …) a `_` suffix — `mcp_tools`
-shows each tool's rhai name. A server not yet connected connects on the
-first call.
+shows each tool's rhai name. A server's `mcp::` functions exist only once
+it is connected: a script's launch connects the servers its text (and the
+`lib.rhai` of each skill it calls) names, and `mcp_tools {"name":
+"<server>"}` or an `mcp(...)` call connects one too. A server the launch
+could not connect has no module — the script's error says so and names the
+`mcp_tools` call that connects it (or says why it cannot).
 
 A skill that ships a `lib.rhai` next to its `SKILL.md` adds its functions as
 `skill::<skill>::<fn>(...)`; `load_skill` lists their signatures with the

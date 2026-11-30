@@ -63,6 +63,9 @@ mod spec;
 mod bindings;
 // The per-run `mcp::…`/`skill::…` namespaces (ADR-0227).
 mod namespaces;
+// The launch's connect of the MCP servers a script names, and the hint for
+// one it could not reach (#941).
+mod mcp_launch;
 // Print + return-value composition into the tool output.
 mod output;
 // The async side of the bridge: each binding call through the seam.

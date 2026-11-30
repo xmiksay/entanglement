@@ -183,7 +183,7 @@ impl Tool for EchoBash {
 
 /// One scope holding `servers` for every session — what a single-user head
 /// wires.
-fn scopes(servers: HashMap<String, McpServerConfig>) -> Arc<McpScopes> {
+fn shared_scope(servers: HashMap<String, McpServerConfig>) -> Arc<McpScopes> {
     McpScopes::new(
         Arc::new(move |_| {
             Some(McpScope {
@@ -307,7 +307,7 @@ fn mcp_entry(url: &str, disabled: bool) -> McpServerConfig {
 }
 
 fn one(name: &str, cfg: McpServerConfig) -> Arc<McpScopes> {
-    scopes(HashMap::from([(name.to_string(), cfg)]))
+    shared_scope(HashMap::from([(name.to_string(), cfg)]))
 }
 
 /// Every `(request_id, output, is_error)` in `events`, in order.
@@ -332,7 +332,7 @@ fn outputs(events: &[OutEvent]) -> Vec<(String, String, bool)> {
 #[tokio::test]
 async fn list_never_connects_and_mcp_tools_connects() {
     let url = spawn_ping_server().await;
-    let avail = one("testsrv", mcp_entry(&url, false));
+    let scopes = one("testsrv", mcp_entry(&url, false));
     let scripted = vec![
         tool_call_response("l1", "list_mcp", "{}"),
         tool_call_response("t1", "mcp_tools", r#"{"name":"testsrv"}"#),
@@ -341,7 +341,7 @@ async fn list_never_connects_and_mcp_tools_connects() {
     ];
     let turns = run_turns(
         scripted,
-        avail,
+        scopes,
         mode_table_with_default(Permission::Allow),
         &["go"],
     )
@@ -376,7 +376,7 @@ async fn list_never_connects_and_mcp_tools_connects() {
 #[tokio::test]
 async fn a_direct_mcp_call_connects_at_dispatch_and_is_still_graded() {
     let url = spawn_ping_server().await;
-    let avail = one("testsrv", mcp_entry(&url, false));
+    let scopes = one("testsrv", mcp_entry(&url, false));
     let scripted = vec![
         tool_call_response(
             "t1",
@@ -416,7 +416,7 @@ async fn a_direct_mcp_call_connects_at_dispatch_and_is_still_graded() {
         .resolver(resolver)
         .grants(Arc::new(InMemoryGrantStore::new()) as Arc<dyn GrantStore>)
         .mode_table(mode_table)
-        .mcp_scopes(avail)
+        .mcp_scopes(scopes)
         .discovery(DiscoverySurface {
             advertising,
             ..Default::default()
@@ -503,7 +503,7 @@ async fn a_scoped_mcp_tool_is_graded_by_its_own_capability() {
         ),
         done_response(),
     ];
-    let turns = run_turns(scripted, scopes(servers), table, &["go"]).await;
+    let turns = run_turns(scripted, shared_scope(servers), table, &["go"]).await;
     let out = outputs(&turns[0]);
     assert_eq!(out.len(), 2, "{out:#?}");
     assert_eq!((out[0].1.as_str(), out[0].2), ("pong", false), "{out:#?}");
@@ -515,7 +515,7 @@ async fn a_scoped_mcp_tool_is_graded_by_its_own_capability() {
 /// server at all, for both `mcp_tools` and a direct call.
 #[tokio::test]
 async fn a_disabled_server_is_unknown() {
-    let avail = one("offsrv", mcp_entry("http://127.0.0.1:1/mcp", true));
+    let scopes = one("offsrv", mcp_entry("http://127.0.0.1:1/mcp", true));
     let scripted = vec![
         tool_call_response("t1", "mcp_tools", r#"{"name":"offsrv"}"#),
         tool_call_response("t2", "mcp", r#"{"server":"offsrv","tool":"anything"}"#),
@@ -523,7 +523,7 @@ async fn a_disabled_server_is_unknown() {
     ];
     let turns = run_turns(
         scripted,
-        avail,
+        scopes,
         mode_table_with_default(Permission::Allow),
         &["go"],
     )
@@ -544,7 +544,7 @@ async fn a_disabled_server_is_unknown() {
 #[tokio::test]
 async fn a_failed_connect_is_distinguishable() {
     // No listener on this port: the connect fails fast (refused).
-    let avail = one("brokensrv", mcp_entry("http://127.0.0.1:1/mcp", false));
+    let scopes = one("brokensrv", mcp_entry("http://127.0.0.1:1/mcp", false));
     let scripted = vec![
         tool_call_response("t1", "mcp_tools", r#"{"name":"brokensrv"}"#),
         done_response(),
@@ -553,7 +553,7 @@ async fn a_failed_connect_is_distinguishable() {
     ];
     let turns = run_turns(
         scripted,
-        avail,
+        scopes,
         mode_table_with_default(Permission::Allow),
         &["go", "go again"],
     )

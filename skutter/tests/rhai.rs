@@ -39,6 +39,10 @@ mod unified;
 mod mcp_parity;
 #[path = "rhai/unified_harness.rs"]
 mod unified_harness;
+// #941: the launch connects the MCP servers a script names; the hint for one
+// it cannot reach; a mid-run reconnect cut at the script's budget.
+#[path = "rhai/mcp_launch.rs"]
+mod mcp_launch;
 
 // ADR-0228: `path` runs, the constant `args` map, the XOR decline, and the
 // skill side (`tools:` refused, `load_skill` doc-commented signatures).

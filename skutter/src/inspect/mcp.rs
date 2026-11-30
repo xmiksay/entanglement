@@ -15,7 +15,7 @@ use anyhow::{Context, Result};
 
 use crate::config::Config;
 use crate::state::McpTokenStore;
-use entanglement_runtime::mcp::{clash_warnings, transport_label};
+use entanglement_runtime::mcp::{clash_warnings, transport_label, usable_server_names};
 
 /// Resolve the user config for `cwd` and print its MCP servers.
 pub fn inspect_mcp(cwd: &Path) -> Result<()> {
@@ -31,12 +31,14 @@ fn render_mcp(config: &Config, tokens: &McpTokenStore) -> String {
         out,
         "registered MCP servers (available; connect on first mcp_tools/mcp call):"
     );
-    let mut servers: Vec<_> = config.mcp.iter().filter(|(_, s)| !s.disabled).collect();
-    servers.sort_by(|a, b| a.0.cmp(b.0));
+    // The scope's own rule: a disabled or clashed-out server is no server
+    // (a clash shows only as its warning line below).
+    let servers = usable_server_names(&config.mcp);
     if servers.is_empty() {
         let _ = writeln!(out, "  (none)");
     }
-    for (name, server) in servers {
+    for name in servers {
+        let server = &config.mcp[name];
         let auth = match (server.oauth.is_some(), tokens.has(name)) {
             (false, _) => "",
             (true, true) => " [oauth: authenticated]",
@@ -118,5 +120,21 @@ mod tests {
             !rendered.contains("off"),
             "a disabled server is not listed: {rendered}"
         );
+    }
+
+    /// A server a name clash knocks out shows only in its warning, never in
+    /// the available list — the same rule the live scope applies.
+    #[test]
+    fn a_clashed_out_server_is_only_warned_about() {
+        let mut config = empty_config();
+        let cfg: entanglement_runtime::mcp::McpServerConfig =
+            serde_yaml::from_str("command: x").unwrap();
+        // `a.b` registers as `a_b`, so the two clash; `a.b` sorts first.
+        config.mcp.insert("a.b".to_string(), cfg.clone());
+        config.mcp.insert("a_b".to_string(), cfg);
+        let rendered = render_mcp(&config, &McpTokenStore::at(None));
+        assert!(rendered.contains("  a.b (stdio)"), "{rendered}");
+        assert!(!rendered.contains("  a_b (stdio)"), "{rendered}");
+        assert!(rendered.contains("`a_b` ignored"), "{rendered}");
     }
 }

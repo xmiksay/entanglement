@@ -53,7 +53,8 @@ protocol, not the engine's (#939) — live add/remove and the OAuth
 browser/device flows are `skutter`'s (`skutter::mcp`, #932); an embedder
 attaches servers only through `McpScopes` (#941), and a head that manages
 servers live changes what its resolver returns, then calls
-`evict_scope` (and `McpScopes::connect` to try a server at once).
+`evict_server`/`evict_scope` (and `McpScopes::connect` to try a server at
+once).
 
 **Undo/rewind is the head's** ([ADR-0212](../adr/archive/0212-undo-rewind-via-per-write-file-backups.md)).
 The library only scopes each dispatched call with its `ToolExec` seq

@@ -51,8 +51,8 @@ each session to an `McpScope` — a cache key, a server set in the config
 `mcp:` shape (`McpServerConfig`: `command` XOR `url` picks the transport,
 [ADR-0080](../adr/archive/0080-mcp-streamable-http-transport.md); per-server
 `headers`, an `oauth:` block, `capabilities:` hints) and an optional
-credential slice. Nothing connects until a session's first `mcp_tools` read
-or `mcp(...)` call on a server
+credential slice. Nothing connects until a session's first `mcp_tools` read,
+`mcp(...)` call or `rhai` script naming a server
 ([ADR-0067](../adr/archive/0067-mcp-client-as-runtime-tool-provider.md),
 [ADR-0226](../adr/archive/0226-one-advertised-surface-mcp-envelope-registered-is-available.md)),
 which connects it for that scope over the shared endpoint pool. A session
@@ -174,7 +174,8 @@ seam implementations over it. Per seam:
   between `Spawn` and the first `Prompt` so `list_mcp` already shows the
   scope's tools (otherwise the first `mcp_tools`/`mcp(...)` connects); call
   `scopes.evict_scope(key)` on logout or whenever a user's server set or
-  credentials change (the cache keys on `key` alone). An `oauth:` server
+  credentials change (the cache keys on `key` alone), or
+  `scopes.evict_server(key, server)` when only one server changed. An `oauth:` server
   whose slice holds no token fails the call with
   ``MCP server `name` requires authorization for this user; …`` — catch that
   string shape to prompt the user through the `WebFlow` handlers above.

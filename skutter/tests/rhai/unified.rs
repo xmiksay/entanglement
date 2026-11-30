@@ -176,10 +176,11 @@ mod mcp_namespace {
         }
     }
 
-    /// A connected server's tools generate `mcp::stub_srv::call_`; a call is
-    /// graded (and carded) under its real `mcp__stub-srv__call` name.
+    /// The launch connects the unconnected server the script names, so its
+    /// tools generate `mcp::stub_srv::call_`; a call is graded (and carded)
+    /// under its real `mcp__stub-srv__call` name.
     #[tokio::test]
-    async fn a_namespaced_call_grades_under_the_real_name() {
+    async fn a_namespaced_call_connects_at_launch_and_grades_under_the_real_name() {
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
             .await
             .unwrap();
@@ -201,7 +202,6 @@ mod mcp_namespace {
         };
         let mut setup = Setup::mode(Permission::Ask, &[], 0);
         setup.mcp = HashMap::from([("stub-srv".to_string(), cfg)]);
-        setup.prewarm = true;
         let events = tokio::time::timeout(
             Duration::from_secs(20),
             run(r#"mcp::stub_srv::call_(#{msg: "hi"})"#, &dir.path, setup),

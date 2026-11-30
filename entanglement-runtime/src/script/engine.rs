@@ -14,7 +14,9 @@ use tokio::sync::mpsc;
 use crate::tool_names::HTTP_TOOL;
 use crate::tool_runner::{Dispatcher, Posture, ScriptCall};
 
-use super::{configure_engine, data, namespaces, register_bindings, service, BindingCall, Launch};
+use super::{
+    configure_engine, data, mcp_launch, namespaces, register_bindings, service, BindingCall, Launch,
+};
 
 pub(super) struct RunSpec {
     pub script: String,
@@ -55,8 +57,13 @@ pub(super) async fn run_engine(
     // Plain values for the blocking closure: the registry stays here.
     let tool_bindings = super::spec::tool_bindings(&dispatcher.tools);
     let http_enabled = dispatcher.tools.contains(HTTP_TOOL);
-    let mcp = namespaces::mcp_entries(&*dispatcher);
     let skills = launch.skills.clone();
+    // Inside the budget (`start` is already set), and only half of it: a
+    // server too slow to connect must leave the script the time to run and
+    // report the `mcp_tools` hint, not time out before its first statement.
+    mcp_launch::connect_referenced(dispatcher, &script, &skills, timeout / 2).await;
+    let mcp = Arc::new(namespaces::mcp_entries(&*dispatcher));
+    let view = mcp.clone();
     let host_entries: Vec<namespaces::HostEntry> = launch
         .host_namespaces
         .iter()
@@ -99,5 +106,8 @@ pub(super) async fn run_engine(
         request_id,
     )
     .await;
-    (handle.await, stopped)
+    let result = handle
+        .await
+        .map(|r| r.map_err(|e| mcp_launch::explain_missing(e, &view)));
+    (result, stopped)
 }

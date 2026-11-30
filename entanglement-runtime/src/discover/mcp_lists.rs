@@ -57,14 +57,13 @@ fn render_list(rows: &[ServerRow]) -> String {
         };
         out.push_str(&format!("\n  {}{description} [{state}]", row.name));
         let prefix = namespaced_tool_name(&row.name, "");
-        let short = |names: &[String]| -> Vec<String> {
-            names
-                .iter()
-                .map(|n| n.strip_prefix(&prefix).unwrap_or(n).to_string())
-                .collect()
-        };
         if row.connected {
-            out.push_str(&format!("\n    tools: {}", short(&row.tools).join(", ")));
+            let short: Vec<&str> = row
+                .tools
+                .iter()
+                .map(|t| t.name.strip_prefix(&prefix).unwrap_or(&t.name))
+                .collect();
+            out.push_str(&format!("\n    tools: {}", short.join(", ")));
         }
     }
     out
@@ -221,7 +220,13 @@ mod tests {
             description: Some(format!("{name} things")),
             transport: "http".into(),
             connected,
-            tools: tools.iter().map(|t| t.to_string()).collect(),
+            tools: tools
+                .iter()
+                .map(|t| crate::mcp::ServerTool {
+                    name: t.to_string(),
+                    description: String::new(),
+                })
+                .collect(),
             oauth: false,
             auth_required: false,
         }

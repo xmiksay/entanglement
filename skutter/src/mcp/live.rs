@@ -22,11 +22,12 @@ use super::{names_clash, LocalMcp, McpScope, McpServerConfig};
 pub type ServerConfigs = Arc<Mutex<HashMap<String, McpServerConfig>>>;
 
 /// Hot-add a server: connect it in a scope that already holds it, and only
-/// once that succeeded record it in `mcp.configs` — a failed add changes
+/// once that succeeded record it in `mcp.configs` — a failed add records
 /// nothing. Returns its registered tool names.
 ///
 /// Upsert semantics: re-adding a configured name replaces its entry, and
-/// every connection is dropped first so none outlives its config. A
+/// its connection is dropped first so none outlives its config — so a failed
+/// re-add does leave `name` unconnected (the other servers keep theirs). A
 /// `disabled` server, or one whose tool names would collide with another
 /// configured server's, is refused.
 ///
@@ -56,7 +57,7 @@ pub async fn mcp_add(
         carry_forward_unspecified_fields(&mut cfg, existing, &name);
     }
     servers.insert(name.clone(), cfg.clone());
-    mcp.evict();
+    mcp.evict(&name);
     let candidate = McpScope {
         servers,
         ..mcp.scope()
@@ -102,16 +103,16 @@ fn carry_forward_unspecified_fields(
 /// counterpart to [`mcp_add`] (ADR-0153): `/mcp connect` authorizes a server
 /// that is *already configured*, so no `McpChanged` follows and the head's
 /// config is not rewritten (that would round-trip the user's hand-authored
-/// `mcp:` block and drop its comments). Drops every connection first, so the
-/// server comes back with the credential just stored.
+/// `mcp:` block and drop its comments). Drops the server's connection first,
+/// so it comes back with the credential just stored.
 pub async fn mcp_reconnect(name: &str, mcp: &LocalMcp) -> Result<Vec<String>> {
-    mcp.evict();
+    mcp.evict(name);
     let tools = mcp.scopes.connect(&mcp.scope(), name).await?;
     tracing::info!("MCP server `{name}`: reconnected, {} tool(s)", tools.len());
     Ok(tools)
 }
 
-/// Remove a server from `mcp.configs` and drop every connection (releasing
+/// Remove a server from `mcp.configs` and drop its connection (releasing
 /// the last `Arc` of its client kills its subprocess / closes its HTTP
 /// session). Errors only if `name` is not configured at all — removing a
 /// name that is configured but never connected (e.g. `disabled`) still
@@ -125,7 +126,7 @@ pub fn mcp_remove(name: &str, mcp: &LocalMcp) -> Result<()> {
     if removed.is_none() {
         bail!("no MCP server named `{name}` in the configuration");
     }
-    mcp.evict();
+    mcp.evict(name);
     tracing::info!("MCP server `{name}`: removed live");
     Ok(())
 }

@@ -30,6 +30,9 @@ pub struct SkillLib {
     /// Every public function, signature-sorted — what `load_skill` lists.
     pub functions: Vec<LibFn>,
     pub(crate) module: rhai::Shared<rhai::Module>,
+    /// The lib's text — a script's launch scans it for the MCP servers the
+    /// lib calls, to connect them (#941).
+    pub(crate) source: std::sync::Arc<str>,
 }
 
 impl fmt::Debug for SkillLib {
@@ -92,6 +95,7 @@ pub fn compile(skill: &str, source: &str) -> Result<SkillLib, String> {
     Ok(SkillLib {
         functions,
         module: rhai::Shared::new(module),
+        source: source.into(),
     })
 }
 

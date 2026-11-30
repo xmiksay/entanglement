@@ -64,14 +64,16 @@ next call with no engine restart and nothing to re-register.
   (every *configured* server, including a `disabled` one — the full set a
   persist write must round-trip), which its scope resolver reads on every
   call. `mcp_add` refuses a `disabled` server and a name that clashes with a
-  configured one (`mcp::names_clash`), then evicts the scope and connects
-  the new server in a candidate scope (`McpScopes::connect`) — only a
-  successful connect records it, so a failed add changes nothing; re-adding
-  a name upserts. `mcp_remove` drops the entry and evicts the scope; dropping
-  the last `Arc` of a client is what kills its subprocess/closes its HTTP
-  session (`StdioClient`'s `kill_on_drop`) — there is no separate teardown
-  call. An eviction drops every connection of the scope; the next call
-  reconnects whichever server it names. The `McpList` snapshot
+  configured one (`mcp::names_clash`), then evicts that server
+  (`McpScopes::evict_server`) and connects it in a candidate scope
+  (`McpScopes::connect`) — only a successful connect records it, so a failed
+  add records nothing (a failed re-add leaves that one server unconnected);
+  re-adding a name upserts. `mcp_remove` drops the entry and evicts the
+  server; dropping the last `Arc` of a client is what kills its
+  subprocess/closes its HTTP session (`StdioClient`'s `kill_on_drop`) — there
+  is no separate teardown call. `/mcp connect|disconnect` evict only the
+  server they authorize; the scope's other servers (and a stdio server's
+  state) stay connected, and the next call reconnects the evicted one. The `McpList` snapshot
   (`McpScopes::scope_rows`) lists every usable server, connected or not,
   with its OAuth posture (unknown fields from old logs are ignored on
   deserialize).
@@ -146,8 +148,9 @@ unchanged, since a connect restores registration only, never permission.
   (`Via::budget`), with a catchable error naming the server ("mcp server
   `<server>` was still connecting when the script's time budget ran out —
   a later call connects it again"). A script's `mcp::<server>::<tool>`
-  namespaces are generated from the servers connected at launch, so this
-  only bites a server evicted mid-script; a connect never caches partial
+  namespaces are generated from the servers connected at launch (the launch
+  connects those the script names, [script surface](script-surface.md)), so
+  this only bites a server evicted mid-script; a connect never caches partial
   state — tools are cached only after the handshake and `tools/list` both
   succeed, and never after an eviction that began first.
 

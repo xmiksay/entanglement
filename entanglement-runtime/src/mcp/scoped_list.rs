@@ -20,11 +20,20 @@ pub struct ServerRow {
     /// `"stdio"` or `"http"`.
     pub transport: String,
     pub connected: bool,
-    /// Registered (`mcp__<server>__<tool>`) names — empty unless connected.
-    pub tools: Vec<String>,
+    /// The server's tools — empty unless connected.
+    pub tools: Vec<ServerTool>,
     /// Declares `oauth:`; `auth_required` when no credential is stored yet.
     pub oauth: bool,
     pub auth_required: bool,
+}
+
+/// One tool of a connected server.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ServerTool {
+    /// The registered `mcp__<server>__<tool>` name.
+    pub name: String,
+    /// The tool's own description, as the server lists it.
+    pub description: String,
 }
 
 impl McpScopes {
@@ -42,14 +51,17 @@ impl McpScopes {
         // Snapshot this scope's connected tool names and release the cache
         // lock: the rows below read the token store, which must not happen
         // under a lock every scoped dispatch also takes.
-        let connected: HashMap<String, Vec<String>> = {
+        let connected: HashMap<String, Vec<ServerTool>> = {
             let cache = self.cache.lock().expect("scope cache lock poisoned");
             scope
                 .servers
                 .keys()
                 .filter_map(|name| {
                     let server = cache.get(&(scope.key.clone(), name.clone()))?;
-                    let tools = server.tools.iter().map(|t| t.name().into_owned());
+                    let tools = server.tools.iter().map(|t| ServerTool {
+                        name: t.name().into_owned(),
+                        description: t.description().to_string(),
+                    });
                     Some((name.clone(), tools.collect()))
                 })
                 .collect()

@@ -126,10 +126,9 @@ async fn run(path: Path, policy: Policy) -> Run {
         .unwrap(),
         Vec::new(),
     );
-    // Connected up front, so the script's `mcp::stub_srv::call_` exists at
-    // launch; the envelope would connect lazily on its own.
+    // Unconnected: the script's launch connects `stub-srv` (its text names
+    // `mcp::stub_srv`), the envelope's call connects it lazily.
     let sid = SessionId::new("s1");
-    assert!(scopes.prewarm(&sid).await.is_empty());
 
     let call = match path {
         Path::Envelope => ToolCall {
