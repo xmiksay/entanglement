@@ -26,7 +26,7 @@ use entanglement_runtime::tool_runner::ToolExecutor;
 use skutter::host::escape::escape_grant;
 use skutter::host::EscapeResolver;
 use skutter::host::{host_tools, BashTool, GlobJsonTool, GrepJsonTool, ReadRawTool};
-use skutter::skills::load_registry_in;
+use skutter::skills::load_registry;
 use skutter::state::ExtraRootStore;
 
 // ADR-0227's unified binding path: FileChange from a script, the generated
@@ -1467,7 +1467,7 @@ async fn a_loaded_skill_never_restricts_a_rhai_binding() {
     .unwrap();
     std::fs::write(root.join("f.txt"), "before").unwrap();
 
-    let skill_registry = Arc::new(load_registry_in(&root, &no_user(&root)).unwrap());
+    let skill_registry = Arc::new(load_registry(&root, &no_user(&root)).unwrap());
     let skills = Arc::new(RwLock::new(skill_registry));
 
     let mut tools = host_tools(root.clone());

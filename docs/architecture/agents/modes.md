@@ -100,8 +100,8 @@ below realize one model:
   points at a missing directory is `warn!`ed instead of silently swallowed (the
   default `${config_dir}` path being absent stays the normal "no user layer"
   case). The user layer is the embedder's `layers::UserLayer` argument to
-  every loader (`skills::load_registry_in`/`resolve_registry_in`,
-  `agents::load_registry_in`/`resolve_registry_in`/`prompt_report_in`,
+  every loader (`skills::load_registry`/`resolve_registry`,
+  `agents::load_registry`/`resolve_registry`/`prompt_report`,
   `slash_commands::resolve_registry_in`): `Empty` (the default), `Dir(path)`
   (exactly one dir, strict) or `Home { home, config }` (the cross-vendor +
   native dirs under them). The library reads no env var or user dir for it

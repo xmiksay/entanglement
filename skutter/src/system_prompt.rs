@@ -34,7 +34,7 @@
 //!
 //! Composition is a pure function so it is unit-testable with no model in the
 //! loop. `skutter` bakes the assembled prompt into each [`Agent`] at
-//! load time (see [`crate::agents::load_registry_in`]); core stays a pass-through
+//! load time (see [`crate::agents::load_registry`]); core stays a pass-through
 //! that ships `system_prompt` verbatim as `LlmRequest.system`.
 
 use std::path::{Path, PathBuf};

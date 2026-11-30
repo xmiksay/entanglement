@@ -64,7 +64,7 @@ split, pluggable persistence/policy, approval-across-restart) is covered in
   onto the session's independent permission mode, so this view lost the
   columns those facts used to fill — a profile has no posture left to
   render here at all. Same engine-free discovery as `inspect prompt`, via a
-  `(layer, source)` provenance sidecar (`agents::resolve_registry_in`); `load_registry_in`
+  `(layer, source)` provenance sidecar (`agents::resolve_registry`); `load_registry`
   also emits a `replaces=<prior layer>` `debug!` at each overriding insert.
   What replaces the old mask/dispatch-state columns is `skutter inspect modes
   [name]` (§permission modes in [agents & permissions](../agents/modes.md)):
@@ -93,8 +93,8 @@ split, pluggable persistence/policy, approval-across-restart) is covered in
   a `name` **dry-runs the `load_skill` path
   substitution** (`${SKILL_DIR}` + relative-ref resolution) plus layer provenance,
   so a wrong payload path surfaces without a model. Engine-free via
-  `skills::resolve_registry_in` (the `(layer, source, shadowed)` sidecar mirroring
-  agents); `load_registry_in` emits a `replaces=<prior layer>` `debug!` at each
+  `skills::resolve_registry` (the `(layer, source, shadowed)` sidecar mirroring
+  agents); `load_registry` emits a `replaces=<prior layer>` `debug!` at each
   overriding insert, and a broken symlink under a skills dir is now a `warn!`
   (was a silent skip). Logs go to **stderr**, keeping stdout clean for the
   prompt / disclosures / NDJSON frames — **except under the TUI**, whose raw mode

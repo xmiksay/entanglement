@@ -9,7 +9,7 @@ use std::sync::Arc;
 use entanglement_core::Permission;
 use entanglement_runtime::skills::LoadSkillTool;
 use entanglement_runtime::Tool;
-use skutter::skills::load_registry_in;
+use skutter::skills::load_registry;
 
 use super::launch_harness::{fixture, run, table, Launch, Setup, ADD};
 use super::no_user;
@@ -130,7 +130,7 @@ async fn load_skill_lists_lib_signatures_with_doc_comments() {
          /** Count commits. */\nfn count() { 0 }\nprivate fn hidden() { 1 }",
     )
     .unwrap();
-    let reg = load_registry_in(tmp.path(), &no_user(tmp.path())).unwrap();
+    let reg = load_registry(tmp.path(), &no_user(tmp.path())).unwrap();
     let tool = LoadSkillTool::new(Arc::new(std::sync::RwLock::new(Arc::new(reg))));
     let out = tool.run(r#"{"skill_name":"git-tools"}"#).await.unwrap();
     let expected = "Body of git-tools.\n\nscript functions (call from a `rhai` script):\n  \

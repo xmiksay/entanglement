@@ -17,7 +17,7 @@ use entanglement_core::{
 use entanglement_runtime::skills::LoadSkillTool;
 use entanglement_runtime::tool_runner::ToolExecutor;
 use skutter::host::host_tools;
-use skutter::skills::load_registry_in;
+use skutter::skills::load_registry;
 
 use crate::no_user;
 
@@ -112,7 +112,7 @@ async fn a_loaded_skill_never_narrows_the_turn_and_posture_event_fires() {
     let target = root.join("target.txt");
     std::fs::write(&target, "hello").unwrap();
 
-    let skill_registry = Arc::new(load_registry_in(&root, &no_user(&root)).unwrap());
+    let skill_registry = Arc::new(load_registry(&root, &no_user(&root)).unwrap());
     let skills = Arc::new(RwLock::new(skill_registry));
 
     let mut tools = host_tools(root.clone());

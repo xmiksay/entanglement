@@ -121,7 +121,7 @@ fn discovery_walks_nested_dirs_and_resolves_root_dir_once() {
     );
     // Point the user layer at a non-existent dir so a real ~/.config skill
     // can't leak into the assertion.
-    let reg = load_registry_in(root, &no_user(root)).unwrap();
+    let reg = load_registry(root, &no_user(root)).unwrap();
 
     let s = reg.get("nested").expect("nested skill discovered");
     assert_eq!(s.description, "a nested skill");
@@ -144,7 +144,7 @@ fn project_wins_over_user_on_name_collision() {
         "dup",
         "---\nname: dup\ndescription: from project\n---\np",
     );
-    let reg = load_registry_in(root, &UserLayer::Dir(user.clone())).unwrap();
+    let reg = load_registry(root, &UserLayer::Dir(user.clone())).unwrap();
 
     assert_eq!(reg.get("dup").unwrap().description, "from project");
 }
@@ -159,7 +159,7 @@ fn user_skill_overrides_built_in() {
         "rhai",
         "---\nname: rhai\ndescription: my override\n---\nx",
     );
-    let reg = load_registry_in(root, &UserLayer::Dir(user.clone())).unwrap();
+    let reg = load_registry(root, &UserLayer::Dir(user.clone())).unwrap();
 
     assert_eq!(reg.get("rhai").unwrap().description, "my override");
 }
@@ -176,7 +176,7 @@ fn resolve_registry_surfaces_layer_winner_and_shadowed() {
         "rhai",
         "---\nname: rhai\ndescription: user rhai\n---\nx",
     );
-    let resolved = resolve_registry_in(root, &UserLayer::Dir(user.clone())).unwrap();
+    let resolved = resolve_registry(root, &UserLayer::Dir(user.clone())).unwrap();
 
     let rhai = resolved
         .iter()
@@ -195,7 +195,7 @@ fn resolve_registry_is_name_sorted_and_records_no_shadow_when_unique() {
     let root = dir.path();
     let project = root.join(".entanglement").join("skills");
     write_skill(&project, "zzz", "---\nname: zzz\ndescription: last\n---\nb");
-    let resolved = resolve_registry_in(root, &no_user(root)).unwrap();
+    let resolved = resolve_registry(root, &no_user(root)).unwrap();
 
     // Name-sorted: the built-in `rhai` sorts before the project `zzz`.
     let names: Vec<&str> = resolved.iter().map(|r| r.meta.name.as_str()).collect();
@@ -231,7 +231,7 @@ fn malformed_skill_file_aborts_discovery() {
     let root = dir.path();
     let skills = root.join(".entanglement").join("skills");
     write_skill(&skills, "bad", "no frontmatter at all");
-    let err = load_registry_in(root, &no_user(root)).unwrap_err();
+    let err = load_registry(root, &no_user(root)).unwrap_err();
     assert!(format!("{err:#}").contains("bad"), "got: {err:#}");
 }
 
@@ -245,7 +245,7 @@ fn foreign_skill_with_unknown_keys_loads_leniently() {
             "arch",
             "---\nname: arch\ndescription: from claude\nallowed-tools: Bash(git:*), Read\nlicense: MIT\n---\nbody",
         );
-    let reg = load_registry_in(root, &no_user(root)).unwrap();
+    let reg = load_registry(root, &no_user(root)).unwrap();
 
     let s = reg.get("arch").expect("foreign skill discovered");
     assert_eq!(s.description, "from claude");
@@ -262,7 +262,7 @@ fn foreign_layer_tools_key_is_dropped_like_claude_allowed_tools() {
             "with-tools",
             "---\nname: with-tools\ndescription: d\ntools:\n  - kind: alias\n    name: x\n    target: read\n---\nbody",
         );
-    let reg = load_registry_in(root, &no_user(root)).unwrap();
+    let reg = load_registry(root, &no_user(root)).unwrap();
     assert!(reg.get("with-tools").is_some(), "foreign skill still loads");
 }
 
@@ -291,7 +291,7 @@ fn a_native_pre_0_8_key_aborts_the_load() {
             "e",
             &format!("---\nname: e\ndescription: d\n{key}---\nb"),
         );
-        let err = load_registry_in(root, &no_user(root)).unwrap_err();
+        let err = load_registry(root, &no_user(root)).unwrap_err();
         assert!(format!("{err:#}").contains("SKILL.md"), "{key:?}: {err:#}");
     }
 }
@@ -307,7 +307,7 @@ fn a_foreign_skill_dir_lib_rhai_is_loaded() {
         "---\nname: foreign\ndescription: d\n---\nbody",
     );
     std::fs::write(skill_dir.join(lib_rhai::LIB_FILE), "fn hi() { 1 }").unwrap();
-    let reg = load_registry_in(root, &no_user(root)).unwrap();
+    let reg = load_registry(root, &no_user(root)).unwrap();
     let lib = reg
         .get("foreign")
         .unwrap()
@@ -332,7 +332,7 @@ fn foreign_disable_model_invocation_is_ignored() {
         "deploy",
         "---\nname: deploy\ndescription: d\ndisable-model-invocation: true\n---\nb",
     );
-    let reg = load_registry_in(root, &no_user(root)).unwrap();
+    let reg = load_registry(root, &no_user(root)).unwrap();
 
     assert!(reg.get("deploy").is_some());
     assert!(reg.disclosures().iter().any(|d| d.name == "deploy"));
@@ -346,7 +346,7 @@ fn malformed_foreign_skill_is_skipped_not_fatal() {
     let claude = root.join(".claude").join("skills");
     write_skill(&claude, "bad", "no frontmatter at all");
     write_skill(&claude, "good", "---\nname: good\ndescription: ok\n---\nb");
-    let reg = load_registry_in(root, &no_user(root)).unwrap();
+    let reg = load_registry(root, &no_user(root)).unwrap();
 
     assert!(reg.get("bad").is_none(), "malformed foreign skill skipped");
     assert_eq!(reg.get("good").unwrap().description, "ok");
@@ -371,21 +371,21 @@ fn agents_dir_skill_discovered_and_native_project_wins() {
         "only-agents",
         "---\nname: only-agents\ndescription: cross-vendor\n---\nb",
     );
-    let reg = load_registry_in(root, &no_user(root)).unwrap();
+    let reg = load_registry(root, &no_user(root)).unwrap();
     // Native `.entanglement` beats both foreign project dirs.
     write_skill(
         &root.join(".entanglement").join("skills"),
         "dup",
         "---\nname: dup\ndescription: from native\n---\nn",
     );
-    let reg2 = load_registry_in(root, &no_user(root)).unwrap();
+    let reg2 = load_registry(root, &no_user(root)).unwrap();
 
     assert_eq!(reg.get("only-agents").unwrap().description, "cross-vendor");
     // `.agents` (cross-vendor) beats `.claude` (vendor-specific)…
     assert_eq!(reg.get("dup").unwrap().description, "from .agents");
     // …and `.entanglement` (native) beats both.
     assert_eq!(reg2.get("dup").unwrap().description, "from native");
-    let resolved = resolve_registry_in(root, &no_user(root)).unwrap();
+    let resolved = resolve_registry(root, &no_user(root)).unwrap();
     let dup = resolved.iter().find(|r| r.meta.name == "dup").unwrap();
     assert_eq!(dup.layer, SkillLayer::Project);
     assert_eq!(dup.shadowed.len(), 2, "both foreign defs recorded");

@@ -62,7 +62,7 @@ pub(crate) async fn boot(
     // malformed SKILL.md is a loud error. The model learns them from
     // `list_skills` (ADR-0226 — the roster left the system prompt).
     let skill_registry = std::sync::Arc::new(
-        skills::load_registry_in(cwd, &crate::user_dirs::skills_layer())
+        skills::load_registry(cwd, &crate::user_dirs::skills_layer())
             .context("loading skill definitions")?,
     );
     // The runtime's own live-reloadable mirror (#329, ADR-0084): a definitions
@@ -82,7 +82,7 @@ pub(crate) async fn boot(
     let mcp_capabilities = entanglement_runtime::mcp::capability_index(&user_config.mcp)
         .context("resolving MCP capability hints")?;
     // The skill registry also resolves per-agent `skills:` preload bodies (#117).
-    let mut profiles = agents::load_registry_in(
+    let mut profiles = agents::load_registry(
         cwd,
         &crate::user_dirs::agents_layer(),
         &prompt_ctx,

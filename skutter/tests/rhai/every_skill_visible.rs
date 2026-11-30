@@ -3,7 +3,7 @@
 //! script.
 
 use entanglement_core::Permission;
-use skutter::skills::load_registry_in;
+use skutter::skills::load_registry;
 
 use super::launch_harness::{fixture, run_calls, table, Launch, Setup};
 use super::no_user;
@@ -20,7 +20,7 @@ async fn a_skill_is_listed_loaded_and_scriptable() {
     .unwrap();
     std::fs::write(dir.join("lib.rhai"), r#"fn ship() { "shipped" }"#).unwrap();
     let mut setup = Setup::new(table(Permission::Allow, &[], &[], 0), Launch::RunAll);
-    setup.skills = load_registry_in(&root, &no_user(&root)).unwrap();
+    setup.skills = load_registry(&root, &no_user(&root)).unwrap();
 
     let seen = run_calls(
         &root,

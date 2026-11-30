@@ -152,9 +152,9 @@ pub fn agent_detail(
 ) -> Option<String> {
     let build = || -> Result<Option<String>> {
         let skill_registry =
-            skills::load_registry_in(cwd, &user.skills).context("loading skill definitions")?;
+            skills::load_registry(cwd, &user.skills).context("loading skill definitions")?;
         let ctx = PromptContext::load_with(cwd, sessions.scratch_dir().ok());
-        let resolved = crate::agents::resolve_registry_in(cwd, &user.agents, &ctx, &skill_registry)
+        let resolved = crate::agents::resolve_registry(cwd, &user.agents, &ctx, &skill_registry)
             .context("resolving agent registry")?;
         Ok(resolved
             .iter()
@@ -172,7 +172,7 @@ pub fn agent_detail(
 pub fn skill_detail(cwd: &Path, user: &UserLayers, name: &str) -> Option<String> {
     let build = || -> Result<Option<String>> {
         let resolved =
-            skills::resolve_registry_in(cwd, &user.skills).context("resolving skill registry")?;
+            skills::resolve_registry(cwd, &user.skills).context("resolving skill registry")?;
         Ok(resolved
             .iter()
             .find(|r| r.meta.name == name)
@@ -186,14 +186,11 @@ pub fn skill_detail(cwd: &Path, user: &UserLayers, name: &str) -> Option<String>
 fn tui_prompt(cwd: &Path, user: &UserLayers, sessions: &SessionStore, agent: &str) -> String {
     let build = || -> Result<String> {
         let skill_registry =
-            skills::load_registry_in(cwd, &user.skills).context("loading skill definitions")?;
+            skills::load_registry(cwd, &user.skills).context("loading skill definitions")?;
         let ctx = PromptContext::load_with(cwd, sessions.scratch_dir().ok());
-        let report =
-            crate::agents::prompt_report_in(cwd, &user.agents, agent, &ctx, &skill_registry)
-                .context("assembling agent prompt")?
-                .with_context(|| {
-                    format!("unknown agent `{agent}` (no matching definition found)")
-                })?;
+        let report = crate::agents::prompt_report(cwd, &user.agents, agent, &ctx, &skill_registry)
+            .context("assembling agent prompt")?
+            .with_context(|| format!("unknown agent `{agent}` (no matching definition found)"))?;
         Ok(render_prompt_parts(agent, &ctx, &report))
     };
     build().unwrap_or_else(|e| format!("error: {e:#}"))
@@ -211,9 +208,9 @@ fn tui_agent_views(
 ) -> (Vec<InspectItem>, String) {
     let build = || -> Result<(Vec<InspectItem>, String)> {
         let skill_registry =
-            skills::load_registry_in(cwd, &user.skills).context("loading skill definitions")?;
+            skills::load_registry(cwd, &user.skills).context("loading skill definitions")?;
         let ctx = PromptContext::load_with(cwd, sessions.scratch_dir().ok());
-        let resolved = crate::agents::resolve_registry_in(cwd, &user.agents, &ctx, &skill_registry)
+        let resolved = crate::agents::resolve_registry(cwd, &user.agents, &ctx, &skill_registry)
             .context("resolving agent registry")?;
 
         // List rows: name + one-line description + winning layer.
@@ -251,9 +248,9 @@ fn tui_commands(cwd: &Path, user: &UserLayers) -> String {
 fn tui_skill_views(cwd: &Path, user: &UserLayers) -> (Vec<InspectItem>, String) {
     let build = || -> Result<(Vec<InspectItem>, String)> {
         let registry =
-            skills::load_registry_in(cwd, &user.skills).context("loading skill definitions")?;
+            skills::load_registry(cwd, &user.skills).context("loading skill definitions")?;
         let resolved =
-            skills::resolve_registry_in(cwd, &user.skills).context("resolving skill registry")?;
+            skills::resolve_registry(cwd, &user.skills).context("resolving skill registry")?;
 
         // List rows: name + one-line description + winning layer.
         let items: Vec<InspectItem> = resolved

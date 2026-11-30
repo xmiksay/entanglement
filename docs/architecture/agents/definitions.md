@@ -6,7 +6,7 @@
   roster collapsed by [ADR-0207](../../adr/archive/0207-permission-modes-replace-agent-borne-authority.md)
   §1):** agents are markdown files with YAML frontmatter (the config bundle)
   + a body (the system prompt), discovered at startup by **`skutter`**
-  (`skutter::agents::load_registry_in`, #932; the library loads no
+  (`skutter::agents::load_registry`, #932; the library loads no
   definition file) into a `AgentCatalog`.
   Three layers, later wins on a `name` collision: embedded built-ins —
   **`general`, `plan`, `debug`** — shipped as `include_str!` `.md` and parsed

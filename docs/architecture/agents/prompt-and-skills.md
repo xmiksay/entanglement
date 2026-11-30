@@ -51,7 +51,7 @@
   tier 1 of progressive disclosure. A **skill** is a directory with a `SKILL.md`
   (YAML frontmatter + markdown body) plus optional supporting files
   (`references/*.md`, `scripts/*`). **`skutter`**
-  (`skutter::skills::load_registry_in`, #932; the library's
+  (`skutter::skills::load_registry`, #932; the library's
   `SkillRegistry` takes `SkillMeta`s built in code) discovers them into a
   `SkillRegistry` — three layers, later wins on a `name` collision: embedded stock
   skills (single-file, `include_str!` `SKILL.md`, parsed through the *same* loader)

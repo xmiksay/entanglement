@@ -1,7 +1,7 @@
 //! Integration tests for file-based agent definitions (#112, ADR-0034).
 //!
 //! Covers discovery + precedence (project > user > built-in) via the real
-//! `load_registry_in`, and an end-to-end spawn under a purely file-defined profile
+//! `load_registry`, and an end-to-end spawn under a purely file-defined profile
 //! (the `subagent_spawn.rs` pattern): a parent spawns a child under a project
 //! agent loaded from disk.
 
@@ -17,7 +17,7 @@ use entanglement_core::{
 use entanglement_runtime::mcp::McpCapabilityIndex;
 use entanglement_runtime::tool_runner::ToolExecutor;
 use entanglement_runtime::ToolRegistry;
-use skutter::agents::load_registry_in;
+use skutter::agents::load_registry;
 use skutter::layers::UserLayer;
 use skutter::session_store::SessionStore;
 use skutter::system_prompt::PromptContext;
@@ -25,7 +25,7 @@ use skutter::system_prompt::PromptContext;
 // Every loader call injects its user layer (`UserLayer::Dir`), so these tests
 // need no env lock and never read the host's real user agents (#773).
 
-/// Point the loader's user + project dirs at temp dirs and run `load_registry_in`.
+/// Point the loader's user + project dirs at temp dirs and run `load_registry`.
 fn load_with_dirs(
     user: Option<&std::path::Path>,
     project_root: &std::path::Path,
@@ -34,7 +34,7 @@ fn load_with_dirs(
         UserLayer::Dir(user.map_or_else(|| project_root.join("no-such-user-dir"), Into::into));
     // Identity context + empty skill registry: assert the raw file bodies, not
     // composed prompts (composition is covered by `system_prompt_assembly.rs`).
-    load_registry_in(
+    load_registry(
         project_root,
         &user,
         &PromptContext::default(),
@@ -151,10 +151,9 @@ fn skills_preload_composes_body_into_the_agent_prompt() {
         "---\nname: coder\ndescription: a coder\nskills: [git]\n---\nBe careful.",
     );
 
-    let skills =
-        skutter::skills::load_registry_in(root, &crate::no_user(root)).expect("load skills");
+    let skills = skutter::skills::load_registry(root, &crate::no_user(root)).expect("load skills");
     let ctx = PromptContext::default();
-    let reg = load_registry_in(
+    let reg = load_registry(
         root,
         &crate::no_user(root),
         &ctx,
@@ -184,7 +183,7 @@ fn malformed_project_file_aborts_load() {
         "---\nname: broken\n---\nno description field",
     );
     // The missing `description` must surface as an error, not a silent skip.
-    let result = load_registry_in(
+    let result = load_registry(
         project.path(),
         &crate::no_user(project.path()),
         &PromptContext::default(),
@@ -243,7 +242,7 @@ fn prompt_report_tolerates_broken_foreign_file() {
         "not even frontmatter",
     );
 
-    let report = skutter::agents::prompt_report_in(
+    let report = skutter::agents::prompt_report(
         root,
         &crate::no_user(root),
         "general",
@@ -297,7 +296,7 @@ fn provider_without_model_is_a_loud_error() {
         "broken.md",
         "---\nname: broken\ndescription: provider only\nprovider: zai\n---\nbody",
     );
-    let result = load_registry_in(
+    let result = load_registry(
         project.path(),
         &crate::no_user(project.path()),
         &PromptContext::default(),
@@ -480,7 +479,7 @@ async fn spawn_under_a_file_defined_profile() {
 // `inspect prompt` support: prompt_report (#184)
 // ---------------------------------------------------------------------------
 
-use skutter::agents::prompt_report_in;
+use skutter::agents::prompt_report;
 
 /// Resolve `agent` via `prompt_report` under a temp project root, isolating from
 /// any host user-agents dir like `load_with_dirs`.
@@ -489,7 +488,7 @@ fn report_for(
     agent: &str,
     ctx: &PromptContext,
 ) -> Option<skutter::agents::AgentPromptReport> {
-    prompt_report_in(
+    prompt_report(
         project_root,
         &crate::no_user(project_root),
         agent,
@@ -512,7 +511,7 @@ fn prompt_report_reports_builtin_source_and_prompt() {
     assert_eq!(report.source, "built-in (general.md)");
     // The report's prompt matches the registry-assembled one for the same inputs.
     // Same empty user layer as `report_for`, so only the built-in competes.
-    let reg = load_registry_in(
+    let reg = load_registry(
         empty.path(),
         &crate::no_user(empty.path()),
         &ctx,
@@ -590,7 +589,7 @@ fn prompt_report_includes_env_and_skill_index_for_every_agent() {
 // `inspect agents` support: resolve_registry provenance (#185)
 // ---------------------------------------------------------------------------
 
-use skutter::agents::{resolve_registry_in, AgentLayer};
+use skutter::agents::{resolve_registry, AgentLayer};
 
 /// Resolve the full registry with provenance under temp user + project dirs,
 /// isolating from the host user-agents dir.
@@ -600,7 +599,7 @@ fn resolve_with_dirs(
 ) -> Vec<skutter::agents::AgentResolution> {
     let user =
         UserLayer::Dir(user.map_or_else(|| project_root.join("no-such-user-dir"), Into::into));
-    resolve_registry_in(
+    resolve_registry(
         project_root,
         &user,
         &PromptContext::default(),

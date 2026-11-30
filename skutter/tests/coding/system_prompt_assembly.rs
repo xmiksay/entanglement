@@ -24,7 +24,7 @@ use entanglement_core::{
     OutEvent, SessionId,
 };
 use entanglement_runtime::mcp::McpCapabilityIndex;
-use skutter::agents::load_registry_in;
+use skutter::agents::load_registry;
 use skutter::system_prompt::{EnvBlock, PromptContext, TOOL_CONVENTIONS};
 
 const PREAMBLE: &str = "SHARED-PREAMBLE-RULES";
@@ -89,7 +89,7 @@ async fn spawned_child_system_has_env_and_conventions_but_not_the_parent_brief()
     };
 
     // Isolate from any host user-agents dir; project agents come from the temp dir.
-    let profiles = load_registry_in(
+    let profiles = load_registry(
         project.path(),
         &crate::no_user(project.path()),
         &ctx,

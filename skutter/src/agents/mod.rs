@@ -85,7 +85,7 @@ use parse::{build_agent, parse_definition, parse_raw, resolve_preload, AgentDefi
 /// applies (e.g. `McpCapabilityIndex::new()`).
 ///
 /// `user` is where the user layer lives — the embedder's answer (#773).
-pub fn load_registry_in(
+pub fn load_registry(
     root: &Path,
     user: &UserLayer,
     ctx: &PromptContext,
@@ -124,7 +124,7 @@ pub fn load_registry_in(
 
 /// Parse *only* the embedded built-in set (`general`/`plan`/`debug`)
 /// into a [`AgentCatalog`], skipping the user/project layers
-/// [`load_registry_in`] consults. `skutter` is the single source of the
+/// [`load_registry`] consults. `skutter` is the single source of the
 /// built-ins (#201, #932): core carries only the `general` fallback
 /// [`AgentCatalog::new`] synthesizes, so callers that need the full set
 /// without touching the filesystem parse the embedded markdown here. Prompts
@@ -164,16 +164,16 @@ pub struct AgentResolution {
 }
 
 /// Resolve every agent for `root` with full provenance (#185), applying the same
-/// layer precedence as [`load_registry_in`] but keeping *which* layer won and what
+/// layer precedence as [`load_registry`] but keeping *which* layer won and what
 /// it shadowed. Sorted by name for a stable table. Malformed files behave
 /// exactly as at load (native aborts, foreign warns and skips).
 ///
-/// `skutter inspect agents` (unlike [`load_registry_in`]) doesn't already resolve
+/// `skutter inspect agents` (unlike [`load_registry`]) doesn't already resolve
 /// the user config's MCP servers, so this parses with an empty
 /// [`McpCapabilityIndex`] — harmless now that agent parsing carries no
 /// permission fan-out of its own (ADR-0207); kept for
 /// [`build_agent`]'s shared signature.
-pub fn resolve_registry_in(
+pub fn resolve_registry(
     root: &Path,
     user: &UserLayer,
     ctx: &PromptContext,
@@ -236,12 +236,12 @@ pub struct AgentPromptReport {
 }
 
 /// Resolve the winning definition for `agent` (same precedence as
-/// [`load_registry_in`]) and report its assembled prompt plus per-part breakdown,
+/// [`load_registry`]) and report its assembled prompt plus per-part breakdown,
 /// without spawning the engine (#184). `Ok(None)` if no such agent exists;
 /// malformed definitions behave exactly as at load (native aborts, foreign
 /// warns and skips). Parses with an empty [`McpCapabilityIndex`], kept for
 /// [`build_agent`]'s shared signature (#426; harmless now, ADR-0207).
-pub fn prompt_report_in(
+pub fn prompt_report(
     root: &Path,
     user: &UserLayer,
     agent: &str,

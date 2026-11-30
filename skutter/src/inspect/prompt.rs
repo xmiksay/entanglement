@@ -22,12 +22,12 @@ use crate::system_prompt::PromptContext;
 /// Load registries for `cwd` (no engine), resolve `agent`, and print its
 /// assembled system prompt — or, with `parts`, the per-slice breakdown.
 pub fn inspect_prompt(cwd: &Path, agent: &str, parts: bool) -> Result<()> {
-    let skill_registry = skills::load_registry_in(cwd, &crate::user_dirs::skills_layer())
+    let skill_registry = skills::load_registry(cwd, &crate::user_dirs::skills_layer())
         .context("loading skill definitions")?;
     let ctx =
         PromptContext::load_with(cwd, crate::user_dirs::session_store(cwd).scratch_dir().ok());
 
-    let report = agents::prompt_report_in(
+    let report = agents::prompt_report(
         cwd,
         &crate::user_dirs::agents_layer(),
         agent,
