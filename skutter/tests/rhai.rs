@@ -274,7 +274,7 @@ fn spawn_with_rhai(script: &str, root: &std::path::Path, agents: AgentCatalog) -
     let holly = Holly::spawn(cfg);
     answer_launch_cards(&holly);
     // `read_raw` + the script-facing search variants mirror main.rs's
-    // `build_config`: registered into the same registry the executor/rhai
+    // `build_setup`: registered into the same registry the executor/rhai
     // bridge use, but never advertised as standalone tools (they aren't in
     // any `tool_specs`/`cfg.tool_specs` here).
     let mut tools = host_tools(root.to_path_buf());

@@ -1,15 +1,29 @@
 //! Provider selection at startup: env/config/auto-detect precedence over the
-//! catalog, and the per-wire engine-config builders it dispatches to.
+//! catalog, resolved to the backend and model facts the engine builder takes.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use entanglement_core::EngineConfig;
+use entanglement_core::{EchoLlm, Llm};
 use entanglement_provider::{
-    Catalog, HttpClient, ModelInfo, ModelPricing, ModelResolver, ProviderEntry, ResolvedModel,
+    Catalog, GenerationParams, HttpClient, LlmFactory, ModelInfo, ModelPricing, ModelResolver,
+    ProviderEntry, ResolvedModel,
 };
 
 use crate::config;
+
+/// The provider [`select_provider`] picked: its backend plus the model facts
+/// `Engine::builder` prices and budgets with.
+pub(crate) struct Selected {
+    pub(crate) llm_factory: LlmFactory,
+    /// The model id the backend runs; `None` for the echo stub.
+    pub(crate) default_model: Option<String>,
+    pub(crate) generation: Option<GenerationParams>,
+    pub(crate) pricing: HashMap<String, ModelPricing>,
+    pub(crate) info: ModelInfo,
+    /// The catalog provider name (`echo` for the stub).
+    pub(crate) name: String,
+}
 
 /// Resolve the active provider from the catalog:
 ///
@@ -26,15 +40,12 @@ pub(crate) fn select_provider(
     catalog: &Catalog,
     http_client: &HttpClient,
     user_config: &config::Config,
-) -> (EngineConfig, ModelInfo, String) {
+) -> Selected {
     let selected = std::env::var("ENTANGLEMENT_PROVIDER")
         .ok()
         .or_else(|| user_config.provider.clone());
     match selected.as_deref() {
-        Some("echo") => {
-            let (cfg, info) = echo_config();
-            (cfg, info, "echo".to_string())
-        }
+        Some("echo") => echo_selected(),
         Some(name) => {
             let Some(entry) = catalog.provider(name) else {
                 eprintln!(
@@ -44,23 +55,21 @@ pub(crate) fn select_provider(
                 );
                 std::process::exit(2);
             };
-            let (cfg, info) =
-                wire_config(entry, http_client, catalog, user_config).unwrap_or_else(|| {
-                    exit_missing_key(
-                        &entry.name,
-                        entry.key_env.as_deref().unwrap_or("its API key"),
-                    )
-                });
-            (cfg, info, entry.name.clone())
+            wire_selected(entry, http_client, catalog, user_config).unwrap_or_else(|| {
+                exit_missing_key(
+                    &entry.name,
+                    entry.key_env.as_deref().unwrap_or("its API key"),
+                )
+            })
         }
         None => {
             for entry in &catalog.providers {
                 // Auto-detect only over keyed providers (keyless Ollama can't be
                 // sniffed and stays opt-in), first one with a key present wins.
                 if entry.key_env.as_deref().and_then(env_nonempty).is_some() {
-                    if let Some((cfg, info)) = wire_config(entry, http_client, catalog, user_config)
+                    if let Some(selected) = wire_selected(entry, http_client, catalog, user_config)
                     {
-                        return (cfg, info, entry.name.clone());
+                        return selected;
                     }
                 }
             }
@@ -96,30 +105,28 @@ pub(crate) fn env_nonempty(name: &str) -> Option<String> {
     }
 }
 
-/// Build the engine config for a catalog provider. Returns `None` when a
-/// keyed provider's key env is absent.
-fn wire_config(
+/// Resolve a catalog provider. Returns `None` when a keyed provider's key
+/// env is absent.
+fn wire_selected(
     entry: &ProviderEntry,
     http_client: &HttpClient,
     catalog: &Catalog,
     user_config: &config::Config,
-) -> Option<(EngineConfig, ModelInfo)> {
+) -> Option<Selected> {
     let model = model_for(entry, user_config);
     // The same resolution as a live switch (#218), so startup and `SetModel`
     // bind wire/base/key identically.
     let resolved = resolve_entry(entry, &model, http_client).ok()?;
     eprintln!("skutter: provider={} model={model}", entry.name);
     let info = model_info_for(entry, &model);
-    Some((
-        EngineConfig {
-            llm_factory: resolved.llm_factory,
-            default_model: Some(model),
-            generation: resolved.generation,
-            pricing: pricing_map(catalog),
-            ..EngineConfig::default()
-        },
+    Some(Selected {
+        llm_factory: resolved.llm_factory,
+        default_model: Some(model),
+        generation: resolved.generation,
+        pricing: pricing_map(catalog),
         info,
-    ))
+        name: entry.name.clone(),
+    })
 }
 
 /// Model id from `{NAME}_MODEL` env, else the user config's `model`, else the
@@ -217,9 +224,16 @@ fn echo_model_info() -> ModelInfo {
     }
 }
 
-fn echo_config() -> (EngineConfig, ModelInfo) {
+fn echo_selected() -> Selected {
     eprintln!("skutter: provider=echo (history-debugging stub)");
-    (EngineConfig::default(), echo_model_info())
+    Selected {
+        llm_factory: Arc::new(|| Box::new(EchoLlm) as Box<dyn Llm>),
+        default_model: None,
+        generation: None,
+        pricing: HashMap::new(),
+        info: echo_model_info(),
+        name: "echo".to_string(),
+    }
 }
 
 #[cfg(test)]

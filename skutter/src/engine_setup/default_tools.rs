@@ -49,7 +49,7 @@ pub(crate) fn register_default_tools(root: std::path::PathBuf, opts: DefaultTool
     tools
 }
 
-/// The registry tools `build_config` adds on top of [`register_default_tools`]
+/// The registry tools `build_setup` adds on top of [`register_default_tools`]
 /// — one helper so the #965 surface proof below registers exactly what
 /// startup does.
 pub(crate) fn register_session_tools(
@@ -70,7 +70,7 @@ pub(crate) fn register_session_tools(
     tools.register(host::GrepJsonTool::new(root).with_workdirs(workdirs));
 }
 
-/// The registry `build_config` assembles at startup — [`register_default_tools`]
+/// The registry `build_setup` assembles at startup — [`register_default_tools`]
 /// with no env var or opt-in of any kind, then [`register_session_tools`] —
 /// for tests that must see exactly what startup registers.
 #[cfg(test)]
@@ -131,7 +131,7 @@ mod tests {
         "mcp",
     ];
 
-    /// #965: skutter's startup registry (the same two helpers `build_config`
+    /// #965: skutter's startup registry (the same two helpers `build_setup`
     /// calls, before any MCP server connects) advertises the byte-identical
     /// first-request surface the `KERNEL` name filter produced.
     #[test]
@@ -142,7 +142,7 @@ mod tests {
             .specs()
             .into_iter()
             .chain(crate::discover::runtime_owned_specs(&registry))
-            .chain(crate::subagent::agent_specs())
+            .chain(entanglement_runtime::subagent::agent_specs())
             .filter(|s| FORMER_KERNEL.contains(&s.name.as_str()))
             .collect();
         former.sort_by(|a, b| a.name.cmp(&b.name));
@@ -150,7 +150,7 @@ mod tests {
 
         let surface = crate::tool_advertising::surface::build_surface(
             &registry,
-            crate::subagent::agent_specs(),
+            entanglement_runtime::subagent::agent_specs(),
         );
         assert_eq!(format!("{surface:?}"), format!("{former:?}"));
         let names: Vec<&str> = surface.iter().map(|s| s.name.as_str()).collect();

@@ -1,25 +1,35 @@
-//! Startup assembly of the engine config and the tool registry: provider
-//! selection, host/exec tool registration, skill/MCP tools, and the
-//! runtime-owned specs advertised alongside them.
+//! Startup assembly of the provider and the tool registry: provider
+//! selection, host/exec tool registration and skill tools — the inputs
+//! `boot` hands `Engine::builder`.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, RwLock};
 
-use entanglement_core::{AgentCatalog, EngineConfig};
-use entanglement_provider::{Catalog, HttpClient, ModelInfo};
+use entanglement_core::WorkdirResolver;
+use entanglement_provider::{Catalog, HttpClient};
 
 use crate::host::escape::EscapeRoot;
 use crate::mode::ModeTable;
-use crate::providers::{build_model_resolver, select_provider};
+use crate::providers::{select_provider, Selected};
 
 pub(crate) mod default_tools;
-use crate::{
-    config, file_backup, host, jobs, path_grading, retained_output, script_ops, subagent,
-    tool_advertising, SharedRegistry,
-};
+use crate::{file_backup, host, jobs, path_grading, retained_output, script_ops, SharedRegistry};
 use default_tools::{register_default_tools, register_session_tools, DefaultTools};
 
-/// Pick a provider and build the engine config.
+/// What [`build_setup`] assembled for the engine builder.
+pub(crate) struct Setup {
+    pub(crate) provider: Selected,
+    pub(crate) tools: SharedRegistry,
+    pub(crate) escape_root: EscapeRoot,
+    pub(crate) sandbox_config: host::SandboxConfig,
+    pub(crate) jobs: jobs::JobRegistry,
+    pub(crate) retained: retained_output::RetainedOutputRegistry,
+    pub(crate) scripts: script_ops::ScriptRegistry,
+    pub(crate) workdirs: path_grading::SessionWorkdirs,
+    pub(crate) workdir_resolver: WorkdirResolver,
+}
+
+/// Pick a provider and register the tools.
 ///
 /// Selection order:
 /// 1. `ENTANGLEMENT_PROVIDER` env, one of `zai | openai | ollama | anthropic | echo`
@@ -50,57 +60,17 @@ use default_tools::{register_default_tools, register_session_tools, DefaultTools
 /// sandboxed spawn that can't enter the sandbox errors rather than falling
 /// back to unsandboxed (#399, ADR-0104).
 ///
-/// Core no longer executes tools (#58): it only advertises their schemas
-/// (`cfg.tool_specs`, snapshotted per session by `cfg.tool_spec_resolver`). The
-/// returned [`ToolRegistry`] stays in the runtime — wrapped into a
-/// [`entanglement_runtime::SharedRegistry`] by the caller — and is handed to
-/// [`tool_runner::ToolExecutor::builder`], which answers the
-/// [`entanglement_core::OutEvent::ToolExec`] round-trip.
-pub(crate) async fn build_config(
+/// Core executes no tools (#58): the returned registry is what the engine
+/// builder's executor dispatches against, and its advertised tools are the
+/// surface the builder snapshots per session.
+pub(crate) async fn build_setup(
     catalog: &Catalog,
     http_client: &HttpClient,
-    agents: AgentCatalog,
     skills: Arc<RwLock<Arc<entanglement_runtime::skills::SkillRegistry>>>,
-    user_config: &config::Config,
+    user_config: &crate::config::Config,
     file_backups: file_backup::FileBackups,
-) -> (
-    EngineConfig,
-    ModelInfo,
-    String,
-    SharedRegistry,
-    EscapeRoot,
-    host::SandboxConfig,
-    jobs::JobRegistry,
-    retained_output::RetainedOutputRegistry,
-    script_ops::ScriptRegistry,
-    path_grading::SessionWorkdirs,
-) {
-    let (mut cfg, model_info, provider_name) = select_provider(catalog, http_client, user_config);
-    // Realtime model/provider switch (#218): give the engine a resolver so a
-    // session can re-bind its LLM from the catalog with no restart. Captures the
-    // catalog + the warm per-endpoint HTTP client (#217).
-    cfg.model_resolver = Some(build_model_resolver(catalog.clone(), http_client.clone()));
-    // File-based agent definitions (#112) replace core's hardcoded fallback trio.
-    cfg.agents = agents;
-    // Lets a spawned child's agent `default_mode` narrow it, never widen (#763).
-    cfg.mode_ladder = crate::mode::BUILTIN_LADDER.map(String::from).to_vec();
-    // Thread the resolved model's context window into the engine (#178) so each
-    // session budgets its history against the real window (128k for GLM-5.2, not
-    // a fixed 180k). `None` (unknown model / echo) keeps core's flat fallback.
-    cfg.context_window = model_info.context_window.map(|w| w as usize);
-    // User-configurable turn cap (#177): config file → engine, falling back to
-    // the `EngineConfig::default()` (200) when unset.
-    if let Some(max) = user_config.max_turns {
-        cfg.max_turns = max;
-    }
-    // Idle-TTL auto-hibernation (#401, ADR-0090): config file → engine, `None`
-    // (unset) keeps the sweep disabled — the pre-#401 default for every head.
-    cfg.idle_ttl = user_config.idle_ttl;
-    // Auto-summarize on context overflow (ADR-0103): config file → engine,
-    // unset keeps the engine default (`true`).
-    if let Some(auto) = user_config.auto_compact {
-        cfg.auto_compact = auto;
-    }
+) -> Setup {
+    let provider = select_provider(catalog, http_client, user_config);
     // Canonicalize the working root once at startup (#163, ADR-0054): host-tool
     // containment checks against this, so a symlinked cwd must resolve to its
     // real path here or every resolved target would look like an escape.
@@ -141,10 +111,7 @@ pub(crate) async fn build_config(
     // Session working directories (#764, ADR-0224): core validates a
     // `/cd` through this seam (same root + escape-root store the host tools
     // check), and the executor's per-session view feeds the search tools.
-    cfg.workdir_resolver = Some(host::workdir::resolver(
-        root.clone(),
-        Some(extra_root_store.clone()),
-    ));
+    let workdir_resolver = host::workdir::resolver(root.clone(), Some(extra_root_store.clone()));
     let workdirs = path_grading::SessionWorkdirs::default();
     // The one `JobRegistry` for this process's whole lifetime (#605): shared by
     // `bash` (registered at startup alongside every other built-in, ADR-0195)
@@ -161,9 +128,8 @@ pub(crate) async fn build_config(
     // ADR-0185): the executor's `rhai` arm writes a `background: true`
     // script's handle/output there, `poll`'s `x-` path reads it back.
     let scripts = script_ops::ScriptRegistry::new();
-    // Undo/rewind (ADR-0212): the file tools back up what they replace, and
-    // core's `RevertFiles` reaches the same store through this seam.
-    cfg.file_reverter = Some(file_backups.reverter());
+    // Undo/rewind (ADR-0212): the file tools back up what they replace;
+    // `boot` hands core's `RevertFiles` the same store.
     let mut tools = register_default_tools(
         root.clone(),
         DefaultTools {
@@ -195,24 +161,15 @@ pub(crate) async fn build_config(
         );
     }
     register_session_tools(&mut tools, root.clone(), skills, workdirs.clone());
-    // The one advertised surface (ADR-0226): the registered tools that set
-    // `Tool::advertised` plus the runtime-owned pseudo-tools (`agent`/
-    // `agent_send`, `update_tasks`, `ask_user`, `propose_plan`,
-    // `request_mode`, `poll`, `rhai`, the discovery tools and the `mcp`
-    // envelope). `boot` installs a resolver that snapshots exactly this per
-    // session; `tool_specs` carries it for an embedder that wires none.
-    cfg.tool_specs = tool_advertising::surface::build_surface(&tools, subagent::agent_specs());
-    let tools = tools.shared();
-    (
-        cfg,
-        model_info,
-        provider_name,
-        tools,
+    Setup {
+        provider,
+        tools: tools.shared(),
         escape_root,
         sandbox_config,
         jobs,
         retained,
         scripts,
         workdirs,
-    )
+        workdir_resolver,
+    }
 }

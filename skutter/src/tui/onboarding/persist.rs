@@ -131,10 +131,9 @@ mod tests {
         let http =
             HttpClient::with_shared_state(SharedStateLocation::Disabled, RetryConfig::default())
                 .unwrap();
-        let (engine, info, provider) =
-            crate::providers::select_provider(&Catalog::builtin(), &http, &cfg);
-        assert_eq!(provider, "ollama");
-        assert_eq!(info.id, "qwen-onboarded");
-        assert_eq!(engine.default_model.as_deref(), Some("qwen-onboarded"));
+        let selected = crate::providers::select_provider(&Catalog::builtin(), &http, &cfg);
+        assert_eq!(selected.name, "ollama");
+        assert_eq!(selected.info.id, "qwen-onboarded");
+        assert_eq!(selected.default_model.as_deref(), Some("qwen-onboarded"));
     }
 }

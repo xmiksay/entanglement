@@ -55,9 +55,9 @@ Deliberately **stricter** than manual `HibernateSession`
 sweep only touches a session already at rest, never one mid-stream.
 `skutter` exposes this as the `idle_ttl_secs` `config.yml` setting
 (#401, [ADR-0105](../../adr/archive/0105-expose-idle-ttl-via-runtime-config.md)) — whole
-seconds, copied onto `EngineConfig.idle_ttl` in `build_config` alongside
-`max_turns`; one engine-global setting shared by every head (`Holly::spawn`
-runs once before the subcommand match), mainly useful for a long-lived
+seconds, handed to `Engine::builder`'s `idle_ttl` in `skutter`'s `boot`
+alongside `max_turns`; one engine-global setting shared by every head (the
+engine is built once before the subcommand match), mainly useful for a long-lived
 multi-session `skutter serve`. Unset (the default) stays `None`, byte-identical
 to before this config surface existed.
 
@@ -164,7 +164,7 @@ recovery steps in order (#398,
 [ADR-0103](../../adr/archive/0103-auto-summarize-on-context-overflow.md)):
 1. **Auto-summarize into a successor**, gated by `EngineConfig::auto_compact` (default
    `true`, exposed to users as `config.yml`'s `auto_compact:` — copied onto the
-   engine config in `build_config` beside `max_turns`/`idle_ttl_secs`, the
+   engine builder in `skutter`'s `boot` beside `max_turns`/`idle_ttl_secs`, the
    ADR-0105 wiring shape): `run_round` checks `Context::within_limit` once per
    round and, over budget, calls `session/turn.rs::enforce_context_window`,
    which runs these three steps in order; step 1 (`try_summary_fork`) calls the

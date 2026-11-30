@@ -28,9 +28,9 @@ mod tui;
 mod user_dirs;
 
 use entanglement_runtime::{
-    arg_validate, capability, discover, exec, jobs, mode, path_grading, plan_files, plan_watch,
-    policy, retained_output, script_ops, subagent, system_prompt_mode, throttle, tool_advertising,
-    tool_names, tool_runner, SharedRegistry, ToolRegistry,
+    capability, discover, exec, jobs, mode, path_grading, plan_files, plan_watch, policy,
+    retained_output, script_ops, throttle, tool_advertising, tool_names, SharedRegistry,
+    ToolRegistry,
 };
 use skutter::{
     agents, aux_llm, config, file_backup, history, hooks, host, inspect, layers, logging, mcp,
@@ -214,10 +214,10 @@ async fn main() -> Result<()> {
         }
     }
 
-    let engine = boot::boot(&cwd, &user_config, &catalog).await?;
-    let (holly, head, services) = services::start(engine, &cwd, &user_config, hooks, &catalog)?;
+    let booted = boot::boot(&cwd, &user_config, &catalog, hooks).await?;
+    let (holly, head, services) = services::start(booted, &cwd)?;
     let result = heads::dispatch(cli, &holly, head, catalog, &user_config, &cwd).await;
-    services.shutdown(&holly).await;
+    services.shutdown().await;
     result
 }
 

@@ -1,27 +1,19 @@
-//! The runtime services wired around a booted engine — tool executor,
-//! responders, persistence, watchers — plus the handles every head needs and
-//! the ordered shutdown that lets persistence drain.
+//! The runtime services wired around a booted engine — responders and
+//! watchers — plus the handles every head needs and the ordered shutdown
+//! that lets persistence drain.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, RwLock};
 
 use anyhow::{Context, Result};
 use entanglement_core::{AgentCatalog, Holly};
-use entanglement_provider::{Catalog, HttpClient, ModelInfo};
+use entanglement_provider::{HttpClient, ModelInfo};
+use entanglement_runtime::Engine;
 use tokio::task::JoinHandle;
 
-use crate::boot::Engine;
-use crate::hooks::{HookResolver, Hooks};
-use crate::policy::{ModeResolver, PermissionResolver};
+use crate::boot::Booted;
 use crate::protocol::CodingBus;
-use crate::tool_runner::DiscoverySurface;
-use crate::{
-    capability, config, history, logging, mcp, mode, persistence, plan_files, plan_watch, throttle,
-    tool_advertising, tool_runner, watch, SharedRegistry,
-};
-
-#[cfg(test)]
-mod tests;
+use crate::{config, history, logging, mcp, plan_watch, throttle, tool_advertising, watch};
 
 /// What the interactive heads (the TUI in particular) consume once the
 /// services are running.
@@ -46,23 +38,9 @@ pub(crate) struct Head {
     pub(crate) attendance: entanglement_runtime::attendance::Attendance,
 }
 
-/// Spawn `executor`, then check `config.yml`'s scoped rules (#962) against
-/// the registry it completed — the builder registers the script-only `http`
-/// tool at spawn, so a check any earlier calls every `http(...)` rule dead.
-/// Returns the executor and how many rules warned.
-fn spawn_then_check_scopes(
-    executor: tool_runner::ToolExecutorBuilder,
-    tools: &SharedRegistry,
-    user_config: &config::Config,
-) -> (JoinHandle<()>, usize) {
-    let handle = executor.spawn();
-    let registry = tools.read().expect("tool registry lock poisoned");
-    (handle, user_config.warn_unscopable_rules(&registry))
-}
-
-/// The background tasks [`Services::shutdown`] tears down.
+/// The engine and the background tasks [`Services::shutdown`] tears down.
 pub(crate) struct Services {
-    tool_executor: JoinHandle<()>,
+    engine: Engine,
     hooks: Option<JoinHandle<()>>,
     mcp_responder: JoinHandle<()>,
     mcp_config_writer: JoinHandle<()>,
@@ -72,165 +50,33 @@ pub(crate) struct Services {
     history: JoinHandle<()>,
     watcher: Option<JoinHandle<()>>,
     plans_watcher: Option<JoinHandle<()>>,
-    persistence: JoinHandle<()>,
 }
 
-/// Start every runtime service around `engine`, returning the engine handle,
-/// the head-facing handles, and the services to shut down afterwards.
-pub(crate) fn start(
-    engine: Engine,
-    cwd: &Path,
-    user_config: &config::Config,
-    hooks: Hooks,
-    catalog: &Catalog,
-) -> Result<(Holly, Head, Services)> {
-    let Engine {
-        holly,
+/// Start every runtime service around the booted engine, returning the
+/// engine handle, the head-facing handles, and the services to shut down
+/// afterwards.
+pub(crate) fn start(booted: Booted, cwd: &Path) -> Result<(Holly, Head, Services)> {
+    let Booted {
+        engine,
         model_info,
         provider_name,
         http_client,
         tools,
         mcp,
-        grants,
         mcp_capabilities,
-        escape_root,
-        sandbox_config,
-        jobs,
-        retained,
-        scripts,
         file_backups,
-        workdirs,
+        plan_files,
+        plan_root,
+        attendance,
+        hooks,
         live_skills,
         live_profiles,
         live_agent_models,
         live_agent_generation,
         live_aux_models,
         aux_registry,
-        advertising_state,
-    } = engine;
-    // The TUI heads need their own handle too (`/tools`' status column,
-    // ADR-0199 part 3) — cloned here since the executor construction below
-    // moves `advertising_state` itself into its `DiscoverySurface`.
-    let advertising_state_for_tui = advertising_state.clone();
-
-    // Runtime owns tool execution (#58) and permission dispatch + approval (#59):
-    // answer the engine's ToolExec round-trip, gating each call on
-    // `live_profiles`. The user config's `permissions` section is the global
-    // ceiling clamped over every resolved grade (#172).
-    // Per-session permission mode (ADR-0207 stage 4), folded from
-    // `OutEvent::ModeChanged` the same way `active` folds `AgentChanged` —
-    // `ModeResolver` grades every call from this map, not from `active`.
-    // `perm_modes` is the *same* map `sandbox_config` was built from in
-    // `build_config` (ADR-0207 §6, stage 5b) — sandboxing must see exactly
-    // the mode *names* dispatch sees, not a second copy that can drift.
-    //
-    // `mode_table` is deliberately **not** `sandbox_config.table` here
-    // (ADR-0207 stage 6c): that early table has to exist before the tool
-    // registry does (`register_default_tools` bakes its sandbox resolver in
-    // at construction), so it's built-in-only and carries no `config.yml`
-    // `modes:` tuning — harmless for sandboxing, since `ModeTuning` has no
-    // `sandbox`/limits fields to tune (only rule grades). Permission
-    // *grading* does need the tuned rules, and tuning's own guard (ADR-0207
-    // §5) needs a real capability resolver to validate against — both only
-    // available now that `tools` is fully populated.
-    let perm_modes = sandbox_config.modes.clone();
-    let mode_table = Arc::new({
-        let registry = tools.read().expect("tool registry lock poisoned");
-        mode::build_table(&user_config.modes, &|name| {
-            capability::capability_of(name, &registry)
-        })
-        .context("building the permission mode table from config.yml `modes:`")?
-    });
-    // Per-session plan-file staleness tracking (#513): constructed here, not
-    // inside the executor, so the dedicated plans-folder watch (#627, below)
-    // can share this exact instance — its out-of-band notice and the
-    // executor's staleness guard must agree on what the agent last knew.
-    let plan_files = Arc::new(plan_files::PlanFileRegistry::new());
-    // Cloned before the root moves into the executor below — reused for the
-    // plans watcher's own root (#627).
-    let plan_root = escape_root.root.clone();
-    // The `hooks:` section (#199) is skutter's own: the library runs no hooks
-    // (#964). `pre_tool_use` wraps the resolver — `ModeResolver` over exactly
-    // these `perm_modes`/`mode_table`/`tools`/ceiling, with root-relative arg
-    // normalization off the project root (#485, ADR-0125) — and every other
-    // point is a watcher on the event stream, subscribed here before any
-    // prompt. Outermost, the escape-root check (#968) asks before a call
-    // reaches outside the root.
-    let hooks = Arc::new(hooks);
-    let mode_resolver: Arc<dyn PermissionResolver> = Arc::new(ModeResolver::new(
-        perm_modes.clone(),
-        mode_table.clone(),
-        tools.clone(),
-        user_config.permissions.clone(),
-        Some(escape_root.root.clone()),
-    ));
-    let resolver: Arc<dyn PermissionResolver> = match hooks.pre_tool_use.is_empty() {
-        true => mode_resolver,
-        false => Arc::new(HookResolver::new(mode_resolver, hooks.clone())),
-    };
-    let resolver: Arc<dyn PermissionResolver> = Arc::new(crate::host::EscapeResolver::new(
-        resolver,
-        escape_root.root.clone(),
-        escape_root.store.clone(),
-        tools.clone(),
-    ));
-    // `post_tool_use` runs inside `skutter`'s own tools, before their result
-    // returns (#968); the watcher fires it for every other tool.
-    crate::hooks::wrap_host_tools(
-        &mut tools.write().expect("tool registry lock poisoned"),
-        &hooks,
-    );
-    let hooks_handle = crate::hooks::spawn(&holly, hooks);
-    // The credentialed-`http()` gate (ADR-0227): `http_auth:` is user-layer
-    // only (the config loader drops a project layer's); the builder registers
-    // the script-only `http` tool over this same gate, after the advertised
-    // specs were taken, so it is never model-facing.
-    let http_gate = Arc::new(
-        entanglement_runtime::http_gate::HttpGate::new(user_config.http_auth.clone())
-            .with_untrusted_rules(user_config.untrusted_http_rules.clone()),
-    );
-    // Who watches which session (ADR-0247): the TUI and `serve` heads
-    // register here, the executor reads it at the gate.
-    let attendance = entanglement_runtime::attendance::Attendance::new();
-    let tool_executor = tool_runner::ToolExecutor::builder(&holly, tools.clone())
-        .attendance(attendance.clone())
-        .http_gate(http_gate)
-        .rhai_trusted(user_config.rhai_trusted.clone())
-        .skill_dirs(crate::skills::skill_dirs(
-            cwd,
-            &crate::user_dirs::skills_layer(),
-        ))
-        .jobs(jobs)
-        .retained(retained)
-        .scripts(scripts)
-        .workdirs(workdirs)
-        .live_agents(live_profiles.clone())
-        .live_skills(live_skills.clone())
-        .base(user_config.permissions.clone())
-        .perm_modes(perm_modes)
-        // `Always` grants in the managed `grants.yml` (boot's `Stores`, #966),
-        // re-read when the file changed, so another instance's counts at once.
-        .grants(grants)
-        .resolver(resolver)
-        // Path arguments grade root-relative (ADR-0125); plans live here.
-        .root(escape_root.root)
-        // `mode_table` carries the `config.yml` `modes:` tuning; sandboxing
-        // reads `perm_modes` directly, independent of this executor.
-        .mode_table(mode_table)
-        .plan_files(plan_files.clone())
-        // `list_models` and `agent`'s `model` validation read the catalog.
-        .catalog(Arc::new(catalog.clone()))
-        // The one MCP scope `list_mcp`/`mcp_tools` and `mcp(...)` resolve
-        // through (#941).
-        .mcp_scopes(mcp.scopes.clone())
-        // The discovery tools' shared state (ADR-0226): the same
-        // `advertising_state` the tool-spec/system-prompt resolvers `boot`
-        // wired.
-        .discovery(DiscoverySurface {
-            advertising: advertising_state,
-            validation: std::sync::Arc::new(crate::arg_validate::LoopBreaker::new()),
-        });
-    let (tool_executor, _) = spawn_then_check_scopes(tool_executor, &tools, user_config);
+    } = booted;
+    let holly = engine.holly().clone();
 
     // `skutter`'s own frames (#939) ride their own bus, never the engine's.
     let coding = CodingBus::default();
@@ -266,14 +112,10 @@ pub(crate) fn start(
     // best-effort shape as the title generator above.
     let narrate_handle = crate::narrate::spawn_action_narrator(&holly, aux_registry);
 
-    // Spawn the persistence subscriber to log all inbound + outbound frames.
-    // One store for both: the log the tap writes is the one `ReplayFrom` reads.
-    let sessions = crate::user_dirs::session_store(cwd);
-    let persistence_handle = persistence::spawn_persistence_subscriber(&holly, sessions.clone());
-    // Answer `ReplayFrom` late-subscriber history queries from that same log
-    // (#160), off the coding bus. The handle is kept so it is aborted at
-    // shutdown with the other responders.
-    let history_handle = history::spawn_history_responder(&coding, sessions);
+    // Answer `ReplayFrom` late-subscriber history queries (#160), off the
+    // coding bus, from the same store the engine's persistence tap writes.
+    let history_handle =
+        history::spawn_history_responder(&coding, crate::user_dirs::session_store(cwd));
 
     // Live definitions watcher (#329, ADR-0084): inotify on the resolved
     // agent/skill dirs + managed files, debounced, reloading straight into the
@@ -327,12 +169,12 @@ pub(crate) fn start(
             mcp,
         },
         coding,
-        advertising_state: advertising_state_for_tui,
+        advertising_state: engine.advertising().clone(),
         attendance,
     };
     let services = Services {
-        tool_executor,
-        hooks: hooks_handle,
+        engine,
+        hooks,
         mcp_responder: mcp_responder_handle,
         mcp_config_writer,
         throttle: throttle_handle,
@@ -341,22 +183,19 @@ pub(crate) fn start(
         history: history_handle,
         watcher: watcher_handle,
         plans_watcher: plans_watcher_handle,
-        persistence: persistence_handle,
     };
     Ok((holly, head, services))
 }
 
 impl Services {
-    /// Shut the engine down and let the persistence task flush before exit: a
-    /// one-shot `run` ends the instant the turn does, and the detached
-    /// subscriber still holds broadcast-buffered events it hasn't written.
-    /// `Holly::shutdown` closes the outbox however many clones survive (#700) —
-    /// a `serve` connection or a detached task can no longer hold the drain
-    /// open. The runtime services are still aborted so their own work (a
-    /// `JoinSet` local to each future, the tool executor's `CancelAllOnDrop`
-    /// guard, #545) stops too.
-    pub(crate) async fn shutdown(self, holly: &Holly) {
-        self.tool_executor.abort();
+    /// Shut the engine down and let the persistence tap flush before exit: a
+    /// one-shot `run` ends the instant the turn does, and the tap still holds
+    /// broadcast-buffered events it hasn't written. `Engine::shutdown` closes
+    /// the outbox however many `Holly` clones survive (#700) and bounds the
+    /// drain (#545). The runtime services are aborted first so their own work
+    /// (a `JoinSet` local to each future, the tool executor's
+    /// `CancelAllOnDrop` guard, #545) stops too.
+    pub(crate) async fn shutdown(self) {
         if let Some(h) = self.hooks {
             h.abort();
         }
@@ -372,18 +211,6 @@ impl Services {
         if let Some(h) = self.plans_watcher {
             h.abort();
         }
-        holly.shutdown().await;
-        // Backstop (#545): the drain above should now complete promptly, but a
-        // future oversight in a detached task (or a sink write that never
-        // returns) must not hang the process forever — a bounded wait beats an
-        // unkillable `skutter run` again.
-        if tokio::time::timeout(std::time::Duration::from_secs(5), self.persistence)
-            .await
-            .is_err()
-        {
-            tracing::warn!(
-                "persistence subscriber did not shut down within 5s; exiting without a full drain"
-            );
-        }
+        self.engine.shutdown().await;
     }
 }
