@@ -4,7 +4,7 @@
 //! schema with a rhai-path example instead of the `mcp` envelope.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::http::StatusCode;
@@ -16,9 +16,7 @@ use entanglement_core::{
     SessionId, ToolCall,
 };
 use entanglement_runtime::arg_validate::LOOP_BREAKER_NOTE;
-use entanglement_runtime::mcp::{
-    AvailableMcp, InMemoryMcpToolCache, McpServerConfig, McpToolCache,
-};
+use entanglement_runtime::mcp::{McpScope, McpScopes, McpServerConfig};
 use entanglement_runtime::mode::{Limits, Mode, ModeTable, Rules};
 use entanglement_runtime::tool_names::RHAI_TOOL;
 use entanglement_runtime::tool_runner::{DiscoverySurface, ToolExecutor};
@@ -72,10 +70,6 @@ async fn run_turn() -> Vec<OutEvent> {
         let _ = axum::serve(listener, Router::new().route("/mcp", post(stub))).await;
     });
     let dir = TempDir::new("schema-dedup");
-    let cache = Arc::new(InMemoryMcpToolCache::default());
-    cache
-        .record("stub-srv", &url, &["call".to_string()])
-        .unwrap();
     let cfg = McpServerConfig {
         command: None,
         args: vec![],
@@ -87,8 +81,24 @@ async fn run_turn() -> Vec<OutEvent> {
         oauth: None,
         description: None,
     };
-    let avail = AvailableMcp::from_config(&HashMap::from([("stub-srv".to_string(), cfg)]), vec![])
-        .with_tool_cache(cache);
+    let scopes = McpScopes::new(
+        Arc::new(move |_| {
+            Some(McpScope {
+                key: "local".into(),
+                servers: HashMap::from([("stub-srv".to_string(), cfg.clone())]),
+                token_store: None,
+            })
+        }),
+        entanglement_core::HttpClient::with_shared_state(
+            entanglement_core::SharedStateLocation::Disabled,
+            entanglement_core::RetryConfig::default(),
+        )
+        .unwrap(),
+        Vec::new(),
+    );
+    // Connected up front, so the script's `mcp::stub_srv::call_` exists.
+    let sid = SessionId::new("s1");
+    assert!(scopes.prewarm(&sid).await.is_empty());
     let script = r#"let out = [];
         for i in 0..2 { try { mcp::stub_srv::call_(#{bad: 1}); } catch (e) { out.push(e); } }
         out"#;
@@ -120,20 +130,9 @@ async fn run_turn() -> Vec<OutEvent> {
         .agents(agents)
         .base(PermissionProfile::new(Permission::Allow))
         .mode_table(Arc::new(ModeTable::new(vec![mode]).unwrap()))
-        .discovery(DiscoverySurface {
-            mcp_avail: Arc::new(avail),
-            mcp_active: Arc::new(Mutex::new(HashMap::new())),
-            http: Some(
-                entanglement_core::HttpClient::with_shared_state(
-                    entanglement_core::SharedStateLocation::Disabled,
-                    entanglement_core::RetryConfig::default(),
-                )
-                .unwrap(),
-            ),
-            ..Default::default()
-        })
+        .mcp_scopes(scopes)
+        .discovery(DiscoverySurface::default())
         .spawn();
-    let sid = SessionId::new("s1");
     let sub = holly.subscribe();
     holly
         .send(InMsg::Spawn {

@@ -1,10 +1,9 @@
-//! Lazy MCP connect end-to-end (ADR-0226, keeping ADR-0201's dispatch-time
-//! connect): nothing connects at startup; `list_mcp` lists a registered
-//! server without connecting it (tool names from the last-seen cache);
-//! `mcp_tools` connects it and reads its catalog; a direct `mcp(...)` on a
-//! server never read connects it at dispatch and is still graded; a
-//! `disabled` server is declined truthfully; a failed connect is a
-//! distinguishable, cooldown-guarded error. Drives a real engine + executor
+//! Lazy MCP connect end-to-end through a session's scope (ADR-0226, #941):
+//! nothing connects at startup; `list_mcp` lists a scope's server without
+//! connecting it; `mcp_tools` connects it and reads its catalog; a direct
+//! `mcp(...)` on a server never read connects it at dispatch and is still
+//! graded — by the tool's own capability; a `disabled` server is unknown; a
+//! failed connect is a distinguishable error. Drives a real engine + executor
 //! against a real local streamable-HTTP MCP server — the tool does *not*
 //! exist in the registry when the model calls it.
 //!
@@ -28,9 +27,7 @@ use entanglement_core::{
     stream_from_response, Agent, AgentCatalog, EngineConfig, Holly, InMsg, Llm, LlmRequest,
     LlmResponse, LlmStream, OutEvent, Permission, PermissionProfile, SessionId, ToolCall,
 };
-use entanglement_runtime::mcp::{
-    AvailableMcp, InMemoryMcpToolCache, McpServerConfig, McpToolCache,
-};
+use entanglement_runtime::mcp::{McpScope, McpScopes, McpServerConfig};
 use entanglement_runtime::policy::{
     GrantStore, InMemoryGrantStore, ModeResolver, PermissionResolver,
 };
@@ -184,14 +181,29 @@ impl Tool for EchoBash {
     }
 }
 
+/// One scope holding `servers` for every session — what a single-user head
+/// wires.
+fn scopes(servers: HashMap<String, McpServerConfig>) -> Arc<McpScopes> {
+    McpScopes::new(
+        Arc::new(move |_| {
+            Some(McpScope {
+                key: "local".into(),
+                servers: servers.clone(),
+                token_store: None,
+            })
+        }),
+        test_http_client(),
+        Vec::new(),
+    )
+}
+
 /// Wire a full engine (the production `tool_spec_resolver`, so core unwraps
-/// `mcp` calls) + `ToolExecutor::builder` around `avail` with an empty
-/// `ActiveServers` — the whole point is that nothing is connected when the
-/// model starts — then run one prompt on a fresh session and return its
-/// events.
+/// `mcp` calls) + `ToolExecutor::builder` around `scopes` — the whole point
+/// is that nothing is connected when the model starts — then run each
+/// prompt on a fresh session and return its events.
 async fn run_turns(
     scripted: Vec<LlmResponse>,
-    avail: AvailableMcp,
+    scopes: Arc<McpScopes>,
     mode_table: Arc<entanglement_runtime::mode::ModeTable>,
     prompts: &[&str],
 ) -> Vec<Vec<OutEvent>> {
@@ -227,11 +239,9 @@ async fn run_turns(
         .resolver(resolver)
         .grants(grants)
         .mode_table(mode_table)
+        .mcp_scopes(scopes)
         .discovery(DiscoverySurface {
             advertising,
-            mcp_avail: Arc::new(avail),
-            mcp_active: Arc::new(Mutex::new(HashMap::new())),
-            http: Some(test_http_client()),
             ..Default::default()
         })
         .spawn();
@@ -296,9 +306,8 @@ fn mcp_entry(url: &str, disabled: bool) -> McpServerConfig {
     }
 }
 
-fn roster(name: &str, cfg: McpServerConfig) -> AvailableMcp {
-    let user = HashMap::from([(name.to_string(), cfg)]);
-    AvailableMcp::from_config(&user, vec![])
+fn one(name: &str, cfg: McpServerConfig) -> Arc<McpScopes> {
+    scopes(HashMap::from([(name.to_string(), cfg)]))
 }
 
 /// Every `(request_id, output, is_error)` in `events`, in order.
@@ -318,13 +327,12 @@ fn outputs(events: &[OutEvent]) -> Vec<(String, String, bool)> {
 }
 
 /// `list_mcp` lists without connecting, `mcp_tools` connects and delivers the
-/// schema + call line, a second `list_mcp` shows it connected with its tool,
-/// and the connect recorded the tool names in the last-seen cache.
+/// schema + call line, and a second `list_mcp` shows it connected with its
+/// tool.
 #[tokio::test]
-async fn list_never_connects_mcp_tools_connects_and_the_cache_records_it() {
+async fn list_never_connects_and_mcp_tools_connects() {
     let url = spawn_ping_server().await;
-    let cache = Arc::new(InMemoryMcpToolCache::default());
-    let avail = roster("testsrv", mcp_entry(&url, false)).with_tool_cache(cache.clone());
+    let avail = one("testsrv", mcp_entry(&url, false));
     let scripted = vec![
         tool_call_response("l1", "list_mcp", "{}"),
         tool_call_response("t1", "mcp_tools", r#"{"name":"testsrv"}"#),
@@ -360,39 +368,6 @@ async fn list_never_connects_mcp_tools_connects_and_the_cache_records_it() {
         second_list.contains("[connected]\n    tools: ping"),
         "{second_list}"
     );
-    assert_eq!(
-        cache.lookup("testsrv", &url),
-        Some(vec!["ping".to_string()])
-    );
-}
-
-/// Before any connect, `list_mcp` shows the last-seen tool names.
-#[tokio::test]
-async fn list_mcp_shows_last_seen_tool_names_for_an_unconnected_server() {
-    let cache = Arc::new(InMemoryMcpToolCache::default());
-    cache
-        .record(
-            "testsrv",
-            "http://127.0.0.1:1/mcp",
-            &["ping".into(), "echo".into()],
-        )
-        .unwrap();
-    let avail =
-        roster("testsrv", mcp_entry("http://127.0.0.1:1/mcp", false)).with_tool_cache(cache);
-    let turns = run_turns(
-        vec![tool_call_response("l1", "list_mcp", "{}"), done_response()],
-        avail,
-        mode_table_with_default(Permission::Allow),
-        &["go"],
-    )
-    .await;
-    let out = outputs(&turns[0]);
-    assert!(
-        out[0]
-            .1
-            .contains("[available]\n    tools (last seen): ping, echo"),
-        "{out:#?}"
-    );
 }
 
 /// A direct `mcp(...)` on a server never read with `mcp_tools` connects at
@@ -401,7 +376,7 @@ async fn list_mcp_shows_last_seen_tool_names_for_an_unconnected_server() {
 #[tokio::test]
 async fn a_direct_mcp_call_connects_at_dispatch_and_is_still_graded() {
     let url = spawn_ping_server().await;
-    let avail = roster("testsrv", mcp_entry(&url, false));
+    let avail = one("testsrv", mcp_entry(&url, false));
     let scripted = vec![
         tool_call_response(
             "t1",
@@ -441,11 +416,9 @@ async fn a_direct_mcp_call_connects_at_dispatch_and_is_still_graded() {
         .resolver(resolver)
         .grants(Arc::new(InMemoryGrantStore::new()) as Arc<dyn GrantStore>)
         .mode_table(mode_table)
+        .mcp_scopes(avail)
         .discovery(DiscoverySurface {
             advertising,
-            mcp_avail: Arc::new(avail),
-            mcp_active: Arc::new(Mutex::new(HashMap::new())),
-            http: Some(test_http_client()),
             ..Default::default()
         })
         .spawn();
@@ -494,11 +467,55 @@ async fn a_direct_mcp_call_connects_at_dispatch_and_is_still_graded() {
     );
 }
 
-/// A `disabled` server is a known name, deliberately off — never "unknown",
-/// never connected, for both `mcp_tools` and a direct call.
+/// A scope's MCP tool is graded by its own capability (the server's
+/// `capabilities:` hint, else the fail-safe `write`), though it never sits in
+/// the shared registry a resolver reads: under a mode that denies by default
+/// and allows only `read`, the `read`-annotated tool runs and an unannotated
+/// one is refused.
 #[tokio::test]
-async fn a_disabled_server_gets_a_truthful_decline() {
-    let avail = roster("offsrv", mcp_entry("http://127.0.0.1:1/mcp", true));
+async fn a_scoped_mcp_tool_is_graded_by_its_own_capability() {
+    let url = spawn_ping_server().await;
+    let mut readable = mcp_entry(&url, false);
+    readable.capabilities = HashMap::from([("ping".to_string(), "read".to_string())]);
+    let servers = HashMap::from([
+        ("readsrv".to_string(), readable),
+        ("writesrv".to_string(), mcp_entry(&url, false)),
+    ]);
+    let mode = entanglement_runtime::mode::Mode {
+        name: "build".to_string(),
+        default: Permission::Deny,
+        rules: entanglement_runtime::mode::Rules::from_lists(&[], &["read".to_string()], &[]),
+        limits: entanglement_runtime::mode::Limits::default(),
+        sandbox: None,
+        sandbox_network: false,
+    };
+    let table = Arc::new(entanglement_runtime::mode::ModeTable::new(vec![mode]).unwrap());
+    let scripted = vec![
+        tool_call_response(
+            "r1",
+            "mcp",
+            r#"{"server":"readsrv","tool":"ping","args":{"msg":"a"}}"#,
+        ),
+        tool_call_response(
+            "w1",
+            "mcp",
+            r#"{"server":"writesrv","tool":"ping","args":{"msg":"b"}}"#,
+        ),
+        done_response(),
+    ];
+    let turns = run_turns(scripted, scopes(servers), table, &["go"]).await;
+    let out = outputs(&turns[0]);
+    assert_eq!(out.len(), 2, "{out:#?}");
+    assert_eq!((out[0].1.as_str(), out[0].2), ("pong", false), "{out:#?}");
+    assert!(out[1].2, "the write-graded tool must be refused: {out:#?}");
+    assert_ne!(out[1].1, "pong", "{out:#?}");
+}
+
+/// A `disabled` server is never listed or connected: to the model it is no
+/// server at all, for both `mcp_tools` and a direct call.
+#[tokio::test]
+async fn a_disabled_server_is_unknown() {
+    let avail = one("offsrv", mcp_entry("http://127.0.0.1:1/mcp", true));
     let scripted = vec![
         tool_call_response("t1", "mcp_tools", r#"{"name":"offsrv"}"#),
         tool_call_response("t2", "mcp", r#"{"server":"offsrv","tool":"anything"}"#),
@@ -511,22 +528,23 @@ async fn a_disabled_server_gets_a_truthful_decline() {
         &["go"],
     )
     .await;
-    for (id, output, is_error) in outputs(&turns[0]) {
+    let out = outputs(&turns[0]);
+    assert_eq!(out.len(), 2, "{out:#?}");
+    for (id, output, is_error) in out {
         assert!(is_error, "{id}: {output}");
         assert!(
-            output.contains("disabled by configuration"),
+            output.contains("no MCP server named `offsrv`"),
             "{id}: {output}"
         );
     }
 }
 
-/// A connect failure is a distinguishable error — and a second attempt
-/// within the cooldown window short-circuits instead of reconnecting
-/// (ADR-0201's stampede guard).
+/// A connect failure is a distinguishable tool error, never "unknown tool",
+/// and a later call tries again.
 #[tokio::test]
-async fn a_failed_connect_is_distinguishable_and_a_repeat_is_guarded() {
+async fn a_failed_connect_is_distinguishable() {
     // No listener on this port: the connect fails fast (refused).
-    let avail = roster("brokensrv", mcp_entry("http://127.0.0.1:1/mcp", false));
+    let avail = one("brokensrv", mcp_entry("http://127.0.0.1:1/mcp", false));
     let scripted = vec![
         tool_call_response("t1", "mcp_tools", r#"{"name":"brokensrv"}"#),
         done_response(),
@@ -540,13 +558,13 @@ async fn a_failed_connect_is_distinguishable_and_a_repeat_is_guarded() {
         &["go", "go again"],
     )
     .await;
-    let first = outputs(&turns[0]);
-    assert!(first[0].2, "{first:?}");
-    assert!(first[0].1.contains("could not be connected"), "{first:?}");
-    assert!(!first[0].1.contains("unknown tool"), "{first:?}");
-    let second = outputs(&turns[1]);
-    assert!(
-        second[0].1.contains("recent connect failure"),
-        "the second attempt within the cooldown must short-circuit: {second:?}"
-    );
+    for turn in &turns {
+        let out = outputs(turn);
+        assert!(out[0].2, "{out:?}");
+        assert!(
+            out[0].1.contains("MCP server `brokensrv` connect failed"),
+            "{out:?}"
+        );
+        assert!(!out[0].1.contains("unknown tool"), "{out:?}");
+    }
 }

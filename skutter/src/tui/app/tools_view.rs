@@ -95,7 +95,7 @@ impl App {
                 let skills =
                     crate::skills::load_registry_in(self.root(), &self.inspect.user_layers.skills)
                         .unwrap_or_default();
-                crate::discover::index_rows(&registry, &handles.avail, &handles.active, &skills)
+                crate::discover::index_rows(&registry, &handles.mcp.rows(), &skills)
             }
             None => Vec::new(),
         };

@@ -4,7 +4,7 @@
 //! `skutter` child — with only the env var pointing at `<dir>`, set on the
 //! child alone (#773) — must see them: `inspect mcp` reads the stores
 //! directly, and the `pipe` head's `McpList` reply comes from the running
-//! roster, so an in-memory default wired in by mistake reports `needs auth`.
+//! MCP scope, so an in-memory default wired in by mistake reports `needs auth`.
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
@@ -12,14 +12,13 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use entanglement_core::{ApprovalScope, StoredAuth, TokenSet, TokenStore};
-use entanglement_runtime::mcp::McpToolCache;
 use serde_json::Value;
 use skutter::aux_llm::Purpose;
 use skutter::config::agent_generation::AgentGenerationStore;
 use skutter::config::agent_models::AgentModelStore;
 use skutter::config::aux_models::AuxModelsPath;
-use skutter::config::state_dir::{self, MCP_TOKENS_FILE, MCP_TOOLS_FILE, STATE_DIR_ENV};
-use skutter::state::{ExtraRootStore, FileMcpToolCache, McpTokenStore};
+use skutter::config::state_dir::{self, MCP_TOKENS_FILE, STATE_DIR_ENV};
+use skutter::state::{ExtraRootStore, McpTokenStore};
 
 use crate::skutter_cmd::isolated_skutter;
 
@@ -43,14 +42,11 @@ fn auth() -> StoredAuth {
 }
 
 /// A `skutter` child whose user config registers one OAuth server, `kb`,
-/// and whose state dir holds a credential and a last-seen tool list for it.
+/// and whose state dir holds a credential for it.
 fn seeded_skutter(dir: &Path) -> (Command, tempfile::TempDir) {
     let state = dir.join("state");
     McpTokenStore::at(Some(state.join(MCP_TOKENS_FILE)))
         .save("kb", &auth())
-        .unwrap();
-    FileMcpToolCache::at(Some(state.join(MCP_TOOLS_FILE)))
-        .record("kb", URL, &["search".to_string()])
         .unwrap();
     let config = dir.join("config.yml");
     std::fs::write(
@@ -79,7 +75,6 @@ fn the_state_dir_relocates_skutters_managed_files() {
         stdout.contains("kb (http) [oauth: authenticated]"),
         "{stdout}"
     );
-    assert!(stdout.contains("tools (last seen): search"), "{stdout}");
 }
 
 #[test]

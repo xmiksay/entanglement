@@ -10,7 +10,6 @@ use std::time::Duration;
 
 use entanglement_core::{OutEvent, Permission};
 use entanglement_runtime::http_gate::HttpGate;
-use entanglement_runtime::mcp::AvailableMcp;
 use entanglement_runtime::tool_names::RHAI_TOOL;
 
 use super::unified_harness::{run, Setup};
@@ -151,7 +150,7 @@ mod mcp_namespace {
     use axum::response::{IntoResponse, Response};
     use axum::routing::post;
     use axum::{Json, Router};
-    use entanglement_runtime::mcp::{InMemoryMcpToolCache, McpServerConfig, McpToolCache};
+    use entanglement_runtime::mcp::McpServerConfig;
     use serde_json::{json, Value};
 
     /// A streamable-HTTP MCP server with one `call` tool (a Rhai reserved
@@ -177,11 +176,10 @@ mod mcp_namespace {
         }
     }
 
-    /// An unconnected server whose last-seen tools generate `mcp::stub_srv::
-    /// call_`; the first call connects it lazily and is graded (and carded)
-    /// under its real `mcp__stub-srv__call` name.
+    /// A connected server's tools generate `mcp::stub_srv::call_`; a call is
+    /// graded (and carded) under its real `mcp__stub-srv__call` name.
     #[tokio::test]
-    async fn a_namespaced_call_connects_lazily_and_grades_under_the_real_name() {
+    async fn a_namespaced_call_grades_under_the_real_name() {
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
             .await
             .unwrap();
@@ -190,10 +188,6 @@ mod mcp_namespace {
             let _ = axum::serve(listener, Router::new().route("/mcp", post(stub))).await;
         });
         let dir = TempDir::new("unified-mcp");
-        let cache = Arc::new(InMemoryMcpToolCache::default());
-        cache
-            .record("stub-srv", &url, &["call".to_string()])
-            .unwrap();
         let cfg = McpServerConfig {
             command: None,
             args: vec![],
@@ -206,9 +200,8 @@ mod mcp_namespace {
             description: None,
         };
         let mut setup = Setup::mode(Permission::Ask, &[], 0);
-        setup.avail =
-            AvailableMcp::from_config(&HashMap::from([("stub-srv".to_string(), cfg)]), vec![])
-                .with_tool_cache(cache);
+        setup.mcp = HashMap::from([("stub-srv".to_string(), cfg)]);
+        setup.prewarm = true;
         let events = tokio::time::timeout(
             Duration::from_secs(20),
             run(r#"mcp::stub_srv::call_(#{msg: "hi"})"#, &dir.path, setup),

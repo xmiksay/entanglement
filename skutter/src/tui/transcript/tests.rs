@@ -740,9 +740,17 @@ fn approval_tail_bash_shows_full_multiline_command() {
 /// argument is a path (#962).
 fn with_host_tools(app: &mut App) {
     app.set_mcp_handles(crate::mcp::McpHandles {
-        avail: Default::default(),
         registry: crate::run::summary::test_tools().shared(),
-        active: Default::default(),
+        mcp: crate::mcp::LocalMcp::new(
+            Default::default(),
+            std::sync::Arc::new(entanglement_runtime::mcp::InMemoryTokenStore::default()),
+            entanglement_core::HttpClient::with_shared_state(
+                entanglement_core::SharedStateLocation::Disabled,
+                entanglement_core::RetryConfig::default(),
+            )
+            .unwrap(),
+            Vec::new(),
+        ),
     });
 }
 

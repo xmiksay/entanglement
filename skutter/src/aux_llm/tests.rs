@@ -271,9 +271,8 @@ async fn concurrency_cap_falls_back_to_primary_when_no_pin() {
 }
 
 /// #560 follow-up: `AuxCooldown` is the fail-fast storm guard —
-/// `in_cooldown` takes the window as a parameter (mirroring
-/// `mcp::available_tier::AvailableMcp::recently_failed_enable`) so a test can
-/// shrink it to `Duration::ZERO` and assert expiry without sleeping.
+/// `in_cooldown` takes the window as a parameter so a test can shrink it to
+/// `Duration::ZERO` and assert expiry without sleeping.
 #[test]
 fn aux_cooldown_in_cooldown_expires_with_a_shrunk_window() {
     let cd = AuxCooldown::default();

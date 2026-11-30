@@ -27,9 +27,8 @@ pub(crate) struct Engine {
     pub(crate) provider_name: String,
     pub(crate) http_client: HttpClient,
     pub(crate) tools: SharedRegistry,
-    pub(crate) mcp_active: entanglement_runtime::mcp::ActiveServers,
-    pub(crate) mcp_available: Arc<entanglement_runtime::mcp::AvailableMcp>,
-    pub(crate) mcp_configs: mcp::ServerConfigs,
+    /// The one MCP scope every session resolves to (#941).
+    pub(crate) mcp: mcp::LocalMcp,
     /// `Always` grants in the managed `grants.yml` (#966), for the executor.
     pub(crate) grants: Arc<crate::state::FileGrantStore>,
     pub(crate) mcp_capabilities: HashMap<String, Vec<String>>,
@@ -136,8 +135,6 @@ pub(crate) async fn boot(
         model_info,
         provider_name,
         tools,
-        mcp_active,
-        mcp_available,
         escape_root,
         sandbox_config,
         jobs,
@@ -151,7 +148,6 @@ pub(crate) async fn boot(
         live_skills.clone(),
         user_config,
         file_backups.clone(),
-        &stores,
     )
     .await;
     logging::startup_mark("tools");
@@ -217,12 +213,21 @@ pub(crate) async fn boot(
             agent_specs: subagent::agent_specs(),
         },
     ));
-    // Live MCP server management (#375): `ActiveServers` starts empty (no
-    // startup connect, ADR-0226); `ServerConfigs`
-    // starts from the *whole* user-configured set (including a disabled/failed
-    // one) — the wider map `save_mcp` must round-trip so a live add/remove
-    // never drops an unrelated entry.
-    let mcp_configs: mcp::ServerConfigs = Arc::new(Mutex::new(user_config.mcp.clone()));
+    // External MCP tool servers (#198): one scope over the user `mcp:` map
+    // for every session (#941). Registered = available and nothing connects
+    // here (ADR-0226): the first `mcp_tools` or `mcp(...)` on a server
+    // connects it, so a down server never delays startup. The config set
+    // starts from the *whole* user-configured map (including a disabled one)
+    // — the wider map `save_mcp` must round-trip so a live add/remove never
+    // drops an unrelated entry. Credentials live in `skutter`'s managed
+    // `mcp-tokens.yml` (#966); the provider-key scrub (#164) applies to every
+    // stdio server spawned.
+    let mcp = mcp::LocalMcp::new(
+        Arc::new(Mutex::new(user_config.mcp.clone())),
+        stores.tokens.clone(),
+        http_client.clone(),
+        catalog.key_envs(),
+    );
     // Fail fast on a malformed config (e.g. a profile registry without `build`)
     // rather than leaning on the supervisor's synthesized fallback.
     if let Err(e) = engine_config.validate() {
@@ -250,9 +255,7 @@ pub(crate) async fn boot(
         provider_name,
         http_client,
         tools,
-        mcp_active,
-        mcp_available,
-        mcp_configs,
+        mcp,
         grants: stores.grants,
         mcp_capabilities,
         escape_root,

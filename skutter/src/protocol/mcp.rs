@@ -28,8 +28,8 @@ pub struct McpServerSpec {
 }
 
 /// One server's live status, as reported in a [`CodingEvent::McpList`]
-/// snapshot (#375). `connected`/`tools` reflect the global roster over
-/// `entanglement_runtime::mcp::ActiveServers`; `error` is set for a server that
+/// snapshot (#375). `connected`/`tools` reflect `skutter`'s MCP scope
+/// (`entanglement_runtime::mcp::McpScopes`); `error` is set for a server that
 /// failed to connect (empty `tools`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct McpServerStatus {

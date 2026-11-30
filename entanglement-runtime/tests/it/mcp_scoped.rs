@@ -1,7 +1,7 @@
 //! Session-keyed per-user MCP scopes end-to-end (#684): two users with
 //! same-named servers hit their own endpoints with their own bearer tokens,
 //! connections are cached once per `(scope, server)`, `list_mcp`/`mcp_tools`
-//! resolve through the scope (a scoped session never sees a global server,
+//! resolve through the scope (a session sees its scope's servers only,
 //! ADR-0188 + ADR-0226), an unauthorized scope fails as auth-required, and
 //! `evict_scope`
 //! forces a fresh connect. The credential side runs through the real ADR-0184
@@ -26,9 +26,7 @@ use tokio::net::TcpListener;
 use entanglement_core::{content_text, SessionId, StoredAuth, TokenSet, ToolCall};
 use entanglement_provider::{user_scoped, InMemoryUserTokenStore, UserId, UserTokenStore};
 use entanglement_runtime::discover;
-use entanglement_runtime::mcp::{
-    ActiveServers, AvailableMcp, McpScope, McpScopeResolver, McpScopes, McpServerConfig,
-};
+use entanglement_runtime::mcp::{McpScope, McpScopeResolver, McpScopes, McpServerConfig};
 use entanglement_runtime::tool_advertising::DeliveredSchemas;
 use entanglement_runtime::tools::ToolRegistry;
 
@@ -168,7 +166,6 @@ fn call(name: &str) -> ToolCall {
 async fn two_scopes_with_the_same_server_name_use_their_own_endpoint_and_bearer() {
     let (url_a, log_a) = spawn_server().await;
     let (url_b, log_b) = spawn_server().await;
-    let (url_global, log_global) = spawn_server().await;
 
     let store = Arc::new(InMemoryUserTokenStore::new());
     store
@@ -192,35 +189,12 @@ async fn two_scopes_with_the_same_server_name_use_their_own_endpoint_and_bearer(
         Vec::new(),
     );
 
-    // The global registry has its own `kb` — a third endpoint scoped sessions
-    // must never touch.
-    let mut base = ToolRegistry::new();
-    let global_client = entanglement_runtime::mcp::HttpClient::connect(
-        "kb",
-        &url_global,
-        &HashMap::new(),
-        test_http_client(),
-    )
-    .await
-    .expect("global handshake");
-    let defs = global_client.list_tools().await.expect("global tools/list");
-    let global_client = Arc::new(entanglement_runtime::mcp::McpClient::Http(global_client));
-    for def in defs {
-        base.register(entanglement_runtime::mcp::McpTool::new(
-            global_client.clone(),
-            "kb",
-            def,
-            &HashMap::new(),
-        ));
-    }
-    assert!(base.contains("mcp__kb__search"));
-
     for (session, expected) in [
         (&session_a, "bearer=Bearer tok-a"),
         (&session_b, "bearer=Bearer tok-b"),
     ] {
         let reg = scopes
-            .overlay_registry_for_call(session, base.clone(), "mcp__kb__search")
+            .overlay_registry_for_call(session, ToolRegistry::new(), "mcp__kb__search")
             .await
             .expect("scoped connect");
         let result = reg.execute(&call("mcp__kb__search"), session).await;
@@ -235,10 +209,6 @@ async fn two_scopes_with_the_same_server_name_use_their_own_endpoint_and_bearer(
     assert_eq!(
         log_b.call_bearers.lock().unwrap().as_slice(),
         ["Bearer tok-b"]
-    );
-    assert!(
-        log_global.call_bearers.lock().unwrap().is_empty(),
-        "a scoped session must never reach the global `kb`"
     );
 }
 
@@ -291,21 +261,21 @@ async fn prewarm_connects_and_list_rows_show_the_scope_tools() {
         test_http_client(),
         Vec::new(),
     );
-    let before = scopes.rows(&session).expect("scoped");
+    let before = scopes.rows(&session);
     assert_eq!(before.len(), 1);
     assert!(!before[0].connected && before[0].tools.is_empty());
     assert!(!before[0].auth_required, "a credential is stored");
 
     let failures = scopes.prewarm(&session).await;
     assert!(failures.is_empty(), "{failures:?}");
-    let after = scopes.rows(&session).expect("scoped");
+    let after = scopes.rows(&session);
     assert!(after[0].connected);
     assert_eq!(after[0].tools, vec!["mcp__kb__search".to_string()]);
 }
 
-/// ADR-0188 scoping for the discovery pair: a scoped session's `list_mcp`
-/// shows its scope's `kb` and never the global roster's server, `mcp_tools`
-/// reads (connecting) the scope's `kb`, and a global server is unknown to it.
+/// ADR-0188 scoping for the discovery pair: a session's `list_mcp` shows its
+/// scope's `kb`, `mcp_tools` reads (connecting) it, and a server outside the
+/// scope is unknown to it.
 #[tokio::test]
 async fn list_mcp_and_mcp_tools_resolve_through_the_scope() {
     let (url, _log) = spawn_server().await;
@@ -322,20 +292,11 @@ async fn list_mcp_and_mcp_tools_resolve_through_the_scope() {
         test_http_client(),
         Vec::new(),
     );
-    let avail = AvailableMcp::default();
-    let global: McpServerConfig =
-        serde_yaml::from_str("url: https://192.0.2.1/global").expect("config");
-    avail.insert_user("globalsrv", global);
-    let active: ActiveServers = Arc::new(std::sync::Mutex::new(HashMap::new()));
     let registry = ToolRegistry::new().shared();
     let delivered = std::sync::Mutex::new(DeliveredSchemas::new());
-    let http = test_http_client();
     let src = discover::McpSources {
-        avail: &avail,
-        active: &active,
         registry: &registry,
         scopes: Some(&scopes),
-        http: Some(&http),
         delivered: &delivered,
     };
 
@@ -431,8 +392,8 @@ async fn evict_scope_drops_the_connection_and_the_next_call_reconnects() {
     assert_eq!(log.initializes.load(Ordering::SeqCst), 2);
 }
 
-// ── ADR-0188 isolation at dispatch: a scoped session never reaches a global
-// server, whether or not that server is connected for the process. ─────────
+// ── ADR-0188 isolation at dispatch: a session reaches only its scope's
+// servers, never an `mcp__*` tool registered outside the scope. ─────────────
 
 struct ScriptedLlm(std::sync::Mutex<Vec<entanglement_core::LlmResponse>>);
 
@@ -447,7 +408,7 @@ impl entanglement_core::Llm for ScriptedLlm {
     }
 }
 
-/// A stand-in for a global server's already-registered tool.
+/// An `mcp__*`-named tool an embedder registered outside any scope.
 struct GlobalSearch;
 
 #[async_trait::async_trait]
@@ -461,9 +422,9 @@ impl entanglement_runtime::Tool for GlobalSearch {
 }
 
 /// One `mcp__globalsrv__search` call from a session scoped to user-a's `kb`,
-/// with `globalsrv` configured globally at `global_url` and, when
-/// `registered`, already connected (its tool in the global registry).
-async fn scoped_call_to_a_global_server(global_url: &str, registered: bool) -> (String, bool) {
+/// with, when `registered`, a `mcp__globalsrv__search` tool in the shared
+/// registry.
+async fn scoped_call_outside_the_scope(registered: bool) -> (String, bool) {
     use entanglement_core::{EngineConfig, Holly, InMsg, LlmResponse, OutEvent};
     use entanglement_runtime::tool_runner::{DiscoverySurface, ToolExecutor};
 
@@ -481,10 +442,6 @@ async fn scoped_call_to_a_global_server(global_url: &str, registered: bool) -> (
         test_http_client(),
         Vec::new(),
     );
-    let avail = AvailableMcp::default();
-    let global: McpServerConfig =
-        serde_yaml::from_str(&format!("url: {global_url}")).expect("config");
-    avail.insert_user("globalsrv", global);
     let mut reg = ToolRegistry::new();
     if registered {
         reg.register(GlobalSearch);
@@ -507,11 +464,7 @@ async fn scoped_call_to_a_global_server(global_url: &str, registered: bool) -> (
         .perm_modes(crate::mode_support::perm_modes())
         .mode_table(crate::mode_support::allow_all_table())
         .mcp_scopes(scopes)
-        .discovery(DiscoverySurface {
-            mcp_avail: Arc::new(avail),
-            http: Some(test_http_client()),
-            ..Default::default()
-        })
+        .discovery(DiscoverySurface::default())
         .spawn();
     let mut sub = holly.subscribe();
     holly
@@ -533,24 +486,18 @@ async fn scoped_call_to_a_global_server(global_url: &str, registered: bool) -> (
 }
 
 #[tokio::test]
-async fn a_scoped_session_cannot_reach_a_global_server_not_yet_connected() {
-    let (global_url, global_log) = spawn_server().await;
-    let (output, is_error) = scoped_call_to_a_global_server(&global_url, false).await;
+async fn a_server_outside_the_scope_is_unknown() {
+    let (output, is_error) = scoped_call_outside_the_scope(false).await;
     assert!(is_error, "{output}");
     assert!(
         output.contains("no MCP server named `globalsrv`"),
         "{output}"
     );
-    assert_eq!(
-        global_log.initializes.load(Ordering::SeqCst),
-        0,
-        "the global server must never be connected for a scoped session"
-    );
 }
 
 #[tokio::test]
-async fn a_scoped_session_cannot_reach_an_already_connected_global_server() {
-    let (output, is_error) = scoped_call_to_a_global_server("http://127.0.0.1:1/mcp", true).await;
+async fn a_scoped_session_cannot_reach_an_mcp_tool_registered_outside_its_scope() {
+    let (output, is_error) = scoped_call_outside_the_scope(true).await;
     assert!(is_error, "{output}");
     assert!(!output.contains("GLOBAL REACHED"), "{output}");
     assert!(
@@ -578,7 +525,7 @@ async fn a_disabled_scoped_server_is_unreachable() {
         test_http_client(),
         Vec::new(),
     );
-    assert!(scopes.rows(&session).unwrap().is_empty());
+    assert!(scopes.rows(&session).is_empty());
     assert!(scopes.prewarm(&session).await.is_empty());
     let reg = scopes
         .overlay_registry_for_call(&session, ToolRegistry::new(), "mcp__kb__search")

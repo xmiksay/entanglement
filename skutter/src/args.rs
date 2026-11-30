@@ -148,8 +148,8 @@ pub(crate) enum InspectCmd {
     /// Print which MCP servers hold a stored OAuth credential (#558), redacted —
     /// never a token value.
     McpTokens,
-    /// Print the resolved MCP server roster (#558): every registered server,
-    /// its transport, OAuth posture and last-seen tools.
+    /// Print the resolved MCP servers (#558): every enabled server, its
+    /// transport and OAuth posture.
     Mcp,
     /// Print one session's resolved live state folded from its persisted log
     /// (#558) — agent, model and name, which have no managed file of their

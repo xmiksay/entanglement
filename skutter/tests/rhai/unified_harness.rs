@@ -2,7 +2,7 @@
 //! whose scripted model calls `rhai`, against a configurable executor.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use entanglement_core::{
@@ -10,7 +10,7 @@ use entanglement_core::{
     SessionId, ToolCall,
 };
 use entanglement_runtime::http_gate::HttpGate;
-use entanglement_runtime::mcp::AvailableMcp;
+use entanglement_runtime::mcp::{McpScope, McpScopes, McpServerConfig};
 use entanglement_runtime::mode::{Limits, Mode, ModeTable, Rules};
 use entanglement_runtime::tool_names::RHAI_TOOL;
 use entanglement_runtime::tool_runner::{DiscoverySurface, ToolExecutor};
@@ -42,7 +42,11 @@ impl entanglement_runtime::Tool for SlowGrep {
 pub(super) struct Setup {
     pub(super) mode: Mode,
     pub(super) gate: Arc<HttpGate>,
-    pub(super) avail: AvailableMcp,
+    /// The MCP servers of the session's one scope.
+    pub(super) mcp: HashMap<String, McpServerConfig>,
+    /// Connect every server before the session starts, so the script's
+    /// `mcp::` namespaces hold their tools.
+    pub(super) prewarm: bool,
     /// Register the host `bash` tool too.
     pub(super) bash: bool,
     /// Replace `grep` with one that takes 30 s, to trip the bridge clock.
@@ -74,7 +78,8 @@ impl Setup {
                 sandbox_network: false,
             },
             gate: Arc::default(),
-            avail: AvailableMcp::default(),
+            mcp: HashMap::new(),
+            prewarm: false,
             bash: false,
             slow_grep: false,
             slow_grep_entered: Arc::default(),
@@ -135,28 +140,38 @@ pub(super) async fn start(
         });
     }
     let table = Arc::new(ModeTable::new(vec![setup.mode]).unwrap());
+    let servers = setup.mcp;
+    let scopes = McpScopes::new(
+        Arc::new(move |_| {
+            Some(McpScope {
+                key: "local".into(),
+                servers: servers.clone(),
+                token_store: None,
+            })
+        }),
+        entanglement_core::HttpClient::with_shared_state(
+            entanglement_core::SharedStateLocation::Disabled,
+            entanglement_core::RetryConfig::default(),
+        )
+        .unwrap(),
+        Vec::new(),
+    );
+    let sid = SessionId::new("s1");
+    if setup.prewarm {
+        let failures = scopes.prewarm(&sid).await;
+        assert!(failures.is_empty(), "prewarm: {failures:?}");
+    }
     let _executor = ToolExecutor::builder(&holly, tools.shared())
         .agents(agents)
         .base(PermissionProfile::new(Permission::Allow))
         .mode_table(table)
         .http_gate(setup.gate)
-        .discovery(DiscoverySurface {
-            mcp_avail: Arc::new(setup.avail),
-            mcp_active: Arc::new(Mutex::new(HashMap::new())),
-            http: Some(
-                entanglement_core::HttpClient::with_shared_state(
-                    entanglement_core::SharedStateLocation::Disabled,
-                    entanglement_core::RetryConfig::default(),
-                )
-                .unwrap(),
-            ),
-            ..Default::default()
-        })
+        .mcp_scopes(scopes)
+        .discovery(DiscoverySurface::default())
         .spawn();
     if let Some(sink) = setup.sink {
         entanglement_runtime::persistence::spawn_persistence_subscriber_with_sink(&holly, sink);
     }
-    let sid = SessionId::new("s1");
     let sub = holly.subscribe();
     holly
         .send(InMsg::Spawn {

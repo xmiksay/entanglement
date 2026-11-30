@@ -1,33 +1,28 @@
-//! Session-keyed per-user MCP scopes (#684) — the runtime consumption of
-//! ADR-0184's per-user credential seam.
+//! Session-keyed MCP scopes (#684, #941) — the one way an embedder attaches
+//! MCP servers, and the runtime consumption of ADR-0184's per-user credential
+//! seam.
 //!
-//! A multi-user embedder gives each user their own MCP server set and OAuth
-//! tokens without the provider crate's user-id type ever entering this crate
-//! (ADR-0181, the grep gate):
-//! it supplies an [`McpScopeResolver`] — a closure from `SessionId` to that
-//! session's [`McpScope`] — and the runtime consults it at discovery
-//! (`list_mcp`/`mcp_tools`) and dispatch time. The session→user mapping stays the embedder's private
-//! concern; the scope's `key` is an opaque string it derives from its own user
-//! identity, and the credential slice is typically
-//! `entanglement_provider::user_scoped(store, user)`.
+//! The embedder supplies an [`McpScopeResolver`] — a closure from `SessionId`
+//! to that session's [`McpScope`] — and the runtime consults it at discovery
+//! (`list_mcp`/`mcp_tools`) and dispatch time. A single-user head returns the
+//! same scope for every session; a multi-user one derives the scope's `key`
+//! (an opaque string) from its own user identity, and its credential slice is
+//! typically `entanglement_provider::user_scoped(store, user)`, so the
+//! provider crate's user-id type never enters this crate (ADR-0181).
 //!
-//! **Replace semantics**: a scoped session's `mcp__*` namespace is entirely
-//! scope-owned — `list_mcp` lists only the scope's servers, and the global
-//! registry's MCP tools are stripped from its dispatch snapshots with the
-//! scope's own tools in their place. That is
-//! what makes same-named servers unambiguous (user A's `kb`, user B's `kb`,
-//! and a global `kb` are three different endpoints behind one tool name):
-//! disambiguation is structural, via the `(scope key, server)` connection
-//! cache, never nominal — tool names stay `mcp__<server>__<tool>` and leak no
-//! user identity to the model (ADR-0181 rejected name-spacing). An unscoped
-//! session (or no resolver at all) sees exactly the global behavior.
+//! A session's `mcp__*` namespace is entirely scope-owned: `list_mcp` lists
+//! only its scope's servers, and its dispatch snapshots carry the scope's
+//! tools in place of any `mcp__*` entry. Same-named servers in two scopes
+//! stay distinct structurally, via the `(scope key, server)` connection cache
+//! — tool names stay `mcp__<server>__<tool>` and leak no user identity to the
+//! model (ADR-0181 rejected name-spacing). A session the resolver leaves out
+//! (`None`) sees no MCP server.
 //!
 //! Connections are lazy and cached per `(scope key, server)` for the process
 //! lifetime — eviction is the embedder's explicit [`McpScopes::evict_scope`]
-//! call (logout, a changed server set), matching the global connections'
-//! process-lifetime precedent. The resolver runs per discovery read and per
-//! MCP dispatch, so it must be cheap and non-blocking — an in-memory map
-//! lookup, never I/O.
+//! call (logout, a changed server set or credential). The resolver runs per
+//! discovery read and per MCP dispatch, so it must be cheap and non-blocking
+//! — an in-memory map lookup, never I/O.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -52,9 +47,8 @@ pub struct McpScope {
     pub token_store: Option<Arc<dyn entanglement_core::TokenStore>>,
 }
 
-/// The embedder-supplied seam: session → scope. `None` means the session is
-/// unscoped and sees the global MCP behavior unchanged. Keep it an in-memory
-/// lookup.
+/// The embedder-supplied seam: session → scope. `None` means the session
+/// sees no MCP server. Keep it an in-memory lookup.
 pub type McpScopeResolver = Arc<dyn Fn(&SessionId) -> Option<McpScope> + Send + Sync>;
 
 /// A connected per-scope server: the shared client and its registered-shape
@@ -62,9 +56,9 @@ pub type McpScopeResolver = Arc<dyn Fn(&SessionId) -> Option<McpScope> + Send + 
 struct ScopeServer {
     tools: Vec<Arc<dyn Tool>>,
     /// Keeps the connection (and a stdio server's child) alive as long as the
-    /// cache entry does, exactly like `ActiveServer` — the tool proxies above
-    /// each hold their own `Arc<McpClient>` clone already, this field just
-    /// makes the ownership explicit.
+    /// cache entry does — the tool proxies above each hold their own
+    /// `Arc<McpClient>` clone already, this field just makes the ownership
+    /// explicit.
     _client: Arc<McpClient>,
 }
 
@@ -75,8 +69,7 @@ pub struct McpScopes {
     resolver: McpScopeResolver,
     /// The shared endpoint pool (#559) every scope's HTTP transport rides.
     http: entanglement_core::HttpClient,
-    /// Provider API-key env vars scrubbed from stdio children (#164), same as
-    /// the global connect path.
+    /// Provider API-key env vars scrubbed from stdio children (#164).
     secret_env: Arc<[String]>,
     /// `(scope key, server)` → connected entry. Process-lifetime; see
     /// [`evict_scope`][Self::evict_scope].
@@ -87,8 +80,6 @@ pub struct McpScopes {
     /// Scope key → eviction count; a connect caches its entry only if the
     /// count is unchanged since it started.
     generations: Mutex<HashMap<String, u64>>,
-    /// The detached script-triggered connect per `(scope key, server)`.
-    script_connects: super::InFlight,
 }
 
 /// `(scope key, server)` → connected entry.
@@ -109,7 +100,6 @@ impl McpScopes {
             cache: Mutex::new(HashMap::new()),
             connecting: Mutex::new(HashMap::new()),
             generations: Mutex::new(HashMap::new()),
-            script_connects: super::InFlight::default(),
         })
     }
 
@@ -126,21 +116,15 @@ impl McpScopes {
         let Some(scope) = self.scope_of(session) else {
             return Vec::new();
         };
+        for warning in clash_warnings(&scope.servers) {
+            tracing::warn!("MCP scope `{}`: {warning}", scope.key);
+        }
         let scope = Arc::new(scope);
         let mut pending = tokio::task::JoinSet::new();
-        let (usable, skipped) = usable_servers(&scope);
-        for (name, other) in skipped {
-            tracing::warn!(
-                "MCP server `{name}` in scope `{}` ignored: its tool names would collide \
-                 with `{other}`'s — rename one",
-                scope.key
-            );
-        }
-        let usable: Vec<String> = usable.into_iter().map(str::to_string).collect();
-        for name in &usable {
+        for name in usable_servers(&scope.servers).0 {
             let this = self.clone();
             let scope = scope.clone();
-            let name = name.clone();
+            let name = name.to_string();
             pending.spawn(async move {
                 let result = this.ensure_server(&scope, &name).await;
                 (name, result)
@@ -155,6 +139,19 @@ impl McpScopes {
             }
         }
         failures
+    }
+
+    /// Connect `server` in `scope` now (or return its cached connection) and
+    /// hand back its registered `mcp__<server>__<tool>` names — for a head
+    /// that adds or re-authorizes a server live and wants the outcome at
+    /// once rather than on the next call.
+    pub async fn connect(&self, scope: &McpScope, server: &str) -> anyhow::Result<Vec<String>> {
+        let connected = self.ensure_server(scope, server).await?;
+        Ok(connected
+            .tools
+            .iter()
+            .map(|t| t.name().into_owned())
+            .collect())
     }
 
     /// The dispatch overlay for a call to `tool`: for a scoped session,
@@ -187,7 +184,7 @@ impl McpScopes {
     pub fn evict_scope(&self, key: &str) {
         let mut cache = self.cache.lock().expect("scope cache lock poisoned");
         // Bumped under the cache lock: a connect that started before this
-        // eviction (a detached script connect, #831) cannot land after it.
+        // eviction cannot land after it.
         *self
             .generations
             .lock()
@@ -202,7 +199,7 @@ impl McpScopes {
             .retain(|(k, _), _| k != key);
     }
 
-    /// Swap the snapshot's global `mcp__*` tools for the scope's cached ones.
+    /// Swap the snapshot's `mcp__*` tools for the scope's cached ones.
     fn replace_mcp_tools(&self, scope: &McpScope, mut base: ToolRegistry) -> ToolRegistry {
         base.unregister_prefix("mcp__");
         let cache = self.cache.lock().expect("scope cache lock poisoned");
@@ -218,21 +215,19 @@ impl McpScopes {
 }
 
 /// Which of the scope's servers a namespaced tool name belongs to, matching by
-/// the same sanitized prefix [`McpTool::new`](super::McpTool::new) advertises under — so a server
-/// name that was sanitized (`my server` → `my_server`) still matches its own
-/// tools.
-/// A disabled or clashed-out scoped server owns nothing: unreachable, like
-/// `list_mcp` never lists it.
+/// the same sanitized prefix [`McpTool::new`](super::McpTool::new) registers
+/// under — so a server name that was sanitized (`my server` → `my_server`)
+/// still matches its own tools. A disabled or clashed-out server owns
+/// nothing: unreachable, like `list_mcp` never lists it.
 fn owning_server(scope: &McpScope, tool: &str) -> Option<String> {
-    super::tool::owning_server(usable_servers(scope).0, tool).map(str::to_string)
+    super::tool::owning_server(usable_servers(&scope.servers).0, tool).map(str::to_string)
 }
 
-/// The scope's servers that can register tools — not disabled and, by name
-/// order, not clashing with an earlier one ([`super::tool::names_clash`], the
-/// global roster's rule) — plus each skipped `(server, clashes with)`.
-fn usable_servers(scope: &McpScope) -> (Vec<&str>, Vec<(&str, &str)>) {
-    let mut names: Vec<&str> = scope
-        .servers
+/// The servers that can register tools — not disabled and, by name order,
+/// not clashing with an earlier one ([`names_clash`](super::names_clash)) —
+/// plus each skipped `(server, clashes with)`.
+fn usable_servers(servers: &HashMap<String, McpServerConfig>) -> (Vec<&str>, Vec<(&str, &str)>) {
+    let mut names: Vec<&str> = servers
         .iter()
         .filter(|(_, cfg)| !cfg.disabled)
         .map(|(name, _)| name.as_str())
@@ -240,12 +235,30 @@ fn usable_servers(scope: &McpScope) -> (Vec<&str>, Vec<(&str, &str)>) {
     names.sort_unstable();
     let (mut kept, mut skipped): (Vec<&str>, Vec<(&str, &str)>) = (Vec::new(), Vec::new());
     for name in names {
-        match kept.iter().find(|k| super::tool::names_clash(k, name)) {
+        match kept.iter().find(|k| super::names_clash(k, name)) {
             Some(other) => skipped.push((name, other)),
             None => kept.push(name),
         }
     }
     (kept, skipped)
+}
+
+/// One line per server in `servers` a scope ignores because its tool names
+/// clash with an earlier one's — for a head to show with its other config
+/// warnings.
+pub fn clash_warnings(servers: &HashMap<String, McpServerConfig>) -> Vec<String> {
+    usable_servers(servers)
+        .1
+        .into_iter()
+        .map(|(name, other)| {
+            format!(
+                "MCP server `{name}` ignored: its tool names would collide with server \
+                 `{other}`'s (`{}` vs `{}`) — rename one",
+                super::tool::namespaced_tool_name(other, ""),
+                super::tool::namespaced_tool_name(name, "")
+            )
+        })
+        .collect()
 }
 
 fn auth_required_message(name: &str) -> String {
@@ -271,16 +284,18 @@ fn render_scope_error(name: &str, e: &anyhow::Error) -> String {
     }
 }
 
-// The connect side — the guarded lazy connect, eviction generations, the
-// script path's connect target — split out along the 400-line file cap.
+// The connect side — the guarded lazy connect and the eviction generations —
+// split out along the 400-line file cap.
 #[path = "scoped_connect.rs"]
 mod connect;
-pub(crate) use connect::ScopedConnect;
 
-// `list_mcp`'s scoped rows and the scoped dispatch decline, split out along
-// the 400-line file cap (a `#[path]` child, so private fields stay reachable).
+// `list_mcp`'s rows, the dispatch declines and the tool-name helpers, split
+// out along the 400-line file cap (a `#[path]` child, so private fields stay
+// reachable).
 #[path = "scoped_list.rs"]
 mod list;
+pub use list::ServerRow;
+pub(crate) use list::{server_name_of, unknown_server_decline};
 
 #[cfg(test)]
 #[path = "scoped_tests.rs"]

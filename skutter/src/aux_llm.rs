@@ -36,17 +36,15 @@ pub use pins::{AuxModelStore, Purpose};
 
 /// How long a `(purpose, provider, model)` combination stays cooled down
 /// after a failed [`try_resolve`](AuxLlmRegistry::try_resolve) probe (#560
-/// aux fail-fast follow-up) — mirrors ADR-0201's `FAILURE_COOLDOWN`
-/// (`mcp/available_enable.rs`). A dead endpoint then costs one probe per
+/// aux fail-fast follow-up). A dead endpoint then costs one probe per
 /// window, not a storm per tool call.
 const AUX_FAILURE_COOLDOWN: Duration = Duration::from_secs(60);
 
 /// Fail-fast cooldown state for [`try_resolve`](AuxLlmRegistry::try_resolve)
 /// (#560 follow-up), keyed by `(purpose, provider, model)` so a live
 /// `/aux-model` re-pin doesn't inherit a stale cooldown from the model it
-/// replaced. Mirrors [`crate::mcp::available_tier`]'s `recent_enable_failures`
-/// shape exactly — a `Mutex<HashMap<_, Instant>>`, checked/recorded/cleared
-/// by elapsed time rather than a background sweep.
+/// replaced. A `Mutex<HashMap<_, Instant>>`, checked/recorded/cleared by
+/// elapsed time rather than a background sweep.
 #[derive(Default)]
 struct AuxCooldown {
     recent_failures: Mutex<HashMap<(String, String, String), Instant>>,
@@ -63,8 +61,7 @@ impl AuxCooldown {
 
     /// `cooldown` is a parameter (not the [`AUX_FAILURE_COOLDOWN`] constant
     /// read internally) so a test can shrink it to `Duration::ZERO` and
-    /// assert expiry without sleeping — mirrors
-    /// `mcp::available_tier::AvailableMcp::recently_failed_enable`.
+    /// assert expiry without sleeping.
     fn in_cooldown(
         &self,
         purpose: Purpose,

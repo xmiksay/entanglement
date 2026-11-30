@@ -26,7 +26,7 @@ use entanglement_core::{ContentPart, Holly, SessionId, ToolEnvelope};
 use crate::arg_validate::LoopBreaker;
 use crate::attendance::Attendance;
 use crate::http_gate::HttpGate;
-use crate::mcp::{ActiveServers, AvailableMcp, McpScopes};
+use crate::mcp::McpScopes;
 use crate::mode::{Limits, ModeTable};
 use crate::pending::PendingDecisions;
 use crate::policy::{GrantStore, PermissionResolver};
@@ -34,7 +34,7 @@ use crate::run_limits::DenialTracker;
 use crate::seam;
 use crate::tool_advertising::SharedAdvertisingState;
 use crate::tool_names::REQUEST_MODE_TOOL;
-use crate::tools::{SharedRegistry, ToolRegistry};
+use crate::tools::ToolRegistry;
 
 pub(crate) use script::Posture;
 pub(crate) use script::ScriptCall;
@@ -46,9 +46,6 @@ pub(crate) struct Dispatcher {
     pub holly: Holly,
     /// The registry snapshot taken before spawning (#372).
     pub tools: ToolRegistry,
-    /// The live registry — a lazy MCP connect registers into it and
-    /// re-snapshots (ADR-0201).
-    pub registry: SharedRegistry,
     pub active_skill: Arc<Mutex<HashSet<SessionId>>>,
     pub resolver: Arc<dyn PermissionResolver>,
     /// The ancestor chain, nearest first (ADR-0024).
@@ -59,9 +56,6 @@ pub(crate) struct Dispatcher {
     pub grading_root: Option<std::path::PathBuf>,
     pub advertising: SharedAdvertisingState,
     pub validation: Arc<LoopBreaker>,
-    pub mcp_avail: Arc<AvailableMcp>,
-    pub mcp_active: ActiveServers,
-    pub mcp_http: Option<entanglement_core::HttpClient>,
     pub mcp_scopes: Option<Arc<McpScopes>>,
     pub session: SessionId,
     /// The session's permission mode — grants are scoped to it (ADR-0207 §8).

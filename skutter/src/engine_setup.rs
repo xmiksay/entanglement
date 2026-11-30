@@ -63,14 +63,11 @@ pub(crate) async fn build_config(
     skills: Arc<RwLock<Arc<entanglement_runtime::skills::SkillRegistry>>>,
     user_config: &config::Config,
     file_backups: file_backup::FileBackups,
-    stores: &crate::state::Stores,
 ) -> (
     EngineConfig,
     ModelInfo,
     String,
     SharedRegistry,
-    entanglement_runtime::mcp::ActiveServers,
-    Arc<entanglement_runtime::mcp::AvailableMcp>,
     EscapeRoot,
     host::SandboxConfig,
     jobs::JobRegistry,
@@ -198,15 +195,6 @@ pub(crate) async fn build_config(
         );
     }
     register_session_tools(&mut tools, root.clone(), skills, workdirs.clone());
-    // External MCP tool servers (#198): the roster of the user `mcp:` map.
-    // Registered = available and nothing connects here (ADR-0226): the first `mcp_tools`
-    // or `mcp(...)` on a server connects it, so a down server never delays
-    // startup. Its tool schemas are never advertised; the provider-key scrub
-    // (#164) applies to every stdio server it later spawns.
-    // Credentials and last-seen tool names live in `skutter`'s managed files
-    // (#966), not the library's in-memory defaults.
-    let mcp_available = Arc::new(stores.mcp_roster(&user_config.mcp, secret_env.clone()));
-    let mcp_active: entanglement_runtime::mcp::ActiveServers = Arc::new(Mutex::new(HashMap::new()));
     // The one advertised surface (ADR-0226): the registered tools that set
     // `Tool::advertised` plus the runtime-owned pseudo-tools (`agent`/
     // `agent_send`, `update_tasks`, `ask_user`, `propose_plan`,
@@ -220,8 +208,6 @@ pub(crate) async fn build_config(
         model_info,
         provider_name,
         tools,
-        mcp_active,
-        mcp_available,
         escape_root,
         sandbox_config,
         jobs,

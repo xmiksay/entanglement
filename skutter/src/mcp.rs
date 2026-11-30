@@ -1,10 +1,13 @@
-//! `skutter`'s MCP layer over the library's `entanglement_runtime::mcp`: the global
-//! server roster answering the coding protocol's `McpList`/`McpAdd`/
-//! `McpRemove`/`McpAuth` (#939), live
-//! add/remove and the OAuth browser/device flows (#375, ADR-0153, #932).
-//! The library keeps the transports, the lazy connect, the per-user scopes
-//! and the `TokenStore` seam.
+//! `skutter`'s MCP layer over the library's `entanglement_runtime::mcp`: one
+//! scope ([`LocalMcp`]) holding the user's `mcp:` servers for every session,
+//! the coding protocol's `McpList`/`McpAdd`/`McpRemove`/`McpAuth` (#939), live
+//! add/remove and the OAuth browser/device flows (#375, ADR-0153, #932). The
+//! library keeps the transports, the lazy connect and the `TokenStore` seam;
+//! scopes are its only MCP attach route (#941).
 
+use std::sync::Arc;
+
+use entanglement_core::{SessionId, TokenStore};
 use entanglement_runtime::mcp::*;
 
 pub mod browser;
@@ -12,14 +15,79 @@ pub mod live;
 pub mod oauth_ops;
 pub mod responder;
 
-pub use live::{mcp_add, mcp_disconnect_only, mcp_reconnect, mcp_remove, ServerConfigs};
+pub use live::{mcp_add, mcp_reconnect, mcp_remove, ServerConfigs};
 pub use responder::spawn_mcp_responder;
 
+/// The key of `skutter`'s one scope: a single-user head shares every
+/// connection across its sessions.
+const SCOPE_KEY: &str = "skutter";
+
+/// The user's configured servers as one MCP scope every session resolves to.
+/// `configs` is the live mirror of every *configured* server (including a
+/// `disabled` one), so a live add/remove reaches the next call without a
+/// restart.
+#[derive(Clone)]
+pub struct LocalMcp {
+    pub configs: ServerConfigs,
+    /// Where an `oauth:` server's credential lives (`skutter`'s managed
+    /// `mcp-tokens.yml`, #966).
+    pub tokens: Arc<dyn TokenStore>,
+    pub scopes: Arc<McpScopes>,
+}
+
+impl LocalMcp {
+    /// The scope over `configs` and `tokens`. `http` (#559) is the shared
+    /// endpoint pool every connect rides; `secret_env` (the catalog's provider
+    /// key envs, #164) is scrubbed from every stdio server spawned.
+    pub fn new(
+        configs: ServerConfigs,
+        tokens: Arc<dyn TokenStore>,
+        http: entanglement_core::HttpClient,
+        secret_env: Vec<String>,
+    ) -> Self {
+        let resolver = {
+            let (configs, tokens) = (configs.clone(), tokens.clone());
+            Arc::new(move |_: &SessionId| Some(scope_of(&configs, &tokens)))
+        };
+        Self {
+            scopes: McpScopes::new(resolver, http, secret_env),
+            configs,
+            tokens,
+        }
+    }
+
+    /// The scope as it stands now.
+    pub fn scope(&self) -> McpScope {
+        scope_of(&self.configs, &self.tokens)
+    }
+
+    /// One row per usable server; listing never connects anything.
+    pub fn rows(&self) -> Vec<ServerRow> {
+        self.scopes.scope_rows(&self.scope())
+    }
+
+    /// Drop every connection, so the next call reconnects with the current
+    /// configs and credentials.
+    pub fn evict(&self) {
+        self.scopes.evict_scope(SCOPE_KEY);
+    }
+}
+
+fn scope_of(configs: &ServerConfigs, tokens: &Arc<dyn TokenStore>) -> McpScope {
+    McpScope {
+        key: SCOPE_KEY.to_string(),
+        servers: configs
+            .lock()
+            .expect("MCP server-config mutex poisoned")
+            .clone(),
+        token_store: Some(tokens.clone()),
+    }
+}
+
 /// The handles a head reads MCP state through — the TUI `/tools` view lists
-/// the roster and connected tools from these.
+/// the scope's servers and the registry's tools from these.
 #[derive(Clone)]
 pub struct McpHandles {
-    pub avail: std::sync::Arc<AvailableMcp>,
     pub registry: crate::tools::SharedRegistry,
-    pub active: ActiveServers,
+    pub mcp: LocalMcp,
 }

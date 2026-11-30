@@ -43,7 +43,7 @@ const DEBOUNCE: Duration = Duration::from_millis(500);
 /// Env vars whose file, if overridden, needs its parent dir watched too (the
 /// default `${config_dir}/entanglement/` catch-all below already covers the
 /// un-overridden case — this list only matters when one is relocated outside
-/// that directory, #558). The seven managed-state files move together with
+/// that directory, #558). The six managed-state files move together with
 /// `ENTANGLEMENT_STATE_DIR` (ADR-0213), watched as a directory in
 /// [`watch_paths`].
 const MANAGED_FILE_ENVS: &[&str] = &[
@@ -136,14 +136,10 @@ struct Fingerprint(BTreeMap<PathBuf, FileStamp>);
 /// scratch or trusted script feeds no loader; the managed catalog/config files are
 /// `*.yml` (`.yaml` tolerated); the managed key file is `.env` (no extension).
 fn is_definition_file(path: &Path) -> bool {
-    // The last-seen MCP tool cache and the grants file feed no loader (a head
-    // reads grants itself, per check) and are rewritten on every MCP connect /
-    // `Always` approval; reloading every definition for them is pure churn.
-    use crate::config::state_dir::{GRANTS_FILE, MCP_TOOLS_FILE};
-    if matches!(
-        path.file_name().and_then(|n| n.to_str()),
-        Some(MCP_TOOLS_FILE | GRANTS_FILE)
-    ) {
+    // The grants file feeds no loader (a head reads grants itself, per
+    // check) and is rewritten on every `Always` approval; reloading every
+    // definition for it is pure churn.
+    if path.file_name().and_then(|n| n.to_str()) == Some(crate::config::state_dir::GRANTS_FILE) {
         return false;
     }
     match path.extension().and_then(|e| e.to_str()) {
@@ -368,14 +364,11 @@ mod tests {
         assert!(!is_definition_file(Path::new("/p/rhai/x.rhai")));
     }
 
-    /// Neither the grants file nor the last-seen MCP tool cache feeds a
-    /// loader (#966): an `Always` approval or an MCP connect must not reload.
+    /// The grants file feeds no loader (#966): an `Always` approval must
+    /// not reload.
     #[test]
     fn managed_files_no_loader_reads_are_not_definitions() {
         assert!(!is_definition_file(Path::new("/c/entanglement/grants.yml")));
-        assert!(!is_definition_file(Path::new(
-            "/c/entanglement/mcp-tools.yml"
-        )));
         assert!(is_definition_file(Path::new(
             "/c/entanglement/aux-models.yml"
         )));

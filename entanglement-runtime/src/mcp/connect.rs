@@ -1,20 +1,15 @@
-//! Server connect machinery: the shared `connect_client`/`register_tools`
-//! helpers every connect path (lazy connect, live `/mcp add`, `/mcp connect`)
-//! funnels through, the last-seen tool-name record, and the small
-//! OAuth/transport-label helpers connecting needs. No startup connect exists
-//! any more (ADR-0226). Split out of `mcp/mod.rs` along the 400-line file cap
-//! (#559) — items are `pub(crate)` and re-exported by `mod.rs`.
+//! Server connect machinery: `connect_client`, the one connect a scope's
+//! lazy connect funnels through, and the small OAuth/transport-label helpers
+//! it needs. No startup connect exists (ADR-0226). Split out of `mcp/mod.rs`
+//! along the 400-line file cap (#559).
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use anyhow::Result;
 
-use crate::tools::{Tool, ToolRegistry};
+use super::{McpClient, McpServerConfig, McpToolDef};
 
-use super::{McpClient, McpServerConfig, McpTool, McpToolCache, McpToolDef};
-
-/// `"stdio"` or `"http"`, the transport label a server roster reports —
+/// `"stdio"` or `"http"`, the transport label a server listing reports —
 /// meaningful only after [`McpServerConfig::transport`] has already
 /// validated the XOR, so it just reads back which field was set.
 pub fn transport_label(cfg: &McpServerConfig) -> String {
@@ -26,15 +21,12 @@ pub fn transport_label(cfg: &McpServerConfig) -> String {
     .to_string()
 }
 
-/// The two network-I/O awaits (connect + `tools/list`), with no registry
-/// involved — split out of the old single-shot `connect_one` (#375) so a live
-/// add (`skutter`'s `mcp_add`) can run these *before* taking the registry's write lock, never
-/// holding it across an `.await`. `http` (#559) is forwarded to the HTTP
-/// transport so its traffic rides the shared endpoint pool. `token_store` is
-/// where an `oauth:` server's bearer comes from — the roster's store for a
-/// global connect, the scope's slice for a session-keyed one (#684); `None`
-/// connects without a bearer.
-pub async fn connect_client(
+/// The two network-I/O awaits (connect + `tools/list`), holding no lock.
+/// `http` (#559) is forwarded to the HTTP transport so its traffic rides the
+/// shared endpoint pool. `token_store` is the scope's credential slice an
+/// `oauth:` server's bearer comes from (#684); `None` connects without a
+/// bearer.
+pub(crate) async fn connect_client(
     name: &str,
     cfg: &McpServerConfig,
     secret_env: &[String],
@@ -71,52 +63,4 @@ fn oauth_token_source(
     Some(Arc::new(entanglement_core::StoredTokenSource::new(
         name, store?,
     )))
-}
-
-/// Register every discovered tool def into `registry`, synchronous (no
-/// `.await`) so it is safe to run under a held write lock. Returns the
-/// registered (already-namespaced) tool names. `capabilities` is the
-/// server's own config-side `capabilities:` annotation map (ADR-0117),
-/// forwarded straight to [`McpTool::new`] so each registered tool grades by
-/// its declared read/write/call capability instead of the old fail-safe-only
-/// `Write` (ADR-0207 §3).
-pub(crate) fn register_tools(
-    registry: &mut ToolRegistry,
-    client: &Arc<McpClient>,
-    name: &str,
-    defs: Vec<McpToolDef>,
-    capabilities: &HashMap<String, String>,
-) -> Vec<String> {
-    defs.into_iter()
-        .map(|def| {
-            let tool = McpTool::new(client.clone(), name, def, capabilities);
-            let tool_name = tool.name().into_owned();
-            registry.register(tool);
-            tool_name
-        })
-        .collect()
-}
-
-/// Record `server`'s freshly registered `tools` in `cache`, as the bare names
-/// `list_mcp` shows — on the blocking pool, since a head's cache may take a
-/// file lock. A failure only costs a tool list for an unconnected server
-/// later, so it is logged, never surfaced.
-pub async fn record_last_seen(
-    cache: &Arc<dyn McpToolCache>,
-    server: &str,
-    cfg: &McpServerConfig,
-    tools: &[String],
-) {
-    let prefix = super::tool::namespaced_tool_name(server, "");
-    let names: Vec<String> = tools
-        .iter()
-        .map(|t| t.strip_prefix(&prefix).unwrap_or(t).to_string())
-        .collect();
-    let (cache, server, target) = (cache.clone(), server.to_string(), cfg.target());
-    let written = tokio::task::spawn_blocking(move || cache.record(&server, &target, &names)).await;
-    match written {
-        Ok(Ok(())) => {}
-        Ok(Err(e)) => tracing::warn!("recording MCP tool names failed: {e:#}"),
-        Err(e) => tracing::warn!("recording MCP tool names panicked: {e}"),
-    }
 }

@@ -12,13 +12,10 @@
 //! OAuth mechanism live in `entanglement-provider` and are reached through
 //! core's re-export (ADR-0053), so the
 //! lean `--no-default-features` build gets them without naming the optional
-//! provider dependency. What stays here is policy: config, the registry, the
+//! provider dependency. What stays here is policy: config, the scopes, the
 //! permission-governed tool wrapper, and the stdio transport's key scrub.
-//!
-//! Embedders that build tools programmatically (per-tenant remote servers with
-//! per-user tokens) can construct a transport directly — see
-//! [`McpHttpClient::connect`] — wrap it in the matching [`McpClient`] variant,
-//! and hand it to `McpTool::new`, bypassing the YAML config path entirely.
+//! Crate-private: an embedder attaches a server through an
+//! [`McpScopes`][super::McpScopes] scope, never by building a client (#941).
 
 use std::sync::Arc;
 
@@ -28,11 +25,10 @@ use serde_json::Value;
 use super::stdio::StdioClient;
 use super::McpServerConfig;
 
-// Re-exported so the rest of the runtime (and existing embedders) keep importing
-// these from `mcp::client`, unchanged by the ADR-0153 relocation.
+// Re-exported so the rest of the runtime keeps importing these from
+// `mcp::client`, unchanged by the ADR-0153 relocation.
 pub use entanglement_core::{
-    is_response, jsonrpc_payload, list_tools_paginated, parse_tool_def, server_request_reply,
-    McpToolDef,
+    is_response, jsonrpc_payload, list_tools_paginated, server_request_reply, McpToolDef,
 };
 #[cfg(feature = "mcp-http")]
 pub use entanglement_core::{AccessTokenSource, McpHttpClient};
@@ -49,30 +45,10 @@ pub enum McpClient {
 }
 
 impl McpClient {
-    /// Connect to the server described by `cfg`, resolving its transport from the
-    /// `command` XOR `url` fields, and return a shareable handle. `secret_env`
-    /// is scrubbed from a stdio server's child environment (#164 parity); the
-    /// HTTP transport spawns nothing, so it ignores the list. `http` (#559) is
-    /// forwarded to the HTTP transport only.
-    pub async fn connect(
-        server: &str,
-        cfg: &McpServerConfig,
-        secret_env: &[String],
-        http: &entanglement_core::HttpClient,
-    ) -> Result<Arc<Self>> {
-        #[cfg(feature = "mcp-http")]
-        {
-            Self::connect_with_auth(server, cfg, secret_env, None, http).await
-        }
-        #[cfg(not(feature = "mcp-http"))]
-        {
-            let _ = http;
-            Self::connect_inner(server, cfg, secret_env).await
-        }
-    }
-
-    /// Connect, supplying an OAuth token source for the HTTP transport
-    /// (ADR-0153). `auth` is ignored by the stdio transport, which authenticates
+    /// Connect to the server described by `cfg`, resolving its transport from
+    /// the `command` XOR `url` fields; `secret_env` is scrubbed from a stdio
+    /// server's child environment (#164 parity). `auth` is the OAuth token
+    /// source for the HTTP transport (ADR-0153). `auth` is ignored by the stdio transport, which authenticates
     /// (if at all) through its own environment. `http` is the shared endpoint
     /// pool (#559) the HTTP transport's traffic rides.
     #[cfg(feature = "mcp-http")]
@@ -98,11 +74,15 @@ impl McpClient {
         Ok(Arc::new(client))
     }
 
+    /// Connect to the server described by `cfg` in a build without the HTTP
+    /// transport: `secret_env` is scrubbed from a stdio server's child
+    /// environment (#164 parity); an HTTP server is a connect error.
     #[cfg(not(feature = "mcp-http"))]
-    async fn connect_inner(
+    pub async fn connect(
         server: &str,
         cfg: &McpServerConfig,
         secret_env: &[String],
+        _http: &entanglement_core::HttpClient,
     ) -> Result<Arc<Self>> {
         let client = match cfg.transport()? {
             super::Transport::Stdio { command, args, env } => McpClient::Stdio(

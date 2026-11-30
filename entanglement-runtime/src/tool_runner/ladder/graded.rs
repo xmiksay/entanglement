@@ -49,7 +49,6 @@ pub(super) fn dispatcher(
             .read()
             .expect("tool registry lock poisoned")
             .clone(),
-        registry: ctx.tools.clone(),
         active_skill: ctx.active_skill.clone(),
         resolver: ctx.resolver.clone(),
         chain,
@@ -58,9 +57,6 @@ pub(super) fn dispatcher(
         grading_root: ctx.grading_root.clone(),
         advertising: ctx.advertising.clone(),
         validation: ctx.validation.clone(),
-        mcp_avail: ctx.mcp_avail.clone(),
-        mcp_active: ctx.mcp_active.clone(),
-        mcp_http: ctx.mcp_http.clone(),
         mcp_scopes: ctx.mcp_scopes.clone(),
         session: session.clone(),
         mode,

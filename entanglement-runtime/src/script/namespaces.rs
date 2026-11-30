@@ -1,9 +1,10 @@
 //! The per-run generated namespaces (ADR-0227): `mcp::<server>::<tool>(#{…})`
 //! for every MCP tool the session can see, and `skill::<skill>::<fn>(…)` for
-//! every skill's compiled `lib.rhai`. Generated from the registry at launch;
-//! each MCP call is graded under its real registered `mcp__<server>__<tool>`
-//! name at the seam, and an unconnected server's last-seen tools connect
-//! lazily on first call. Names come from the shared [`plan_mcp`]/
+//! every skill's compiled `lib.rhai`. Generated from the session's MCP scope
+//! at launch — a server's tools are there once it is connected (`mcp_tools`
+//! or an `mcp(...)` call connects it); each MCP call is graded under its
+//! real registered `mcp__<server>__<tool>` name at the seam. Names come from
+//! the shared [`plan_mcp`]/
 //! [`plan_skills`] pass the listings use too, so a colliding (skipped) entry
 //! is never listed under a name that reaches another tool.
 
@@ -30,48 +31,34 @@ pub(super) struct McpEntry {
     registered: String,
 }
 
-/// Every server the session can see plus the MCP tools it can call: a
-/// connected server's registered tools, else (unscoped only) its last-seen
-/// list — a scoped session never reads the shared cache (ADR-0188), and lists
-/// only its scope's servers.
+/// Every server the session can see plus the MCP tools it can call: its
+/// scope's connected servers' tools.
 pub(super) struct McpView {
     servers: Vec<String>,
     entries: Vec<McpEntry>,
 }
 
 pub(super) fn mcp_entries(d: &Dispatcher) -> McpView {
-    match d.mcp_scopes.as_ref().and_then(|s| s.rows(&d.session)) {
-        Some(rows) => entries_from(rows, |_, _| None),
-        None => entries_from(
-            crate::mcp::roster(&d.mcp_avail, &d.mcp_active),
-            |server, target| d.mcp_avail.tool_cache().lookup(server, target),
-        ),
-    }
+    entries_from(
+        d.mcp_scopes
+            .as_ref()
+            .map(|s| s.rows(&d.session))
+            .unwrap_or_default(),
+    )
 }
 
-/// [`mcp_entries`] over explicit rows and a last-seen lookup (`|_, _| None`
-/// for a scoped session).
-fn entries_from(
-    rows: Vec<crate::mcp::ServerRow>,
-    last_seen: impl Fn(&str, &str) -> Option<Vec<String>>,
-) -> McpView {
+/// [`mcp_entries`] over explicit rows.
+fn entries_from(rows: Vec<crate::mcp::ServerRow>) -> McpView {
     let servers = rows.iter().map(|r| r.name.clone()).collect();
     let mut out = Vec::new();
     for row in rows {
         let prefix = entanglement_core::mcp_tool_name(&row.name, "");
-        let shorts: Vec<String> = if row.connected {
-            row.tools
-                .iter()
-                .map(|t| t.strip_prefix(&prefix).unwrap_or(t).to_string())
-                .collect()
-        } else {
-            last_seen(&row.name, &row.target).unwrap_or_default()
-        };
-        for tool in shorts {
+        for registered in &row.tools {
+            let tool = registered.strip_prefix(&prefix).unwrap_or(registered);
             out.push(McpEntry {
-                registered: entanglement_core::mcp_tool_name(&row.name, &tool),
+                registered: registered.clone(),
                 server: row.name.clone(),
-                tool,
+                tool: tool.to_string(),
             });
         }
     }
@@ -274,7 +261,6 @@ mod tests {
             name: name.into(),
             description: None,
             transport: "http".into(),
-            target: format!("https://{name}/mcp"),
             connected,
             tools: tools.iter().map(|t| t.to_string()).collect(),
             oauth: false,
@@ -282,11 +268,10 @@ mod tests {
         }
     }
 
-    /// A connected server lists its registered tools; an unconnected one
-    /// only what the last-seen lookup gives — which a scoped session passes
-    /// as "nothing", never the shared cache (ADR-0188).
+    /// A connected server lists its registered tools under their short
+    /// names; an unconnected one lists none, but still claims its segment.
     #[test]
-    fn entries_come_from_connected_tools_and_the_given_last_seen_only() {
+    fn entries_come_from_connected_tools_only() {
         let rows = || vec![row("gh", true, &["mcp__gh__search"]), row("kb", false, &[])];
         let names = |v: McpView| {
             v.entries
@@ -294,14 +279,10 @@ mod tests {
                 .map(|e| e.registered)
                 .collect::<Vec<_>>()
         };
-        assert_eq!(
-            names(entries_from(rows(), |s, _| (s == "kb").then(|| vec!["find".into()]))),
-            vec!["mcp__gh__search", "mcp__kb__find"]
-        );
-        assert_eq!(
-            names(entries_from(rows(), |_, _| None)),
-            vec!["mcp__gh__search"]
-        );
+        assert_eq!(names(entries_from(rows())), vec!["mcp__gh__search"]);
+        let view = entries_from(rows());
+        assert_eq!(view.servers, vec!["gh", "kb"]);
+        assert_eq!(view.entries[0].tool, "search");
     }
 
     #[test]

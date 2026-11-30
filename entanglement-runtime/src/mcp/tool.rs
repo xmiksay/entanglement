@@ -165,10 +165,10 @@ pub(crate) fn namespaced_tool_name(server: &str, tool: &str) -> String {
 /// Whether two server names map onto overlapping registered tool names:
 /// identical after sanitizing (`my.docs` / `my_docs`), or one's
 /// `mcp__<name>__` prefix nesting the other's (`a` / `a__b`). Either makes a
-/// tool name — and a rule pattern like `mcp__a__*` — ambiguous
-/// between the two, so only the first such name is registered — by the global roster and
-/// within a per-user scope alike.
-pub(crate) fn names_clash(a: &str, b: &str) -> bool {
+/// tool name — and a rule pattern like `mcp__a__*` — ambiguous between the
+/// two, so a scope uses only the first such name (by name order); a head
+/// adding a server live can refuse a clashing one up front.
+pub fn names_clash(a: &str, b: &str) -> bool {
     let (pa, pb) = (namespaced_tool_name(a, ""), namespaced_tool_name(b, ""));
     pa.starts_with(&pb) || pb.starts_with(&pa)
 }

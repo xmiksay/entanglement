@@ -6,7 +6,7 @@
 
 use serde_json::{json, Value};
 
-use crate::mcp::available::server_name_of;
+use crate::mcp::server_name_of;
 use crate::tool_names::MCP_TOOL;
 use crate::tools::ToolRegistry;
 

@@ -90,9 +90,7 @@ pub(crate) fn start(
         provider_name,
         http_client,
         tools,
-        mcp_active,
-        mcp_available,
-        mcp_configs,
+        mcp,
         grants,
         mcp_capabilities,
         escape_root,
@@ -222,41 +220,32 @@ pub(crate) fn start(
         .plan_files(plan_files.clone())
         // `list_models` and `agent`'s `model` validation read the catalog.
         .catalog(Arc::new(catalog.clone()))
+        // The one MCP scope `list_mcp`/`mcp_tools` and `mcp(...)` resolve
+        // through (#941).
+        .mcp_scopes(mcp.scopes.clone())
         // The discovery tools' shared state (ADR-0226): the same
         // `advertising_state` the tool-spec/system-prompt resolvers `boot`
-        // wired, plus the MCP roster `list_mcp`/`mcp_tools` read.
+        // wired.
         .discovery(DiscoverySurface {
             advertising: advertising_state,
-            mcp_avail: mcp_available.clone(),
-            mcp_active: mcp_active.clone(),
             validation: std::sync::Arc::new(crate::arg_validate::LoopBreaker::new()),
-            // The shared endpoint-pool client every lazy MCP connect rides.
-            http: Some(http_client.clone()),
         });
     let (tool_executor, _) = spawn_then_check_scopes(tool_executor, &tools, user_config);
 
     // `skutter`'s own frames (#939) ride their own bus, never the engine's.
     let coding = CodingBus::default();
     // Live MCP server management (#375): answers `McpList`/`McpAdd`/
-    // `McpRemove`/`McpAuth` off the coding bus, since it alone holds `tools` +
-    // `mcp_active` + `mcp_configs` — mirrors
-    // `history::spawn_history_responder`'s answer to `ReplayFrom`.
+    // `McpRemove`/`McpAuth` off the coding bus, since it alone changes the
+    // MCP scope's config set — mirrors `history::spawn_history_responder`'s
+    // answer to `ReplayFrom`.
     // The library changes only its in-memory server set (#966); this writes
     // it back to `config.yml` after each successful live add/remove.
     let mcp_config_writer = crate::state::spawn_mcp_config_writer(
         &coding,
-        mcp_configs.clone(),
+        mcp.configs.clone(),
         config::user_config_path(),
     );
-    let mcp_responder_handle = mcp::spawn_mcp_responder(
-        &coding,
-        tools.clone(),
-        mcp_active.clone(),
-        mcp_configs,
-        mcp_available.clone(),
-        catalog.key_envs(),
-        http_client.clone(),
-    );
+    let mcp_responder_handle = mcp::spawn_mcp_responder(&coding, mcp.clone());
 
     // Wire-visible LLM-endpoint throttle transitions (#517, ADR-0141): polls
     // the shared `HttpClient` (the same one injected into the TUI at
@@ -334,9 +323,8 @@ pub(crate) fn start(
         reload_rx,
         http_client,
         mcp: mcp::McpHandles {
-            avail: mcp_available,
             registry: tools,
-            active: mcp_active,
+            mcp,
         },
         coding,
         advertising_state: advertising_state_for_tui,

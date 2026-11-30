@@ -20,12 +20,12 @@ all-features = true
 name = "entanglement_runtime"
 path = "src/lib.rs"
 
-# `mcp::HttpClient` (#312) is compiled out of the lean `--no-default-features`
-# library `embedded.rs`/`embedded_lifecycle.rs` build against, so it needs its
-# own example gated on the feature that carries it (#364).
+# The MCP HTTP transport (#312) is compiled out of the lean
+# `--no-default-features` library `embedded.rs`/`embedded_lifecycle.rs` build
+# against, so the scope example needs its own gate on the feature (#364).
 [[example]]
-name = "mcp_http"
-path = "examples/mcp_http.rs"
+name = "mcp_scopes"
+path = "examples/mcp_scopes.rs"
 required-features = ["mcp-http"]
 
 # The live #934 tool-surface guard builds real provider clients

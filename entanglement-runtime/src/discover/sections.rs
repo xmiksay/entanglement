@@ -1,9 +1,9 @@
 //! The internal tool index the TUI `/tools` view browses: every host tool,
 //! runtime-owned pseudo-tool, skill,
-//! and MCP server (its tools when connected), each with a kind label. Built
-//! fresh per call from live state — never cached.
+//! and MCP server of the session's scope (its tools when connected), each
+//! with a kind label. Built fresh per call from live state — never cached.
 
-use crate::mcp::{ActiveServers, AvailableMcp};
+use crate::mcp::ServerRow;
 use crate::skills::SkillRegistry;
 use crate::tools::ToolRegistry;
 
@@ -34,11 +34,12 @@ fn row(name: String, description: &str, source: String, kind: &'static str) -> I
     }
 }
 
-/// The full index, name-sorted within each source.
+/// The full index, name-sorted within each source. `mcp` is the session's
+/// scope rows ([`McpScopes::rows`][crate::mcp::McpScopes::rows]); a connected
+/// server's tools carry the server's description.
 pub fn index_rows(
     registry: &ToolRegistry,
-    avail: &AvailableMcp,
-    active: &ActiveServers,
+    mcp: &[ServerRow],
     skills: &SkillRegistry,
 ) -> Vec<IndexRow> {
     let mut rows = Vec::new();
@@ -57,21 +58,19 @@ pub fn index_rows(
             "tool",
         ));
     }
-    for server in crate::mcp::roster(avail, active) {
+    for server in mcp {
         let source = format!("mcp:{}", server.name);
         if server.connected {
+            let description = server.description.clone().unwrap_or_default();
             for tool in &server.tools {
-                let description = registry
-                    .spec_for(tool)
-                    .map(|s| s.description)
-                    .unwrap_or_default();
                 rows.push(row(tool.clone(), &description, source.clone(), "mcp"));
             }
         } else {
             let description = server
                 .description
+                .clone()
                 .unwrap_or_else(|| "MCP server (not connected yet)".to_string());
-            rows.push(row(server.name, &description, source, "mcp"));
+            rows.push(row(server.name.clone(), &description, source, "mcp"));
         }
     }
     for d in skills.disclosures() {
@@ -85,8 +84,6 @@ pub fn index_rows(
 #[cfg(test)]
 mod tests {
     use std::borrow::Cow;
-    use std::collections::HashMap;
-    use std::sync::{Arc, Mutex};
 
     use async_trait::async_trait;
 
@@ -111,10 +108,16 @@ mod tests {
     fn rows_are_classified_by_source_and_unconnected_servers_get_one_row() {
         let mut registry = ToolRegistry::new();
         registry.register(Fake("glob"));
-        let avail = AvailableMcp::default();
-        avail.insert_user("kb", serde_yaml::from_str("url: https://kb/mcp").unwrap());
-        let active: ActiveServers = Arc::new(Mutex::new(HashMap::new()));
-        let rows = index_rows(&registry, &avail, &active, &SkillRegistry::default());
+        let kb = ServerRow {
+            name: "kb".into(),
+            description: None,
+            transport: "http".into(),
+            connected: false,
+            tools: vec![],
+            oauth: false,
+            auth_required: false,
+        };
+        let rows = index_rows(&registry, &[kb], &SkillRegistry::default());
         let kind = |name: &str| rows.iter().find(|r| r.name == name).map(|r| r.kind);
         assert_eq!(kind("glob"), Some("tool"));
         assert_eq!(kind("list_mcp"), Some("tool"));

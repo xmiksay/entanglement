@@ -1,79 +1,24 @@
-//! The per-user scope's connect side (ADR-0188): the guarded lazy connect,
-//! the eviction generation that keeps a connect begun before
-//! [`McpScopes::evict_scope`] from caching after it, and the script path's
-//! detached connect (#831). Split out of `scoped.rs` along the 400-line cap.
+//! The scope's connect side (ADR-0188): the guarded lazy connect and the
+//! eviction generation that keeps a connect begun before
+//! [`McpScopes::evict_scope`] from caching after it. Split out of
+//! `scoped.rs` along the 400-line cap.
 
-use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
-use entanglement_core::SessionId;
 
 use super::super::McpTool;
-use super::{
-    auth_required_message, owning_server, render_scope_error, usable_servers, McpScope, McpScopes,
-    ScopeServer,
-};
+use super::{auth_required_message, usable_servers, McpScope, McpScopes, ScopeServer};
 use crate::tools::Tool;
 
-/// Ceiling on a lazy per-scope connect, mirroring `available_enable.rs` (#556):
-/// a hung server must not park the calling turn forever.
+/// Ceiling on a lazy connect (#556): a hung server must not park the
+/// calling turn forever.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// What a session's call to an `mcp__*` tool needs from its scope first.
-pub(crate) enum ScopedConnect {
-    /// The session is unscoped: the global path applies.
-    Unscoped,
-    /// Nothing to connect — no scope server owns the tool, or it is cached.
-    Ready,
-    /// `server` must connect for `scope` first.
-    Needed { scope: McpScope, server: String },
-}
-
 impl McpScopes {
-    /// Classify `session`'s call to `tool` without connecting anything.
-    pub(crate) fn connect_needed(&self, session: &SessionId, tool: &str) -> ScopedConnect {
-        let Some(scope) = self.scope_of(session) else {
-            return ScopedConnect::Unscoped;
-        };
-        let Some(server) = owning_server(&scope, tool) else {
-            return ScopedConnect::Ready;
-        };
-        let cached = self
-            .cache
-            .lock()
-            .expect("scope cache lock poisoned")
-            .contains_key(&(scope.key.clone(), server.clone()));
-        if cached {
-            ScopedConnect::Ready
-        } else {
-            ScopedConnect::Needed { scope, server }
-        }
-    }
-
-    /// Join (or start) the one detached connect of `server` for `scope`;
-    /// `Err` is the tool-error text.
-    pub(crate) fn script_connect(
-        self: &Arc<Self>,
-        scope: McpScope,
-        server: String,
-    ) -> impl Future<Output = Result<(), String>> + Send + 'static {
-        let this = self.clone();
-        // The generation keeps a call after `evict_scope` off the evicted
-        // connect, which could only end in "was evicted while connecting".
-        let key = format!("{}\0{}\0{server}", scope.key, self.generation(&scope.key));
-        self.script_connects.join(key, move || async move {
-            this.ensure_server(&scope, &server)
-                .await
-                .map(drop)
-                .map_err(|e| render_scope_error(&server, &e))
-        })
-    }
-
-    /// Connect `name` for `scope` if it isn't cached yet — the
-    /// `available_enable.rs` double-checked critical section, keyed by
-    /// `(scope key, server)` instead of server alone.
+    /// Connect `name` for `scope` if it isn't cached yet — a double-checked
+    /// critical section keyed by `(scope key, server)`.
     pub(super) async fn ensure_server(
         &self,
         scope: &McpScope,
@@ -107,14 +52,14 @@ impl McpScopes {
             return Ok(server);
         }
         let generation = self.generation(&scope.key);
-        let usable = usable_servers(scope).0.contains(&name);
+        let usable = usable_servers(&scope.servers).0.contains(&name);
         let Some(cfg) = scope.servers.get(name).filter(|_| usable) else {
             bail!("scope has no MCP server named `{name}`");
         };
         // An OAuth server with no stored credential for this scope fails
-        // *before* the connect — attempting it would only produce a 401
-        // (mirroring the global startup skip), and the clean auth-required
-        // error is what the embedder keys its authorization flow off.
+        // *before* the connect — attempting it would only produce a 401, and
+        // the clean auth-required error is what the embedder keys its
+        // authorization flow off.
         if cfg.oauth.is_some() {
             let stored = match &scope.token_store {
                 None => None,
@@ -200,7 +145,7 @@ mod tests {
         })
     }
 
-    /// #831: a connect that began before `evict_scope` never re-inserts the
+    /// A connect that began before `evict_scope` never re-inserts the
     /// evicted user's connection.
     #[tokio::test]
     async fn a_connect_begun_before_an_eviction_is_not_cached() {
@@ -215,45 +160,5 @@ mod tests {
         // Another scope's eviction leaves this one's generation alone.
         scopes.evict_scope("user-b");
         assert_eq!(scopes.generation("user-a"), now);
-    }
-
-    /// #831: a script call after `evict_scope` gets its own connect, never
-    /// the evicted one's outcome.
-    #[tokio::test]
-    async fn a_script_connect_after_an_eviction_starts_its_own() {
-        let dir = std::env::temp_dir().join(format!("scope-evict-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let spawns = dir.join("spawns");
-        let mut cfg = crate::mcp::available::tests::stdio("sh");
-        cfg.args = vec![
-            "-c".into(),
-            format!("echo x >> '{}'; sleep 0.3", spawns.display()),
-        ];
-        let servers = std::collections::HashMap::from([("kb".to_string(), cfg)]);
-        let scopes = McpScopes::new(
-            Arc::new(move |_| {
-                Some(McpScope {
-                    key: "user-a".into(),
-                    servers: servers.clone(),
-                    token_store: None,
-                })
-            }),
-            crate::test_http_client(),
-            Vec::new(),
-        );
-        let session = SessionId::new("s");
-        let scope = || scopes.scope_of(&session).expect("scoped");
-        let first = scopes.script_connect(scope(), "kb".into());
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        scopes.evict_scope("user-a");
-        let second = scopes.script_connect(scope(), "kb".into());
-        let (first, second) = (first.await, second.await);
-        let count = std::fs::read_to_string(&spawns).unwrap().lines().count();
-        let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(count, 2, "the post-eviction call connects on its own");
-        for err in [first, second] {
-            let err = err.expect_err("the stub never completes a handshake");
-            assert!(!err.contains("evicted"), "{err}");
-        }
     }
 }

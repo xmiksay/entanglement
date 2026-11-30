@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::State;
@@ -19,9 +19,7 @@ use entanglement_core::{
     EngineConfig, Holly, InMsg, Llm, LlmResponse, OutEvent, Permission, PermissionProfile,
     SessionId, ToolCall,
 };
-use entanglement_runtime::mcp::{
-    AvailableMcp, InMemoryMcpToolCache, McpServerConfig, McpToolCache,
-};
+use entanglement_runtime::mcp::{McpScope, McpScopes, McpServerConfig};
 use entanglement_runtime::mode::{Limits, Mode, ModeTable, Rules};
 use entanglement_runtime::tool_advertising::surface::{tool_spec_resolver, SurfaceSources};
 use entanglement_runtime::tool_advertising::AdvertisingState;
@@ -102,12 +100,6 @@ async fn run(path: Path, policy: Policy) -> Run {
         Policy::ModeDeny(_) => "mode",
     };
     let dir = TempDir::new(&format!("mcp-parity-{path:?}-{tag}"));
-    // The last-seen list generates the script's `mcp::stub_srv::call_`; the
-    // envelope's inner name connects lazily on its own.
-    let cache = Arc::new(InMemoryMcpToolCache::default());
-    cache
-        .record("stub-srv", &url, &["call".to_string()])
-        .unwrap();
     let cfg = McpServerConfig {
         command: None,
         args: vec![],
@@ -119,8 +111,25 @@ async fn run(path: Path, policy: Policy) -> Run {
         oauth: None,
         description: None,
     };
-    let avail = AvailableMcp::from_config(&HashMap::from([("stub-srv".to_string(), cfg)]), vec![])
-        .with_tool_cache(cache);
+    let scopes = McpScopes::new(
+        Arc::new(move |_| {
+            Some(McpScope {
+                key: "local".into(),
+                servers: HashMap::from([("stub-srv".to_string(), cfg.clone())]),
+                token_store: None,
+            })
+        }),
+        entanglement_core::HttpClient::with_shared_state(
+            entanglement_core::SharedStateLocation::Disabled,
+            entanglement_core::RetryConfig::default(),
+        )
+        .unwrap(),
+        Vec::new(),
+    );
+    // Connected up front, so the script's `mcp::stub_srv::call_` exists at
+    // launch; the envelope would connect lazily on its own.
+    let sid = SessionId::new("s1");
+    assert!(scopes.prewarm(&sid).await.is_empty());
 
     let call = match path {
         Path::Envelope => ToolCall {
@@ -178,22 +187,13 @@ async fn run(path: Path, policy: Policy) -> Run {
         .agents(agents)
         .base(PermissionProfile::new(Permission::Allow))
         .mode_table(Arc::new(ModeTable::new(vec![mode]).unwrap()))
+        .mcp_scopes(scopes)
         .discovery(DiscoverySurface {
             advertising,
-            mcp_avail: Arc::new(avail),
-            mcp_active: Arc::new(Mutex::new(HashMap::new())),
-            http: Some(
-                entanglement_core::HttpClient::with_shared_state(
-                    entanglement_core::SharedStateLocation::Disabled,
-                    entanglement_core::RetryConfig::default(),
-                )
-                .unwrap(),
-            ),
             ..Default::default()
         })
         .spawn();
 
-    let sid = SessionId::new("s1");
     holly
         .send(InMsg::Spawn {
             session: sid.clone(),

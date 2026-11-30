@@ -3,7 +3,7 @@
 //! structured `is_error` side channel (ADR-0176), binary content collapsing
 //! to a placeholder, and a server `ping` sent mid-call on the SSE stream
 //! being answered. Drives the real transport against a fake axum server and
-//! dispatches through a real [`ToolRegistry`].
+//! dispatches through the registry an [`McpScopes`] scope overlays.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -16,9 +16,8 @@ use axum::{Json, Router};
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
 
-use entanglement_core::{ContentPart, SessionId, ToolCall};
-use entanglement_runtime::mcp::tool::McpTool;
-use entanglement_runtime::mcp::{HttpClient, McpClient};
+use entanglement_core::{ContentPart, McpHttpClient as HttpClient, SessionId, ToolCall};
+use entanglement_runtime::mcp::{McpScope, McpScopes, McpServerConfig};
 use entanglement_runtime::tools::{ToolExecution, ToolRegistry};
 
 /// Never touches the real data dir: shared endpoint state is disabled (#743).
@@ -99,29 +98,43 @@ async fn mcp(State(fake): State<Fake>, Json(req): Json<Value>) -> Response {
     Json(rpc(&id, result)).into_response()
 }
 
-async fn connect(fake: Fake, concurrency: usize) -> HttpClient {
+async fn serve(fake: Fake) -> String {
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("bind");
     let port = listener.local_addr().unwrap().port();
     let app = Router::new().route("/mcp", post(mcp)).with_state(fake);
     tokio::spawn(async move {
         let _ = axum::serve(listener, app).await;
     });
-    let url = format!("http://127.0.0.1:{port}/mcp");
+    format!("http://127.0.0.1:{port}/mcp")
+}
+
+async fn connect(fake: Fake, concurrency: usize) -> HttpClient {
+    let url = serve(fake).await;
     HttpClient::connect("srv", &url, &HashMap::new(), test_http_client(concurrency))
         .await
         .expect("handshake")
 }
 
-/// Discover every tool (all pages) and register them as `mcp__srv__*`.
+/// Discover every tool (all pages) through a scope holding `srv`, as the
+/// executor does for a session's first `mcp__srv__*` call.
 async fn registry(fake: Fake, concurrency: usize) -> ToolRegistry {
-    let client = connect(fake, concurrency).await;
-    let defs = client.list_tools().await.expect("tools/list");
-    let client = Arc::new(McpClient::Http(client));
-    let mut reg = ToolRegistry::new();
-    for def in defs {
-        reg.register(McpTool::new(client.clone(), "srv", def, &HashMap::new()));
-    }
-    reg
+    let url = serve(fake).await;
+    let cfg: McpServerConfig = serde_yaml::from_str(&format!("url: {url}")).unwrap();
+    let scopes = McpScopes::new(
+        Arc::new(move |_| {
+            Some(McpScope {
+                key: "k".into(),
+                servers: HashMap::from([("srv".to_string(), cfg.clone())]),
+                token_store: None,
+            })
+        }),
+        test_http_client(concurrency),
+        Vec::new(),
+    );
+    scopes
+        .overlay_registry_for_call(&SessionId::new("s"), ToolRegistry::new(), "mcp__srv__x")
+        .await
+        .expect("scoped connect")
 }
 
 async fn call(reg: &ToolRegistry, tool: &str) -> ToolExecution {

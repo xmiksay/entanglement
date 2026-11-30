@@ -175,7 +175,15 @@ impl Dispatcher {
             mode: &self.mode,
             root: self.grading_root.as_deref(),
             floor: Some((&*self.trust, self.files_root.as_path())),
-            capability_override: call_grade.as_ref().map(|cg| cg.capabilities),
+            // A scope's MCP tools live only in this call's overlaid registry,
+            // never in the shared one a resolver reads (#941): hand their
+            // capabilities over so a `read`/`write` class rule still grades them.
+            capability_override: call_grade.as_ref().map(|cg| cg.capabilities).or_else(|| {
+                graded
+                    .starts_with("mcp__")
+                    .then(|| capability::capability_of(graded, tools))
+                    .flatten()
+            }),
         };
         grade_call(&inputs, graded, input).await
     }

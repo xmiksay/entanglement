@@ -1,35 +1,28 @@
-//! MCP (Model Context Protocol) client — attach external tool servers (#198, #312).
+//! MCP (Model Context Protocol) client — external tool servers reached
+//! through the `mcp(server, tool, args)` envelope (#198, #312, #941).
 //!
-//! An embedding gap the audit flagged: a headless *engine* whose selling point is
-//! embedding had no way to pull in tools it doesn't ship. This module closes it as
-//! a **runtime-side tool provider**, with no core change (the direction #198
-//! prescribes): each MCP server's `tools/list` is discovered and every tool is
-//! registered into the same [`ToolRegistry`][crate::tools::ToolRegistry] the host
-//! quintet uses. From there the tools flow through the existing seams unchanged —
-//! their schemas ride `EngineConfig.tool_specs`, and execution round-trips over
-//! `ToolExec` / `ToolResult` like any host tool, governed by the same permission
-//! profiles.
+//! An embedder attaches MCP servers one way only: an [`McpScopes`] over its
+//! [`McpScopeResolver`], which maps each session to an [`McpScope`] — a
+//! server set in the config `mcp:` shape plus an optional credential slice.
+//! A single-user head answers every session with the same scope; a
+//! multi-user one answers per user. A session the resolver leaves out sees no
+//! MCP server at all.
 //!
-//! Two transports back a server, chosen by config (`command` XOR `url`):
+//! Each server's transport is chosen by its [`McpServerConfig`] (`command`
+//! XOR `url`, see [`Transport`]):
 //!
-//! - [`stdio`] — a spawned subprocess speaking JSON-RPC over its stdio (#198).
-//! - The streamable-HTTP transport — a remote server with per-server auth
-//!   headers (#312) and optionally OAuth (ADR-0153), behind the `mcp-http`
-//!   feature. Since ADR-0153 it lives in `entanglement-provider::mcp` and is
-//!   re-exported here as [`HttpClient`]; what stays runtime-side is policy —
-//!   config, the registry, permissions. Credentials come only through a
-//!   [`TokenStore`][entanglement_core::TokenStore] (in memory by default,
-//!   #966); nothing here reads or writes a file.
+//! - stdio — a spawned subprocess speaking JSON-RPC over its stdio (#198).
+//! - streamable HTTP — a remote server with per-server auth headers (#312)
+//!   and optionally OAuth (ADR-0153), behind the `mcp-http` feature; the
+//!   transport itself lives in `entanglement-provider::mcp`. Credentials come
+//!   only through the scope's [`TokenStore`][entanglement_core::TokenStore];
+//!   nothing here reads or writes a file.
 //!
-//! [`client`] wraps both behind [`McpClient`]; [`tool`]'s [`McpTool`] proxy adapts
-//! whichever transport backs it.
-//!
-//! Servers are declared in the layered user config's `mcp:` section (a map of
-//! server name → [`McpServerConfig`]).
-//! Registered = available (ADR-0226): nothing connects at startup; the first
-//! `mcp_tools` read or `mcp(...)` call on a server connects it, and a connect
-//! failure is a tool error, never an engine failure. MCP tool schemas are
-//! never advertised — `mcp_tools` delivers them as a tool result.
+//! The clients and the per-tool proxy are crate-private: nothing connects at
+//! startup, the first `mcp_tools` read or `mcp(...)` call on a server
+//! connects it for its scope, and a connect failure is a tool error, never
+//! an engine failure. MCP tool schemas are never advertised — `mcp_tools`
+//! delivers them as a tool result (ADR-0226).
 
 use std::collections::HashMap;
 
@@ -42,48 +35,31 @@ use crate::tool_names;
 // that dep is optional (`provider` feature) and absent from the lean build.
 pub use entanglement_core::OauthConfig;
 
-pub mod active;
-pub mod available;
-pub mod client;
+mod client;
 #[path = "connect.rs"]
 mod connect_impl;
-mod in_flight;
 mod memory;
 mod result;
-mod roster;
 pub mod scoped;
-pub mod stdio;
-pub mod tool;
+mod stdio;
+pub(crate) mod tool;
 
-pub use available::AvailableMcp;
-pub use client::{McpClient, McpToolDef};
-pub use memory::{InMemoryMcpToolCache, InMemoryTokenStore, McpToolCache};
-// Split out of this file along the 400-line file cap (#559): the helpers
-// every connect path (lazy connect, an embedder's live add or reconnect)
-// shares.
-pub(crate) use connect_impl::register_tools;
-pub use connect_impl::{connect_client, record_last_seen, transport_label};
-pub(crate) use in_flight::InFlight;
-pub use scoped::{McpScope, McpScopeResolver, McpScopes};
-
-// The streamable-HTTP transport moved to `entanglement-provider` (ADR-0153).
-// Kept exported under its historical runtime name so embedders building a
-// per-tenant client (`mcp::HttpClient::connect`) are unaffected by the move.
-pub use active::{drop_server, install_server, ActiveServer, ActiveServers};
-#[cfg(feature = "mcp-http")]
-pub use entanglement_core::McpHttpClient as HttpClient;
-pub use roster::{roster, ServerRow};
-pub use stdio::StdioClient;
-pub use tool::McpTool;
+use client::{McpClient, McpToolDef};
+pub use connect_impl::transport_label;
+pub use memory::InMemoryTokenStore;
+pub use scoped::{clash_warnings, McpScope, McpScopeResolver, McpScopes, ServerRow};
+pub(crate) use scoped::{server_name_of, unknown_server_decline};
+pub use tool::names_clash;
+pub(crate) use tool::McpTool;
 
 /// One external MCP server, deserialized straight from the user config's `mcp:`
 /// map. The transport is chosen by which of `command` (stdio subprocess) XOR
 /// `url` (streamable HTTP) is present; supplying both, or neither, is a config
 /// error caught by [`transport`][Self::transport]. `deny_unknown_fields` makes a
 /// typo'd key a loud error, matching every other config section. `Serialize`
-/// (#375) lets a head write a live `/mcp add`/`remove` straight back to its
-/// config (`skutter` rewrites `config.yml`'s `mcp:` section) — the wire shape
-/// stays whatever a hand-edited file already used, field-for-field.
+/// (#375) lets a head write a live server change straight back to its config
+/// (`skutter` rewrites `config.yml`'s `mcp:` section) — the wire shape stays
+/// whatever a hand-edited file already used, field-for-field.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct McpServerConfig {
@@ -105,14 +81,14 @@ pub struct McpServerConfig {
     pub headers: HashMap<String, String>,
     /// OAuth for the HTTP transport (ADR-0153). Present (even empty) ⇒ this
     /// server authenticates with a browser-obtained bearer token from the
-    /// roster's [`TokenStore`][entanglement_core::TokenStore] instead of a
+    /// scope's [`TokenStore`][entanglement_core::TokenStore] instead of a
     /// static header; every field inside
     /// is an override on what metadata discovery and dynamic client registration
     /// resolve on their own. Absent ⇒ pre-ADR-0153 behavior exactly.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oauth: Option<OauthConfig>,
     /// The one explicit opt-out (ADR-0226): a disabled server is never listed
-    /// or connected. Every other configured server is available.
+    /// or connected. Every other server in a scope is available.
     #[serde(default)]
     pub disabled: bool,
     /// One line `list_mcp` shows for this server (ADR-0226).
@@ -148,20 +124,6 @@ pub enum Transport {
 }
 
 impl McpServerConfig {
-    /// What the server's transport points at — the URL, or the command line —
-    /// so the last-seen tool cache never serves a list recorded for a
-    /// different endpoint under the same name.
-    pub fn target(&self) -> String {
-        match (&self.url, &self.command) {
-            (Some(url), _) => url.clone(),
-            (None, Some(command)) => std::iter::once(command.as_str())
-                .chain(self.args.iter().map(String::as_str))
-                .collect::<Vec<_>>()
-                .join(" "),
-            (None, None) => String::new(),
-        }
-    }
-
     /// Resolve the transport, enforcing the `command` XOR `url` rule.
     pub fn transport(&self) -> Result<Transport> {
         match (self.command.as_deref(), self.url.as_deref()) {

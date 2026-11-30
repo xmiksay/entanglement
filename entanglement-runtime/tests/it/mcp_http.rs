@@ -22,9 +22,9 @@ use axum::{Json, Router};
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
 
-use entanglement_runtime::mcp::HttpClient;
-// The shared per-endpoint pool (#559) — distinct from `mcp::HttpClient` above,
-// which is the MCP *transport*'s historical name (ADR-0153).
+// The MCP transport lives in the provider crate (ADR-0153), reached through
+// core's re-export; distinct from the shared per-endpoint pool (#559).
+use entanglement_core::McpHttpClient as HttpClient;
 use entanglement_provider::{HttpClient as PoolHttpClient, RateLimits};
 
 const SESSION_ID: &str = "sess-abc123";

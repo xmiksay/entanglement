@@ -1,16 +1,13 @@
 //! `list_mcp` and `mcp_tools` (ADR-0226): the MCP half of discovery.
 //!
-//! `list_mcp` never connects anything — it lists every registered server with
-//! its state and, when known, its tool names: live for a connected server,
-//! else the last-seen cache. `mcp_tools(name)` is a read of one server's tool
-//! catalog — every tool with its JSON schema and one `mcp {...}` call line,
-//! the MCP counterpart of `load_skill` — plus the tool's rhai name
-//! (`mcp::<server>::<tool>`, ADR-0227). MCP has no offline catalog, so the
-//! first read of a server in the process connects it (an implementation
-//! detail; the call through `mcp` is what gets graded).
-//!
-//! A per-user scoped session (ADR-0188) resolves both through its scope: it
-//! sees the scope's servers only, never a global one.
+//! Both resolve through the session's MCP scope (#941): a session sees its
+//! scope's servers only. `list_mcp` never connects anything — it lists each
+//! server with its state and, when connected, its tool names. `mcp_tools(name)`
+//! is a read of one server's tool catalog — every tool with its JSON schema
+//! and one `mcp {...}` call line, the MCP counterpart of `load_skill` — plus
+//! the tool's rhai name (`mcp::<server>::<tool>`, ADR-0227). MCP has no
+//! offline catalog, so the first read of a server connects it for its scope
+//! (an implementation detail; the call through `mcp` is what gets graded).
 
 use std::sync::Mutex;
 
@@ -18,19 +15,15 @@ use entanglement_core::{SessionId, ToolSpec};
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::mcp::available::{self, LazyConnectOutcome};
 use crate::mcp::tool::{namespaced_tool_name, owning_server};
-use crate::mcp::{ActiveServers, AvailableMcp, McpScopes, ServerRow};
+use crate::mcp::{unknown_server_decline, McpScopes, ServerRow};
 use crate::tool_advertising::DeliveredSchemas;
 use crate::tools::SharedRegistry;
 
 /// Everything the MCP discovery pair reads, borrowed from the ladder.
 pub struct McpSources<'a> {
-    pub avail: &'a AvailableMcp,
-    pub active: &'a ActiveServers,
     pub registry: &'a SharedRegistry,
     pub scopes: Option<&'a McpScopes>,
-    pub http: Option<&'a entanglement_core::HttpClient>,
     pub delivered: &'a Mutex<DeliveredSchemas>,
 }
 
@@ -39,22 +32,12 @@ const CALL_HINT: &str =
      mcp_tools {\"name\": \"<server>\"} shows a server's tools with their schemas; a rhai script calls \
      mcp::<server>::<tool>(#{...}) instead.";
 
-/// `list_mcp`: one line per registered server.
+/// `list_mcp`: one line per server of the session's scope.
 pub fn list_mcp(src: &McpSources<'_>, session: &SessionId) -> String {
-    match src.scopes.and_then(|s| s.rows(session)) {
-        // Scoped tool lists never come from the shared cache (one target can
-        // expose different tools per credential).
-        Some(rows) => render_list(&rows, |_| None),
-        None => render_list(&crate::mcp::roster(src.avail, src.active), |row| {
-            src.avail.tool_cache().lookup(&row.name, &row.target)
-        }),
-    }
+    render_list(&src.scopes.map(|s| s.rows(session)).unwrap_or_default())
 }
 
-fn render_list(
-    rows: &[ServerRow],
-    last_seen: impl Fn(&ServerRow) -> Option<Vec<String>>,
-) -> String {
+fn render_list(rows: &[ServerRow]) -> String {
     if rows.is_empty() {
         return "No MCP servers are configured.".to_string();
     }
@@ -82,8 +65,6 @@ fn render_list(
         };
         if row.connected {
             out.push_str(&format!("\n    tools: {}", short(&row.tools).join(", ")));
-        } else if let Some(seen) = last_seen(row).filter(|t| !t.is_empty()) {
-            out.push_str(&format!("\n    tools (last seen): {}", seen.join(", ")));
         }
     }
     out
@@ -94,8 +75,8 @@ struct NameInput {
     name: String,
 }
 
-/// `mcp_tools(name)`: `(reply, is_error)`. Connects the server first if this
-/// process has not yet.
+/// `mcp_tools(name)`: `(reply, is_error)`. Connects the server for the
+/// session's scope first if it is not connected yet.
 pub async fn mcp_tools(src: &McpSources<'_>, session: &SessionId, input: &str) -> (String, bool) {
     let server = match serde_json::from_str::<NameInput>(input) {
         Ok(NameInput { name }) if !name.is_empty() => name,
@@ -108,58 +89,25 @@ pub async fn mcp_tools(src: &McpSources<'_>, session: &SessionId, input: &str) -
         }
     };
     let prefix = namespaced_tool_name(&server, "");
-    let scoped = src
-        .scopes
-        .and_then(|s| s.rows(session).map(|rows| (s, rows)));
-    let (specs, description, servers) = match scoped {
-        Some((scopes, rows)) => {
-            let names: Vec<String> = rows.iter().map(|r| r.name.clone()).collect();
-            let Some(row) = rows.into_iter().find(|r| r.name == server) else {
-                return (unknown_server(&server), true);
-            };
-            let base = src
-                .registry
-                .read()
-                .expect("tool registry lock poisoned")
-                .clone();
-            match scopes
-                .overlay_registry_for_call(session, base, &prefix)
-                .await
-            {
-                Ok(reg) => (
-                    owned_specs(reg.specs(), &names, &server),
-                    row.description,
-                    names,
-                ),
-                Err(msg) => return (msg, true),
-            }
-        }
-        None => {
-            let outcome =
-                available::try_lazy_connect(src.avail, &server, src.registry, src.active, src.http)
-                    .await;
-            match outcome {
-                LazyConnectOutcome::Connected => {}
-                LazyConnectOutcome::Unknown => return (unknown_server(&server), true),
-                LazyConnectOutcome::Disabled => {
-                    return (available::disabled_decline(&server), true)
-                }
-                LazyConnectOutcome::Failed(msg) => return (msg, true),
-            }
-            let specs = src
-                .registry
-                .read()
-                .expect("tool registry lock poisoned")
-                .specs();
-            let description = src.avail.get(&server).and_then(|c| c.description);
-            let names = src.avail.available_names();
-            // The same server set the script namespaces are planned over.
-            let servers = crate::mcp::roster(src.avail, src.active)
-                .into_iter()
-                .map(|r| r.name)
-                .collect();
-            (owned_specs(specs, &names, &server), description, servers)
-        }
+    let Some(scopes) = src.scopes else {
+        return (unknown_server_decline(&server), true);
+    };
+    let rows = scopes.rows(session);
+    let servers: Vec<String> = rows.iter().map(|r| r.name.clone()).collect();
+    let Some(row) = rows.into_iter().find(|r| r.name == server) else {
+        return (unknown_server_decline(&server), true);
+    };
+    let base = src
+        .registry
+        .read()
+        .expect("tool registry lock poisoned")
+        .clone();
+    let specs = match scopes
+        .overlay_registry_for_call(session, base, &prefix)
+        .await
+    {
+        Ok(reg) => owned_specs(reg.specs(), &servers, &server),
+        Err(msg) => return (msg, true),
     };
     let mut delivered = src
         .delivered
@@ -169,7 +117,13 @@ pub async fn mcp_tools(src: &McpSources<'_>, session: &SessionId, input: &str) -
         delivered.mark(session, &spec.name);
     }
     (
-        render_tools(&server, description.as_deref(), &specs, &prefix, &servers),
+        render_tools(
+            &server,
+            row.description.as_deref(),
+            &specs,
+            &prefix,
+            &servers,
+        ),
         false,
     )
 }
@@ -184,10 +138,6 @@ fn owned_specs(specs: Vec<ToolSpec>, servers: &[String], server: &str) -> Vec<To
         .collect();
     owned.sort_by(|a, b| a.name.cmp(&b.name));
     owned
-}
-
-fn unknown_server(server: &str) -> String {
-    available::unknown_server_decline(server)
 }
 
 /// One server's catalog: per tool its description, its schema, and a call
@@ -270,7 +220,6 @@ mod tests {
             name: name.into(),
             description: Some(format!("{name} things")),
             transport: "http".into(),
-            target: format!("https://{name}/mcp"),
             connected,
             tools: tools.iter().map(|t| t.to_string()).collect(),
             oauth: false,
@@ -279,7 +228,7 @@ mod tests {
     }
 
     #[test]
-    fn list_shows_state_and_live_or_last_seen_tool_names() {
+    fn list_shows_state_and_live_tool_names() {
         let mut locked = row("remote", false, &[]);
         locked.auth_required = true;
         let rows = [
@@ -288,7 +237,7 @@ mod tests {
             locked,
             row("new", false, &[]),
         ];
-        let out = render_list(&rows, |r| (r.name == "kb").then(|| vec!["lookup".into()]));
+        let out = render_list(&rows);
         assert!(
             out.starts_with("MCP servers — Call a tool by calling the `mcp` tool with"),
             "{out}"
@@ -297,8 +246,9 @@ mod tests {
             out.contains("gh — gh things [connected]\n    tools: search, read"),
             "{out}"
         );
+        assert!(out.contains("kb — kb things [available]"), "{out}");
         assert!(
-            out.contains("kb — kb things [available]\n    tools (last seen): lookup"),
+            !out.contains("kb — kb things [available]\n    tools"),
             "{out}"
         );
         assert!(
@@ -312,7 +262,7 @@ mod tests {
             !out.contains("new — new things [available]\n    tools"),
             "{out}"
         );
-        assert_eq!(render_list(&[], |_| None), "No MCP servers are configured.");
+        assert_eq!(render_list(&[]), "No MCP servers are configured.");
     }
 
     #[test]

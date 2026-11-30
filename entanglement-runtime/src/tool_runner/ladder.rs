@@ -28,7 +28,6 @@ use entanglement_core::{AgentCatalog, Catalog, Holly, SessionId, ToolEnvelope};
 
 use crate::agent_registry::AgentRegistry;
 use crate::cancel::CancelRegistry;
-use crate::mcp::{ActiveServers, AvailableMcp};
 use crate::mode::ModeTable;
 use crate::plan_files::PlanFileRegistry;
 use crate::policy::{GrantStore, PermissionResolver};
@@ -148,14 +147,11 @@ pub(super) struct LadderCtx {
     pub cancels: CancelRegistry,
     pub tools: SharedRegistry,
     pub skills: SessionSkills,
-    pub mcp_avail: Arc<AvailableMcp>,
-    pub mcp_active: ActiveServers,
     pub mcp_scopes: Option<Arc<crate::mcp::McpScopes>>,
     pub advertising: SharedAdvertisingState,
     /// The project root path arguments grade relative to (ADR-0125).
     pub grading_root: Option<std::path::PathBuf>,
     pub grants: Arc<dyn GrantStore>,
-    pub mcp_http: Option<entanglement_core::HttpClient>,
     pub active_skill: Arc<Mutex<std::collections::HashSet<SessionId>>>,
     pub validation: Arc<crate::arg_validate::LoopBreaker>,
     pub denials: Arc<crate::run_limits::DenialTracker>,

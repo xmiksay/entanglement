@@ -10,16 +10,12 @@
 //! `CodingMsg::McpAuth` (a connect opens a browser and mints a durable credential,
 //! so it must never be wire-driven — #472/ADR-0124's rationale).
 
-use std::sync::Arc;
-
 use anyhow::{bail, Context, Result};
-use entanglement_core::{AuthFlow, AuthOutcome, DeviceFlow, TokenStore};
+use entanglement_core::{AuthFlow, AuthOutcome, DeviceFlow};
 
 use crate::protocol::McpAuthAction;
-use crate::tools::SharedRegistry;
 
-use super::live::ServerConfigs;
-use super::{ActiveServers, McpServerConfig};
+use super::{LocalMcp, McpServerConfig};
 
 /// How long the user gets to complete browser consent before the flow gives up
 /// and releases the loopback listener.
@@ -37,45 +33,28 @@ pub struct PendingUrl {
 
 /// Run `action` for `server`. `on_url` is invoked once, mid-`Connect`, with the
 /// authorization URL — the responder uses it to emit the interim
-/// `McpAuthChanged` before the flow blocks on the browser. `http` (#559) is
-/// the shared endpoint pool the post-authorization reconnect rides; `store`
-/// is where a credential is saved, checked and revoked (the roster's store).
-#[allow(clippy::too_many_arguments)]
+/// `McpAuthChanged` before the flow blocks on the browser. `mcp`'s token
+/// store is where a credential is saved, checked and revoked.
 pub async fn run(
     server: &str,
     action: McpAuthAction,
-    configs: &ServerConfigs,
-    registry: &SharedRegistry,
-    active: &ActiveServers,
-    secret_env: &[String],
-    http: &entanglement_core::HttpClient,
-    store: Arc<dyn TokenStore>,
+    mcp: &LocalMcp,
     on_url: impl FnOnce(PendingUrl),
 ) -> Result<AuthOutcome> {
     match action {
-        McpAuthAction::Connect => {
-            connect(
-                server, configs, registry, active, secret_env, http, store, on_url,
-            )
-            .await
-        }
-        McpAuthAction::ConnectDeviceCode => {
-            connect_device(
-                server, configs, registry, active, secret_env, http, store, on_url,
-            )
-            .await
-        }
+        McpAuthAction::Connect => connect(server, mcp, on_url).await,
+        McpAuthAction::ConnectDeviceCode => connect_device(server, mcp, on_url).await,
         // Check and Disconnect are pure credential operations — they need the
         // store but neither the config nor a reconnect, so they delegate
         // straight to the provider's mechanism.
-        McpAuthAction::Check => entanglement_core::mcp_auth_check(store, server).await,
+        McpAuthAction::Check => entanglement_core::mcp_auth_check(mcp.tokens.clone(), server).await,
         McpAuthAction::Disconnect => {
-            let outcome = entanglement_core::mcp_auth_disconnect(store.as_ref(), server).await?;
+            let outcome =
+                entanglement_core::mcp_auth_disconnect(mcp.tokens.as_ref(), server).await?;
             // Drop the live connection too: its token source would now fail on
-            // every request, so leaving the tools registered is worse than
-            // removing them.
+            // every request.
             if outcome == AuthOutcome::Disconnected {
-                let _ = super::live::mcp_disconnect_only(server, registry, active);
+                mcp.evict();
             }
             Ok(outcome)
         }
@@ -88,9 +67,9 @@ pub async fn run(
 /// `bail!` messages can't drift apart between them.
 fn resolve_oauth_server(
     server: &str,
-    configs: &ServerConfigs,
-) -> Result<(McpServerConfig, entanglement_core::OauthConfig, String)> {
-    let cfg = resolve_config(server, configs)?;
+    mcp: &LocalMcp,
+) -> Result<(entanglement_core::OauthConfig, String)> {
+    let cfg = resolve_config(server, mcp)?;
     let Some(oauth) = cfg.oauth.clone() else {
         bail!(
             "MCP server `{server}` has no `oauth:` block — add one to its `mcp:` entry in \
@@ -104,23 +83,17 @@ fn resolve_oauth_server(
     let Some(url) = cfg.url.clone() else {
         bail!("MCP server `{server}` uses the stdio transport, which has no OAuth flow");
     };
-    Ok((cfg, oauth, url))
+    Ok((oauth, url))
 }
 
 /// The full authorization-code flow, then a reconnect so the server's tools
 /// become usable without a restart.
-#[allow(clippy::too_many_arguments)]
 async fn connect(
     server: &str,
-    configs: &ServerConfigs,
-    registry: &SharedRegistry,
-    active: &ActiveServers,
-    secret_env: &[String],
-    http: &entanglement_core::HttpClient,
-    store: Arc<dyn TokenStore>,
+    mcp: &LocalMcp,
     on_url: impl FnOnce(PendingUrl),
 ) -> Result<AuthOutcome> {
-    let (cfg, oauth, url) = resolve_oauth_server(server, configs)?;
+    let (oauth, url) = resolve_oauth_server(server, mcp)?;
 
     let pending = AuthFlow::begin(server, &url, &oauth, None)
         .await
@@ -137,16 +110,14 @@ async fn connect(
     });
 
     let auth = pending.complete(AUTHORIZATION_TIMEOUT).await?;
-    store
+    mcp.tokens
         .save(server, &auth)
         .with_context(|| format!("persisting the credential for MCP server `{server}`"))?;
 
     // Now that a credential exists, connect for real. A failure here leaves the
     // credential stored (it is valid — the server is simply unreachable), so a
     // later retry needs no re-authorization.
-    if let Err(e) =
-        super::live::mcp_reconnect(server, &cfg, registry, active, secret_env, http, store).await
-    {
+    if let Err(e) = super::live::mcp_reconnect(server, mcp).await {
         tracing::warn!(
             server = %server,
             "authorized, but connecting afterwards failed: {e:#} — the credential is stored; \
@@ -158,18 +129,12 @@ async fn connect(
 
 /// The RFC 8628 device-code flow (#631), then a reconnect exactly like
 /// `connect`'s — the only difference is how the human authorizes.
-#[allow(clippy::too_many_arguments)]
 async fn connect_device(
     server: &str,
-    configs: &ServerConfigs,
-    registry: &SharedRegistry,
-    active: &ActiveServers,
-    secret_env: &[String],
-    http: &entanglement_core::HttpClient,
-    store: Arc<dyn TokenStore>,
+    mcp: &LocalMcp,
     on_url: impl FnOnce(PendingUrl),
 ) -> Result<AuthOutcome> {
-    let (cfg, oauth, url) = resolve_oauth_server(server, configs)?;
+    let (oauth, url) = resolve_oauth_server(server, mcp)?;
 
     let pending = DeviceFlow::begin(server, &url, &oauth, None)
         .await
@@ -190,13 +155,11 @@ async fn connect_device(
     });
 
     let auth = pending.poll().await?;
-    store
+    mcp.tokens
         .save(server, &auth)
         .with_context(|| format!("persisting the credential for MCP server `{server}`"))?;
 
-    if let Err(e) =
-        super::live::mcp_reconnect(server, &cfg, registry, active, secret_env, http, store).await
-    {
+    if let Err(e) = super::live::mcp_reconnect(server, mcp).await {
         tracing::warn!(
             server = %server,
             "authorized, but connecting afterwards failed: {e:#} — the credential is stored; \
@@ -207,8 +170,8 @@ async fn connect_device(
 }
 
 /// The effective config for `server`: its user `mcp:` entry.
-fn resolve_config(server: &str, configs: &ServerConfigs) -> Result<McpServerConfig> {
-    if let Some(cfg) = configs.lock().unwrap().get(server) {
+fn resolve_config(server: &str, mcp: &LocalMcp) -> Result<McpServerConfig> {
+    if let Some(cfg) = mcp.scope().servers.get(server) {
         return Ok(cfg.clone());
     }
     bail!("unknown MCP server `{server}` — check `/mcp list` for the configured names")
@@ -220,17 +183,19 @@ mod tests {
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
 
-    fn store() -> Arc<dyn TokenStore> {
-        Arc::new(crate::mcp::InMemoryTokenStore::default())
-    }
-
-    fn configs_with(entries: Vec<(&str, McpServerConfig)>) -> ServerConfigs {
-        Arc::new(Mutex::new(
+    fn configs_with(entries: Vec<(&str, McpServerConfig)>) -> LocalMcp {
+        let configs = Arc::new(Mutex::new(
             entries
                 .into_iter()
                 .map(|(k, v)| (k.to_string(), v))
                 .collect::<HashMap<_, _>>(),
-        ))
+        ));
+        LocalMcp::new(
+            configs,
+            Arc::new(crate::mcp::InMemoryTokenStore::default()),
+            crate::test_http_client(),
+            Vec::new(),
+        )
     }
 
     fn http_server(url: &str, oauth: Option<entanglement_core::OauthConfig>) -> McpServerConfig {
@@ -267,21 +232,7 @@ mod tests {
     #[tokio::test]
     async fn connect_refuses_a_server_with_no_oauth_block() {
         let configs = configs_with(vec![("srv", http_server("https://ex/mcp", None))]);
-        let registry = SharedRegistry::default();
-        let active: ActiveServers = Arc::new(Mutex::new(HashMap::new()));
-        let http = crate::test_http_client();
-        let err = connect(
-            "srv",
-            &configs,
-            &registry,
-            &active,
-            &[],
-            &http,
-            store(),
-            |_| {},
-        )
-        .await
-        .unwrap_err();
+        let err = connect("srv", &configs, |_| {}).await.unwrap_err();
         assert!(err.to_string().contains("no `oauth:` block"));
         // #561: a bearer-only server has no discovery endpoints to find, so the
         // error must point at the actual fix (static `headers:`), not just name
@@ -296,21 +247,7 @@ mod tests {
         cfg.url = None;
         cfg.command = Some("some-server".into());
         let configs = configs_with(vec![("srv", cfg)]);
-        let registry = SharedRegistry::default();
-        let active: ActiveServers = Arc::new(Mutex::new(HashMap::new()));
-        let http = crate::test_http_client();
-        let err = connect(
-            "srv",
-            &configs,
-            &registry,
-            &active,
-            &[],
-            &http,
-            store(),
-            |_| {},
-        )
-        .await
-        .unwrap_err();
+        let err = connect("srv", &configs, |_| {}).await.unwrap_err();
         assert!(err.to_string().contains("stdio transport"));
     }
 
@@ -319,21 +256,7 @@ mod tests {
     #[tokio::test]
     async fn connect_device_refuses_a_server_with_no_oauth_block() {
         let configs = configs_with(vec![("srv", http_server("https://ex/mcp", None))]);
-        let registry = SharedRegistry::default();
-        let active: ActiveServers = Arc::new(Mutex::new(HashMap::new()));
-        let http = crate::test_http_client();
-        let err = connect_device(
-            "srv",
-            &configs,
-            &registry,
-            &active,
-            &[],
-            &http,
-            store(),
-            |_| {},
-        )
-        .await
-        .unwrap_err();
+        let err = connect_device("srv", &configs, |_| {}).await.unwrap_err();
         assert!(err.to_string().contains("no `oauth:` block"));
         assert!(err.to_string().contains("headers:"));
         assert!(err.to_string().contains("static bearer token"));
@@ -345,21 +268,7 @@ mod tests {
         cfg.url = None;
         cfg.command = Some("some-server".into());
         let configs = configs_with(vec![("srv", cfg)]);
-        let registry = SharedRegistry::default();
-        let active: ActiveServers = Arc::new(Mutex::new(HashMap::new()));
-        let http = crate::test_http_client();
-        let err = connect_device(
-            "srv",
-            &configs,
-            &registry,
-            &active,
-            &[],
-            &http,
-            store(),
-            |_| {},
-        )
-        .await
-        .unwrap_err();
+        let err = connect_device("srv", &configs, |_| {}).await.unwrap_err();
         assert!(err.to_string().contains("stdio transport"));
     }
 }

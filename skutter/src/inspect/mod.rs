@@ -19,8 +19,8 @@
 //!   `/aux-model`.
 //! - [`mcp_tokens`] (#558): which MCP servers hold a stored OAuth credential
 //!   (`mcp-tokens.yml`, ADR-0153), redacted — never a token value.
-//! - [`mcp`] (#558): the resolved MCP server roster (the user's `mcp:`
-//!   entries), with OAuth posture and last-seen tools.
+//! - [`mcp`] (#558): the resolved MCP servers (the user's `mcp:` entries),
+//!   with OAuth posture.
 //! - [`session`] (#558): a session's resolved live state folded straight from
 //!   its persisted log — the agent, model and name the views above can't
 //!   reach, which have no managed file of their own.

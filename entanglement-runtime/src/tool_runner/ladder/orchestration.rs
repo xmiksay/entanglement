@@ -347,25 +347,17 @@ pub(super) async fn discover(
         });
         return;
     }
-    let (avail, active, registry) = (
-        ctx.mcp_avail.clone(),
-        ctx.mcp_active.clone(),
+    let (registry, scopes, advertising) = (
         ctx.tools.clone(),
-    );
-    let (scopes, http, advertising) = (
         ctx.mcp_scopes.clone(),
-        ctx.mcp_http.clone(),
         ctx.advertising.clone(),
     );
     // Registered so a `Stop` aborts a slow first connect mid-flight.
     let reg_session = session.clone();
     let handle = tokio::spawn(async move {
         let src = discover::McpSources {
-            avail: &avail,
-            active: &active,
             registry: &registry,
             scopes: scopes.as_deref(),
-            http: http.as_ref(),
             delivered: &advertising.delivered,
         };
         let (output, is_error) = if tool == LIST_MCP_TOOL {

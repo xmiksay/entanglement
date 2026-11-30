@@ -1,17 +1,16 @@
-//! The managed-state directory (ADR-0213): where skutter keeps the seven
+//! The managed-state directory (ADR-0213): where skutter keeps the six
 //! files **it** writes on the user's behalf — grants, per-agent model pins and
-//! generation overrides, aux-model pins, escape-root grants, the MCP OAuth
-//! token store, and the last-seen MCP tool-name cache (ADR-0226).
+//! generation overrides, aux-model pins, escape-root grants and the MCP OAuth
+//! token store.
 //!
-//! [`GRANTS_FILE`], [`MCP_TOKENS_FILE`] and [`MCP_TOOLS_FILE`] are names
-//! **reserved for a head's stores** (#966): the library never reads or writes
-//! them — its grant, token and tool-cache seams are in memory by default. They
-//! stay here so the one directory names all seven siblings, and so the
-//! definitions watcher can skip the two a head rewrites on every approval /
-//! MCP connect.
+//! [`GRANTS_FILE`] and [`MCP_TOKENS_FILE`] are names **reserved for a head's
+//! stores** (#966): the library never reads or writes them — its grant and
+//! token seams are in memory by default. They stay here so the one directory
+//! names all six siblings, and so the definitions watcher can skip the one a
+//! head rewrites on every approval.
 //!
-//! One `ENTANGLEMENT_STATE_DIR` relocates all seven together, replacing the
-//! seven per-file `ENTANGLEMENT_*_FILE` overrides it superseded: the files are
+//! One `ENTANGLEMENT_STATE_DIR` relocates all six together, replacing the
+//! per-file `ENTANGLEMENT_*_FILE` overrides it superseded: the files are
 //! siblings by design, and nobody needs to scatter them. The hand-edited
 //! inputs — `config.yml`, `providers.yml`, the provider-key `.env`, agents,
 //! skills, preamble, brief — keep their own overrides and never move with it.
@@ -28,17 +27,15 @@ pub const AGENT_GENERATION_FILE: &str = "agent-generation.yml";
 pub const AUX_MODELS_FILE: &str = "aux-models.yml";
 pub const EXTRA_ROOTS_FILE: &str = "extra-roots.yml";
 pub const MCP_TOKENS_FILE: &str = "mcp-tokens.yml";
-pub const MCP_TOOLS_FILE: &str = "mcp-tools.yml";
 
 /// Every file [`STATE_DIR_ENV`] relocates — and nothing else.
-pub const MANAGED_STATE_FILES: [&str; 7] = [
+pub const MANAGED_STATE_FILES: [&str; 6] = [
     GRANTS_FILE,
     AGENT_MODELS_FILE,
     AGENT_GENERATION_FILE,
     AUX_MODELS_FILE,
     EXTRA_ROOTS_FILE,
     MCP_TOKENS_FILE,
-    MCP_TOOLS_FILE,
 ];
 
 /// The managed-state directory: `ENTANGLEMENT_STATE_DIR`, else
@@ -91,11 +88,11 @@ mod tests {
     }
 
     #[test]
-    fn exactly_the_seven_managed_files_and_no_hand_edited_input() {
+    fn exactly_the_six_managed_files_and_no_hand_edited_input() {
         let mut names = MANAGED_STATE_FILES.to_vec();
         names.sort_unstable();
         names.dedup();
-        assert_eq!(names.len(), 7, "seven distinct managed files");
+        assert_eq!(names.len(), 6, "six distinct managed files");
         for input in ["config.yml", "providers.yml", ".env"] {
             assert!(!MANAGED_STATE_FILES.contains(&input), "{input}");
         }

@@ -161,10 +161,7 @@ fn spawn_executor(b: ToolExecutorBuilder) -> tokio::task::JoinHandle<()> {
     let http_gate = http_gate.unwrap_or_default();
     let DiscoverySurface {
         advertising,
-        mcp_avail,
-        mcp_active,
         validation,
-        http: mcp_http,
     } = discovery;
     let sub = holly.subscribe();
     // Subscribe to the inbound fan-out *synchronously*, before this function
@@ -255,13 +252,10 @@ fn spawn_executor(b: ToolExecutorBuilder) -> tokio::task::JoinHandle<()> {
             cancels,
             tools,
             skills,
-            mcp_avail,
-            mcp_active,
             mcp_scopes,
             advertising,
             grading_root: root,
             grants,
-            mcp_http,
             active_skill,
             validation,
             denials,
