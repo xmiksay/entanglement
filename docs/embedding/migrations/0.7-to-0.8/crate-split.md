@@ -284,9 +284,19 @@ the key writer are `skutter`'s now (`skutter::config`, `skutter::watch`,
   `ENTANGLEMENT_CONFIG_FILE`, `ENTANGLEMENT_ENV_FILE`,
   `ENTANGLEMENT_STATE_DIR`, `ENTANGLEMENT_*_DIR`, nor (since #932 moved the
   prompt assembly to `skutter`, #975) `ENTANGLEMENT_PREAMBLE_FILE`/
-  `ENTANGLEMENT_BRIEF_FILE`. It still reads an `http_auth` entry's `${VAR}`
-  secrets from the process env (#976, a follow-up).
+  `ENTANGLEMENT_BRIEF_FILE`, nor (#976) an `http_auth` entry's `${VAR}`
+  secrets: those resolve through the lookup the embedder hands
+  `HttpGate::new` (see the next bullet).
   (`ENTANGLEMENT_SANDBOX*` left with the sandbox, #968.)
+- **Changed API (#976):** `http_gate::HttpGate::new(auth)` →
+  `HttpGate::new(auth, secrets)`, `secrets: impl Fn(&str) -> Option<String>
+  + Send + Sync + 'static` resolving each `${VAR}` an `http_auth` credential
+  names (`|var| std::env::var(var).ok()` keeps 0.7's behaviour; an embedder
+  with its own secret store reads that instead). `HttpGate::default()` carries no
+  credentials. New `HttpGate::credentials_for(url)` returns the resolved
+  headers to inject; `HttpGate::entry_for_url` is no longer public (an entry
+  resolved outside the gate would bypass the lookup — resolve
+  `HttpAuthEntry` yourself if you need it).
 - **Changed behaviour (`skutter`):** every file, env var and reload works as
   in 0.7; the warning for an `ENTANGLEMENT_*_DIR` that points at a missing
   dir names the kind and the path, no longer the env var.

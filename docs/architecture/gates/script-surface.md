@@ -105,8 +105,11 @@ Returns the body; a non-2xx status is an error (thrown in the script).
 
 **Hidden credentials — `config.yml` `http_auth:`** (the plain
 `http_auth::HttpAuth` the embedder hands `http_gate::HttpGate`; `skutter`
-reads it from `config.yml`, `skutter::config::http_auth`): host → `headers:`/`cookies:` with `${VAR}` from the
-environment (the managed `.env` lands there at startup). **User layer only** —
+reads it from `config.yml`, `skutter::config::http_auth`): host → `headers:`/`cookies:` with `${VAR}`
+resolved at send time through the secret lookup the embedder hands
+`HttpGate::new` — the library never reads the process env for it (#976);
+`skutter`'s lookup is the process env, where the managed `.env` lands at
+startup. **User layer only** —
 a project layer's is dropped before the merge with a warning. Matched on host
 only (exact or dot-boundary suffix, longest key wins), injected per hop over
 https to the original host only — a redirect elsewhere goes bare. A
@@ -116,9 +119,9 @@ as JSON with `Content-Type: application/json` unless the script set one;
 response headers never reach the script; error text is scrubbed of every
 expanded `${VAR}`, cookie value and whole header value (a token echoed in a
 successful body is out of reach — accepted). Every referenced `${VAR}` is
-scrubbed from every child's environment (`secret_env`, hidden at config load:
-`bash`, MCP stdio, hooks, status line, editor/clipboard/browser), since
-the managed `.env` exports it into this process. The managed `.env` file and
+scrubbed from every child's environment (`secret_env`, hidden when the gate
+is built: `bash`, MCP stdio, hooks, status line, editor/clipboard/browser),
+since `skutter`'s managed `.env` exports it into this process. The managed `.env` file and
 the parent's `/proc/<pid>/environ` remain readable by the exec tools — an
 accepted risk shared with provider keys, tracked in #832. A credentialed call **forces one
 approval per host per session** regardless of the mode grade (card:
