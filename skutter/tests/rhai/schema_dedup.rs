@@ -123,8 +123,6 @@ async fn run_turn() -> Vec<OutEvent> {
         default: Permission::Allow,
         rules: Rules::from_lists(&[], &[], &[]),
         limits: Limits::default(),
-        sandbox: None,
-        sandbox_network: false,
     };
     let _executor = ToolExecutor::builder(&holly, host_tools(dir.path.clone()).shared())
         .agents(agents)

@@ -54,8 +54,6 @@ fn deny_all_table() -> Arc<ModeTable> {
             default: Permission::Deny,
             rules: Rules::default(),
             limits: Limits::default(),
-            sandbox: None,
-            sandbox_network: false,
         }])
         .expect("single-mode table is valid"),
     )

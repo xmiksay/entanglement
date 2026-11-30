@@ -89,8 +89,6 @@ pub(crate) fn one_mode_table(default: Permission, limits: Limits) -> Arc<ModeTab
         default,
         rules: Rules::default(),
         limits,
-        sandbox: None,
-        sandbox_network: false,
     };
     Arc::new(ModeTable::new(vec![mode]).expect("single-mode table is valid"))
 }

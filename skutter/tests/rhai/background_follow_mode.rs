@@ -44,8 +44,6 @@ fn table() -> Arc<ModeTable> {
             question_timeout,
             ..Limits::default()
         },
-        sandbox: None,
-        sandbox_network: false,
     };
     let modes = vec![mode("build", 0), mode("strict", 0), mode("unattended", 30)];
     Arc::new(ModeTable::new(modes).expect("valid table"))

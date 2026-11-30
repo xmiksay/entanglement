@@ -31,8 +31,6 @@ pub fn mode_table(deny: &[&str], prompt: &[&str]) -> Arc<ModeTable> {
         default: Permission::Allow,
         rules: Rules::from_lists(&owned(deny), &[], &owned(prompt)),
         limits: Limits::default(),
-        sandbox: None,
-        sandbox_network: false,
     };
     Arc::new(ModeTable::new(vec![mode]).expect("one-mode table is valid"))
 }

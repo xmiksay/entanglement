@@ -1149,8 +1149,6 @@ async fn a_rule_naming_propose_plan_cannot_open_it_outside_plan_mode() {
             &[],
         ),
         limits: entanglement_runtime::mode::Limits::default(),
-        sandbox: None,
-        sandbox_network: false,
     };
     let holly = spawn_with_root_and_table(
         root,

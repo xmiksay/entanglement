@@ -159,7 +159,7 @@ fn spawn_with_policy(
     let holly = Holly::spawn(cfg);
     let mut reg = ToolRegistry::new();
     reg.register(EchoBash);
-    // `active` is folded by the executor (spawn gating/sandbox); the custom
+    // `active` is folded by the executor (spawn gating); the custom
     // resolver ignores it, as it does `perm_modes` (the session's permission
     // mode) — a custom resolver decides the grade its own way. Base ceiling
     // is allow-all, so it never clamps the resolver.

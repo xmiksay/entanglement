@@ -166,8 +166,6 @@ async fn run(path: Path, policy: Policy) -> Run {
         default: Permission::Allow,
         rules: Rules::from_lists(&deny, &[], &[]),
         limits: Limits::default(),
-        sandbox: None,
-        sandbox_network: false,
     };
     let agents = skutter::agents::built_in_registry().expect("built-in agents must parse");
     let tools = host_tools(dir.path.clone()).shared();

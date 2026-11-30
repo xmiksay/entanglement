@@ -79,8 +79,6 @@ impl Setup {
                     question_timeout,
                     ..Limits::default()
                 },
-                sandbox: None,
-                sandbox_network: false,
             },
             gate: Arc::default(),
             mcp: HashMap::new(),

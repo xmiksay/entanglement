@@ -27,7 +27,7 @@
 //! - [`commands`] (#733): the user slash commands (prompt templates) with the
 //!   layer + file each name resolved to, and any built-in clash that hides one.
 //! - [`modes`] (#560, ADR-0207 stage 6c): the four permission modes' resolved
-//!   rules (built-in + `config.yml` `modes:` tuning), limits, sandbox, and
+//!   rules (built-in + `config.yml` `modes:` tuning), limits, and
 //!   per-tool outcome for a known roster — the replacement for the mask
 //!   columns `agents` lost in stage 4c, since authority moved off the agent
 //!   and onto the session's independent permission mode.

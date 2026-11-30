@@ -285,8 +285,6 @@ async fn load_skill_ignores_a_mode_rule_naming_it() {
         default: Permission::Allow,
         rules: entanglement_runtime::mode::Rules::from_lists(&["load_skill".to_string()], &[], &[]),
         limits: entanglement_runtime::mode::Limits::default(),
-        sandbox: None,
-        sandbox_network: false,
     };
     let mode_table = Arc::new(
         entanglement_runtime::mode::ModeTable::new(vec![mode]).expect("single-mode table is valid"),

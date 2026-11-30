@@ -5,7 +5,7 @@
 //! call's grade here instead of through `Agent`.
 //!
 //! A [`Mode`] is a resolved grade table: a `default` grade, [`Rules`], run
-//! [`Limits`], and an optional sandbox posture. [`ModeTable`] holds a named
+//! [`Limits`]. [`ModeTable`] holds a named
 //! set of them — the runtime's own four built-ins ([`ModeTable::builtin`]),
 //! or an embedder's own table via [`ModeTable::new`] (ADR-0207 §2: "An
 //! embedder building on the library supplies its own table").
@@ -84,23 +84,15 @@ pub fn ladder_rank(mode: &str) -> Option<usize> {
 }
 
 /// One resolved permission mode (ADR-0207 §2/§4): a name, the grade used
-/// when nothing else matches, its rule table, its run limits, and its
-/// sandbox posture — `sandbox`: `Some("bwrap")`/`Some("bubblewrap")` confines
-/// every `bash` the whole spawn sub-tree makes, `None` leaves it
-/// unsandboxed; `sandbox_network` shares the host network namespace with a
-/// confined command (ignored when `sandbox` is `None`). Stage 5b moved
-/// confinement here from the old per-profile `Agent::sandbox` — a
-/// mode applies to its whole spawn sub-tree (ADR-0207 §6), so there is no
-/// more per-session ancestor floor to freeze at spawn: every session under
-/// one mode gets the identical policy.
+/// when nothing else matches, its rule table and its run limits. It carries
+/// no sandbox posture: process confinement is a host-tool concern the
+/// embedder owns (`skutter` reads it from the env, #978).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Mode {
     pub name: String,
     pub default: Permission,
     pub rules: Rules,
     pub limits: Limits,
-    pub sandbox: Option<String>,
-    pub sandbox_network: bool,
 }
 
 impl Mode {
@@ -119,8 +111,6 @@ impl Mode {
             default: profile.default,
             rules,
             limits: Limits::default(),
-            sandbox: None,
-            sandbox_network: false,
         }
     }
 
@@ -341,8 +331,6 @@ mod tests {
             default: Permission::Deny,
             rules: Rules::default(),
             limits: Limits::default(),
-            sandbox: None,
-            sandbox_network: false,
         };
         let table = ModeTable::new(vec![custom]).expect("single-mode table is valid");
         assert!(table.get("custom").is_some());

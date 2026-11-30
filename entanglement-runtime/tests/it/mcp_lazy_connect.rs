@@ -145,8 +145,6 @@ fn mode_table_with_default(default: Permission) -> Arc<entanglement_runtime::mod
         default,
         rules: entanglement_runtime::mode::Rules::default(),
         limits: entanglement_runtime::mode::Limits::default(),
-        sandbox: None,
-        sandbox_network: false,
     };
     Arc::new(
         entanglement_runtime::mode::ModeTable::new(vec![mode]).expect("single-mode table is valid"),
@@ -485,8 +483,6 @@ async fn a_scoped_mcp_tool_is_graded_by_its_own_capability() {
         default: Permission::Deny,
         rules: entanglement_runtime::mode::Rules::from_lists(&[], &["read".to_string()], &[]),
         limits: entanglement_runtime::mode::Limits::default(),
-        sandbox: None,
-        sandbox_network: false,
     };
     let table = Arc::new(entanglement_runtime::mode::ModeTable::new(vec![mode]).unwrap());
     let scripted = vec![

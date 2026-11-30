@@ -128,8 +128,6 @@ pub fn table(
                 question_timeout,
                 ..Limits::default()
             },
-            sandbox: None,
-            sandbox_network: false,
         }])
         .unwrap(),
     )

@@ -160,8 +160,6 @@ fn grading_uses_the_normalized_url_so_spelling_tricks_cannot_dodge_a_deny() {
             &[],
         ),
         limits: Limits::default(),
-        sandbox: None,
-        sandbox_network: false,
     };
     let caps = [Capability::Exec];
     for raw in [

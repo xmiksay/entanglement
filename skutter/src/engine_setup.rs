@@ -2,14 +2,12 @@
 //! selection, host/exec tool registration and skill tools — the inputs
 //! `boot` hands `Engine::builder`.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, RwLock};
 
 use entanglement_core::WorkdirResolver;
 use entanglement_provider::{Catalog, HttpClient};
 
 use crate::host::escape::EscapeRoot;
-use crate::mode::ModeTable;
 use crate::providers::{select_provider, Selected};
 
 pub(crate) mod default_tools;
@@ -21,7 +19,6 @@ pub(crate) struct Setup {
     pub(crate) provider: Selected,
     pub(crate) tools: SharedRegistry,
     pub(crate) escape_root: EscapeRoot,
-    pub(crate) sandbox_config: host::SandboxConfig,
     pub(crate) jobs: jobs::JobRegistry,
     pub(crate) retained: retained_output::RetainedOutputRegistry,
     pub(crate) scripts: script_ops::ScriptRegistry,
@@ -78,22 +75,9 @@ pub(crate) async fn build_setup(
         .and_then(|p| p.canonicalize())
         .unwrap_or_else(|_| std::path::PathBuf::from("."));
     let secret_env = catalog.key_envs();
-    // Per-session permission mode (ADR-0207 stage 4), folded from
-    // `OutEvent::ModeChanged` by the tool executor — constructed here,
-    // *before* `register_default_tools`, so `bash`'s sandbox resolver
-    // (below) and the executor's `ModeResolver` (wired much later, once
-    // `Holly` exists) share the exact same map and mode table instead of two
-    // copies that could drift. `skutter` always runs the four built-in modes
-    // — code, not configuration (ADR-0207 §2).
-    let perm_modes = Arc::new(Mutex::new(HashMap::new()));
-    let mode_table = Arc::new(ModeTable::builtin().expect("built-in permission modes must parse"));
-    // Sandbox confinement is a **mode** fact now (ADR-0207 §6, stage 5b):
-    // `SandboxConfig` reads `perm_modes` directly and layers
-    // `ENTANGLEMENT_SANDBOX`/`ENTANGLEMENT_SANDBOX_NETWORK` on top as a
-    // tighten-only env override (`SandboxPolicy::most_confined`). Off by
-    // default — an unset `ENTANGLEMENT_SANDBOX` and a mode with no
-    // `sandbox:` key mean unsandboxed, full-privilege execution.
-    let sandbox_config = host::SandboxConfig::new(perm_modes.clone(), mode_table.clone());
+    // `bash`'s one confinement policy (ADR-0104): off unless
+    // `ENTANGLEMENT_SANDBOX=bwrap`. A mode carries no sandbox posture (#978).
+    let sandbox = host::SandboxPolicy::from_env();
     // Per-project scratch dir (#524, ADR-0142) — a pre-trusted write location
     // the model is steered toward over `/tmp` (see `system_prompt`'s env
     // block) — a general-purpose scratch carve-out.
@@ -139,7 +123,7 @@ pub(crate) async fn build_setup(
                 extra_roots: Some(extra_root_store.clone()),
             },
             secret_env: secret_env.clone(),
-            sandbox_resolver: sandbox_config.resolver(),
+            sandbox,
             jobs: jobs.clone(),
         },
     );
@@ -149,15 +133,11 @@ pub(crate) async fn build_setup(
     };
     // `bash` is always registered (ADR-0195), so the sandbox notice fires
     // whenever confinement is on.
-    if sandbox_config.base.is_sandboxed() {
+    if sandbox.is_sandboxed() {
         eprintln!(
             "skutter: bash sandboxed via bubblewrap (ENTANGLEMENT_SANDBOX=bwrap, \
              network: {})",
-            if sandbox_config.base.network {
-                "allowed"
-            } else {
-                "cut"
-            }
+            if sandbox.network { "allowed" } else { "cut" }
         );
     }
     register_session_tools(&mut tools, root.clone(), skills, workdirs.clone());
@@ -165,7 +145,6 @@ pub(crate) async fn build_setup(
         provider,
         tools: tools.shared(),
         escape_root,
-        sandbox_config,
         jobs,
         retained,
         scripts,

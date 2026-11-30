@@ -9,8 +9,8 @@
 //!
 //! ADR-0207 moved every permission fact (the tool mask, the permission rules,
 //! plan authorship) off `Agent` and onto the session's independent
-//! permission mode; stage 5b moved spawn control, sandbox confinement and
-//! the primary/subagent/all `mode` distinction off it too — an agent no
+//! permission mode; stage 5b moved spawn control, sandbox confinement (now
+//! env-only, #978) and the primary/subagent/all `mode` distinction off it too — an agent no
 //! longer has a posture to render here beyond identity (name, description,
 //! model/provider pin, assembled prompt) and the one narrowing it carries,
 //! `disallowed_tools` (#936).
@@ -82,8 +82,8 @@ pub(super) fn render_agent_table(resolved: &[AgentResolution]) -> String {
 
 /// Full resolved definition for one agent: identity/provenance and the
 /// assembled-prompt length. Permission/mask/plan-authorship/spawn-control/
-/// sandbox posture is gone (ADR-0207): it lives on the session's permission
-/// mode now, not this agent — any agent is a valid spawn target (§6).
+/// sandbox posture is gone (ADR-0207): permission lives on the session's
+/// permission mode now, not this agent — any agent is a valid spawn target (§6).
 pub(super) fn render_agent_detail(entry: &AgentResolution) -> String {
     let p = &entry.agent;
     let mut out = String::new();

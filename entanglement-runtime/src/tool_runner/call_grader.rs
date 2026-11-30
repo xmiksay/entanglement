@@ -129,8 +129,6 @@ mod tests {
             default: Permission::Ask,
             rules: Rules::from_lists(&["sh(rm*)".into()], &["sh(ls*)".into()], &[]),
             limits: Limits::default(),
-            sandbox: None,
-            sandbox_network: false,
         }
     }
 

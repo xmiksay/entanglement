@@ -5,7 +5,7 @@
 //! always closed, not inherited from the engine (#389); use
 //! shell-native `< file` redirection if a command needs input.
 
-use super::sandbox::{self, SandboxPolicy, SandboxResolver};
+use super::sandbox::{self, SandboxPolicy};
 use crate::capability::Capability;
 use crate::exec::{own_process_group, wait_or_kill_group, with_io_warning, ExecOutcome};
 use crate::jobs::JobRegistry;
@@ -17,7 +17,6 @@ use entanglement_core::{ContentPart, SessionId};
 use serde::Deserialize;
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 const MAX_BASH_TIMEOUT_SECONDS: u64 = 600;
 
@@ -54,12 +53,9 @@ pub struct BashTool {
     /// the shared instance via [`BashTool::with_jobs`] so polls reach the jobs
     /// this tool spawned.
     jobs: JobRegistry,
-    /// Confinement resolver (#479, ADR-0104 amendment): a fixed [`SandboxPolicy`]
-    /// (set via [`BashTool::with_sandbox`]) is trivially its own resolver, so the
-    /// pre-#479 API is unchanged; [`BashTool::with_sandbox_resolver`] plugs in a
-    /// per-profile resolver instead. Defaults to [`SandboxPolicy::none()`] —
-    /// unsandboxed, unchanged from before either existed.
-    sandbox_resolver: Arc<dyn SandboxResolver>,
+    /// Confinement for every spawned command (ADR-0104), set via
+    /// [`BashTool::with_sandbox`]. Defaults to [`SandboxPolicy::none()`].
+    sandbox: SandboxPolicy,
 }
 
 impl BashTool {
@@ -68,7 +64,7 @@ impl BashTool {
             root,
             secret_env: Vec::new(),
             jobs: JobRegistry::new(),
-            sandbox_resolver: Arc::new(SandboxPolicy::none()),
+            sandbox: SandboxPolicy::none(),
         }
     }
 
@@ -85,17 +81,9 @@ impl BashTool {
         self
     }
 
-    /// Confine every spawned command under `policy` (ADR-0104), regardless of
-    /// session/profile.
+    /// Confine every spawned command under `policy` (ADR-0104).
     pub fn with_sandbox(mut self, policy: SandboxPolicy) -> Self {
-        self.sandbox_resolver = Arc::new(policy);
-        self
-    }
-
-    /// Resolve the confinement policy per session/profile (#479, ADR-0104
-    /// amendment) instead of a single fixed [`SandboxPolicy`].
-    pub fn with_sandbox_resolver(mut self, resolver: Arc<dyn SandboxResolver>) -> Self {
-        self.sandbox_resolver = resolver;
+        self.sandbox = policy;
         self
     }
 
@@ -263,10 +251,8 @@ impl Tool for BashTool {
 }
 
 impl BashTool {
-    /// `session` (#479, ADR-0104 amendment) resolves the
-    /// per-profile confinement policy; `None` (the plain [`Tool::run`] path)
-    /// resolves against the resolver's process-global default.
-    /// Returns the formatted output plus the process exit code (#681,
+    /// `session` tags a background job with its owner (`None` on the plain
+    /// [`Tool::run`] path). Returns the formatted output plus the process exit code (#681,
     /// ADR-0186) — `Some` only when the foreground command ran to completion
     /// with a real status; a background launch, a timeout kill, or a
     /// signal-killed child yield `None` (the `[exit -1]` text keeps its
@@ -279,8 +265,7 @@ impl BashTool {
         let parsed: BashInput = serde_json::from_str(input)
             .context("invalid input to bash: expected {\"command\": string, ...}")?;
         let cwd = super::resolve_workdir(&self.root, parsed.workdir.as_deref())?;
-        let policy = self.sandbox_resolver.resolve(session);
-        let mut cmd = self.build_command(&parsed.command, &cwd, &policy);
+        let mut cmd = self.build_command(&parsed.command, &cwd, &self.sandbox);
 
         let secs = parsed.timeout.unwrap_or(120).min(MAX_BASH_TIMEOUT_SECONDS);
         let dur = std::time::Duration::from_secs(secs);
@@ -812,77 +797,5 @@ mod tests {
             .await
             .unwrap();
         assert!(out.contains("killed") && out.contains("timed out"), "{out}");
-    }
-
-    /// #479, ADR-0104 amendment; ADR-0207 §6 stage 5b: one `BashTool` instance
-    /// backed by a [`super::sandbox::SandboxResolver`] confines only the
-    /// session whose **mode** confines — proving mode-scoped confinement in
-    /// one process, not the previous all-or-nothing global switch. Two
-    /// sessions, two modes, one shared table.
-    #[tokio::test]
-    async fn sandbox_resolver_confines_only_the_session_whose_mode_confines() {
-        if !sandbox::bwrap_available() {
-            eprintln!("skipping: bwrap not installed");
-            return;
-        }
-        let dir = tempfile::tempdir().unwrap();
-        let outside = tempfile::Builder::new()
-            .prefix("entanglement-sandbox-resolver-test-")
-            .tempdir_in("/var/tmp")
-            .unwrap();
-
-        let confined_mode = crate::mode::Mode {
-            name: "confined".to_string(),
-            default: entanglement_core::Permission::Allow,
-            rules: crate::mode::Rules::default(),
-            limits: crate::mode::Limits::default(),
-            sandbox: Some("bwrap".to_string()),
-            sandbox_network: false,
-        };
-        let unconfined_mode = crate::mode::Mode {
-            name: "unconfined".to_string(),
-            default: entanglement_core::Permission::Allow,
-            rules: crate::mode::Rules::default(),
-            limits: crate::mode::Limits::default(),
-            sandbox: None,
-            sandbox_network: false,
-        };
-        let confined = SessionId::new("confined-session");
-        let unconfined = SessionId::new("unconfined-session");
-        let cfg = crate::host::SandboxConfig {
-            base: SandboxPolicy::none(),
-            modes: Arc::new(std::sync::Mutex::new(std::collections::HashMap::from([
-                (confined.clone(), "confined".to_string()),
-                (unconfined.clone(), "unconfined".to_string()),
-            ]))),
-            table: Arc::new(
-                crate::mode::ModeTable::new(vec![confined_mode, unconfined_mode])
-                    .expect("two-mode table is valid"),
-            ),
-        };
-        let tool = BashTool::new(dir.path().to_path_buf()).with_sandbox_resolver(cfg.resolver());
-
-        let leak_path = outside.path().join("leak.txt");
-        let write_cmd = format!(r#"{{"command":"echo pwned > {}"}}"#, leak_path.display());
-
-        let confined_out = tool
-            .run_for_session(&confined, "r1", &write_cmd)
-            .await
-            .unwrap();
-        assert!(
-            !entanglement_core::content_text(&confined_out).contains("[exit 0]"),
-            "confined session's write outside root must fail"
-        );
-        assert!(!leak_path.exists());
-
-        let unconfined_out = tool
-            .run_for_session(&unconfined, "r2", &write_cmd)
-            .await
-            .unwrap();
-        assert!(
-            entanglement_core::content_text(&unconfined_out).contains("[exit 0]"),
-            "unconfined session's write outside root must succeed"
-        );
-        assert!(leak_path.exists());
     }
 }

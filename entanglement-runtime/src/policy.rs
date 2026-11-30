@@ -243,8 +243,6 @@ mod tests {
             default: Permission::Ask,
             rules: Rules::from_lists(&[], &["peek(src/*)".to_string()], &[]),
             limits: Limits::default(),
-            sandbox: None,
-            sandbox_network: false,
         };
         Arc::new(ModeTable::new(vec![mode]).expect("single-mode table is valid"))
     }
@@ -374,8 +372,6 @@ mod tests {
             default: Permission::Ask,
             rules: Rules::from_lists(&[], &["doc(notes/*)".to_string()], &[]),
             limits: Limits::default(),
-            sandbox: None,
-            sandbox_network: false,
         };
         let table = Arc::new(ModeTable::new(vec![mode]).expect("single-mode table is valid"));
         let mut registry = ToolRegistry::new();

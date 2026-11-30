@@ -130,8 +130,6 @@ fn spawn_engine(retained: RetainedOutputRegistry, jobs: JobRegistry) -> Holly {
             // so the child's own calls are what park.
             rules: Rules::from_lists(&[], &["control".to_string()], &[]),
             limits: Limits::default(),
-            sandbox: None,
-            sandbox_network: false,
         }])
         .expect("mode table is valid"),
     );

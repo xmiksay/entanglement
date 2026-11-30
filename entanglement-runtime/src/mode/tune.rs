@@ -81,8 +81,6 @@ pub fn apply(
         default: mode.default,
         rules,
         limits: mode.limits,
-        sandbox: mode.sandbox.clone(),
-        sandbox_network: mode.sandbox_network,
     })
 }
 

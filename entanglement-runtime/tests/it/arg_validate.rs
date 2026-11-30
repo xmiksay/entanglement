@@ -264,8 +264,6 @@ async fn user_denial_carries_only_the_reason_no_schema() {
         default: Permission::Ask,
         rules: entanglement_runtime::mode::Rules::default(),
         limits: entanglement_runtime::mode::Limits::default(),
-        sandbox: None,
-        sandbox_network: false,
     };
     let mode_table = Arc::new(
         entanglement_runtime::mode::ModeTable::new(vec![mode]).expect("single-mode table is valid"),

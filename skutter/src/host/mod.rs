@@ -59,7 +59,7 @@ pub use read::{ReadRawTool, ReadTool};
 #[cfg(test)]
 pub(crate) use registry::every_tool;
 pub use registry::{host_tools, host_tools_with, HostToolOptions};
-pub use sandbox::{SandboxBackend, SandboxConfig, SandboxPolicy, SandboxResolver};
+pub use sandbox::{SandboxBackend, SandboxPolicy};
 pub use search_json::{GlobJsonTool, GrepJsonTool};
 pub(crate) use walk::MAX_RESULTS;
 pub use walk::{list_files, list_files_with_extra_roots, FileList};

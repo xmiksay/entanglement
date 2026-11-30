@@ -186,8 +186,6 @@ mod tests {
                 max_agents,
                 ..Default::default()
             },
-            sandbox: None,
-            sandbox_network: false,
         }
     }
 

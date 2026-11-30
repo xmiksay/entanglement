@@ -70,8 +70,6 @@ fn ask_write_table() -> Arc<ModeTable> {
         default: Permission::Allow,
         rules: Rules::from_lists(&[], &allow, &prompt),
         limits: Limits::default(),
-        sandbox: None,
-        sandbox_network: false,
     };
     Arc::new(ModeTable::new(vec![mode]).expect("valid"))
 }

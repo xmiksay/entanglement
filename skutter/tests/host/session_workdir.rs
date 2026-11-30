@@ -326,8 +326,6 @@ async fn permission_arguments_stay_root_relative() {
         default: Permission::Deny,
         rules: Rules::from_lists(&[], &["read(sub/*)".to_string()], &[]),
         limits: Limits::default(),
-        sandbox: None,
-        sandbox_network: false,
     };
     let h = harness(
         vec![

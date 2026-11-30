@@ -267,8 +267,6 @@ mod tests {
             default: Permission::Ask,
             rules: Rules::from_lists(&["http(GET https://evil.example/*)".into()], &[], &[]),
             limits: Limits::default(),
-            sandbox: None,
-            sandbox_network: false,
         };
         let hops = || async {
             (

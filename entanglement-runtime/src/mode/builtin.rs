@@ -51,14 +51,6 @@ pub(super) struct RawMode {
     pub allow: Vec<String>,
     #[serde(default)]
     pub prompt: Vec<String>,
-    #[serde(default)]
-    pub sandbox: Option<String>,
-    /// Share the host network namespace with a confined `bash`
-    /// (ADR-0207 §6, stage 5b) — ignored when `sandbox` is unset. None of
-    /// the four built-ins opt in, matching the ADR-0104 default-closed
-    /// egress policy.
-    #[serde(default)]
-    pub sandbox_network: bool,
     #[serde(flatten)]
     pub limits: Limits,
 }
@@ -78,8 +70,6 @@ fn parse(name: &str, yaml: &str, extra_allow: &[String], extra_prompt: &[String]
         default: raw.default,
         rules: Rules::from_lists(&raw.deny, &allow, &prompt),
         limits: raw.limits,
-        sandbox: raw.sandbox,
-        sandbox_network: raw.sandbox_network,
     })
 }
 

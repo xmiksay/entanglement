@@ -150,8 +150,6 @@ fn deny_update_tasks_mode_table() -> Arc<ModeTable> {
         default: Permission::Allow,
         rules: Rules::from_lists(&["update_tasks".to_string()], &[], &[]),
         limits: Limits::default(),
-        sandbox: None,
-        sandbox_network: false,
     };
     Arc::new(ModeTable::new(vec![mode]).expect("single-mode table is valid"))
 }

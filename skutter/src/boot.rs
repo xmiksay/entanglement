@@ -232,18 +232,17 @@ fn wire_engine(inputs: WireInputs<'_>) -> Result<Wired> {
         provider,
         tools,
         escape_root,
-        sandbox_config,
         jobs,
         retained,
         scripts,
         workdirs,
         workdir_resolver,
     } = setup;
-    // `perm_modes` is the map `bash`'s sandbox already reads (ADR-0207 §6),
-    // so dispatch and sandboxing see the same mode names. The grading table,
-    // unlike the sandbox's built-in one, carries the `config.yml` `modes:`
-    // tuning, which needs the finished registry to validate against.
-    let perm_modes = sandbox_config.modes.clone();
+    // Per-session permission mode (ADR-0207), folded from
+    // `OutEvent::ModeChanged` by the executor. The grading table carries the
+    // `config.yml` `modes:` tuning, which needs the finished registry to
+    // validate against.
+    let perm_modes = Arc::new(Mutex::new(HashMap::new()));
     let mode_table = Arc::new({
         let registry = tools.read().expect("tool registry lock poisoned");
         mode::build_table(&user_config.modes, &|name| {

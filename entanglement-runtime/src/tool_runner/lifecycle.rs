@@ -169,9 +169,7 @@ pub(super) async fn run(
                     .lock()
                     .expect("active-skill mutex poisoned")
                     .remove(&session);
-                // No sandbox cache to drop any more (ADR-0207 §6, stage
-                // 5b): confinement reads `perm_modes` directly, and that
-                // map's own entry is left in place like `active`'s — a
+                // `perm_modes`' entry is left in place like `active`'s — a
                 // resume re-emits `ModeChanged` before anything reads it.
                 // The plan-file staleness binding (#513) is moot too.
                 ctx.plan_files.forget_session(&session);
@@ -269,8 +267,7 @@ pub(super) async fn run(
                 // active agent rides on the `ToolExec` itself, so resolve it
                 // from the registry and overwrite the folded entry *before*
                 // any permission decision (spawn gating still reads
-                // `active`; sandboxing reads
-                // `perm_modes` directly, ADR-0207 §6). The lifecycle
+                // `active`). The lifecycle
                 // fold above is a lossy broadcast — under burst a dropped
                 // `SessionStarted`/`AgentChanged` would leave a restricted
                 // session unseen and (pre-#156) fail *open*. This makes the

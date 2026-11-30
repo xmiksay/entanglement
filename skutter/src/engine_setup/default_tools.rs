@@ -13,7 +13,7 @@ pub(crate) struct DefaultTools {
     /// The sextet's backups and session workdirs.
     pub(crate) host: host::HostToolOptions,
     pub(crate) secret_env: Vec<String>,
-    pub(crate) sandbox_resolver: Arc<dyn host::SandboxResolver>,
+    pub(crate) sandbox: host::SandboxPolicy,
     pub(crate) jobs: crate::jobs::JobRegistry,
 }
 
@@ -24,21 +24,20 @@ pub(crate) struct DefaultTools {
 /// the one process-lifetime `JobRegistry` `poll` was wired up with — shared,
 /// not minted fresh, so a `bash` background job is the same one `poll` can
 /// see. `secret_env` (the catalog's provider API-key env vars, #164) is
-/// scrubbed from its children. `sandbox_resolver` (#399/ADR-0104, #479)
-/// resolves its bubblewrap confinement per session/mode — a resolver that
-/// always returns `SandboxPolicy::none()` leaves its spawn behavior unchanged.
+/// scrubbed from its children. `sandbox` (ADR-0104) is its one bubblewrap
+/// confinement policy, from the env (#978).
 pub(crate) fn register_default_tools(root: std::path::PathBuf, opts: DefaultTools) -> ToolRegistry {
     let DefaultTools {
         host,
         secret_env,
-        sandbox_resolver,
+        sandbox,
         jobs,
     } = opts;
     let mut tools = host::host_tools_with(root.clone(), host);
     let bash = BashTool::new(root.clone())
         .with_secret_env(secret_env)
         .with_jobs(jobs)
-        .with_sandbox_resolver(sandbox_resolver);
+        .with_sandbox(sandbox);
     tools.register(bash);
     // `web_fetch` (#736) is an advertised tool (ADR-0226): on the surface
     // whenever it is compiled in and its client builds.
@@ -80,7 +79,7 @@ pub(crate) fn startup_registry() -> ToolRegistry {
         DefaultTools {
             host: host::HostToolOptions::default(),
             secret_env: Vec::new(),
-            sandbox_resolver: Arc::new(host::SandboxPolicy::none()),
+            sandbox: host::SandboxPolicy::none(),
             jobs: crate::jobs::JobRegistry::new(),
         },
     );

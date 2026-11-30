@@ -113,8 +113,6 @@ fn ask_mode(name: &str, question_timeout: u64) -> Mode {
             question_timeout,
             ..Limits::default()
         },
-        sandbox: None,
-        sandbox_network: false,
     }
 }
 

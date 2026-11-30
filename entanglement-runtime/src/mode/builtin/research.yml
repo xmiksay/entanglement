@@ -21,10 +21,3 @@ allow:
   - control
 max_depth: 2
 max_agents: 4
-# Sandbox is deliberately NOT declared here. ADR-0104 shipped bubblewrap as an
-# *opt-in* (`ENTANGLEMENT_SANDBOX=bwrap`); declaring it in every built-in mode
-# silently made it mandatory, which broke ordinary work — a confined `git push`
-# fails with "Bad owner or permissions on /etc/ssh/ssh_config.d/…" because the
-# namespace changes the ownership ssh sees on its own config. The mechanism
-# stays (a mode may declare `sandbox:`, and ENTANGLEMENT_SANDBOX may only
-# tighten it, ADR-0207 §6) — the shipped defaults just don't turn it on.

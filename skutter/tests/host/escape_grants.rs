@@ -21,8 +21,6 @@ fn ask_all() -> Arc<ModeTable> {
         default: Permission::Ask,
         rules: Rules::default(),
         limits: Limits::default(),
-        sandbox: None,
-        sandbox_network: false,
     };
     Arc::new(ModeTable::new(vec![mode]).unwrap())
 }

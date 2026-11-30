@@ -198,10 +198,10 @@ impl ToolExecutorBuilder {
     }
 
     /// The session→permission-mode map (ADR-0207) folded from
-    /// `OutEvent::ModeChanged`; the default resolver grades from it, and a
-    /// mode-aware sandbox resolver must read this exact map. Default: private.
+    /// `OutEvent::ModeChanged`; the default resolver grades from it. Default:
+    /// private.
     ///
-    /// A custom [`Self::resolver`] (or sandbox resolver) that reads a mode map
+    /// A custom [`Self::resolver`] that reads a mode map
     /// **must** be handed the same `Arc` here: otherwise the executor folds
     /// `ModeChanged` into its private map and the resolver silently grades
     /// from a map that never changes.

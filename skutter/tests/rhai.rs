@@ -144,8 +144,6 @@ fn allow_all_table() -> Arc<ModeTable> {
         default: Permission::Allow,
         rules: Rules::default(),
         limits: Limits::default(),
-        sandbox: None,
-        sandbox_network: false,
     };
     Arc::new(ModeTable::new(vec![mode]).expect("single-mode table is valid"))
 }
@@ -491,8 +489,6 @@ fn mode_table_for(permission: &PermissionProfile) -> Arc<ModeTable> {
         default: permission.default,
         rules: Rules::from_lists(&deny, &allow, &prompt),
         limits: Limits::default(),
-        sandbox: None,
-        sandbox_network: false,
     };
     Arc::new(ModeTable::new(vec![mode]).expect("single-mode table is valid"))
 }

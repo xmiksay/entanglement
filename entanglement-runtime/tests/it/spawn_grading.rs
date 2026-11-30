@@ -60,8 +60,6 @@ pub(crate) fn table_with(deny: &[&str], prompt: &[&str], limits: Limits) -> Arc<
         default: Permission::Allow,
         rules: Rules::from_lists(&s(deny), &[], &s(prompt)),
         limits,
-        sandbox: None,
-        sandbox_network: false,
     };
     Arc::new(ModeTable::new(vec![mode]).expect("single-mode table is valid"))
 }

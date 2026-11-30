@@ -157,7 +157,7 @@ pub(crate) enum InspectCmd {
     Session { id: String },
     /// List the four permission modes (no `name`), or print one mode's
     /// resolved rules — built-in shape plus any `config.yml` `modes:` tuning
-    /// — plus its limits, sandbox, and per-tool outcome for a known roster
+    /// — plus its limits and per-tool outcome for a known roster
     /// (#560, ADR-0207 stage 6c).
     Modes {
         /// Mode to detail (research | plan | build | auto). Omit for the table.

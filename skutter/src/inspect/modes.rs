@@ -6,7 +6,7 @@
 //! lives now. With no `name`, lists the four built-in modes; with one, shows
 //! its **resolved** rules — the built-in shape plus any `config.yml`
 //! `modes:` tuning, i.e. what actually grades a live session — plus its run
-//! limits, sandbox posture, and the outcome for a known tool roster.
+//! limits and the outcome for a known tool roster.
 //!
 //! Runs with **no engine**, like every other `inspect` subcommand, so the
 //! roster is the fixed, always-registered host quintet-plus-two, `apply_patch`/
@@ -95,7 +95,7 @@ fn print_modes(config: &Config, name: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-/// One-line-per-mode table: name, default grade, sandbox posture.
+/// One-line-per-mode table: name and default grade.
 pub(super) fn render_mode_table(table: &ModeTable) -> String {
     let mut names: Vec<&str> = table.names().collect();
     // Fixed, meaningful order rather than alphabetical — matches how a user
@@ -105,19 +105,13 @@ pub(super) fn render_mode_table(table: &ModeTable) -> String {
     let rows: Vec<Vec<String>> = names
         .iter()
         .filter_map(|n| table.get(n))
-        .map(|m| {
-            vec![
-                m.name.clone(),
-                format!("{:?}", m.default),
-                m.sandbox.clone().unwrap_or_else(|| "(none)".to_string()),
-            ]
-        })
+        .map(|m| vec![m.name.clone(), format!("{:?}", m.default)])
         .collect();
-    super::render_table(&["MODE", "DEFAULT", "SANDBOX"], &rows)
+    super::render_table(&["MODE", "DEFAULT"], &rows)
 }
 
 /// Full detail for one mode: resolved rules (built-in + tuning), limits,
-/// sandbox, and the graded outcome for [`ROSTER`].
+/// and the graded outcome for [`ROSTER`].
 pub(super) fn render_mode_detail(m: &Mode) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "name:    {}", m.name);
@@ -155,17 +149,6 @@ pub(super) fn render_mode_detail(m: &Mode) -> String {
             "infinite".to_string()
         } else {
             format!("{}s", m.limits.question_timeout)
-        }
-    );
-
-    let _ = writeln!(
-        out,
-        "\nsandbox: {}{}",
-        m.sandbox.as_deref().unwrap_or("(none)"),
-        if m.sandbox.is_some() && m.sandbox_network {
-            " (network allowed)"
-        } else {
-            ""
         }
     );
 
@@ -215,7 +198,7 @@ mod tests {
     }
 
     #[test]
-    fn detail_shows_rules_limits_sandbox_and_roster_outcomes() {
+    fn detail_shows_rules_limits_and_roster_outcomes() {
         let table = ModeTable::builtin().expect("built-ins parse");
         let research = table.get("research").expect("research exists");
         let detail = render_mode_detail(research);
@@ -226,7 +209,10 @@ mod tests {
         );
         assert!(detail.contains("write: Deny"), "{detail}");
         assert!(detail.contains("limits:"), "{detail}");
-        assert!(detail.contains("sandbox:"), "{detail}");
+        assert!(
+            !detail.contains("sandbox"),
+            "a mode has no sandbox posture: {detail}"
+        );
         assert!(detail.contains("per-tool outcome"), "{detail}");
         // `edit` is Write-capable and research class-denies write — this is
         // the same worked example the tuning guard tests, now via the
