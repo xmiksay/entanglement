@@ -58,3 +58,55 @@ fn a_data_knob_takes_its_field_as_is() {
     assert_eq!(b.config.idle_ttl, Some(Duration::from_secs(60)));
     assert_eq!(b.config.max_turns, 7);
 }
+
+/// A one-mode table (`design`) an embedder might supply instead of the
+/// built-in four.
+fn design_table() -> ModeTable {
+    let builtin = ModeTable::builtin().expect("built-in modes parse");
+    let mut design = builtin.get("build").expect("built-in `build`").clone();
+    design.name = "design".into();
+    ModeTable::new(vec![design]).expect("one mode is a valid table")
+}
+
+#[test]
+fn a_custom_table_with_the_default_ladder_is_flagged() {
+    let b = bare().mode_table(Arc::new(design_table()));
+    let why = mode_mismatch(
+        &design_table(),
+        &b.config.mode_ladder,
+        b.config.modes_preamble.as_deref(),
+    )
+    .expect("the built-in ladder names modes the table lacks");
+    assert!(why.contains("mode_ladder"), "{why}");
+}
+
+#[test]
+fn a_custom_table_with_the_built_in_preamble_is_flagged() {
+    let why = mode_mismatch(
+        &design_table(),
+        &["design".to_string()],
+        Some(mode::describe::modes_preamble().as_str()),
+    )
+    .expect("the built-in preamble describes other modes");
+    assert!(why.contains("modes_preamble"), "{why}");
+}
+
+#[test]
+fn matching_mode_knobs_pass() {
+    let ladder = ["design".to_string()];
+    assert_eq!(
+        mode_mismatch(&design_table(), &ladder, Some("design: edit")),
+        None
+    );
+    assert_eq!(mode_mismatch(&design_table(), &ladder, None), None);
+    let b = bare();
+    let builtin = ModeTable::builtin().expect("built-in modes parse");
+    assert_eq!(
+        mode_mismatch(
+            &builtin,
+            &b.config.mode_ladder,
+            b.config.modes_preamble.as_deref()
+        ),
+        None
+    );
+}

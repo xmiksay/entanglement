@@ -12,9 +12,9 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use entanglement_core::{
-    AgentCatalog, AuxLlmResolver, Catalog, FileReverter, GenerationParams, GenerationResolver,
-    ModelPricing, ModelResolver, PermissionProfile, SessionId, SystemPromptResolver,
-    ToolSpecResolver, UnknownSession, WirePolicy, WorkdirResolver,
+    Agent, AgentCatalog, AuxLlmResolver, Catalog, FileReverter, GenerationParams,
+    GenerationResolver, ModelPricing, ModelResolver, PermissionProfile, SessionId,
+    SystemPromptResolver, ToolSpecResolver, UnknownSession, WirePolicy, WorkdirResolver,
 };
 
 use super::EngineBuilder;
@@ -177,9 +177,20 @@ impl EngineBuilder {
 /// The executor's knobs ([`ToolExecutorBuilder`][crate::tool_runner::ToolExecutorBuilder]).
 impl EngineBuilder {
     /// The mode table the session's mode resolves against. Default: the
-    /// built-in modes.
+    /// built-in modes. Set [`Self::mode_ladder`] and [`Self::modes_preamble`]
+    /// to match it — [`Self::build`] warns when they still name or describe
+    /// other modes.
     pub fn mode_table(mut self, table: Arc<ModeTable>) -> Self {
+        self.mode_table = Some(table.clone());
         self.executor = self.executor.mode_table(table);
+        self
+    }
+
+    /// The session→[`Agent`] map the executor folds `SessionStarted`/
+    /// `AgentChanged` into — share it with a resolver that grades by the
+    /// session's agent. Default: private.
+    pub fn active(mut self, active: Arc<Mutex<HashMap<SessionId, Agent>>>) -> Self {
+        self.executor = self.executor.active(active);
         self
     }
 

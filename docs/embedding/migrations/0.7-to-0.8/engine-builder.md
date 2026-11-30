@@ -49,8 +49,9 @@ engine.shutdown().await;  // stop the executor, close the engine, drain the tap
   the built-in modes' text to every system prompt and clamps spawn modes on
   the built-in ladder — what a bare `ToolExecutor` already graded by. An
   embedder with its own mode table sets both (`.mode_table(t)
-  .mode_ladder(..).modes_preamble(..)`); one that wants no preamble passes
-  `.modes_preamble(None)`. `build` validates the agent catalog, so a
+  .mode_ladder(..).modes_preamble(..)`) — `build` logs a warning when the
+  ladder names a mode the table lacks or the preamble is still the
+  built-in text; one that wants no preamble passes `.modes_preamble(None)`. `build` validates the agent catalog, so a
   catalog without `general` is an `Err` instead of the supervisor's
   synthesized fallback.
 - **`skutter` (not published):** the definition loaders lost their `_in`
@@ -71,7 +72,10 @@ What site and nexial can delete (audited read-only: site at `master`
   Arc::new(DbSink::new(db)))` chain with `.agents(profiles)`,
   `.grants(policy.clone())`, the two resolvers, `.model_resolver(..)`,
   `.generation_resolver(..)`, `.context_window(..)` and
-  `.idle_ttl(Some(IDLE_TTL))`. The `auto_compact: true` and
+  `.idle_ttl(Some(IDLE_TTL))`, plus `.active(policy.active_profiles())` —
+  the session→agent map `SitePolicy::profile_of` grades by; without it the
+  executor folds agents into a private map and the policy never sees a
+  profile. The `auto_compact: true` and
   `max_ambiguous_stop_retries: 2` lines it pins explicitly are the builder's
   defaults too. Its `tool_executor`/`persistence_task` fields collapse into
   one `Engine`.

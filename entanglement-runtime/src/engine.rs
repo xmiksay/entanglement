@@ -17,6 +17,7 @@ use std::time::Duration;
 use entanglement_core::{AgentCatalog, ConfigError, EngineConfig, Holly, LlmFactory};
 use tokio::task::JoinHandle;
 
+use crate::mode::ModeTable;
 use crate::persistence::{spawn_persistence_subscriber_with_sink, RecordSink};
 use crate::policy::PermissionResolver;
 use crate::tool_advertising::surface::{build_surface, tool_spec_resolver, SurfaceSources};
@@ -52,6 +53,9 @@ pub struct EngineBuilder {
     agents: Arc<RwLock<AgentCatalog>>,
     advertising: SharedAdvertisingState,
     executor: ToolExecutorBuilder,
+    /// The custom table [`Self::mode_table`] forwarded, kept to check the
+    /// engine-side ladder and preamble against it at [`Self::build`].
+    mode_table: Option<Arc<ModeTable>>,
 }
 
 impl Engine {
@@ -89,6 +93,7 @@ impl Engine {
             sink,
             agents: Arc::new(RwLock::new(AgentCatalog::new())),
             advertising: Arc::new(AdvertisingState::new()),
+            mode_table: None,
         }
     }
 
@@ -130,7 +135,13 @@ impl EngineBuilder {
             agents,
             advertising,
             executor,
+            mode_table,
         } = self;
+        if let Some(why) = mode_table.as_deref().and_then(|table| {
+            mode_mismatch(table, &config.mode_ladder, config.modes_preamble.as_deref())
+        }) {
+            tracing::warn!("Engine::builder: {why}");
+        }
         // A poisoned lock still holds a whole catalog: the writer replaces it
         // in one assignment.
         config.agents = agents
@@ -170,4 +181,27 @@ impl EngineBuilder {
             persistence,
         })
     }
+}
+
+/// Why the engine-side mode knobs (`mode_ladder`, `modes_preamble`) disagree
+/// with a custom mode table, if they do: the builder defaults them to the
+/// built-in modes, and nothing else ties them to a table set afterwards.
+fn mode_mismatch(table: &ModeTable, ladder: &[String], preamble: Option<&str>) -> Option<String> {
+    if let Some(name) = ladder.iter().find(|name| table.get(name).is_none()) {
+        return Some(format!(
+            "mode_ladder names `{name}`, which the custom mode_table lacks — set .mode_ladder(..) to match it"
+        ));
+    }
+    let builtin_names = table.names().count() == mode::BUILTIN_LADDER.len()
+        && table
+            .names()
+            .all(|name| mode::BUILTIN_LADDER.contains(&name));
+    if !builtin_names && preamble == Some(mode::describe::modes_preamble().as_str()) {
+        return Some(
+            "modes_preamble is still the built-in modes' text but the custom mode_table has other \
+             modes — set .modes_preamble(..) to describe them, or None"
+                .to_string(),
+        );
+    }
+    None
 }

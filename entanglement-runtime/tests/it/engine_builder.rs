@@ -4,6 +4,7 @@
 //! it.
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -169,4 +170,40 @@ async fn a_catalog_without_general_is_refused() {
     .agents(AgentCatalog::default())
     .build();
     assert!(matches!(built, Err(ConfigError::MissingDefaultAgent)));
+}
+
+/// `.active(map)` hands the executor the caller's session→agent map, so a
+/// resolver that grades by agent reads what the executor folds in.
+#[tokio::test]
+async fn the_active_map_is_the_callers() {
+    let active = Arc::new(Mutex::new(HashMap::new()));
+    let engine = Engine::builder(
+        Arc::new(|| Box::new(entanglement_core::EchoLlm) as Box<dyn Llm>),
+        clock_tools(),
+        Arc::new(AllowAll),
+        Arc::new(MemorySink::default()),
+    )
+    .active(active.clone())
+    .build()
+    .expect("the default config is valid");
+
+    let sid = SessionId::new("s1");
+    let mut events = engine.holly().subscribe();
+    engine
+        .holly()
+        .send(InMsg::prompt(sid.clone(), "hi"))
+        .await
+        .unwrap();
+    loop {
+        let ev = tokio::time::timeout(Duration::from_secs(5), events.recv())
+            .await
+            .expect("turn never finished")
+            .expect("outbox closed");
+        if matches!(ev, OutEvent::Done { session, .. } if session == sid) {
+            break;
+        }
+    }
+    let agent = active.lock().unwrap().get(&sid).map(|a| a.name.clone());
+    assert_eq!(agent.as_deref(), Some("general"));
+    engine.shutdown().await;
 }

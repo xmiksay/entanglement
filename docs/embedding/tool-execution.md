@@ -60,8 +60,9 @@ name:
 | `live_skills(Arc<RwLock<Arc<SkillRegistry>>>)` / `skill_resolver(..)` | empty registry / none |
 | `base(PermissionProfile)` | allow-all ceiling (no clamp — same as an absent `permissions:`) |
 | `grants(Arc<dyn GrantStore>)` | `InMemoryGrantStore` — `Always` grants last for the executor's lifetime; the library never writes a grants file (#966) |
-| `mode_table(Arc<ModeTable>)` | `ModeTable::builtin()` |
+| `mode_table(Arc<ModeTable>)` | `ModeTable::builtin()`. With your own table set `mode_ladder` and `modes_preamble` too: `build` logs a warning when the ladder names a mode the table lacks, or the preamble is still the built-in modes' text |
 | `perm_modes(..)` | a private map. **A resolver that grades by mode must get the same `Arc` via `.perm_modes(..)`** — otherwise the executor folds `ModeChanged` into its private map and your resolver silently grades from a map that never changes; `ModeResolver::new(modes.clone(), ..)` + `.perm_modes(modes)` is the pattern ([`embedded_lifecycle.rs`](../../entanglement-runtime/examples/embedded_lifecycle.rs)) |
+| `active(Arc<Mutex<HashMap<SessionId, Agent>>>)` | a private map. The executor folds each session's agent into it from `SessionStarted`/`AgentChanged` (and every `ToolExec`); a resolver that grades by the session's agent must get the same `Arc` — `ResolveCtx` carries no agent |
 | `root(PathBuf)` | none — path arguments grade verbatim and plans resolve against the cwd. The library keeps no containment: a tool that must stay inside a root checks it itself or through your resolver (`skutter`'s `host::EscapeResolver` returns `Grade::ask_keyed(..)` for an out-of-root path, #968) |
 | `jobs` / `retained` / `scripts` / `plan_files` | private registries (share them with your exec tool/plans watcher if you wire those) |
 | `mcp_scopes(Arc<McpScopes>)` | none — no session sees an MCP server; this is the one MCP attach route (#941) |
@@ -76,7 +77,7 @@ shows which tools a session was advertised.
 
 **The lower layer stays public.** `Holly::spawn(EngineConfig)`,
 `tool_runner::ToolExecutor::builder(&holly, tools)` (the same executor
-setters plus `active`/`discovery`/`resolver`, `.spawn()`) and
+setters plus `discovery`/`resolver`, `.spawn()`) and
 `persistence::spawn_persistence_subscriber_with_sink` are what the builder
 composes. Reach for them only for a head that runs its own tool execution
 or none; the integration suites drive them to test one part in isolation.
