@@ -4,7 +4,7 @@ use entanglement_core::{EchoLlm, Llm, Permission, PermissionProfile};
 use entanglement_runtime::http_gate::HttpGate;
 use entanglement_runtime::policy::ModeResolver;
 
-use super::build_then_check_scopes;
+use super::{build_then_check_scopes, http_gate};
 use crate::config::Config;
 use crate::engine_setup::default_tools::startup_registry;
 use crate::mode::ModeTable;
@@ -54,9 +54,33 @@ async fn the_scope_check_sees_the_http_tool_the_build_registers() {
         resolver,
         Arc::new(crate::persistence::FileSink::new(store)),
     )
-    .http_gate(Arc::new(HttpGate::new(Default::default())));
+    .http_gate(Arc::new(HttpGate::default()));
     let (engine, warned) = build_then_check_scopes(builder, &tools, &config).unwrap();
     engine.shutdown().await;
     assert!(tools.read().unwrap().contains("http"));
     assert_eq!(warned, 1, "only `mcp__gh__create(foo)` can never match");
+}
+
+/// #976: the library takes the `${VAR}` lookup from the embedder; `skutter`
+/// hands it the process env, so `http_auth` expands as in 0.7.
+#[test]
+fn http_auth_vars_resolve_from_the_process_env() {
+    let var = "ENTANGLEMENT_TEST_BOOT_HTTP_AUTH_TOKEN";
+    std::env::set_var(var, "env-value");
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("config.yml");
+    std::fs::write(
+        &file,
+        format!("http_auth:\n  api.example.com:\n    headers: {{X-Key: \"${{{var}}}\"}}\n"),
+    )
+    .unwrap();
+    let config = Config::load_with(dir.path(), Some(&file)).unwrap();
+    let creds = http_gate(&config)
+        .credentials_for("https://api.example.com/x")
+        .unwrap();
+    std::env::remove_var(var);
+    assert_eq!(
+        creds.headers,
+        [("X-Key".to_string(), "env-value".to_string())]
+    );
 }

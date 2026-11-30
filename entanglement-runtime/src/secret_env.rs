@@ -1,7 +1,8 @@
 //! Environment variables no child process may inherit (ADR-0227): the
-//! `${VAR}`s `http_auth` credentials reference. The managed `.env` exports
-//! them into this process so the `http` tool can resolve them at send time —
-//! but a `bash("printenv GITHUB_TOKEN")` must not read them back, and neither
+//! `${VAR}`s `http_auth` credentials reference. An embedder whose secret
+//! lookup reads the process env (`skutter`: its managed `.env` exports them
+//! here) needs them resolvable at send time — but a
+//! `bash("printenv GITHUB_TOKEN")` must not read them back, and neither
 //! may a hook, an MCP stdio server, the status-line command or any other
 //! child. Process-wide because every spawn site must apply it and the set is
 //! fixed by whoever builds an [`crate::http_gate::HttpGate`]; the provider

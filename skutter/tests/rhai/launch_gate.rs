@@ -25,6 +25,7 @@ let h = ""; try { h = http("GET", "https://127.0.0.1:9/x"); } catch (e) { h = e;
 fn credentialed() -> Arc<HttpGate> {
     Arc::new(HttpGate::new(
         serde_yaml::from_str("127.0.0.1: {headers: {X-Key: s3cret}}").unwrap(),
+        |_| None,
     ))
 }
 

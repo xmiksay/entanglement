@@ -134,12 +134,10 @@ impl Tool for HttpTool {
         if has_userinfo(&input.url) {
             bail!("http: a URL with embedded credentials (user@host) is refused");
         }
-        let auth = match self.gate.entry_for_url(&input.url) {
-            Some(entry) => entry
-                .resolve(|var| std::env::var(var).ok())
-                .map_err(|e| anyhow::anyhow!("http: {e}"))?,
-            None => Default::default(),
-        };
+        let auth = self
+            .gate
+            .credentials_for(&input.url)
+            .map_err(|e| anyhow::anyhow!("http: {e}"))?;
         let (credentials, secrets) = (auth.headers, auth.secrets);
         let origin = scheme_and_host(&input.url).map(|(_, host)| host);
         let req = HttpRequest {
@@ -310,6 +308,7 @@ mod tests {
                 "example.com: {headers: {X-Key: \"${ENTANGLEMENT_TEST_UNSET_VAR}\"}}",
             )
             .unwrap(),
+            |_| None,
         );
         HttpTool::new(Arc::new(gate)).unwrap()
     }

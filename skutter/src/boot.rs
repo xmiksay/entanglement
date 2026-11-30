@@ -282,10 +282,7 @@ fn wire_engine(inputs: WireInputs<'_>) -> Result<Wired> {
     );
     // The credentialed-`http()` gate (ADR-0227): `http_auth:` is user-layer
     // only; the executor registers the script-only `http` tool over it.
-    let http_gate = Arc::new(
-        entanglement_runtime::http_gate::HttpGate::new(user_config.http_auth.clone())
-            .with_untrusted_rules(user_config.untrusted_http_rules.clone()),
-    );
+    let http_gate = Arc::new(http_gate(user_config));
     let attendance = entanglement_runtime::attendance::Attendance::new();
     let sessions = crate::user_dirs::session_store(cwd);
     let mut builder = Engine::builder(
@@ -372,4 +369,14 @@ fn build_then_check_scopes(
     let registry = tools.read().expect("tool registry lock poisoned");
     let warned = user_config.warn_unscopable_rules(&registry);
     Ok((engine, warned))
+}
+
+/// The credentialed-`http()` gate over `config.yml`'s `http_auth:`. Its
+/// `${VAR}`s resolve from this process's env, where the managed `.env`
+/// lands at startup — the library takes the lookup from us (#976).
+fn http_gate(user_config: &config::Config) -> entanglement_runtime::http_gate::HttpGate {
+    entanglement_runtime::http_gate::HttpGate::new(user_config.http_auth.clone(), |var| {
+        std::env::var(var).ok()
+    })
+    .with_untrusted_rules(user_config.untrusted_http_rules.clone())
 }

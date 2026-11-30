@@ -221,9 +221,9 @@ mod tests {
     fn summarize(tool: &str, input: &str) -> String {
         let mut tools = crate::test_tools::stub_tools();
         tools.register(
-            crate::http_tool::HttpTool::new(std::sync::Arc::new(crate::http_gate::HttpGate::new(
-                Default::default(),
-            )))
+            crate::http_tool::HttpTool::new(std::sync::Arc::new(
+                crate::http_gate::HttpGate::default(),
+            ))
             .expect("http client builds"),
         );
         args_summary(&tools, tool, input)

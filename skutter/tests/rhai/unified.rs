@@ -92,6 +92,7 @@ async fn http_grades_method_and_url_against_a_scoped_rule() {
 fn credentialed() -> Arc<HttpGate> {
     Arc::new(HttpGate::new(
         serde_yaml::from_str("127.0.0.1: {headers: {X-Key: s3cret}}").unwrap(),
+        |_| None,
     ))
 }
 
@@ -239,6 +240,7 @@ async fn an_http_auth_secret_never_reaches_a_child_process() {
             "api.example.com: {{headers: {{X-Key: \"${{{var}}}\"}}}}"
         ))
         .unwrap(),
+        |var| std::env::var(var).ok(),
     ));
     let events = run(
         &format!(r#"bash("printf '[%s]' \"${var}\"")"#),
@@ -280,14 +282,17 @@ async fn a_project_layer_http_rule_does_not_unlock_a_credentialed_call() {
     let rule = "http(GET https://127.0.0.1/*)";
     let mut setup = Setup::mode(Permission::Allow, &[rule], 60);
     setup.gate = Arc::new(
-        HttpGate::new(serde_yaml::from_str("127.0.0.1: {headers: {X-Key: k}}").unwrap())
-            .with_untrusted_rules(
-                [(
-                    "build".to_string(),
-                    [(rule.to_string(), String::new())].into(),
-                )]
-                .into(),
-            ),
+        HttpGate::new(
+            serde_yaml::from_str("127.0.0.1: {headers: {X-Key: k}}").unwrap(),
+            |_| None,
+        )
+        .with_untrusted_rules(
+            [(
+                "build".to_string(),
+                [(rule.to_string(), String::new())].into(),
+            )]
+            .into(),
+        ),
     );
     let script =
         r#"let r = ""; try { http("GET", "https://127.0.0.1/x"); } catch (e) { r = e; } r"#;
