@@ -61,7 +61,7 @@
   a test never touches a file (#747, #966). `skutter` persists it to a
   **managed** file `<state dir>/grants.yml` (the managed-state dir,
   `${config_dir}/entanglement` unless `ENTANGLEMENT_STATE_DIR` relocates all
-  seven managed files, [ADR-0213](../../adr/archive/0213-prune-env-vars-and-catalog-knobs.md)) — a top-level `grants:` list of `{mode, rule}` entries with
+  six managed files, [ADR-0213](../../adr/archive/0213-prune-env-vars-and-catalog-knobs.md)) — a top-level `grants:` list of `{mode, rule}` entries with
   `tool(arg)` rule keys, merged under the file lock on each new grant and
   re-read on a check whenever its `(mtime, size)` moved, so another
   instance's grant (or a deleted line) counts at once (`FileGrantStore::at` takes an explicit path, or `None` for

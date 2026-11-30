@@ -169,7 +169,9 @@ below. What changes:
   path (`McpChanged` left `OutEvent` for `skutter`'s
   `CodingEvent::McpChanged` in #939, see
   [protocol split](protocol-split.md)). Drop the
-  `grants` argument from `LiveDefinitions::new`.
+  `grants` argument from `LiveDefinitions::new`. Since #941 a token store
+  goes on the scope (`McpScope::token_store`) and the roster and the
+  last-seen cache are gone — see [MCP scopes](mcp-scopes.md).
 
 ## Permission arguments come from the tool (#962)
 

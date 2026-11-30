@@ -167,13 +167,14 @@ rhai, and plan/tasks tools.
 
 `ToolExecutor::builder`'s required `tools` argument is a `SharedRegistry`
 (`Arc<std::sync::RwLock<ToolRegistry>>`, `ToolRegistry::shared()`), not an owned
-`ToolRegistry` — the seam a live MCP add/remove (#4) needs to mutate the
-dispatch table without restarting the engine. An owned registry converts with
+`ToolRegistry` — the seam a head's live tool change needs to mutate the
+dispatch table without restarting the engine (MCP tools never enter it: a
+session's scope overlays them per call, #941). An owned registry converts with
 `.shared()` (mirroring `.agents(catalog)` vs `.live_agents(shared)` for the
 agent catalog). The builder's grant store defaults to **in-memory**
 (`InMemoryGrantStore`, #747/#966 — the library never reads or writes a grants
 file); `skutter` passes the file-backed `state::FileGrantStore` from its
-`state::Stores` (built once at boot, with the MCP token and tool-name stores)
+`state::Stores` (built once at boot, with the MCP token store)
 to persist `Always` grants.
 `ToolRegistry` itself gains `unregister`/`unregister_prefix`/`contains`/
 `names` alongside `register`.
@@ -192,9 +193,9 @@ specs that aren't `ToolRegistry` entries (`discover::runtime_owned_specs(&regist
 bindings, #933)/discovery/`mcp`/… — and
 `subagent::agent_specs`), sorted by name and deduped.
 The resolver keeps the registry tools that set **`Tool::advertised`** (plus
-every route spec) and snapshots that one surface per session ([ADR-0226](../../adr/archive/0226-one-advertised-surface-mcp-envelope-registered-is-available.md), §One advertised surface in [one surface](one-surface.md)) — dynamic
-tools (MCP, script-only built-ins) stay registered and dispatchable, just
-absent from the advertised array.
+every route spec) and snapshots that one surface per session ([ADR-0226](../../adr/archive/0226-one-advertised-surface-mcp-envelope-registered-is-available.md), §One advertised surface in [one surface](one-surface.md)) — script-only
+built-ins stay registered and dispatchable, just absent from the advertised
+array, and MCP tools are dispatchable through the session's scope.
 Because core advertises the resolver's output verbatim now — there is no
 more per-agent mask, and the session's permission mode enforces
 only at dispatch — **this resolver is the only thing

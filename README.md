@@ -59,7 +59,7 @@ policy, dynamic per-session tool/prompt resolvers, hibernate/resume, and
 approval-across-restart semantics, backed by three compiling examples —
 [`embedded.rs`](entanglement-runtime/examples/embedded.rs),
 [`embedded_lifecycle.rs`](entanglement-runtime/examples/embedded_lifecycle.rs),
-and [`mcp_http.rs`](entanglement-runtime/examples/mcp_http.rs).
+and [`mcp_scopes.rs`](entanglement-runtime/examples/mcp_scopes.rs).
 
 ## Agents and permission modes
 
@@ -192,8 +192,8 @@ scripting tool is native in every build, `--no-default-features` included
 (#933). The library binds no file or process function; `skutter`'s host
 tools declare `read`/`glob`/`grep`/`edit`/`write`/`bash` as script
 functions. Every call a script makes goes through the
-same permission path as a direct one, MCP tools are callable as
-`mcp::<server>::<tool>(…)`, a skill can ship a `lib.rhai`, and `http()` can
+same permission path as a direct one, a connected MCP server's tools are
+callable as `mcp::<server>::<tool>(…)`, a skill can ship a `lib.rhai`, and `http()` can
 attach credentials the user maps per host in `config.yml` `http_auth:` (never
 visible to the model; the first use per host is always approved,
 [ADR-0227](docs/adr/archive/0227-one-binding-path-namespaces-http-skill-libraries.md)). `web_fetch` reads a public http(s) page as
@@ -215,7 +215,7 @@ Dependency direction is `provider (leaf) ← core ← runtime ← skutter`
 | `entanglement-provider` | **leaf** crate owning the LLM ABI: the `Llm` **trait** + DTOs (`LlmRequest`/`Event`/`Stream`, `LlmFactory`, `ToolCall`/`ToolSpec`) + wire `Message`; z.ai/OpenAI/Ollama + Anthropic + native Gemini clients (#309), built only from a catalog entry + key (`factory_for`, #940); connection pool, retry, rate-limit, reasoning stream. Usable **standalone** for raw LLM queries. | no `entanglement-*` deps; owns `reqwest`. |
 | `entanglement-core` | actor engine: `Holly`, `InMsg`/`OutEvent`, agent turn loop, `Context`. Advertises tool *schemas* (`ToolSpec`) only — holds no executable tools. Depends on provider, drives `dyn Llm`, re-exports the ABI. | **No UI/web-server deps** (`clap`/`axum`/`crossterm`/`ratatui` forbidden); `reqwest` is transitive via provider (ADR-0053). Enforced via `make tree`. |
 | `entanglement-runtime` | the embeddable library: the `Tool` **trait** + `ToolRegistry` (moved from core, ADR-0059), tool execution + permission dispatch (✅ #58/#59/#206), approval, sub-agents, sessions + persistence; ships no host tool and keeps no filesystem-root logic (#968); reads no config or env file — the embedder hands it plain values (#967). No binary (#931). Feature-gated `provider`/`mcp-http` (both default); `--no-default-features` is the lean build (ADR-0025). The `rhai` script tool is native and binds no file or process function of its own (#933). | no CLI/TUI/web-server deps in the default or the lean build; `make check-lean` enforces. |
-| `skutter` | the coding CLI (binary `skutter`, not published): every head (stdio ✅, TUI ✅, WS ✅ #153), the host tools with their containment, escape-root check, `/cd` and bubblewrap sandbox (#968), user slash commands, lifecycle hooks (#964), the file-backed grants, MCP token/tool-name and escape-root stores (#966), the layered `config.yml`, managed pin files, definitions watcher and key writer (#967), `inspect`, `sessions`, `config set-key`. Selects the concrete provider + glues it to core (#931). | built on the runtime's public API only. |
+| `skutter` | the coding CLI (binary `skutter`, not published): every head (stdio ✅, TUI ✅, WS ✅ #153), the host tools with their containment, escape-root check, `/cd` and bubblewrap sandbox (#968), user slash commands, lifecycle hooks (#964), the file-backed grants, MCP token and escape-root stores (#966), the layered `config.yml`, managed pin files, definitions watcher and key writer (#967), `inspect`, `sessions`, `config set-key`. Selects the concrete provider + glues it to core (#931). | built on the runtime's public API only. |
 
 ## Install
 
@@ -347,8 +347,7 @@ config error.
 
 The few remaining environment knobs beyond provider keys/models:
 `ENTANGLEMENT_STATE_DIR` relocates every file skutter manages for you (grants,
-model/generation/aux pins, escape-root grants, MCP OAuth tokens, the
-last-seen MCP tool-name cache) in one go,
+model/generation/aux pins, escape-root grants, MCP OAuth tokens) in one go,
 and `ENTANGLEMENT_DEBUG=bodies,echo,no-shared-state` switches on developer
 diagnostics. Knobs retired in 0.7 are no longer read, with no warning; a
 retired config key is a parse error (see the

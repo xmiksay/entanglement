@@ -78,8 +78,8 @@ and [ADR-0007](../adr/archive/0007-streaming-llm-and-provider-crate.md)): provid
   writer (`config`, `watch`, #967), the on-disk session store with its file
   sink, `ReplayFrom` answerer and per-write backups, file-based agent and
   skill definitions with the system-prompt assembly, the aux models (session
-  titles, the narrator), the global MCP roster with live add/remove and the
-  OAuth flows (#932), `inspect`, the log setup and `config set-key`, built on
+  titles, the narrator), its one MCP scope over the `mcp:` map with live
+  add/remove and the OAuth flows (#932, #941), `inspect`, the log setup and `config set-key`, built on
   the runtime's public API only. Its library (`host`, `serve`,
   `slash_commands`, `hooks`, `state`, `config`, `watch`, `session_store`,
   `persistence`, `history`, `file_backup`, `agents`, `skills`, `layers`,

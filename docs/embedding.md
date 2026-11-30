@@ -14,12 +14,12 @@ multi-tenant policy seam in
 the dynamic-resolver and hibernate/resume lifecycle seams in
 [`entanglement-runtime/examples/embedded_lifecycle.rs`](../entanglement-runtime/examples/embedded_lifecycle.rs)
 (`cargo run -p entanglement-runtime --example embedded_lifecycle
---no-default-features`), and the streamable-HTTP MCP transport in
-[`entanglement-runtime/examples/mcp_http.rs`](../entanglement-runtime/examples/mcp_http.rs)
-(`cargo run -p entanglement-runtime --example mcp_http --features mcp-http`) —
+--no-default-features`), and attaching an MCP server through a scope in
+[`entanglement-runtime/examples/mcp_scopes.rs`](../entanglement-runtime/examples/mcp_scopes.rs)
+(`cargo run -p entanglement-runtime --example mcp_scopes --features mcp-http`) —
 none need a provider key, running against the built-in `EchoLlm`. `make
 lint`/`make check-lean` run `clippy --all-targets` over all three on every
-change (`mcp_http.rs` only under `lint`, since `mcp-http` is compiled out of
+change (`mcp_scopes.rs` only under `lint`, since `mcp-http` is compiled out of
 the lean `--no-default-features` build the other two target — see [§6](embedding/approvals-mcp-multi-user.md)),
 so the snippets quoted here can't silently drift from the real API.
 

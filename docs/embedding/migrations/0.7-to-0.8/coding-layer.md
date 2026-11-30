@@ -51,7 +51,9 @@ unchanged.
   `AvailableMcp::clear_connect_failure` are public, for a head's own connect
   paths; `exec_scope::{ExecScope, current_exec_scope, without_exec_seq}` are
   public, so an embedder's file tools can tie a change to its `ToolExec`;
-  `env_date::today_utc` (the date form the `<env>` pins use).
+  `env_date::today_utc` (the date form the `<env>` pins use). The MCP items
+  in this and the previous bullet are gone again since #941 — see
+  [MCP scopes](mcp-scopes.md).
 - **Changed API:** the `provider` feature gates only the throttle relay.
   `skutter`'s `PromptContext::load_with(root, scratch: Option<PathBuf>)` and
   `EnvBlock::detect(root, scratch)` take the scratch dir instead of a

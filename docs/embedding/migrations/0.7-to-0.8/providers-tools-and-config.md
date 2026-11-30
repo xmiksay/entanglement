@@ -30,6 +30,8 @@ box. What an embedder or user has to change:
     `McpClient::connect(server, cfg, secret_env, http)`,
     `McpClient::connect_with_auth(server, cfg, secret_env, auth, http)`. Drop
     the trailing `None`.
+  - Since #941 `AvailableMcp`, `mcp::HttpClient` and `McpClient` are gone
+    from the runtime's API altogether — see [MCP scopes](mcp-scopes.md).
 - **Wire:** `McpServerStatus.state` (retired by ADR-0226, always `None`) is
   gone. An old log carrying it still deserializes — the field is ignored.
 - **Config:** a `providers.yml` provider entry with `mcp_servers:` is now

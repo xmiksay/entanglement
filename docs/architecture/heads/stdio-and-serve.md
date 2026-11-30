@@ -122,9 +122,9 @@ split, pluggable persistence/policy, approval-across-restart) is covered in
   persisted `/aux-model` pins (`aux-models.yml`); `inspect mcp-tokens` prints
   which MCP servers hold a stored OAuth credential (`mcp-tokens.yml`,
   ADR-0153), redacted — never a token value; `inspect mcp` prints the resolved
-  MCP server roster (the user `mcp:` map) — every registered server with its
-  transport, description, OAuth posture
-  and last-seen tool names (registered = available, nothing connects at startup,
+  MCP servers (the user `mcp:` map) — every enabled server with its
+  transport, description and OAuth posture, then any a tool-name clash
+  knocks out (registered = available, nothing connects at startup,
   [ADR-0226](../../adr/archive/0226-one-advertised-surface-mcp-envelope-registered-is-available.md));
   `inspect session <id>` folds one **root** session's persisted log into its
   resolved agent/model/name — session state with no managed file of its
@@ -210,7 +210,7 @@ split, pluggable persistence/policy, approval-across-restart) is covered in
 ### `skutter`'s coding protocol extension (#939)
 
 The engine's `InMsg`/`OutEvent` carry only what an embedder uses. The frames
-only `skutter` answers — the global MCP roster's admin ops and the
+only `skutter` answers — its MCP scope's admin ops and the
 session-log history query — are its own protocol, `skutter::protocol`:
 
 ```

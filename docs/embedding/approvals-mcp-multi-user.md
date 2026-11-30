@@ -43,39 +43,39 @@ rather not call `hibernate` yourself.
 drives the whole `hibernate` → `pair_records` → `resume` → continue round-trip
 against its own `RecordSink`.
 
-## 6. Attaching MCP servers programmatically
+## 6. Attaching MCP servers
 
-The YAML `mcp:` config section (`mcp::AvailableMcp::from_config`, connected
-lazily on first use — [ADR-0067](../adr/archive/0067-mcp-client-as-runtime-tool-provider.md),
-[ADR-0226](../adr/archive/0226-one-advertised-surface-mcp-envelope-registered-is-available.md)) is one static
-`command`/`url` per server, shared by every session — not what a multi-tenant
-embedder needs when each tenant has their own remote server or their own
-per-user auth token. `mcp::HttpClient::connect(server, url, headers, http)`
-([ADR-0080](../adr/archive/0080-mcp-streamable-http-transport.md), behind the `mcp-http`
-feature) is public for exactly this: build a client straight from a token you
-already looked up (`http` is the shared endpoint pool), wrap it in
-`McpClient::Http`, and register its tools with
-`McpTool::new(client, server, def, capabilities)` into any `ToolRegistry` — the same runtime
-tool-provider path a YAML-configured server goes through, with zero core
-change and no config file in the middle.
+An embedder attaches MCP servers one way only (#941): an `mcp::McpScopes`
+handed to `ToolExecutor::builder(..).mcp_scopes(scopes)`. Its resolver maps
+each session to an `McpScope` — a cache key, a server set in the config
+`mcp:` shape (`McpServerConfig`: `command` XOR `url` picks the transport,
+[ADR-0080](../adr/archive/0080-mcp-streamable-http-transport.md); per-server
+`headers`, an `oauth:` block, `capabilities:` hints) and an optional
+credential slice. Nothing connects until a session's first `mcp_tools` read
+or `mcp(...)` call on a server
+([ADR-0067](../adr/archive/0067-mcp-client-as-runtime-tool-provider.md),
+[ADR-0226](../adr/archive/0226-one-advertised-surface-mcp-envelope-registered-is-available.md)),
+which connects it for that scope over the shared endpoint pool. A session
+the resolver leaves out sees no MCP server. There is no global roster to fill
+and no client to build: the transports, `McpTool` and `McpClient` are
+crate-private.
 
-```rust
-let http = HttpClient::connect("acme", &url, &per_tenant_headers, pool.clone()).await?;
-let client: Arc<McpClient> = Arc::new(McpClient::Http(http));
-for def in client.list_tools().await? {
-    registry.register(McpTool::new(client.clone(), "acme", def, &HashMap::new()));
-}
+A single-user head returns the same scope for every session:
+
+```rust,ignore
+let servers: HashMap<String, McpServerConfig> = my_config.mcp.clone();
+let scopes = McpScopes::new(Arc::new(move |_session| {
+    Some(McpScope { key: "local".into(), servers: servers.clone(), token_store: None })
+}), http_client.clone(), catalog.key_envs());
 ```
 
-[`examples/mcp_http.rs`](../../entanglement-runtime/examples/mcp_http.rs) compiles
-this path on every `make lint` run (it needs `mcp-http`, on by default, so it
-can't ride the lean `--no-default-features` build the other two examples
-target); set `MCP_HTTP_URL` to actually connect it to a server.
-
-Hand-registering like this shares one client across every session. When each
-*user* needs their own servers and credentials routed per session, use the
-managed seam instead — `mcp::scoped::McpScopes` in §7 (#684) does the caching,
-lazy connecting, and per-session discovery/dispatch replacement for you.
+Per-tenant headers or tokens go in the scope's server entries (or its
+`token_store`), looked up by the resolver from your own in-memory state —
+§7 shows the per-user shape.
+[`examples/mcp_scopes.rs`](../../entanglement-runtime/examples/mcp_scopes.rs)
+compiles this path on every `make lint` run (it needs `mcp-http`, on by
+default, so it can't ride the lean `--no-default-features` build the other
+two examples target); set `MCP_HTTP_URL` to actually connect it to a server.
 
 ## 7. Multi-user: per-user providers, permissions, tokens
 
@@ -147,15 +147,14 @@ seam implementations over it. Per seam:
   user_token_store.save(&user, "kb", &auth)?;
   ```
 
-- **Per-user MCP connections** — `mcp::scoped::McpScopes`
-  ([ADR-0188](../adr/archive/0188-session-keyed-per-user-mcp-scopes.md)) routes a scoped
-  session's `mcp__*` calls over that user's own servers and credentials
-  (replace semantics — the global MCP set disappears for scoped sessions;
-  same-named servers across users stay distinct via the `(scope key, server)`
-  connection cache). Close an `McpScopeResolver` over your session→user map,
-  and hand the `McpScopes` to `ToolExecutor::builder(..).mcp_scopes(scopes)`
-  (leaving the setter out keeps single-user behavior). MCP schemas are never
-  advertised ([ADR-0226](../adr/archive/0226-one-advertised-surface-mcp-envelope-registered-is-available.md)), so there is no spec overlay to wire: a scoped
+- **Per-user MCP connections** — `mcp::McpScopes`
+  ([ADR-0188](../adr/archive/0188-session-keyed-per-user-mcp-scopes.md), §6)
+  routes a session's `mcp__*` calls over that user's own servers and
+  credentials (same-named servers across users stay distinct via the
+  `(scope key, server)` connection cache). Close an `McpScopeResolver` over
+  your session→user map, and hand the `McpScopes` to
+  `ToolExecutor::builder(..).mcp_scopes(scopes)`. MCP schemas are never
+  advertised ([ADR-0226](../adr/archive/0226-one-advertised-surface-mcp-envelope-registered-is-available.md)), so there is no spec overlay to wire: a
   session's `list_mcp`/`mcp_tools` resolve through its scope and its
   `mcp(...)` calls dispatch over it.
 
@@ -179,10 +178,12 @@ seam implementations over it. Per seam:
   whose slice holds no token fails the call with
   ``MCP server `name` requires authorization for this user; …`` — catch that
   string shape to prompt the user through the `WebFlow` handlers above.
-  Capability hints (`capabilities:` on a scope's server entries) don't reach
-  the in-tree profile expansion, which is process-global — fold
+  Capability hints (`capabilities:` on a scope's server entries) set each
+  MCP tool's capability, and the dispatch hands it to your resolver in
+  `ResolveCtx::capabilities` (#941), so a mode's `read`/`write` class rules
+  grade a scope's tools like any other; fold
   `mcp::capability_index(&scope.servers)` into your own per-user
-  `PermissionResolver` if you grade by capability.
+  `PermissionResolver` only if it expands capability-named rules itself.
 - **Your own tools with per-call grading**
   ([ADR-0249](../adr/archive/0249-in-process-mcp-servers-and-per-session-skills.md)) —
   register one native `Tool` (e.g. `invoke`) that dispatches to your internal

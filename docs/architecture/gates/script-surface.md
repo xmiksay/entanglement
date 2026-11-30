@@ -10,8 +10,8 @@
 core). A model call takes both; a script binding takes only `run` and gets
 its outcome over the bridge (`script::service`), so core never sees a nested
 call. The ladder (`dispatch/gates.rs`): script reachability → resolve the
-tool (`dispatch/resolve.rs`: scoped MCP overlay, lazy connect — a script waits
-on it no longer than its budget, §Dispatch-time lazy connect) → `Control` bypass
+tool (`dispatch/resolve.rs`: the session's MCP scope overlay, lazy connect — a
+script waits on it no longer than its budget, §Dispatch-time lazy connect) → `Control` bypass
 (every Control-only tool but `agent`/`agent_send`, ADR-0232) →
 grade + grants (an embedder's resolver runs inside the grade — `skutter`'s
 `pre_tool_use` veto, [§9](hooks-and-seams.md), and its escape-root check,
@@ -54,11 +54,10 @@ out. A
 resumed transcript shows the script's call and result without them.
 
 **Namespaces** (`script::namespaces`), generated per run:
-`mcp::<server>::<tool>(#{…})` for every tool of a connected server — and, for
-an unscoped session, the last-seen tools of an unconnected one, which the
-call connects lazily — graded and executed under the real
-`mcp__<server>__<tool>` name; a scoped session lists only its scope's servers
-and never the shared cache (ADR-0188). `skill::<skill>::<fn>(…)` for every
+`mcp::<server>::<tool>(#{…})` for every tool of a server of the session's
+MCP scope connected at launch (ADR-0188, #941; `mcp_tools` or an `mcp(...)`
+call connects one) — graded and executed under the real
+`mcp__<server>__<tool>` name. `skill::<skill>::<fn>(…)` for every
 skill's `lib.rhai` — every skill is model-visible, there is no hidden-skill
 filter ([ADR-0229](../../adr/archive/0229-every-skill-is-model-visible-user-only-removed.md)). Identifier mapping (`rhai_ident`): non-identifier
 characters → `_`, a result with no letter before its first digit (or no

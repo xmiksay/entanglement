@@ -34,26 +34,26 @@ let executor = ToolExecutor::builder(&holly, tools.shared()) // Holly + SharedRe
 | `perm_modes(..)` / `active(..)` | private maps. **A custom `.resolver(..)` (or sandbox resolver) that reads a mode map must get the same `Arc` via `.perm_modes(..)`** — otherwise the executor folds `ModeChanged` into its private map and your resolver silently grades from a map that never changes |
 | `root(PathBuf)` | none — path arguments grade verbatim and plans resolve against the cwd. The library keeps no containment: a tool that must stay inside a root checks it itself or through your resolver (`skutter`'s `host::EscapeResolver` returns `Grade::ask_keyed(..)` for an out-of-root path, #968) |
 | `jobs` / `retained` / `scripts` / `plan_files` | private registries (share them with your exec tool/plans watcher if you wire those) |
-| `mcp_scopes(Arc<McpScopes>)` | none — single-user MCP |
+| `mcp_scopes(Arc<McpScopes>)` | none — no session sees an MCP server; this is the one MCP attach route (#941) |
 | `http_gate(Arc<HttpGate>)` | no `http` tool — set it to enable the script `http()` binding; the builder registers the tool over this gate (ADR-0227) |
 | `workdirs(SessionWorkdirs)` | private — share it with your search tools so they list relative to a session's workdir (ADR-0224) |
 | `catalog(Arc<Catalog>)` | none — `list_models` and `agent`'s `model` validation report "no catalog configured" |
-| `discovery(DiscoverySurface)` | `DiscoverySurface::default()` (private advertising state, empty MCP roster) |
+| `discovery(DiscoverySurface)` | `DiscoverySurface::default()` (private advertising state and loop-breaker) |
 | `attendance(Attendance)` | private — nobody watches, so a mode's `question_timeout` alone decides. Share it with your heads: a head that answers cards registers a `Watcher` (`watch_all()`, or `watcher()` + `attend(&session)`) for as long as it is attached, and that session and its sub-agents then park every `Ask` with no deadline (ADR-0247); pass the same value to `serve::router` |
 
 **Persisted grants are the head's.** The library keeps grants in memory; a
 head that wants `Always` approvals to outlive the process implements
 `GrantStore` over its own storage and passes it — `skutter` passes its
 file-backed `state::FileGrantStore` (the managed `grants.yml`) from the
-`state::Stores` it builds at boot. The same holds for MCP state: `AvailableMcp` keeps OAuth
-credentials and last-seen tool names in memory unless the head passes
-`.with_token_store(..)` / `.with_tool_cache(..)`. The global server roster
-answering `McpList`/`McpAdd`/`McpRemove`/`McpAuth` — frames of `skutter`'s
-own protocol, not the engine's (#939) — live add/remove and the
-OAuth browser/device flows are `skutter`'s (`skutter::mcp`, #932); an
-embedder connects through `AvailableMcp` or `McpScopes`, and a head that
-manages servers live builds on `mcp::connect_client` and
-`install_server`/`drop_server`.
+`state::Stores` it builds at boot. The same holds for MCP credentials: a
+scope's `token_store` is whatever `TokenStore` the head hands it
+(`mcp::InMemoryTokenStore` keeps them in memory). The server set answering
+`McpList`/`McpAdd`/`McpRemove`/`McpAuth` — frames of `skutter`'s own
+protocol, not the engine's (#939) — live add/remove and the OAuth
+browser/device flows are `skutter`'s (`skutter::mcp`, #932); an embedder
+attaches servers only through `McpScopes` (#941), and a head that manages
+servers live changes what its resolver returns, then calls
+`evict_scope` (and `McpScopes::connect` to try a server at once).
 
 **Undo/rewind is the head's** ([ADR-0212](../adr/archive/0212-undo-rewind-via-per-write-file-backups.md)).
 The library only scopes each dispatched call with its `ToolExec` seq

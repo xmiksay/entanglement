@@ -7,16 +7,18 @@
 Attach any external [MCP](https://modelcontextprotocol.io) tool server as a
 **runtime-side tool provider**, with **no core change**. Since the `Tool` trait +
 `ToolRegistry` live in the runtime (§ADR-0059), an external tool is the same shape
-as a host tool: a `dyn Tool` with a name, description, and `inputSchema`. The MCP
-client (`entanglement-runtime::mcp`) connects each server on first use,
-discovers its tools, and registers them into the same registry — so they ride
-the `ToolExec`/`ToolResult` round-trip (execution) unchanged, graded by the
-same permission modes as `read`/`bash`. Their schemas are **never advertised**
+as a host tool: a `dyn Tool` with a name, description, and `inputSchema`. The one
+attach route is a session's **MCP scope** (`mcp::McpScopes`, below, #941): the
+client (`entanglement-runtime::mcp`) connects a scope's server on first use,
+discovers its tools, and overlays them onto that session's dispatch snapshot —
+so they ride the `ToolExec`/`ToolResult` round-trip (execution) unchanged,
+graded by the same permission modes as `read`/`bash`. Their schemas are **never advertised**
 ([ADR-0226](../../adr/archive/0226-one-advertised-surface-mcp-envelope-registered-is-available.md)): the model lists servers with `list_mcp`, reads one server's catalog with
 `mcp_tools`, and calls through the `mcp(server, tool, args)` envelope.
 
-- **Transport (`mcp::client::McpClient`):** an enum over two concrete transports,
-  chosen per server by the `command` XOR `url` config (§ADR-0080/#312). `McpTool`
+- **Transport (`mcp::client::McpClient`, crate-private since #941):** an enum
+  over two concrete transports, chosen per server by the `command` XOR `url`
+  config (`McpServerConfig::transport`, §ADR-0080/#312). `McpTool`
   holds an `Arc<McpClient>` and only calls `list_tools`/`call_tool`, so it adapts
   whichever backs a server. Both share the handshake (`initialize` +
   `notifications/initialized`) then `tools/list` (discovery) / `tools/call`
@@ -75,10 +77,9 @@ same permission modes as `read`/`bash`. Their schemas are **never advertised**
     launch) in the runtime. The runtime therefore names no `reqwest` of its own;
     `mcp-http` is now a pure compile gate deciding whether the HTTP-MCP paths are
     built at all, and `reqwest` rides in via core→provider exactly as ADR-0025's
-    lean gate already sanctions. Re-exported as `mcp::HttpClient` under its
-    historical name, still **public** so an embedder can build a per-tenant client
-    with a per-user token and register its tools without the YAML path.
-    Every request rides the **shared per-endpoint pool** (✅ #559,
+    lean gate already sanctions. The runtime no longer re-exports it as
+    `mcp::HttpClient` (#941): an embedder hands a scope the server's config,
+    never a client it built. Every request rides the **shared per-endpoint pool** (✅ #559,
     [ADR-0157](../../adr/archive/0157-mcp-http-transport-shares-the-endpoint-pool.md)) —
     `connect`/`connect_authenticated` take the caller's `entanglement_provider::
     HttpClient` (re-exported from core alongside `McpHttpClient` so the
@@ -101,8 +102,9 @@ same permission modes as `read`/`bash`. Their schemas are **never advertised**
     The redirect is caught by a one-request loopback listener hand-rolled on
     `tokio::net` (RFC 8252, bound to `127.0.0.1`, mismatched `state` refused
     outright — never `axum`, which must not reach the leaf crate). Credentials
-    reach the transport only through the roster's `TokenStore`
-    (`AvailableMcp::with_token_store`; in memory by default, #966). `skutter`
+    reach the transport only through the scope's `token_store`
+    (`McpScope::token_store`; `mcp::InMemoryTokenStore` keeps them in memory,
+    #966). `skutter`
     keeps them in the managed `mcp-tokens.yml` (`state::McpTokenStore`;
     `0600`, atomic + `fd-lock`ed like the
     sibling managed files in the managed-state dir, `ENTANGLEMENT_STATE_DIR`) **together
@@ -158,34 +160,44 @@ same permission modes as `read`/`bash`. Their schemas are **never advertised**
     `StoredAuth` the embedder saves into its per-user `UserTokenStore`
     (ADR-0184). The runtime/TUI never drive it; core deliberately does not
     re-export it (embedder-facing, like `user_store`).
-- **Session-keyed per-user scopes (✅ [ADR-0188](../../adr/archive/0188-session-keyed-per-user-mcp-scopes.md),
-  #684):** `mcp::scoped::McpScopes` gives a multi-user embedder per-user MCP
-  server *sets* and credentials with no user identity in the runtime
-  (ADR-0181): an embedder-supplied `McpScopeResolver` maps a `SessionId` to an
+- **Scopes — the one attach route (✅ [ADR-0188](../../adr/archive/0188-session-keyed-per-user-mcp-scopes.md),
+  #684, #941):** `mcp::McpScopes` gives every session its MCP server *set* and
+  credentials with no user identity in the runtime (ADR-0181): an
+  embedder-supplied `McpScopeResolver` maps a `SessionId` to an
   `McpScope { key, servers, token_store }` — the key an opaque string derived
   from its own user identity, the servers the config `mcp:` shape (capability
   hints and `oauth:` blocks included), the store typically
-  `user_scoped(store, user)`. **Replace semantics:** a scoped session's
+  `user_scoped(store, user)`. A single-user head answers every session with
+  the same scope (`skutter::mcp::LocalMcp`); a multi-user one answers per
+  user; a session the resolver leaves out (`None`, or no `McpScopes` wired at
+  all) sees **no** MCP server. There is no process-global roster, no
+  hand-registered `McpTool`, no public client to build (#941). A session's
   `mcp__*` namespace is entirely scope-owned — `list_mcp`/`mcp_tools` resolve
-  through the scope (`McpScopes::rows`, `overlay_registry_for_call`; a scoped
-  session never sees a global server and never reads the shared last-seen
-  cache, [ADR-0226](../../adr/archive/0226-one-advertised-surface-mcp-envelope-registered-is-available.md)) and global MCP tools are stripped from every dispatch snapshot
+  through the scope (`McpScopes::rows`, `overlay_registry_for_call`,
+  [ADR-0226](../../adr/archive/0226-one-advertised-surface-mcp-envelope-registered-is-available.md))
+  and any other `mcp__*` entry is stripped from every dispatch snapshot
   (`overlay_registry_for_call`, applied in the executor's detached task before
-  `dispatch`; a script binding resolves through the same call, its wait on
-  a lazy connect bounded by the script's budget, #831) —
-  which is what keeps same-named servers (user A's `kb`, user B's `kb`, the
-  global `kb`) unambiguous behind unchanged `mcp__<server>__<tool>` names.
-  Connections are lazy, cached per `(scope key, server)` with the #556
-  double-checked guard, and live for the process lifetime; eviction is the
-  embedder's explicit `evict_scope` (logout, config drift under an unchanged
-  key). `prewarm(&session)` between `Spawn` and the first prompt connects the
+  `dispatch`; a script binding resolves through the same call, its wait
+  bounded by the script's budget) — which is what keeps same-named servers
+  (user A's `kb`, user B's `kb`) unambiguous behind unchanged
+  `mcp__<server>__<tool>` names. Connections are lazy, cached per
+  `(scope key, server)` with the #556 double-checked guard, and live for the
+  process lifetime; eviction is the embedder's explicit `evict_scope` (logout,
+  a changed server set or credential — an eviction bumps the scope's
+  generation, so a connect begun before it never caches after it).
+  `prewarm(&session)` between `Spawn` and the first prompt connects the
   scope's servers so `list_mcp` already shows their tools (optional —
-  `mcp_tools` and dispatch connect lazily anyway).
-  An `oauth:` server with no stored credential in the scope's slice fails as a
-  clean auth-required *tool error* before any connect — the embedder's cue to
-  run its web-OAuth flow. A null resolver (and every in-tree head: skutter
-  passes `None`) is byte-identical to the global single-user behavior.
-- **Proxy (`mcp::tool::McpTool`):** adapts one remote tool. `schema()` returns the
+  `mcp_tools` and dispatch connect lazily anyway); `connect(&scope, server)`
+  connects one server now and returns its tool names (a head's live add or
+  re-authorization); `scope_rows(&scope)` lists a scope without a session
+  (a head's own `/mcp` panel); `clash_warnings(&servers)` names the servers a
+  tool-name clash knocks out (below). A `disabled` server is never listed or
+  connected — to the model it is no server at all. An `oauth:` server with no
+  stored credential in the scope's slice fails as a clean auth-required
+  *tool error* before any connect — the embedder's cue to run its OAuth flow;
+  any other connect failure is a `MCP server `<name>` connect failed: …` tool
+  error and a later call simply tries again.
+- **Proxy (`mcp::tool::McpTool`, crate-private):** adapts one remote tool. `schema()` returns the
   server's `inputSchema` verbatim; `run()` JSON-decodes the model's input to the
   `arguments` object, checks it against the schema's top-level `required` array
   before ever contacting the server — a missing field bails with `` tool `name`
@@ -219,14 +231,11 @@ same permission modes as `read`/`bash`. Their schemas are **never advertised**
   `__`; mode rules and the `/mcp` panel's `d` deny build their
   `mcp__<server>__*` pattern from the same spelling. Two server names that
   sanitize identically (`my.docs` / `my_docs`) or whose prefixes nest (`a` /
-  `a__b`) would make tool names and such patterns ambiguous, so the roster
-  keeps only the first by name; only a non-disabled server claims a name, and
-  a disabled one that clashes with a claimant is dropped (it does not stay in
-  `disabled_names`), so routing still reaches the claimant — reports the
-  ignored one as a startup config warning, and refuses a
-  clashing live `/mcp add` with an `McpChanged` carrying `error`. A per-user
-  scope applies the same rule to its own servers (first by name wins, the
-  later is skipped with a warning).
+  `a__b`) would make tool names and such patterns ambiguous (`mcp::names_clash`),
+  so a scope keeps only the first non-disabled one by name and skips the
+  later (`mcp::clash_warnings` names it; `skutter` shows that as a startup
+  config warning and refuses a clashing live `/mcp add` with an `McpChanged`
+  carrying `error`).
   Governed by the same session permission mode as any host tool — there is
   no more agent tool mask to opt an MCP tool into or out of
   ([ADR-0207](../../adr/archive/0207-permission-modes-replace-agent-borne-authority.md)
@@ -236,14 +245,15 @@ same permission modes as `read`/`bash`. Their schemas are **never advertised**
   mode and ceiling rules have no server-wide `mcp__<server>__*` glob — but
   there is nothing to *admit* separately
   from grading it — every registered tool is reachable by name, mode-graded
-  the same as everything else. Today `McpTool::capabilities()` pins every
-  MCP tool to `Capability::Write` unconditionally (a deliberate fail-safe —
-  an external server is opaque, it could do anything), so a mode class-denying
-  `write` (`research`) prompts/denies an MCP tool by its `default`/`exec`-class
-  rules unless a mode rule names it explicitly — the per-server
-  `capabilities:` hint ([config & live](mcp-config-and-live.md)) does **not** yet feed the new `Capability`
-  system (a gap left by ADR-0207; see the `capabilities:` paragraph in [config & live](mcp-config-and-live.md) for
-  what it still does).
+  the same as everything else. An MCP tool's capability comes from its
+  server's `capabilities:` hint (`read`/`write`/`call` →
+  `Read`/`Write`/`Exec`, [config & live](mcp-config-and-live.md)); an
+  unannotated tool is `Write` — a deliberate fail-safe, since an external
+  server is opaque. A scope's tools live only in the call's overlaid
+  registry, never in the shared one a resolver reads, so the dispatch hands an
+  `mcp__*` tool's capabilities to the resolver itself (`ResolveCtx::capabilities`,
+  #941): a `read` class allow reaches a `read`-annotated MCP tool and a mode
+  class-denying `write` (`research`) refuses an unannotated one.
 
 ---
 
