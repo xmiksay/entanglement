@@ -8,7 +8,8 @@
 //!
 //! Demonstrates, against the lean embeddable library (no CLI/TUI/transport
 //! deps):
-//! - one `Holly` serving two tenants, sessions namespaced `{tenant}:{uuid}`;
+//! - `Engine::builder` (#935): the four required inputs, three knobs, `build`;
+//! - one engine serving two tenants, sessions namespaced `{tenant}:{uuid}`;
 //! - ownership filtering on the `subscribe()` fan-out so tenant B never sees
 //!   tenant A's events;
 //! - a custom `PermissionResolver`/`GrantStore` pair (the #311 pluggable
@@ -18,22 +19,24 @@
 //!   server set and OAuth credential slice, with no `UserId` in this crate
 //!   (ADR-0181).
 //!
-//! Uses `EchoLlm` (the `EngineConfig` default) so the example needs no
-//! provider key and produces deterministic output.
+//! Uses `EchoLlm` so the example needs no provider key and produces
+//! deterministic output.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use entanglement_core::{
-    AgentCatalog, ApprovalScope, EngineConfig, Holly, InMsg, OutEvent, Permission,
+    AgentCatalog, ApprovalScope, EchoLlm, Holly, InMsg, Llm, OutEvent, Permission,
     PermissionProfile, SessionId,
 };
 use entanglement_runtime::capability::capability_of;
 use entanglement_runtime::mode::Mode;
 use entanglement_runtime::permission::{permission_arg, permission_scope};
+use entanglement_runtime::persistence::RecordSink;
 use entanglement_runtime::policy::{Grade, GrantStore, PermissionResolver, ResolveCtx};
-use entanglement_runtime::{tool_runner, SharedRegistry, Tool, ToolRegistry};
+use entanglement_runtime::session_store::LogRecord;
+use entanglement_runtime::{Engine, SharedRegistry, Tool, ToolRegistry};
 use tokio::sync::broadcast::error::RecvError;
 
 /// Grades each tool call by the calling session's tenant — the part of the
@@ -103,6 +106,19 @@ impl GrantStore for NoGrants {
     fn forget_session(&self, _session: &SessionId) {}
 }
 
+/// Where the persistence tap's records go. A real embedder appends a row per
+/// record to its own store (`docs/embedding/persistence.md`); this one only
+/// counts them.
+#[derive(Default)]
+struct CountingSink(std::sync::atomic::AtomicUsize);
+
+impl RecordSink for CountingSink {
+    fn append(&self, _root: &SessionId, _record: &LogRecord) -> anyhow::Result<()> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Ok(())
+    }
+}
+
 /// The embedder's own tool — the library ships none (a coding CLI brings
 /// its file and shell tools the same way).
 struct Clock;
@@ -138,16 +154,8 @@ fn tenant_of(session: &SessionId) -> &str {
 async fn main() -> anyhow::Result<()> {
     let mut tools = ToolRegistry::new();
     tools.register(Clock);
-    let tool_specs = tools.specs();
-    // One shared handle for both the resolver and the executor builder.
+    // One shared handle for both the resolver and the engine.
     let tools = tools.shared();
-    let profiles = AgentCatalog::new(); // just the built-in `general` agent
-
-    let holly = Holly::spawn(EngineConfig {
-        tool_specs,
-        agents: profiles.clone(),
-        ..EngineConfig::default() // EchoLlm — no provider key, deterministic
-    });
 
     let mut tenants = HashMap::new();
     let tenant = |p: &PermissionProfile| Mode::from_permission_profile(p);
@@ -182,18 +190,23 @@ async fn main() -> anyhow::Result<()> {
         Vec::new(),
     );
 
-    // `ToolExecutor::builder` (#724): only the seams this embedder replaces
-    // are set; every other one keeps its documented default (built-in mode
-    // table for spawn bounds, allow-all ceiling, private registries).
-    // Grants default to in-memory only (`skutter` passes its file-backed
-    // store); this embedder routes them to its own store instead.
-    let _executor = tool_runner::ToolExecutor::builder(&holly, tools)
-        .agents(profiles)
-        .resolver(resolver)
-        .grants(grants)
-        // The per-user MCP scope seam (#684) wired above.
-        .mcp_scopes(scopes)
-        .spawn();
+    // `Engine::builder` (#935): the model, the tools, the policy and the
+    // sink are required; only the seams this embedder replaces are set, every
+    // other one keeps its documented default (the built-in modes, the one
+    // advertised surface, private registries). Grants default to in-memory;
+    // this embedder routes them to its own store instead.
+    let sink = Arc::new(CountingSink::default());
+    let engine = Engine::builder(
+        Arc::new(|| Box::new(EchoLlm) as Box<dyn Llm>),
+        tools,
+        resolver,
+        sink.clone(),
+    )
+    .agents(AgentCatalog::new()) // just the built-in `general` agent
+    .grants(grants)
+    .mcp_scopes(scopes)
+    .build()?;
+    let holly = engine.holly().clone();
 
     let acme = SessionId::new(format!("acme:{}", SessionId::new_uuid()));
     let globex = SessionId::new(format!("globex:{}", SessionId::new_uuid()));
@@ -201,6 +214,9 @@ async fn main() -> anyhow::Result<()> {
     run_one_turn(&holly, &acme, "hello from acme").await?;
     run_one_turn(&holly, &globex, "hello from globex").await?;
 
+    engine.shutdown().await;
+    let logged = sink.0.load(std::sync::atomic::Ordering::Relaxed);
+    println!("persisted {logged} log records");
     Ok(())
 }
 

@@ -49,20 +49,16 @@ use ladder::LadderCtx;
 
 // The executor shell's own seams (issue #712): the lifecycle-folding event
 // loop, the background listeners it parks alongside it, the caller-supplied
-// policy inputs, the `ToolExecutor` builder, and the deprecated positional
-// constructors (#724) — re-exported
-// at their pre-split paths.
+// policy inputs and the `ToolExecutor` builder — re-exported at their
+// pre-split paths.
 mod background;
 pub(crate) mod call_grader;
 pub use call_grader::grade_in_scope;
 mod builder;
 mod inputs;
 mod lifecycle;
-mod wrappers;
 pub use builder::{ToolExecutor, ToolExecutorBuilder};
 pub use inputs::DiscoverySurface;
-#[allow(deprecated)]
-pub use wrappers::{spawn_tool_executor, spawn_tool_executor_with_policy};
 
 use crate::cancel::{CancelAllOnDrop, CancelRegistry};
 use crate::run_limits;
@@ -121,6 +117,8 @@ fn spawn_executor(b: ToolExecutorBuilder) -> tokio::task::JoinHandle<()> {
         attendance,
         host_namespaces,
     } = b;
+    let holly =
+        holly.expect("invariant: `ToolExecutor::builder` binds a Holly, `spawn_on` the rest");
     let mode_table = mode_table.unwrap_or_else(|| {
         Arc::new(crate::mode::ModeTable::builtin().expect("built-in permission modes must parse"))
     });

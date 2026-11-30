@@ -62,7 +62,7 @@ async fn main() -> anyhow::Result<()> {
         HttpClient::new()?,
         Vec::new(),
     );
-    // Hand `scopes` to `ToolExecutor::builder(..).mcp_scopes(scopes)`; here we
+    // Hand `scopes` to `Engine::builder(..).mcp_scopes(scopes)`; here we
     // connect eagerly and print what `list_mcp` would show.
     let session = SessionId::new("example");
     for (name, err) in scopes.prewarm(&session).await {

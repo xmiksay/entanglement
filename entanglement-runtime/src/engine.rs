@@ -1,0 +1,173 @@
+//! [`Engine::builder`] (#935): the embedder's one constructor. It spawns the
+//! core engine ([`Holly`]), the tool executor that answers its `ToolExec`
+//! round-trip and the persistence tap over a [`RecordSink`], and wires the
+//! state they must share — the agent catalog, the advertising state behind
+//! the one advertised surface, the discovery tools — so an embedder no
+//! longer hand-assembles an [`EngineConfig`] and a
+//! [`ToolExecutorBuilder`] that have to agree with each other.
+//!
+//! Four inputs are required: the LLM factory, the tool registry, the
+//! permission resolver and the record sink. Every other knob is a setter
+//! with a working default (see `engine/setters.rs` and
+//! `docs/embedding/tool-execution.md`).
+
+use std::sync::{Arc, PoisonError, RwLock};
+use std::time::Duration;
+
+use entanglement_core::{AgentCatalog, ConfigError, EngineConfig, Holly, LlmFactory};
+use tokio::task::JoinHandle;
+
+use crate::persistence::{spawn_persistence_subscriber_with_sink, RecordSink};
+use crate::policy::PermissionResolver;
+use crate::tool_advertising::surface::{build_surface, tool_spec_resolver, SurfaceSources};
+use crate::tool_advertising::{AdvertisingState, SharedAdvertisingState};
+use crate::tool_runner::{DiscoverySurface, ToolExecutorBuilder};
+use crate::{mode, subagent, system_prompt_mode, SharedRegistry};
+
+mod setters;
+#[cfg(test)]
+mod tests;
+
+/// How long [`Engine::shutdown`] waits for the persistence tap to drain
+/// before giving up on it: a sink write that never returns must not hang the
+/// embedder's shutdown forever.
+const PERSISTENCE_DRAIN: Duration = Duration::from_secs(5);
+
+/// A running engine: the core actor plus the runtime tasks around it.
+/// Talk to it through [`Self::holly`] (`send`/`subscribe`); stop it with
+/// [`Self::shutdown`].
+pub struct Engine {
+    holly: Holly,
+    advertising: SharedAdvertisingState,
+    executor: JoinHandle<()>,
+    persistence: JoinHandle<()>,
+}
+
+/// Configures and starts an [`Engine`]; see [`Engine::builder`].
+#[must_use = "an EngineBuilder does nothing until `.build()` is called"]
+pub struct EngineBuilder {
+    config: EngineConfig,
+    tools: SharedRegistry,
+    sink: Arc<dyn RecordSink>,
+    agents: Arc<RwLock<AgentCatalog>>,
+    advertising: SharedAdvertisingState,
+    executor: ToolExecutorBuilder,
+}
+
+impl Engine {
+    /// Start configuring an engine.
+    ///
+    /// - `llm` builds each session's backend (`entanglement_provider::factory_for`
+    ///   for a catalog entry, or `EchoLlm` for an offline stub);
+    /// - `tools` is the registry the executor dispatches against — the tools
+    ///   that set `Tool::advertised` plus the executor's own routes are the
+    ///   model's surface;
+    /// - `resolver` grades every call `Allow | Ask | Deny` (wrapped in the
+    ///   agent narrowing, #936). A resolver that grades off the session's
+    ///   mode must share its mode map through [`EngineBuilder::perm_modes`];
+    /// - `sink` receives every log record of the persistence tap.
+    ///
+    /// The defaults match each other: the built-in mode table, its ladder and
+    /// its `modes_preamble`; the built-in `general` agent; the one advertised
+    /// surface snapshotted per session; the `<env>` date pin as the system
+    /// prompt resolver; in-memory grants.
+    pub fn builder(
+        llm: LlmFactory,
+        tools: SharedRegistry,
+        resolver: Arc<dyn PermissionResolver>,
+        sink: Arc<dyn RecordSink>,
+    ) -> EngineBuilder {
+        EngineBuilder {
+            config: EngineConfig {
+                llm_factory: llm,
+                modes_preamble: Some(mode::describe::modes_preamble()),
+                mode_ladder: mode::BUILTIN_LADDER.map(String::from).to_vec(),
+                ..EngineConfig::default()
+            },
+            executor: ToolExecutorBuilder::unbound(tools.clone()).resolver(resolver),
+            tools,
+            sink,
+            agents: Arc::new(RwLock::new(AgentCatalog::new())),
+            advertising: Arc::new(AdvertisingState::new()),
+        }
+    }
+
+    /// The engine handle every head talks to. Cheap to clone.
+    pub fn holly(&self) -> &Holly {
+        &self.holly
+    }
+
+    /// The per-session advertising state (ADR-0226) the surface resolver,
+    /// the system-prompt resolver and the discovery tools share — what a
+    /// head reads to show which tools a session was advertised.
+    pub fn advertising(&self) -> &SharedAdvertisingState {
+        &self.advertising
+    }
+
+    /// Stop the executor, shut the engine down and let the persistence tap
+    /// write what is still buffered, waiting at most 5 s for it.
+    pub async fn shutdown(self) {
+        self.executor.abort();
+        self.holly.shutdown().await;
+        if tokio::time::timeout(PERSISTENCE_DRAIN, self.persistence)
+            .await
+            .is_err()
+        {
+            tracing::warn!("persistence tap did not drain within 5s; shutting down without it");
+        }
+    }
+}
+
+impl EngineBuilder {
+    /// Validate the configuration and start the engine, the executor and
+    /// the persistence tap. Both subscribe before this returns, so nothing
+    /// sent afterwards is missed. Must run inside a Tokio runtime.
+    pub fn build(self) -> Result<Engine, ConfigError> {
+        let Self {
+            mut config,
+            tools,
+            sink,
+            agents,
+            advertising,
+            executor,
+        } = self;
+        // A poisoned lock still holds a whole catalog: the writer replaces it
+        // in one assignment.
+        config.agents = agents
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        config.validate()?;
+        // The engine-global fallback for a session no resolver shapes; the
+        // default resolver below snapshots the same surface per session.
+        config.tool_specs = build_surface(
+            &tools.read().unwrap_or_else(PoisonError::into_inner),
+            subagent::agent_specs(),
+        );
+        if config.tool_spec_resolver.is_none() {
+            config.tool_spec_resolver = Some(tool_spec_resolver(SurfaceSources {
+                tools: tools.clone(),
+                advertising: advertising.clone(),
+                agent_specs: subagent::agent_specs(),
+            }));
+        }
+        if config.system_prompt_resolver.is_none() {
+            config.system_prompt_resolver = Some(system_prompt_mode::resolver(advertising.clone()));
+        }
+        let holly = Holly::spawn(config);
+        let executor = executor
+            .live_agents(agents)
+            .discovery(DiscoverySurface {
+                advertising: advertising.clone(),
+                validation: Default::default(),
+            })
+            .spawn_on(&holly);
+        let persistence = spawn_persistence_subscriber_with_sink(&holly, sink);
+        Ok(Engine {
+            holly,
+            advertising,
+            executor,
+            persistence,
+        })
+    }
+}

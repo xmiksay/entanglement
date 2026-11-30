@@ -1,8 +1,9 @@
-//! [`ToolExecutor::builder`] (#724): the one way to construct the runtime tool
-//! executor. Replaces the ~19-positional-parameter
-//! `spawn_tool_executor_with_policy`, whose every new seam broke every
-//! embedder's call site — here a new seam is one more setter with a default,
-//! so existing builder chains keep compiling.
+//! [`ToolExecutor::builder`] (#724): the lower-level constructor of the
+//! runtime tool executor. An embedder starts from
+//! [`Engine::builder`][crate::Engine::builder] (#935), which composes the
+//! engine, this executor and the persistence tap and forwards every setter
+//! below; this builder stays for the integration suites that drive a bare
+//! `Holly` with a hand-picked executor.
 //!
 //! Required inputs (the engine handle and the tool registry) go into
 //! [`ToolExecutor::builder`] itself, so a half-configured executor can't be
@@ -37,7 +38,19 @@ impl ToolExecutor {
     /// [`crate::tools::ToolRegistry`] converts with `.shared()`).
     pub fn builder(holly: &Holly, tools: SharedRegistry) -> ToolExecutorBuilder {
         ToolExecutorBuilder {
-            holly: holly.clone(),
+            holly: Some(holly.clone()),
+            ..ToolExecutorBuilder::unbound(tools)
+        }
+    }
+}
+
+impl ToolExecutorBuilder {
+    /// A builder with no engine yet: [`crate::Engine`]'s builder collects the
+    /// executor's setters before the `Holly` it spawns on exists, and binds
+    /// it with [`Self::spawn_on`].
+    pub(crate) fn unbound(tools: SharedRegistry) -> Self {
+        Self {
+            holly: None,
             tools,
             jobs: JobRegistry::new(),
             retained: RetainedOutputRegistry::new(),
@@ -63,6 +76,12 @@ impl ToolExecutor {
             host_namespaces: Vec::new(),
         }
     }
+
+    /// Spawn on `holly` — the [`Self::unbound`] counterpart of [`Self::spawn`].
+    pub(crate) fn spawn_on(mut self, holly: &Holly) -> tokio::task::JoinHandle<()> {
+        self.holly = Some(holly.clone());
+        super::spawn_executor(self)
+    }
 }
 
 /// Configures and spawns the tool executor; see [`ToolExecutor::builder`].
@@ -70,7 +89,9 @@ impl ToolExecutor {
 /// them — the builder is the executor's whole input set.
 #[must_use = "a ToolExecutorBuilder does nothing until `.spawn()` is called"]
 pub struct ToolExecutorBuilder {
-    pub(super) holly: Holly,
+    /// `None` only on a crate-internal [`Self::unbound`] builder, which is
+    /// always spawned through [`Self::spawn_on`].
+    pub(super) holly: Option<Holly>,
     pub(super) tools: SharedRegistry,
     pub(super) jobs: JobRegistry,
     pub(super) retained: RetainedOutputRegistry,

@@ -38,6 +38,9 @@ pub mod cancel;
 // declared capabilities under the session's permission mode.
 pub mod capability;
 mod date;
+// `Engine::builder` (#935): the embedder's one constructor — engine,
+// executor and persistence tap, wired to share their state.
+pub mod engine;
 // The discovery tools (ADR-0226): `list_agents`/`list_models`/`list_skills`/
 // `list_mcp`/`mcp_tools` plus the `mcp` envelope spec. Ungated — pure
 // state/logic over core + the lean `mcp` module, needed by the lean build's
@@ -142,6 +145,7 @@ pub mod tools;
 // own reload watcher share.
 pub mod watch;
 
+pub use engine::{Engine, EngineBuilder};
 pub use tools::{SharedRegistry, Tool, ToolRegistry};
 
 /// A pool client with cross-process endpoint state disabled (#743): a unit

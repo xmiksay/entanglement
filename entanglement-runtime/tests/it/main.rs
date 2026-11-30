@@ -56,6 +56,7 @@ mod ask_user;
 mod attended_mode;
 mod attended_rejoin;
 mod discovery_tools;
+mod engine_builder;
 mod executor_builder;
 mod list_operations;
 mod list_pending;

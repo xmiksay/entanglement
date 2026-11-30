@@ -138,7 +138,7 @@ pub trait GrantStore: Send + Sync {
 /// whose `ModeChanged` broadcast was dropped under overload must never
 /// resolve to allow-all. `root` (#485, ADR-0125) is the project root a
 /// path-arg tool's argument is normalized relative to before matching an
-/// arg-scoped rule — `None` (the test-only executor wrappers) keeps the
+/// arg-scoped rule — `None` (an executor built without `.root`) keeps the
 /// pre-#485 verbatim match.
 pub struct ModeResolver {
     modes: Arc<Mutex<HashMap<SessionId, String>>>,
@@ -301,7 +301,7 @@ mod tests {
         );
     }
 
-    /// With no root wired (the test-only executor wrappers), the absolute
+    /// With no root wired (an executor built without `.root`), the absolute
     /// spelling stays verbatim and therefore falls through to the profile
     /// default — byte-identical to pre-#485 behavior.
     #[tokio::test]

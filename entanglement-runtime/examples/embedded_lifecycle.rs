@@ -10,8 +10,10 @@
 //!   snapshot-cache pattern (guide §4): an embedder-owned
 //!   `Arc<RwLock<HashMap<SessionId, T>>>`, read by a sync `Fn` on the turn's
 //!   hot path;
-//! - `RecordSink` + `spawn_persistence_subscriber_with_sink` (#313) — a custom,
+//! - `RecordSink` (#313) handed to `Engine::builder` (#935) — a custom,
 //!   in-memory persistence target standing in for a DB-backed one;
+//! - `ModeResolver` grading by the built-in modes, sharing its mode map
+//!   with the executor through `.perm_modes`;
 //! - `Holly::hibernate` → `session_store::pair_records` → `Holly::resume` — the
 //!   full eviction/lazy-reload round-trip (#318), reading the replay records
 //!   back from the custom sink instead of a file.
@@ -22,9 +24,14 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, RwLock};
 
-use entanglement_core::{Agent, EngineConfig, Holly, InMsg, OutEvent, SessionId, ToolSpec};
-use entanglement_runtime::persistence::{spawn_persistence_subscriber_with_sink, RecordSink};
+use entanglement_core::{
+    Agent, EchoLlm, Holly, InMsg, Llm, OutEvent, Permission, PermissionProfile, SessionId, ToolSpec,
+};
+use entanglement_runtime::mode::ModeTable;
+use entanglement_runtime::persistence::RecordSink;
+use entanglement_runtime::policy::ModeResolver;
 use entanglement_runtime::session_store::{integrity_gap, pair_records, LogRecord};
+use entanglement_runtime::{Engine, ToolRegistry};
 use tokio::sync::broadcast::{self, error::RecvError};
 
 /// The in-memory stand-in for a DB-backed `RecordSink` (#313): every record the
@@ -72,35 +79,49 @@ async fn main() -> anyhow::Result<()> {
     // Snapshot caches behind the two sync resolvers (guide §4). Seeded once
     // here; a real embedder refreshes them from its own store on a slower
     // cadence than the turn's hot path, never doing I/O inside the closure.
-    let tool_cache: Arc<RwLock<HashMap<SessionId, Vec<ToolSpec>>>> = Arc::new(RwLock::new(
-        HashMap::from([(session.clone(), tool_specs.clone())]),
-    ));
+    let tool_cache: Arc<RwLock<HashMap<SessionId, Vec<ToolSpec>>>> =
+        Arc::new(RwLock::new(HashMap::from([(session.clone(), tool_specs)])));
     let prompt_cache: Arc<RwLock<HashMap<SessionId, String>>> =
         Arc::new(RwLock::new(HashMap::from([(
             session.clone(),
             "You are a lifecycle-demo agent — answer tersely.".to_string(),
         )])));
 
+    // Grade by the session's mode: the resolver and the executor read the
+    // one mode map the executor folds `ModeChanged` into.
+    let tools = ToolRegistry::new().shared();
+    let modes = Arc::new(Mutex::new(HashMap::new()));
+    let resolver = Arc::new(ModeResolver::new(
+        modes.clone(),
+        Arc::new(ModeTable::builtin()?),
+        tools.clone(),
+        PermissionProfile::new(Permission::Allow),
+        None,
+    ));
+
     let tool_cache_read = tool_cache.clone();
     let prompt_cache_read = prompt_cache.clone();
-    let holly = Holly::spawn(EngineConfig {
-        tool_specs,
-        tool_spec_resolver: Some(Arc::new(move |session: &SessionId, _model| {
-            tool_cache_read
-                .read()
-                .unwrap()
-                .get(session)
-                .cloned()
-                .unwrap_or_default()
-        })),
-        system_prompt_resolver: Some(Arc::new(move |session: &SessionId, _profile: &Agent| {
-            prompt_cache_read.read().unwrap().get(session).cloned()
-        })),
-        ..EngineConfig::default() // EchoLlm — no provider key, deterministic
-    });
-
     let sink = Arc::new(MemorySink::default());
-    let _persistence = spawn_persistence_subscriber_with_sink(&holly, sink.clone());
+    let engine = Engine::builder(
+        Arc::new(|| Box::new(EchoLlm) as Box<dyn Llm>), // no provider key, deterministic
+        tools,
+        resolver,
+        sink.clone(),
+    )
+    .perm_modes(modes)
+    .tool_spec_resolver(Arc::new(move |session: &SessionId, _model| {
+        tool_cache_read
+            .read()
+            .unwrap()
+            .get(session)
+            .cloned()
+            .unwrap_or_default()
+    }))
+    .system_prompt_resolver(Arc::new(move |session: &SessionId, _profile: &Agent| {
+        prompt_cache_read.read().unwrap().get(session).cloned()
+    }))
+    .build()?;
+    let holly = engine.holly().clone();
 
     // One subscriber threaded through every step so no event can slip past
     // between a send and the wait for its reaction.
@@ -135,6 +156,7 @@ async fn main() -> anyhow::Result<()> {
     // the resolvers still see this session's entries on the resumed turn.
     run_turn(&holly, &mut sub, &session, "second turn, after resume").await?;
 
+    engine.shutdown().await;
     Ok(())
 }
 

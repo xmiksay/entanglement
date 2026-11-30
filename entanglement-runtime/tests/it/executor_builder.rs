@@ -1,7 +1,6 @@
 //! Integration tests for [`ToolExecutor::builder`] (#724): a bare builder
-//! behaves exactly like the deprecated 4-arg `spawn_tool_executor` it
-//! replaces, and a `.grants(..)` seam is actually wired through to the
-//! dispatch path. The other seams have their own suites over the builder:
+//! grades by the built-in modes, and a `.grants(..)` seam is actually wired
+//! through to the dispatch path. The other seams have their own suites over the builder:
 //! `.resolver`/custom `.grants` in `policy_seam.rs`,
 //! `.root` in `permission_dispatch.rs`, `.mcp_scopes` in `mcp_scoped.rs`.
 
@@ -11,8 +10,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use entanglement_core::{
-    stream_from_response, AgentCatalog, ApprovalScope, EngineConfig, Holly, InMsg, Llm, LlmRequest,
-    LlmResponse, LlmStream, OutEvent, Permission, PermissionProfile, SessionId, ToolCall,
+    stream_from_response, ApprovalScope, EngineConfig, Holly, InMsg, Llm, LlmRequest, LlmResponse,
+    LlmStream, OutEvent, SessionId, ToolCall,
 };
 use entanglement_runtime::policy::{GrantStore, InMemoryGrantStore};
 use entanglement_runtime::tool_runner::ToolExecutor;
@@ -119,32 +118,20 @@ fn allow_and_deny() -> Vec<ToolCall> {
 }
 
 #[tokio::test]
-async fn bare_builder_matches_the_deprecated_four_arg_constructor() {
+async fn bare_builder_grades_by_the_built_in_modes() {
     let sid = SessionId::new("s1");
-
     let (holly, reg) = engine(allow_and_deny());
-    #[allow(deprecated)]
-    let _old = entanglement_runtime::tool_runner::spawn_tool_executor(
-        &holly,
-        reg,
-        AgentCatalog::new(),
-        PermissionProfile::new(Permission::Allow),
-    );
-    let old = outcome(&holly, &sid).await;
+    let _exec = ToolExecutor::builder(&holly, reg.shared()).spawn();
+    let out = outcome(&holly, &sid).await;
 
-    let (holly, reg) = engine(allow_and_deny());
-    let _new = ToolExecutor::builder(&holly, reg.shared()).spawn();
-    let new = outcome(&holly, &sid).await;
-
-    assert_eq!(old, new, "builder defaults must equal the old 4-arg path");
     assert!(
-        new.iter().any(|o| o.starts_with("output a false ran:")),
-        "allowed call should run; got {new:?}"
+        out.iter().any(|o| o.starts_with("output a false ran:")),
+        "allowed call should run; got {out:?}"
     );
     assert!(
-        new.iter()
+        out.iter()
             .any(|o| o.starts_with("output d true") && o.contains("denied")),
-        "denied call should be refused; got {new:?}"
+        "denied call should be refused; got {out:?}"
     );
 }
 
