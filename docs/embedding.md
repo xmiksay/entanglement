@@ -3,11 +3,12 @@
 How to build a **custom head** on top of the engine: one process serving many
 users, each isolated, without forking anything. This is the path
 the `entanglement-runtime` library exists for — the `skutter` CLI is one such
-head (#931). With `--no-default-features`
-([ADR-0025](adr/archive/0025-runtime-cargo-feature-gates.md)) the lean library gives
-you the tool-execution loop, permission dispatch, sub-agent spawn, and
-persistence machinery with zero CLI/TUI/web-server weight (no feature set
-carries any). Everything below is exercised by compiling, runnable examples — the
+head (#931). Its one feature, `provider` (default), adds only the
+throttle relay; with or without it
+([ADR-0025](adr/archive/0025-runtime-cargo-feature-gates.md), changed by #942) the
+library gives you the tool-execution loop, permission dispatch, sub-agent
+spawn, both MCP transports and the persistence machinery with zero
+CLI/TUI/web-server weight. Everything below is exercised by compiling, runnable examples — the
 multi-tenant policy seam in
 [`entanglement-runtime/examples/embedded.rs`](../entanglement-runtime/examples/embedded.rs)
 (`cargo run -p entanglement-runtime --example embedded --no-default-features`),
@@ -16,12 +17,11 @@ the dynamic-resolver and hibernate/resume lifecycle seams in
 (`cargo run -p entanglement-runtime --example embedded_lifecycle
 --no-default-features`), and attaching an MCP server through a scope in
 [`entanglement-runtime/examples/mcp_scopes.rs`](../entanglement-runtime/examples/mcp_scopes.rs)
-(`cargo run -p entanglement-runtime --example mcp_scopes --features mcp-http`) —
-none need a provider key, running against the built-in `EchoLlm`. `make
-lint`/`make check-lean` run `clippy --all-targets` over all three on every
-change (`mcp_scopes.rs` only under `lint`, since `mcp-http` is compiled out of
-the lean `--no-default-features` build the other two target — see [§6](embedding/approvals-mcp-multi-user.md)),
-so the snippets quoted here can't silently drift from the real API.
+(`cargo run -p entanglement-runtime --example mcp_scopes`, see
+[§6](embedding/approvals-mcp-multi-user.md)) — none need a provider key, running
+against the built-in `EchoLlm`. `make lint`/`make check-lean` run `clippy
+--all-targets` over all three in both feature sets on every change, so the
+snippets quoted here can't silently drift from the real API.
 
 Until this guide, the only wiring reference was `skutter`'s `main.rs`/`run.rs` — written
 for a single-user CLI. Every head starts the same way: `Engine::builder(llm, tools, resolver,

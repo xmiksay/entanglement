@@ -73,9 +73,8 @@ Per-tenant headers or tokens go in the scope's server entries (or its
 `token_store`), looked up by the resolver from your own in-memory state —
 §7 shows the per-user shape.
 [`examples/mcp_scopes.rs`](../../entanglement-runtime/examples/mcp_scopes.rs)
-compiles this path on every `make lint` run (it needs `mcp-http`, on by
-default, so it can't ride the lean `--no-default-features` build the other
-two examples target); set `MCP_HTTP_URL` to actually connect it to a server.
+compiles this path in both feature sets on every `make verify` run; set
+`MCP_HTTP_URL` to actually connect it to a server.
 
 ## 7. Multi-user: per-user providers, permissions, tokens
 

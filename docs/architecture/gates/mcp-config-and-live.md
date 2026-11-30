@@ -30,10 +30,9 @@
   retiring [ADR-0169](../../adr/archive/0169-startup-mcp-connect-is-concurrent-and-fast-fail.md)'s
   concurrent startup connect). The first `mcp_tools` read or `mcp(...)` call
   on a server connects it for its scope (per-`(scope key, server)` guard,
-  60 s timeout); a failure is a tool error, never a startup failure. The
-  stdio path lives in the **lean library**; the HTTP path rides the
-  `mcp-http` feature, so an embedder gets stdio tool servers with no
-  CLI/TUI/transport dependency and opts into HTTP by enabling the feature.
+  60 s timeout); a failure is a tool error, never a startup failure. Both
+  the stdio and the HTTP path are in every library build (#942), with no
+  CLI/TUI/web-server dependency.
 
 ### Live add/remove/list — [ADR-0097](../../adr/archive/0097-live-mcp-server-management.md) (#375)
 

@@ -46,9 +46,9 @@ graded by the same permission modes as `read`/`bash`. Their schemas are **never 
     #472, [ADR-0124](../../adr/archive/0124-wire-refused-mcp-mutation-and-stdio-key-scrub.md));
     an explicit per-server `env:` entry naming a key still wins, since writing
     it into the server's own config block is deliberate consent.
-    Lives in the **lean library** (tokio process + `serde_json` only).
-  - **streamable HTTP (`mcp::http::HttpClient`, #312, behind the `mcp-http`
-    feature):** a remote server over `POST <url>` — the streamable-HTTP transport.
+    Tokio process + `serde_json` only.
+  - **streamable HTTP (`McpHttpClient`, #312, in every build since #942):**
+    a remote server over `POST <url>` — the streamable-HTTP transport.
     Each request is a discrete `POST` with `Accept: application/json,
     text/event-stream`; the server answers with a lone JSON body **or** an SSE
     stream (drained until the event whose JSON-RPC `id` matches; a `ping`
@@ -75,15 +75,15 @@ graded by the same permission modes as `read`/`bash`. Their schemas are **never 
     crate, policy (config, registry, permissions, the `TokenStore` seam — in
     memory by default; `skutter`'s `mcp-tokens.yml`, #966 — the browser
     launch) in the runtime. The runtime therefore names no `reqwest` of its own;
-    `mcp-http` is now a pure compile gate deciding whether the HTTP-MCP paths are
-    built at all, and `reqwest` rides in via core→provider exactly as ADR-0025's
-    lean gate already sanctions. The runtime no longer re-exports it as
+    `reqwest` rides in via core→provider exactly as ADR-0025's lean gate
+    already sanctions, so the HTTP path costs no feature gate (the old
+    `mcp-http` feature is gone, #942). The runtime no longer re-exports it as
     `mcp::HttpClient` (#941): an embedder hands a scope the server's config,
     never a client it built. Every request rides the **shared per-endpoint pool** (✅ #559,
     [ADR-0157](../../adr/archive/0157-mcp-http-transport-shares-the-endpoint-pool.md)) —
     `connect`/`connect_authenticated` take the caller's `entanglement_provider::
     HttpClient` (re-exported from core alongside `McpHttpClient` so the
-    `mcp-http`-only lean build still names no direct provider dependency), and
+    `--no-default-features` build still names no direct provider dependency), and
     every `POST` goes through `HttpClient::execute_with_retry` exactly like the
     LLM wire clients — the same connection pool, rate limiter (at the
     client's default limits) and 429/`Retry-After` handling, keyed by the
