@@ -159,8 +159,9 @@ below realize one model:
 - **Permission modes are the rule engine** — `entanglement-runtime::mode`
   ([ADR-0207](../../adr/archive/0207-permission-modes-replace-agent-borne-authority.md)
   §2/§4, superseding [ADR-0003](../../adr/archive/0003-agent-and-permission-profiles.md)/[ADR-0038](../../adr/archive/0038-physical-per-agent-tool-restriction.md)/[ADR-0040](../../adr/archive/0040-per-profile-spawn-control.md)/[ADR-0114](../../adr/archive/0114-capability-level-permission-keys.md)/[ADR-0134](../../adr/archive/0134-per-profile-sandbox-scoping-and-spawn-chain-clamp.md)/[ADR-0148](../../adr/archive/0148-glob-patterns-in-the-agent-tool-mask.md)/[ADR-0192](../../adr/archive/0192-universal-advertisement-enforcement-at-dispatch.md)/[ADR-0198](../../adr/archive/0198-out-of-mask-tool-calls-are-approvable.md)).
-  A `Mode` is `{ name, default: Permission, rules: Rules, limits: Limits,
-  sandbox: Option<String>, sandbox_network: bool }`; a `ModeTable` is a named
+  A `Mode` is `{ name, default: Permission, rules: Rules, limits: Limits }`
+  — no sandbox posture: process confinement is `skutter`'s, from the env
+  (#978, [gates §8](../gates/host-tools.md)); a `ModeTable` is a named
   set of them. `skutter` compiles in exactly four — `research`, `plan`,
   `build`, `auto` — and reads no `modes/` directory: a user can tune one via
   `config.yml` `modes:` ([approvals & grants](approvals-and-grants.md)) but never define, add, or remove one; an

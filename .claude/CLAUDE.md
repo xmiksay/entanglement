@@ -113,7 +113,7 @@ list; a var no longer listed here is simply not read (no retired-var warning,
 | `ENTANGLEMENT_PREAMBLE_FILE` / `ENTANGLEMENT_BRIEF_FILE` | override the system-prompt preamble / project-brief file; read by `skutter` only — the library takes no prompt inputs from the env (#975) |
 | `ENTANGLEMENT_STATE_DIR` | relocate all six managed-state files (`grants`, `agent-models`, `agent-generation`, `aux-models`, `extra-roots`, `mcp-tokens` `.yml`; default `${config_dir}/entanglement`) |
 | `ENTANGLEMENT_DEBUG` | comma list: `bodies` (LLM request-body logging), `echo` (`EchoLlm` appends the full system text), `no-shared-state` (no cross-process endpoint sharing); unknown token warns once |
-| `ENTANGLEMENT_SANDBOX=bwrap` / `ENTANGLEMENT_SANDBOX_NETWORK=1` | bubblewrap-confine `bash`; only ever *tightens* the mode's own sandbox posture (ADR-0207 §6) |
+| `ENTANGLEMENT_SANDBOX=bwrap` / `ENTANGLEMENT_SANDBOX_NETWORK=1` | bubblewrap-confine every `bash` (the only sandbox input — a mode carries no sandbox posture, #978) |
 | `ENTANGLEMENT_HOOK_EVENT` / `ENTANGLEMENT_SESSION_ID` / `ENTANGLEMENT_TOOL_NAME` | set on every hook child by `skutter` (read-only context) |
 
 Moved to `config.yml`/catalog by ADR-0213: `session_retention_days`,
@@ -200,7 +200,7 @@ doc, never here**:
 - **Filesystem containment is `skutter`'s** — symlink-safe path resolution
   in its host tools, an escape-root `PermissionResolver` wrapper that asks
   (a reasoned `Grade::Ask`) before a path outside the root, optional
-  bubblewrap sandbox as a mode fact; the library keeps none (#968)
+  bubblewrap sandbox from the env (#978); the library keeps none (#968)
   ([gates §8](../docs/architecture/gates/host-tools.md), [ADR-0054](../docs/adr/archive/0054-canonicalizing-symlink-safe-root-containment.md)/[ADR-0109](../docs/adr/archive/0109-escape-root-access-via-approval.md)/[ADR-0104](../docs/adr/archive/0104-bubblewrap-sandbox-for-bash-call.md)).
 - **Undo/rewind is per-write backups, not git** (`skutter`'s; the library
   only scopes each call's `ToolExec` seq, #932) — exec changes are never

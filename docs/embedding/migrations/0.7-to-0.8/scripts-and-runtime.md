@@ -129,6 +129,6 @@ Nexial uses none of these items; site (0.6) names only
 - **Instead:** update the `use` paths above. Site's
   `policy::SandboxConfig::none()` argument to the 0.6
   `spawn_tool_executor_with_policy` has no 0.8 counterpart — no executor
-  API takes a `SandboxConfig`, so drop it. Only an embedder that builds a
-  `BashTool` resolver through `SandboxConfig::resolver()` keeps it, at
-  `host::SandboxConfig`.
+  API takes a `SandboxConfig`, so drop it. `SandboxConfig` and the mode
+  resolver were later removed outright
+  ([mode sandbox (#978)](mode-sandbox.md#a-mode-carries-no-sandbox-posture-978)).

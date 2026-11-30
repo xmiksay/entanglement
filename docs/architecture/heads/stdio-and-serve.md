@@ -68,8 +68,8 @@ split, pluggable persistence/policy, approval-across-restart) is covered in
   also emits a `replaces=<prior layer>` `debug!` at each overriding insert.
   What replaces the old mask/dispatch-state columns is `skutter inspect modes
   [name]` (§permission modes in [agents & permissions](../agents/modes.md)):
-  with no `name`, the four built-in modes at a glance (default grade,
-  sandbox posture); with a `name`, its **resolved** rule table (built-in
+  with no `name`, the four built-in modes at a glance (default grade);
+  with a `name`, its **resolved** rule table (built-in
   shape plus any `config.yml` `modes:` tuning) and the outcome for a known
   tool roster — `allowed` / `asks` / `declines`, the same three-state
   vocabulary the old `inspect agents` view used, now attached to the mode

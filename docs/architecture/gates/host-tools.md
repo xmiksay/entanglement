@@ -185,13 +185,13 @@ guessing again:
   permission mode (whether/what it may run), the config ceiling (#172), and
   the opt-in bubblewrap sandbox below — not filesystem containment, which
   governs only the path-arg tools.
-- **OS sandbox, opt-in and now a mode fact (#399/#479,
-  [ADR-0104](../../adr/archive/0104-bubblewrap-sandbox-for-bash-call.md), scoping
-  superseded by
+- **OS sandbox, opt-in, process-wide (#399,
+  [ADR-0104](../../adr/archive/0104-bubblewrap-sandbox-for-bash-call.md); the
+  per-mode posture of
   [ADR-0207](../../adr/archive/0207-permission-modes-replace-agent-borne-authority.md)
-  §6):**
+  §6 removed by #978):**
   `skutter`'s `host::sandbox` (#968): `ENTANGLEMENT_SANDBOX=bwrap` confines every `bash` spawn under
-  bubblewrap by default — `--ro-bind / /` plus the project
+  bubblewrap — `--ro-bind / /` plus the project
   root re-bound read-write at the same path (so the paths the tools resolve
   above stay valid inside the sandbox), a fresh
   `/tmp`/`/dev`/`/proc`, and its own pid/ipc/uts/cgroup namespaces.
@@ -199,25 +199,14 @@ guessing again:
   shares the host network namespace back in. **Fail-closed by omission**: there
   is no fallback to unsandboxed execution when `bwrap` can't be entered (missing
   binary, unprivileged user namespaces disabled) — the spawn simply errors, like
-  any missing binary (ADR-0016). Confinement is a **mode** fact now, not a
-  per-agent one: each built-in mode carries `sandbox`/`sandbox_network` YAML
-  keys, but none of the four ships `sandbox: bwrap` — declaring it in every
-  built-in would make confinement mandatory instead of opt-in, which breaks
-  ordinary work (a confined `git push` fails on `/etc/ssh/ssh_config.d/`
-  ownership once the namespace changes what ssh sees). A mode is still free
-  to declare `sandbox` (and `config.yml` `modes:` tuning can add it to a
-  built-in), applying to the session's **whole spawn sub-tree** uniformly
-  once it does — there is no more
-  per-spawn override or ancestor-walk clamp to compute, since every session
-  under one mode already gets the identical policy. `BashTool`
-  still holds a `sandbox_resolver: Arc<dyn host::SandboxResolver>` rather
-  than a fixed `SandboxPolicy`, but it now resolves a session's *mode* (via
-  `host::sandbox::mode_policy`) instead of its agent profile; only `bash`
-  reads it, so the resolver lives in `host::sandbox`, not the permission
-  pipeline (#930); `ENTANGLEMENT_SANDBOX`/
-  `ENTANGLEMENT_SANDBOX_NETWORK` layer on top via `SandboxPolicy::most_confined`
-  — env may only *tighten* what the mode declares, never loosen it, since
-  `most_confined` always picks the more-confined of the two. The existing
+  any missing binary (ADR-0016). The env is the **only** input: `skutter`
+  reads one `SandboxPolicy` at startup and hands it to `BashTool::with_sandbox`,
+  so every session gets the same policy. A permission mode carries no sandbox
+  posture (the library's `Mode` has no such field, #978) — it never shipped
+  one, since making confinement part of a built-in mode would make it
+  mandatory instead of opt-in, which breaks ordinary work (a confined
+  `git push` fails on `/etc/ssh/ssh_config.d/` ownership once the namespace
+  changes what ssh sees). The existing
   process-group timeout/cancel kill
   (#167/#168/#169, above in the `bash` row) needs no change — killing
   the outer `bwrap` process cascades through its PID-namespace death to the

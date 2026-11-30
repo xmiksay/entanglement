@@ -378,9 +378,9 @@ names no host tool. Site and nexial use none of the moved items; nexial's
   call never raises or records a `read#outside-root` grant). `post_tool_use` runs
   inside `skutter`'s own tools, before their result returns, a script's
   calls included; an MCP tool's still fires from the event stream.
-- **Left open (#978):** `Mode::sandbox` and `Mode::sandbox_network` stay on
-  the library's `Mode`, though only `skutter` (`host::sandbox`, `inspect`)
-  reads them; #932 did not decide them.
+- **Then removed (#978):** `Mode::sandbox` and `Mode::sandbox_network`,
+  which only `skutter` read, are gone
+  ([mode sandbox](mode-sandbox.md#a-mode-carries-no-sandbox-posture-978)).
 - **Instead:** register your own tools (the library ships none); confine
   them in the tool or in a `PermissionResolver` wrapper that returns
   `Grade::ask_keyed(..)`, as `skutter`'s `EscapeResolver` does; pass
