@@ -22,7 +22,7 @@ or a deploy. Three things follow that a custom executor/resolver must honor:
   ([ADR-0071](../adr/archive/0071-parked-turn-reoffer-timer.md)) — this is what makes the
   *in-process* re-offer timer (60s of silence on a parked turn) safe without a
   restart. A custom executor needs the equivalent: track in-flight
-  `request_id`s yourself if you don't reuse `ToolExecutor::builder`'s
+  `request_id`s yourself if you don't reuse `Engine::builder`'s
   executor as-is.
 - **Single-instance assumption.** Nothing in the protocol coordinates *two*
   processes racing to resolve the same parked turn — `Holly::resume` assumes
@@ -46,7 +46,7 @@ against its own `RecordSink`.
 ## 6. Attaching MCP servers
 
 An embedder attaches MCP servers one way only (#941): an `mcp::McpScopes`
-handed to `ToolExecutor::builder(..).mcp_scopes(scopes)`. Its resolver maps
+handed to `Engine::builder(..).mcp_scopes(scopes)`. Its resolver maps
 each session to an `McpScope` — a cache key, a server set in the config
 `mcp:` shape (`McpServerConfig`: `command` XOR `url` picks the transport,
 [ADR-0080](../adr/archive/0080-mcp-streamable-http-transport.md); per-server
@@ -153,7 +153,7 @@ seam implementations over it. Per seam:
   credentials (same-named servers across users stay distinct via the
   `(scope key, server)` connection cache). Close an `McpScopeResolver` over
   your session→user map, and hand the `McpScopes` to
-  `ToolExecutor::builder(..).mcp_scopes(scopes)`. MCP schemas are never
+  `Engine::builder(..).mcp_scopes(scopes)`. MCP schemas are never
   advertised ([ADR-0226](../adr/archive/0226-one-advertised-surface-mcp-envelope-registered-is-available.md)), so there is no spec overlay to wire: a
   session's `list_mcp`/`mcp_tools` resolve through its scope and its
   `mcp(...)` calls dispatch over it.
@@ -196,7 +196,7 @@ seam implementations over it. Per seam:
   (#965); an unflagged tool stays registered and dispatchable but the
   model is never shown its schema
   ([one surface](../architecture/gates/one-surface.md)).
-- **Host script namespaces** — `ToolExecutorBuilder::host_namespace(ns)` with
+- **Host script namespaces** — `EngineBuilder::host_namespace(ns)` with
   `HostNamespace { name, tool, resolver }`: a Rhai `<ns>::<fn>(#{...})`
   surface backed by your registered tool, with `HostFnResolver` listing the
   callable function names per session. Each call dispatches as
@@ -210,7 +210,7 @@ seam implementations over it. Per seam:
   `SkillMeta::new(name, description, body)` (and `.with_lib(source)` for a
   `lib.rhai`), collect them in a `SkillRegistry`, and serve each session its
   own through a `SkillResolver` set twice: on
-  `ToolExecutor::builder(..).skill_resolver(r.clone())` (`list_skills`, the
+  `Engine::builder(..).skill_resolver(r.clone())` (`list_skills`, the
   `skill::` namespaces) and on the registered
   `LoadSkillTool::with_resolver(live, r)`. `None` falls back to the live
   registry. Keep it an in-memory lookup.

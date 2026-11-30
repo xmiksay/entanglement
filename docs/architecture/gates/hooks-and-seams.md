@@ -82,9 +82,9 @@ pluggable decision every call passes.
   on `propose_plan` and redirect-hop grades and matches the graded name
   (above), since the hook is the resolver. (a), the veto reason, is kept:
   a resolver's `Deny` carries it.
-- **Wiring (`services.rs`):** `skutter` builds the `ModeResolver` itself and
-  hands the builder `HookResolver::new(mode_resolver, hooks)` via
-  `.resolver(..)` when any `pre_tool_use` command exists (wrapped in turn
+- **Wiring (`boot.rs`):** `skutter` builds the `ModeResolver` itself and
+  hands `Engine::builder` `HookResolver::new(mode_resolver, hooks)` as its
+  resolver when any `pre_tool_use` command exists (wrapped in turn
   by the escape-root check, [§8](host-tools.md)), and re-registers its host
   tools behind their `post_tool_use` hooks (`hooks::wrap_host_tools`) when
   any exists. `hooks::spawn`
@@ -109,9 +109,9 @@ pluggable decision every call passes.
 
 ### Pluggable policy seams — `PermissionResolver` + `GrantStore` — [ADR-0079](../../adr/archive/0079-pluggable-permission-resolver-and-grant-store.md) (#311)
 
-The executor hard-codes *no* policy source. `ToolExecutor::builder(..)
-.resolver(Arc<dyn PermissionResolver>).grants(Arc<dyn GrantStore>)` (traits in
-`entanglement-runtime::policy`) drives two trait objects, so a multi-tenant
+The executor hard-codes *no* policy source. `Engine::builder(llm, tools,
+resolver: Arc<dyn PermissionResolver>, sink).grants(Arc<dyn GrantStore>)`
+(#935; traits in `entanglement-runtime::policy`) drives two trait objects, so a multi-tenant
 embedder that stores rules per user in its own DB swaps both without forking the
 ~350-line executor — keeping the shared interception ladder, spawn bounds,
 rhai, and plan/tasks tools.
@@ -165,7 +165,7 @@ rhai, and plan/tasks tools.
 
 ### Dynamic `ToolRegistry` — `SharedRegistry` — [ADR-0096](../../adr/archive/0096-dynamic-toolregistry-sharedregistry.md) (#372)
 
-`ToolExecutor::builder`'s required `tools` argument is a `SharedRegistry`
+`Engine::builder`'s (and `ToolExecutor::builder`'s) required `tools` argument is a `SharedRegistry`
 (`Arc<std::sync::RwLock<ToolRegistry>>`, `ToolRegistry::shared()`), not an owned
 `ToolRegistry` — the seam a head's live tool change needs to mutate the
 dispatch table without restarting the engine (MCP tools never enter it: a
@@ -185,7 +185,7 @@ owned snapshot before spawning its detached task — `std::sync::RwLock`, not
 ([ADR-0076](../../adr/archive/0076-per-session-dynamic-tool-specs.md)) is a plain sync
 `Fn` consulted on the turn's hot path and must never block on I/O; a
 `tokio::sync::RwLock` would force that closure into `blocking_read` or break
-0076's no-async contract. `skutter` (`boot.rs`) wires the resolver to read through the
+0076's no-async contract. `Engine::builder`'s default resolver (#935) reads through the
 same `SharedRegistry` handle it hands the executor, reproducing
 `cfg.tool_specs`' composition: registry tools plus the executor's own route
 specs that aren't `ToolRegistry` entries (`discover::runtime_owned_specs(&registry)` —

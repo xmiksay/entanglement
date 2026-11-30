@@ -4,42 +4,82 @@
 
 ## 4. Custom tool execution / policy
 
-### Constructing the executor — `ToolExecutor::builder`
+### Building the engine — `Engine::builder`
 
-The runtime tool executor (permission dispatch, approvals, host-tool
-execution) is built with one builder (#724). The two required inputs go into
-`builder(..)` itself, so a half-configured executor can't be spawned; every
-other seam is an optional setter with a default, so a seam added in a later
-release never breaks your call site:
+The engine, the runtime tool executor (permission dispatch, approvals, tool
+execution) and the persistence tap start from one builder (#935). The four
+required inputs go into `Engine::builder(..)` itself; every other knob is an
+optional setter with a default, so a knob added in a later release never
+breaks your call site. The builder also wires the state the three parts
+must share — one agent catalog, the advertising state behind the one
+advertised surface, the discovery tools — which an embedder used to keep in
+step by hand:
 
 ```rust,ignore
-use entanglement_runtime::tool_runner::ToolExecutor;
+use entanglement_runtime::Engine;
 
-let executor = ToolExecutor::builder(&holly, tools.shared()) // Holly + SharedRegistry
-    .agents(catalog)
-    .resolver(Arc::new(TenantResolver { .. }))
-    .grants(Arc::new(TenantGrants { .. }))
-    .mcp_scopes(scopes)
-    .spawn(); // tokio::task::JoinHandle<()>, abort it to shut down
+let engine = Engine::builder(
+    factory_for(&entry, key, &http)?,   // LlmFactory
+    tools.shared(),                     // SharedRegistry
+    Arc::new(TenantResolver { .. }),    // Arc<dyn PermissionResolver>
+    Arc::new(DbSink::new(db)),          // Arc<dyn RecordSink>
+)
+.agents(catalog)
+.grants(Arc::new(TenantGrants { .. }))
+.mcp_scopes(scopes)
+.idle_ttl(Some(Duration::from_secs(30 * 60)))
+.build()?; // Err(ConfigError) for a catalog without `general`
+let holly = engine.holly().clone(); // send / subscribe, as before
+// …
+engine.shutdown().await; // stop the executor, close the engine, drain the tap (≤ 5 s)
 ```
 
-| Setter | Default when not called |
+The engine knobs forward to the `EngineConfig` field of the same name (a
+data knob takes the field's type, `Option` included; a seam the bare value).
+`tool_specs` is not a knob: `build` derives it from the registry.
+
+| Engine knob | Default when not called |
 | --- | --- |
-| `agents(AgentCatalog)` / `live_agents(Arc<RwLock<AgentCatalog>>)` | `AgentCatalog::new()` (the built-in `general` agent only) |
-| `live_skills(Arc<RwLock<Arc<SkillRegistry>>>)` | empty registry |
+| `agents(AgentCatalog)` / `live_agents(Arc<RwLock<AgentCatalog>>)` | `AgentCatalog::new()` (the built-in `general` agent only); the engine keeps the catalog it held at `build`, the executor reads every swap |
+| `tool_spec_resolver(..)` | the one advertised surface (`tool_advertising::surface`), snapshotted at a session's first round |
+| `system_prompt_resolver(..)` | the agent's prompt with its `<env>` date pinned per session (`system_prompt_mode::resolver`) |
+| `modes_preamble(Option<String>)` / `mode_ladder(Vec<String>)` | the built-in modes' text and ladder — set both with a custom `mode_table` |
+| `default_model` / `context_window` / `generation` / `pricing` | none — unpriced, core's flat window, the backend's own knobs |
+| `model_resolver` / `generation_resolver` / `aux_llm_resolver` | none — `SetModel` refused, no persisted override, compaction on the session's own backend |
+| `reoffer_interval` / `max_turns` / `max_ambiguous_stop_retries` | `Some(60 s)` / 200 / 2 |
+| `idle_ttl(Option<Duration>)` / `auto_compact(bool)` | never / `true` |
+| `unknown_session(UnknownSession)` | spawn a blank root |
+| `file_reverter` / `workdir_resolver` | none — `RevertFiles` / `SetWorkdir` refused |
+| `wire_policy(WirePolicy)` | the built-in allowlist |
+
+The executor knobs forward to the `ToolExecutorBuilder` setter of the same
+name:
+
+| Executor knob | Default when not called |
+| --- | --- |
+| `live_skills(Arc<RwLock<Arc<SkillRegistry>>>)` / `skill_resolver(..)` | empty registry / none |
 | `base(PermissionProfile)` | allow-all ceiling (no clamp — same as an absent `permissions:`) |
-| `resolver(Arc<dyn PermissionResolver>)` | `ModeResolver` over the builder's final `perm_modes`/`mode_table`/`tools`/`base`, root-relative when `root` is set |
 | `grants(Arc<dyn GrantStore>)` | `InMemoryGrantStore` — `Always` grants last for the executor's lifetime; the library never writes a grants file (#966) |
 | `mode_table(Arc<ModeTable>)` | `ModeTable::builtin()` |
-| `perm_modes(..)` / `active(..)` | private maps. **A custom `.resolver(..)` (or sandbox resolver) that reads a mode map must get the same `Arc` via `.perm_modes(..)`** — otherwise the executor folds `ModeChanged` into its private map and your resolver silently grades from a map that never changes |
+| `perm_modes(..)` | a private map. **A resolver that grades by mode must get the same `Arc` via `.perm_modes(..)`** — otherwise the executor folds `ModeChanged` into its private map and your resolver silently grades from a map that never changes; `ModeResolver::new(modes.clone(), ..)` + `.perm_modes(modes)` is the pattern ([`embedded_lifecycle.rs`](../../entanglement-runtime/examples/embedded_lifecycle.rs)) |
 | `root(PathBuf)` | none — path arguments grade verbatim and plans resolve against the cwd. The library keeps no containment: a tool that must stay inside a root checks it itself or through your resolver (`skutter`'s `host::EscapeResolver` returns `Grade::ask_keyed(..)` for an out-of-root path, #968) |
 | `jobs` / `retained` / `scripts` / `plan_files` | private registries (share them with your exec tool/plans watcher if you wire those) |
 | `mcp_scopes(Arc<McpScopes>)` | none — no session sees an MCP server; this is the one MCP attach route (#941) |
 | `http_gate(Arc<HttpGate>)` | no `http` tool — set it to enable the script `http()` binding; the builder registers the tool over this gate (ADR-0227) |
 | `workdirs(SessionWorkdirs)` | private — share it with your search tools so they list relative to a session's workdir (ADR-0224) |
 | `catalog(Arc<Catalog>)` | none — `list_models` and `agent`'s `model` validation report "no catalog configured" |
-| `discovery(DiscoverySurface)` | `DiscoverySurface::default()` (private advertising state and loop-breaker) |
+| `skill_dirs(Vec<PathBuf>)` / `rhai_trusted(..)` / `host_namespace(..)` | none |
 | `attendance(Attendance)` | private — nobody watches, so a mode's `question_timeout` alone decides. Share it with your heads: a head that answers cards registers a `Watcher` (`watch_all()`, or `watcher()` + `attend(&session)`) for as long as it is attached, and that session and its sub-agents then park every `Ask` with no deadline (ADR-0247); pass the same value to `serve::router` |
+
+`engine.advertising()` is the shared advertising state, for a head that
+shows which tools a session was advertised.
+
+**The lower layer stays public.** `Holly::spawn(EngineConfig)`,
+`tool_runner::ToolExecutor::builder(&holly, tools)` (the same executor
+setters plus `active`/`discovery`/`resolver`, `.spawn()`) and
+`persistence::spawn_persistence_subscriber_with_sink` are what the builder
+composes. Reach for them only for a head that runs its own tool execution
+or none; the integration suites drive them to test one part in isolation.
 
 **Persisted grants are the head's.** The library keeps grants in memory; a
 head that wants `Always` approvals to outlive the process implements
@@ -61,22 +101,22 @@ The library only scopes each dispatched call with its `ToolExec` seq
 (`exec_scope::current_exec_scope`), so an embedder's file tools can tie a
 change to its log record. `skutter`'s per-write backups (`skutter::file_backup`,
 #932) are the worked example: its host tools record each write before it
-lands, and it hands core the matching `EngineConfig::file_reverter`, which
+lands, and it hands the engine builder the matching `file_reverter`, which
 answers `InMsg::RevertFiles`; with no reverter every `RevertFiles` is a
 recoverable `Error`.
 
 **Session working directories are opt-in too** ([ADR-0224](../adr/archive/0224-session-working-directory.md)).
-Give core a `workdir_resolver` (the `/cd` validator — `skutter`'s is
+Give the builder a `workdir_resolver` (the `/cd` validator — `skutter`'s is
 `host::workdir::resolver`, which keeps a directory inside the root unless an
 escape-root grant covers it) and share one `SessionWorkdirs` between your
 search tools and the executor; with no resolver every `SetWorkdir`/
 `Spawn.workdir` is refused:
 
 ```rust,ignore
-cfg.workdir_resolver = Some(my_cd_resolver(root.clone()));
 let workdirs = SessionWorkdirs::default();
 let tools = my_tools(root.clone(), workdirs.clone());
-ToolExecutor::builder(&holly, tools.shared())
+Engine::builder(llm, tools.shared(), resolver, sink)
+    .workdir_resolver(my_cd_resolver(root.clone()))
     .root(root)
     .workdirs(workdirs) /* … */;
 ```
@@ -95,18 +135,15 @@ wire-refused). The fork announces itself with `SessionStarted` and then
 already persists a fork log that replays exactly. A `{tenant}:` prefix carries
 over: the fork's id is minted in its source's lineage.
 
-**Migrating from the positional constructors** (deprecated in 0.7, removed
-after): `spawn_tool_executor(h, t, a, b)` →
-`ToolExecutor::builder(h, t.shared()).agents(a).base(b).spawn()`;
-`spawn_tool_executor_with_policy(h, t, …)` maps each positional argument onto
-the setter of the same name (`agents` → `live_agents`, `skills` →
-`live_skills`, an `Option` argument → its setter only when `Some`; its former
-`advertising_inputs` argument is now `catalog: Option<Arc<Catalog>>`). Drop
-any setter whose argument was just the default above.
+**Migrating from a hand-wired engine** (0.7 → 0.8): the
+`EngineConfig { .. }` + `Holly::spawn` + `ToolExecutor::builder(..).spawn()`
++ `spawn_persistence_subscriber_with_sink` quartet becomes one builder
+chain; the positional `spawn_tool_executor{,_with_policy}` are gone — see
+[engine builder](migrations/0.7-to-0.8/engine-builder.md).
 
 ### The policy seams
 
-`.resolver(..)` and `.grants(..)` (#311,
+The builder's required `resolver` and its `.grants(..)` (#311,
 [ADR-0079](../adr/archive/0079-pluggable-permission-resolver-and-grant-store.md)) are the
 seam: two trait objects instead of the CLI's file-backed defaults, so a
 per-tenant DB-backed policy plugs in without forking the executor
@@ -178,7 +215,7 @@ struct TenantResolver {
     // Each tenant's rules: `Mode::from_permission_profile(&profile)`.
     tenants: HashMap<&'static str, Mode>,
     // The live registry the executor dispatches against — the same
-    // `shared()` handle passed to `ToolExecutor::builder`, never a clone.
+    // `shared()` handle passed to `Engine::builder`, never a clone.
     tools: SharedRegistry,
 }
 
@@ -204,7 +241,7 @@ impl PermissionResolver for TenantResolver {
 ```
 
 Read-lock the registry inside `resolve`, as the library's `ModeResolver`
-does: the executor builder registers `http` at `spawn` and a lazy MCP connect
+does: the build registers `http` and a lazy MCP connect
 registers its tools later, so a resolver holding a `ToolRegistry` clone gets no
 argument for them and a scoped rule such as `http(POST *)` never matches — the
 call falls through to the tool's bare rules (#962).
@@ -221,7 +258,7 @@ grants the CLI needs, not your DB-backed ones.
 
 **Snapshot-cache pattern for sync resolvers** ([ADR-0076](../adr/archive/0076-per-session-dynamic-tool-specs.md)/[ADR-0078](../adr/archive/0078-per-turn-dynamic-system-prompt.md),
 the same shape #311 reuses): the sibling `tool_spec_resolver` and
-`system_prompt_resolver` seams on `EngineConfig` are plain sync `Fn`s consulted
+`system_prompt_resolver` seams of the engine builder are plain sync `Fn`s consulted
 on the turn's hot path, so they can't do I/O either. The documented pattern for
 all three is an embedder-owned `Arc<RwLock<HashMap<SessionId, T>>>` hydrated
 from your store on a slower cadence (a background refresh task, or on write),

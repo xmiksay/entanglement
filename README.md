@@ -53,7 +53,8 @@ protocol extension, not engine variants (#939).
 
 Building your own head — a multi-tenant server embedding the engine as a
 library, rather than one of the four above — is covered in
-[`docs/embedding.md`](docs/embedding.md): session-per-tenant namespacing, the
+[`docs/embedding.md`](docs/embedding.md): one constructor
+(`Engine::builder(llm, tools, resolver, sink)…build()`), session-per-tenant namespacing, the
 `send`/`send_from_wire` trust split, pluggable persistence and tool-execution
 policy, dynamic per-session tool/prompt resolvers, hibernate/resume, and
 approval-across-restart semantics, backed by three compiling examples —
@@ -214,7 +215,7 @@ Dependency direction is `provider (leaf) ← core ← runtime ← skutter`
 | --- | --- | --- |
 | `entanglement-provider` | **leaf** crate owning the LLM ABI: the `Llm` **trait** + DTOs (`LlmRequest`/`Event`/`Stream`, `LlmFactory`, `ToolCall`/`ToolSpec`) + wire `Message`; z.ai/OpenAI/Ollama + Anthropic + native Gemini clients (#309), built only from a catalog entry + key (`factory_for`, #940); connection pool, retry, rate-limit, reasoning stream. Usable **standalone** for raw LLM queries. | no `entanglement-*` deps; owns `reqwest`. |
 | `entanglement-core` | actor engine: `Holly`, `InMsg`/`OutEvent`, agent turn loop, `Context`. Advertises tool *schemas* (`ToolSpec`) only — holds no executable tools. Depends on provider, drives `dyn Llm`, re-exports the ABI. | **No UI/web-server deps** (`clap`/`axum`/`crossterm`/`ratatui` forbidden); `reqwest` is transitive via provider (ADR-0053). Enforced via `make tree`. |
-| `entanglement-runtime` | the embeddable library: the `Tool` **trait** + `ToolRegistry` (moved from core, ADR-0059), tool execution + permission dispatch (✅ #58/#59/#206), approval, sub-agents, sessions + persistence; ships no host tool and keeps no filesystem-root logic (#968); reads no config or env file — the embedder hands it plain values (#967). No binary (#931). Feature-gated `provider`/`mcp-http` (both default); `--no-default-features` is the lean build (ADR-0025). The `rhai` script tool is native and binds no file or process function of its own (#933). | no CLI/TUI/web-server deps in the default or the lean build; `make check-lean` enforces. |
+| `entanglement-runtime` | the embeddable library: `Engine::builder` (engine + executor + persistence tap in one chain, #935), the `Tool` **trait** + `ToolRegistry` (moved from core, ADR-0059), tool execution + permission dispatch (✅ #58/#59/#206), approval, sub-agents, sessions + persistence; ships no host tool and keeps no filesystem-root logic (#968); reads no config or env file — the embedder hands it plain values (#967). No binary (#931). Feature-gated `provider`/`mcp-http` (both default); `--no-default-features` is the lean build (ADR-0025). The `rhai` script tool is native and binds no file or process function of its own (#933). | no CLI/TUI/web-server deps in the default or the lean build; `make check-lean` enforces. |
 | `skutter` | the coding CLI (binary `skutter`, not published): every head (stdio ✅, TUI ✅, WS ✅ #153), the host tools with their containment, escape-root check, `/cd` and bubblewrap sandbox (#968), user slash commands, lifecycle hooks (#964), the file-backed grants, MCP token and escape-root stores (#966), the layered `config.yml`, managed pin files, definitions watcher and key writer (#967), `inspect`, `sessions`, `config set-key`. Selects the concrete provider + glues it to core (#931). | built on the runtime's public API only. |
 
 ## Install

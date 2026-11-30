@@ -52,7 +52,10 @@ and [ADR-0007](../adr/archive/0007-streaming-llm-and-provider-crate.md)): provid
   LLM queries with no engine. A backend is built only from a catalog entry
   plus its key (`factory_for`/`resolve_model`, #940); the wire clients are
   crate-private.
-- **runtime** — the embeddable library: the `Tool` trait + `ToolRegistry`
+- **runtime** — the embeddable library: `Engine::builder(llm, tools,
+  resolver, sink)` (#935), which spawns the core engine, the tool executor
+  and the persistence tap with defaults that agree with each other — the
+  one constructor an embedder calls; the `Tool` trait + `ToolRegistry`
   ([ADR-0059](../adr/archive/0059-tool-trait-and-registry-live-in-the-runtime.md), #206),
   tool execution, permission dispatch + approval, sub-agents, the persistence
   tap over a `RecordSink` with the log record types (§8). It ships no host

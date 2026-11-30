@@ -24,7 +24,11 @@ the lean `--no-default-features` build the other two target — see [§6](embedd
 so the snippets quoted here can't silently drift from the real API.
 
 Until this guide, the only wiring reference was `skutter`'s `main.rs`/`run.rs` — written
-for a single-user CLI. Multi-tenancy is not a separate mode the engine knows
+for a single-user CLI. Every head starts the same way: `Engine::builder(llm, tools, resolver,
+sink)…build()` (#935) spawns the engine, the tool executor and the
+persistence tap with defaults that agree with each other
+([§4](embedding/tool-execution.md#building-the-engine--enginebuilder)).
+Multi-tenancy is not a separate mode the engine knows
 about; it falls out of five ordinary decisions an embedder makes about its own
 process, covered in order below. Part of #307/#315.
 
@@ -55,9 +59,9 @@ Now in [§3 — Custom persistence](embedding/persistence.md#3-custom-persistenc
 
 Now in [§4 — Custom tool execution / policy](embedding/tool-execution.md#4-custom-tool-execution--policy).
 
-### Constructing the executor — `ToolExecutor::builder`
+### Building the engine — `Engine::builder`
 
-Now in [§4 — Custom tool execution / policy](embedding/tool-execution.md#constructing-the-executor--toolexecutorbuilder).
+Now in [§4 — Custom tool execution / policy](embedding/tool-execution.md#building-the-engine--enginebuilder).
 
 ### The policy seams
 

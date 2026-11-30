@@ -57,7 +57,7 @@
   overrides a `Deny` (the ceiling still clamps first), is matched by exact equality
   (no pattern widening), is dropped on `SessionEnded` for `Session` scope, and is
   never inherited by a sub-agent. `Session` lives in memory. In the library
-  `Always` does too — the `ToolExecutor::builder` default, so an embedder or
+  `Always` does too — the engine builder's default, so an embedder or
   a test never touches a file (#747, #966). `skutter` persists it to a
   **managed** file `<state dir>/grants.yml` (the managed-state dir,
   `${config_dir}/entanglement` unless `ENTANGLEMENT_STATE_DIR` relocates all

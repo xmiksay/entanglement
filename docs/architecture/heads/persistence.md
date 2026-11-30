@@ -200,8 +200,9 @@ assistant/tool messages and the model appears to forget the conversation.
   embedder swaps in any target without forking the subscriber (and so tracks
   upstream gap/lag fixes for free). The library ships no sink (#932);
   `skutter`'s `FileSink` is the JSONL store above, and its
-  `spawn_persistence_subscriber(holly, store)` is just
-  `spawn_persistence_subscriber_with_sink(holly, Arc::new(FileSink::new(store)))`.
+  engine is built with `Engine::builder(.., Arc::new(FileSink::new(store)))`,
+  which spawns the tap over it (#935); its `spawn_persistence_subscriber(holly,
+  store)` is the same tap for a bare `Holly` in tests.
   `append` is **synchronous** — `skutter`'s file sink is one `writeln!`. A sink whose
   store can block (DB, network) must **not** block the tap: that starves the
   broadcast receiver and manufactures the very `Gap` tombstones the tap exists to

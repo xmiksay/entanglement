@@ -23,7 +23,7 @@
   `agents::expand_capabilities` so a bare `read: allow` in the ceiling
   reaches a hinted MCP tool).
 - **Wiring:** an embedder attaches servers only through an `McpScopes`
-  handed to `ToolExecutor::builder(..).mcp_scopes(..)` (#941, [MCP
+  handed to `Engine::builder(..).mcp_scopes(..)` (#941, [MCP
   client](mcp.md)). `skutter` builds one scope over the `mcp:` map for every
   session (`skutter::mcp::LocalMcp`); **nothing connects at startup**
   ([ADR-0226](../../adr/archive/0226-one-advertised-surface-mcp-envelope-registered-is-available.md),

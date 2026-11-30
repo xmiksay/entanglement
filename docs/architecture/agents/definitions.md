@@ -225,7 +225,7 @@
   process gets its own warnings.
   The permission-mode table is **not** part of this live reload: like the old
   `EngineConfig.profiles`, `ModeTable` is built once at startup
-  (`services.rs`, built-ins + `config.yml` `modes:` tuning validated against the
+  (`boot.rs`, built-ins + `config.yml` `modes:` tuning validated against the
   live `ToolRegistry`) and held pinned for the process lifetime — a `modes:`
   edit needs a restart, unlike an agent/skill file. A directory that doesn't exist at watch-start needs a restart to be
   picked up once created (known v1 limit). Separately, every managed file —

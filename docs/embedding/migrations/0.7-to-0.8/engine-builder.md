@@ -1,0 +1,88 @@
+# Migration notes — 0.7 → 0.8: engine builder (#935)
+
+> Part of the [0.7 → 0.8 migration notes](../0.7-to-0.8.md) of the [embedding guide](../../../embedding.md).
+
+## One engine builder (#935)
+
+An embedder no longer assembles an `EngineConfig`, spawns `Holly`, builds a
+`ToolExecutor` over it and starts the persistence tap as four steps that
+have to agree with each other. `entanglement_runtime::Engine::builder` takes
+the four inputs every engine needs and does the rest; every other
+`EngineConfig` field and executor seam is an optional setter with a
+working default. See
+[§4 building the engine](../../tool-execution.md#building-the-engine--enginebuilder).
+
+```rust
+let engine = Engine::builder(llm_factory, tools.shared(), resolver, sink)
+    .agents(catalog)
+    .idle_ttl(Some(IDLE_TTL))
+    .mcp_scopes(scopes)
+    .build()?;            // Result<Engine, ConfigError>
+let holly = engine.holly().clone();
+// …
+engine.shutdown().await;  // stop the executor, close the engine, drain the tap
+```
+
+- **New:** `entanglement_runtime::{Engine, EngineBuilder}` (module
+  `engine`): `Engine::builder(LlmFactory, SharedRegistry, Arc<dyn
+  PermissionResolver>, Arc<dyn RecordSink>)`, `EngineBuilder::build() ->
+  Result<Engine, ConfigError>`, `Engine::holly()`, `Engine::advertising()`,
+  `Engine::shutdown()`. The builder's setters are named after the
+  `EngineConfig` field or `ToolExecutorBuilder` setter they forward to; a
+  data knob takes the field's type (`idle_ttl(Some(d))`,
+  `modes_preamble(None)`), a seam the bare value
+  (`model_resolver(r)`).
+- **Defaults the builder supplies** (each replaced by its setter):
+  `tool_specs` from the registry's advertised tools plus the executor's
+  routes; the one-surface `tool_spec_resolver` and the env-date
+  `system_prompt_resolver` over one advertising state that the discovery
+  tools share; the built-in modes' `modes_preamble` and `mode_ladder`,
+  matching the executor's built-in mode table; one agent catalog for the
+  engine and the executor.
+- **Removed items:** `tool_runner::spawn_tool_executor` and
+  `tool_runner::spawn_tool_executor_with_policy` (deprecated since 0.7).
+- **Kept:** `Holly::spawn(EngineConfig)`, `ToolExecutor::builder` and
+  `persistence::spawn_persistence_subscriber_with_sink` stay public as the
+  lower layer the builder composes — for a head that runs its own tool
+  execution, and for tests that drive one part alone.
+- **Behaviour:** an engine built without `.modes_preamble(..)` now appends
+  the built-in modes' text to every system prompt and clamps spawn modes on
+  the built-in ladder — what a bare `ToolExecutor` already graded by. An
+  embedder with its own mode table sets both (`.mode_table(t)
+  .mode_ladder(..).modes_preamble(..)`); one that wants no preamble passes
+  `.modes_preamble(None)`. `build` validates the agent catalog, so a
+  catalog without `general` is an `Err` instead of the supervisor's
+  synthesized fallback.
+- **`skutter` (not published):** the definition loaders lost their `_in`
+  suffix — `agents::{load_registry, resolve_registry, prompt_report}` and
+  `skills::{load_registry, resolve_registry}`, same arguments
+  (root, `&UserLayer`, …); `slash_commands` keeps `resolve_registry_in` next
+  to its env-reading `resolve_registry`. `skutter` builds its engine with
+  `Engine::builder` in `boot`.
+
+What site and nexial can delete (audited read-only: site at `master`
+`e9a160e`, still on the 0.6 executor constructor; nexial at `48133d5c`):
+
+- **site** — `src/ai/engine.rs` `SiteEngine::spawn`: the `EngineConfig {
+  .. }` literal, `cfg.validate()`, `Holly::spawn`, the
+  `spawn_tool_executor_with_policy` call and
+  `spawn_persistence_subscriber_with_sink` become one
+  `Engine::builder(factory, shared_registry, policy.clone(),
+  Arc::new(DbSink::new(db)))` chain with `.agents(profiles)`,
+  `.grants(policy.clone())`, the two resolvers, `.model_resolver(..)`,
+  `.generation_resolver(..)`, `.context_window(..)` and
+  `.idle_ttl(Some(IDLE_TTL))`. The `auto_compact: true` and
+  `max_ambiguous_stop_retries: 2` lines it pins explicitly are the builder's
+  defaults too. Its `tool_executor`/`persistence_task` fields collapse into
+  one `Engine`.
+- **nexial** — `src/ai/engine/mod.rs`: the `EngineConfig { .. }` literal,
+  `cfg.validate()`, `Holly::spawn`, the
+  `spawn_persistence_subscriber_with_sink` tap and the
+  `ToolExecutor::builder(..).spawn()` chain become one `Engine::builder(llm
+  .unwrap_or(echo), tools.clone(), Arc::new(RuleResolver { .. }),
+  Arc::new(sink))` chain carrying the same knobs (`.agents`,
+  `.tool_spec_resolver`, `.system_prompt_resolver`, `.modes_preamble`,
+  `.pricing`, `.model_resolver`, `.mode_ladder`, `.max_turns`,
+  `.idle_ttl`, `.unknown_session`, `.mode_table`, `.perm_modes`, `.grants`,
+  `.mcp_scopes`, `.attendance`). The `executor` field and the tap's handle
+  go into one `Engine`; the DB writer task stays its own.

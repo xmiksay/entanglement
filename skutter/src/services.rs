@@ -148,7 +148,7 @@ pub(crate) fn start(booted: Booted, cwd: &Path) -> Result<(Holly, Head, Services
     // not folded into the definitions watcher above — that one reloads
     // agent/skill/config *definitions*, an unrelated reload action; this
     // shares only the `spawn_debounced_watcher` primitive. `plan_files` is the
-    // exact instance the tool executor above reads/writes, so the two stay in
+    // exact instance the engine's tool executor reads/writes, so the two stay in
     // sync (a self-heal here is the same fact the staleness guard would
     // otherwise re-discover on the next `propose_plan` call).
     let plans_watcher_handle =

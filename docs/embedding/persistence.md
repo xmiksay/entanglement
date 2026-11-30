@@ -20,8 +20,9 @@ pub trait RecordSink: Send + Sync {
 }
 ```
 
-`spawn_persistence_subscriber_with_sink(holly, sink)` owns everything you don't
-want to reimplement: routing every record to its **root** session (a spawned
+The tap `Engine::builder(.., sink)` spawns over your sink
+(`persistence::spawn_persistence_subscriber_with_sink(holly, sink)`, #935)
+owns everything you don't want to reimplement: routing every record to its **root** session (a spawned
 child's turns fold into the root's stream via `SessionStarted { root, parent }`),
 biasing inbound `In` records ahead of their causally-later `Out` records so
 replay pairs them correctly (`pair_records`), and writing a `LogPayload::Gap`

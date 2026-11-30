@@ -4,7 +4,8 @@
 
 ## 1. One engine, many tenants
 
-Run **one `Holly`**, not one per tenant. `Holly::spawn` is a supervisor task
+Run **one engine**, not one per tenant. The `Holly` that `Engine::builder`
+spawns (#935) is a supervisor task
 plus two broadcast channels ([`entanglement-core/src/holly.rs`](../../entanglement-core/src/holly.rs));
 sessions are cheap tasks keyed by `SessionId`
 (`entanglement-core/src/holly/supervisor.rs`, the `supervisor` loop), created
