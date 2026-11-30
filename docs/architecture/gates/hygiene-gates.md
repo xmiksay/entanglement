@@ -20,14 +20,16 @@ tools, §8) and `diffy` moved out with the host-tool implementations to
 backends live in `entanglement-provider`, the leaf crate — see ADR-0053.
 
 A second gate, **`make check-lean`** (ADR-0025, amended by ADR-0053), protects the
-runtime library: it runs `cargo tree -e normal -p entanglement-runtime` with its
-default features **and** with `--no-default-features`, and **fails** if
+runtime library in exactly the feature sets embedders build (#942): the
+default (`skutter`, and site's `provider`) **and** `--no-default-features`
+(nexial). It runs `cargo tree -e normal -p entanglement-runtime` on each and
+**fails** if
 `clap`/`ratatui`/`crossterm`/`syntect`/`pulldown-cmark`/`diffy`/
 `tracing-subscriber`/`axum` leak into either build — since #931 every head lives
 in the `skutter` crate, so no runtime feature may carry one (`reqwest`/`hyper`
-ride in via core → provider and are not flagged — ADR-0053). It then runs lean
-`clippy --all-targets` (which type-checks the lib + the integration tests under
-`--no-default-features` — the load-bearing check). It joins `tree` in
+ride in via core → provider and are not flagged — ADR-0053). It then runs
+`clippy --all-targets` on each set (which type-checks the lib, the examples and
+the integration tests in both). It joins `tree` in
 `make verify`.
 `rhai` is deliberately **not** in `LEAN_FORBIDDEN` — the sandboxed script tool
 is native in every library build, the lean one included (#933, changing

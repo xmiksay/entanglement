@@ -113,13 +113,16 @@ tree: ## fail if entanglement-core pulls a forbidden UI/web-server crate
 	@CARGO='$(CARGO)' sh scripts/dep-gate.sh entanglement-core '$(CORE_FORBIDDEN)' -p entanglement-core
 
 # Lean gate (ADR-0025, amended by ADR-0053): entanglement-runtime must stay free
-# of CLI/TUI/web-server crates so library consumers get a light build — with
-# its default features (#931: no head rides a runtime feature any more) and
-# with --no-default-features. `reqwest`/`hyper` ride in via core → provider and
-# are not forbidden here. Same shared mechanism as `tree`.
-check-lean: ## fail if the runtime library (default or no-default-features) pulls CLI/TUI/web-server crates
+# of CLI/TUI/web-server crates so library consumers get a light build. It
+# checks exactly the feature sets embedders build (#942): the default
+# (`skutter`; site's `provider` is the same set) and --no-default-features
+# (nexial) — dependency tree, then clippy over the crate alone, so feature
+# unification matches what an embedder resolves. `reqwest`/`hyper` ride in via
+# core → provider and are not forbidden here. Same shared mechanism as `tree`.
+check-lean: ## fail if the runtime library in an embedder feature set (default, no-default-features) pulls CLI/TUI/web-server crates or warns
 	@CARGO='$(CARGO)' sh scripts/dep-gate.sh runtime '$(LEAN_FORBIDDEN)' -p entanglement-runtime
 	@CARGO='$(CARGO)' sh scripts/dep-gate.sh lean-runtime '$(LEAN_FORBIDDEN)' -p entanglement-runtime --no-default-features
+	$(CARGO) clippy -p entanglement-runtime --all-targets -- -D warnings
 	$(CARGO) clippy -p entanglement-runtime --no-default-features --all-targets -- -D warnings
 
 # Self-test for the shared dep-gate mechanism (stubbed cargo; proves the #207
