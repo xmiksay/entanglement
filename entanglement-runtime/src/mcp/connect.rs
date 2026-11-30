@@ -31,12 +31,9 @@ pub(crate) async fn connect_client(
     cfg: &McpServerConfig,
     secret_env: &[String],
     http: &entanglement_core::HttpClient,
-    #[cfg_attr(not(feature = "mcp-http"), allow(unused_variables))] token_store: Option<
-        Arc<dyn entanglement_core::TokenStore>,
-    >,
+    token_store: Option<Arc<dyn entanglement_core::TokenStore>>,
 ) -> Result<(Arc<McpClient>, Vec<McpToolDef>)> {
-    #[cfg(feature = "mcp-http")]
-    let client = McpClient::connect_with_auth(
+    let client = McpClient::connect(
         name,
         cfg,
         secret_env,
@@ -44,8 +41,6 @@ pub(crate) async fn connect_client(
         http,
     )
     .await?;
-    #[cfg(not(feature = "mcp-http"))]
-    let client = McpClient::connect(name, cfg, secret_env, http).await?;
     let defs = client.list_tools().await?;
     Ok((client, defs))
 }
@@ -53,7 +48,6 @@ pub(crate) async fn connect_client(
 /// The OAuth bearer source for a server that declares an `oauth:` block
 /// (ADR-0153), or `None` for one authenticated by static headers (or not at
 /// all) — in which case the transport behaves exactly as it did pre-ADR-0153.
-#[cfg(feature = "mcp-http")]
 fn oauth_token_source(
     name: &str,
     cfg: &McpServerConfig,

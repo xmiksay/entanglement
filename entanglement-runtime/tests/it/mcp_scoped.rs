@@ -8,8 +8,7 @@
 //! seam — `InMemoryUserTokenStore` + `user_scoped` — exactly as an embedder
 //! wires it.
 //!
-//! Needs `mcp-http` (the transport) and `serve` (axum, the fake server) —
-//! the default feature set enables both.
+//! The fake server is the `axum` dev-dependency.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};

@@ -8,18 +8,15 @@
 //! values. The `skutter` crate is the CLI built on it (layered `config.yml`,
 //! the managed state files, live reload, the key writer).
 //!
-//! # Feature gates (ADR-0025)
+//! # Feature gates
 //!
-//! - `default = ["provider", "mcp-http"]`.
-//! - `provider` — the throttle relay, which polls the
-//!   `entanglement-provider` endpoint pool directly.
-//! - `mcp-http` — the streamable-HTTP MCP transport + OAuth code paths; the
-//!   stdio MCP transport stays in the lean library.
+//! One feature, `provider` (default): the throttle relay, which polls the
+//! `entanglement-provider` endpoint pool directly. Both MCP transports
+//! (stdio, streamable HTTP + OAuth) and the `rhai` script tool are in every
+//! build (#942, #933).
 //!
-//! The `rhai` script tool is native, in every build (#933).
-//!
-//! No feature pulls a CLI, TUI or web-server crate (`make check-lean` gates
-//! both the default and the `--no-default-features` build).
+//! The two sets embedders build — the default and `--no-default-features` —
+//! pull no CLI, TUI or web-server crate; `make check-lean` gates both.
 
 pub mod agent_registry;
 pub mod agent_send;
@@ -70,10 +67,9 @@ pub mod rhai_trust;
 // Env vars no child process may inherit — `http_auth`'s secrets (ADR-0227).
 pub mod secret_env;
 // MCP client — attach external tool servers as a runtime-side tool provider
-// (#198, #312). The stdio transport lives in the lean library (tokio process +
-// serde_json only), so an embedder gets external tools without any
-// CLI/TUI/transport dep; the streamable-HTTP transport rides the `mcp-http`
-// feature (reqwest), keeping the lean build transport-free (ADR-0025).
+// (#198, #312). Both transports are in every build (#942): stdio is tokio
+// process + serde_json, and the streamable-HTTP one is `entanglement-provider`'s,
+// which core already links, so neither adds a CLI/TUI/web-server dep.
 pub mod mcp;
 // Permission modes (#560, ADR-0207): the mode table and its grade-resolution
 // engine, built on `capability`'s vocabulary. Wired into the dispatch ladder

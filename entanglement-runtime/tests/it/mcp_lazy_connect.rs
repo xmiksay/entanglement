@@ -7,8 +7,7 @@
 //! against a real local streamable-HTTP MCP server — the tool does *not*
 //! exist in the registry when the model calls it.
 //!
-//! Needs `mcp-http` (the transport) and `serve` (axum, the fake server) —
-//! the default feature set enables both.
+//! The fake server is the `axum` dev-dependency.
 
 use std::borrow::Cow;
 use std::collections::HashMap;

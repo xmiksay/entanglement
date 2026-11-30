@@ -13,8 +13,7 @@
 //!
 //! - stdio — a spawned subprocess speaking JSON-RPC over its stdio (#198).
 //! - streamable HTTP — a remote server with per-server auth headers (#312)
-//!   and optionally OAuth (ADR-0153), behind the `mcp-http` feature; the
-//!   transport itself lives in `entanglement-provider::mcp`. Credentials come
+//!   and optionally OAuth (ADR-0153); the transport itself lives in `entanglement-provider::mcp`. Credentials come
 //!   only through the scope's [`TokenStore`][entanglement_core::TokenStore];
 //!   nothing here reads or writes a file.
 //!

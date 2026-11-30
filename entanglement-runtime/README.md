@@ -55,13 +55,12 @@ provider/model list is YAML data — see
 
 | Feature | Adds |
 | --- | --- |
-| `provider` | the throttle relay, which polls the `entanglement-provider` endpoint pool |
-| `mcp-http` | the streamable-HTTP MCP transport + its OAuth token refresh |
-| `rhai` | the sandboxed `rhai` scripting tool |
+| `provider` (default) | the throttle relay, which polls the `entanglement-provider` endpoint pool |
 
-All three are default. With `--no-default-features` the crate is the **lean
-library** — tool execution, permission dispatch, spawn, the persistence tap. No feature
-set pulls a CLI, TUI or web-server crate.
+Both MCP transports (stdio, streamable HTTP + OAuth) and the sandboxed `rhai`
+scripting tool are in every build. The two supported sets are the default and
+`--no-default-features` (everything but the throttle relay); neither pulls a
+CLI, TUI or web-server crate.
 
 ## Docs
 

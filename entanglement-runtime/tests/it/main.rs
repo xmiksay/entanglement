@@ -60,16 +60,11 @@ mod engine_builder;
 mod executor_builder;
 mod list_operations;
 mod list_pending;
-#[cfg(feature = "mcp-http")]
 mod mcp_compat;
 mod mcp_envelope_runtime;
-#[cfg(feature = "mcp-http")]
 mod mcp_http;
-#[cfg(feature = "mcp-http")]
 mod mcp_lazy_connect;
-#[cfg(feature = "mcp-http")]
 mod mcp_oauth_device;
-#[cfg(feature = "mcp-http")]
 mod mcp_scoped;
 mod misaimed_decisions;
 mod permission_dispatch;

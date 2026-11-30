@@ -6,8 +6,7 @@
 //! `Mcp-Session-Id` issued on `initialize` is echoed back, and both response
 //! shapes the spec allows — a lone JSON body and an SSE stream — are handled.
 //!
-//! Needs both `mcp-http` (the transport under test) and `serve` (axum, the test
-//! server) — the default feature set enables both.
+//! The test server is the `axum` dev-dependency.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};

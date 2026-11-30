@@ -11,8 +11,8 @@ keywords.workspace = true
 categories.workspace = true
 readme = "README.md"
 
-# Document the full feature surface on docs.rs (the lean no-default-features
-# library is a deliberate subset — ADR-0025).
+# Document the full feature surface on docs.rs (the `--no-default-features`
+# set only drops the `provider`-gated throttle relay).
 [package.metadata.docs.rs]
 all-features = true
 
@@ -20,36 +20,15 @@ all-features = true
 name = "entanglement_runtime"
 path = "src/lib.rs"
 
-# The MCP HTTP transport (#312) is compiled out of the lean
-# `--no-default-features` library `embedded.rs`/`embedded_lifecycle.rs` build
-# against, so the scope example needs its own gate on the feature (#364).
-[[example]]
-name = "mcp_scopes"
-path = "examples/mcp_scopes.rs"
-required-features = ["mcp-http"]
-
-# The live #934 tool-surface guard builds real provider clients
-# (`make test-live`), so it needs the provider crate.
-[[test]]
-name = "live_tool_surface"
-path = "tests/live_tool_surface.rs"
-required-features = ["provider"]
-
+# The feature sets embedders build (#942), each gated by `make check-lean`:
+# the default (`skutter`, site) and `--no-default-features` (nexial). Both MCP
+# transports (stdio, streamable HTTP + OAuth) are in every build.
 [features]
-default = ["provider", "mcp-http"]
+default = ["provider"]
 # The throttle relay: it polls `entanglement-provider`'s `HttpClient`
 # directly. The aux-LLM tasks (session titles, the narrator) moved to
 # `skutter` (#932).
 provider = ["dep:entanglement-provider"]
-# Streamable-HTTP MCP transport (#312, ADR-0080): remote MCP servers over
-# `POST /mcp` with per-server headers/auth and an OAuth bearer from the
-# `TokenStore` (ADR-0153; the interactive flows are skutter's, #932). Since
-# ADR-0153 the transport and the OAuth mechanism live in
-# `entanglement-provider` and are reached through core's re-export, so this gate
-# no longer pulls `reqwest`/`futures` as direct runtime deps — it now only decides
-# whether the lean library compiles the HTTP-MCP code paths in at all. stdio MCP
-# stays feature-free (tokio process only).
-mcp-http = []
 
 [dependencies]
 entanglement-core = { workspace = true }
@@ -92,5 +71,8 @@ tempfile = "3"
 tokio = { workspace = true, features = ["test-util"] }
 async-trait = { workspace = true }
 futures = { workspace = true }
-# Stub streamable-HTTP MCP servers in the `mcp-http` integration tests.
+# Stub streamable-HTTP MCP servers in the MCP integration tests.
 axum = { workspace = true }
+# The tests and examples name provider items (the pool, the per-user token
+# store, `factory_for`) in every feature set, not only with `provider`.
+entanglement-provider = { workspace = true }

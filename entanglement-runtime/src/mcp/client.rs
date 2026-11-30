@@ -1,18 +1,16 @@
 //! The transport-agnostic MCP client (#198, #312).
 //!
 //! [`McpClient`] is a thin enum over the concrete transports — the stdio
-//! subprocess session ([`StdioClient`][super::stdio::StdioClient]) and, behind
-//! the `mcp-http` feature, the streamable-HTTP session
-//! ([`McpHttpClient`]). [`McpTool`][super::tool::McpTool] holds an
+//! subprocess session ([`StdioClient`][super::stdio::StdioClient]) and the
+//! streamable-HTTP session ([`McpHttpClient`]). [`McpTool`][super::tool::McpTool] holds an
 //! `Arc<McpClient>` and only ever calls [`list_tools`][McpClient::list_tools] /
 //! [`call_tool`][McpClient::call_tool], so it adapts whatever transport backs a
 //! server without knowing which one.
 //!
 //! Since ADR-0153 the HTTP transport, the shared JSON-RPC helpers, and the whole
 //! OAuth mechanism live in `entanglement-provider` and are reached through
-//! core's re-export (ADR-0053), so the
-//! lean `--no-default-features` build gets them without naming the optional
-//! provider dependency. What stays here is policy: config, the scopes, the
+//! core's re-export (ADR-0053), so every feature set gets them without
+//! naming the optional provider dependency. What stays here is policy: config, the scopes, the
 //! permission-governed tool wrapper, and the stdio transport's key scrub.
 //! Crate-private: an embedder attaches a server through an
 //! [`McpScopes`][super::McpScopes] scope, never by building a client (#941).
@@ -28,10 +26,9 @@ use super::McpServerConfig;
 // Re-exported so the rest of the runtime keeps importing these from
 // `mcp::client`, unchanged by the ADR-0153 relocation.
 pub use entanglement_core::{
-    is_response, jsonrpc_payload, list_tools_paginated, server_request_reply, McpToolDef,
+    is_response, jsonrpc_payload, list_tools_paginated, server_request_reply, AccessTokenSource,
+    McpHttpClient, McpToolDef,
 };
-#[cfg(feature = "mcp-http")]
-pub use entanglement_core::{AccessTokenSource, McpHttpClient};
 
 /// A live MCP session over one of the supported transports. Dispatches
 /// `tools/list` / `tools/call` to the concrete client.
@@ -40,7 +37,6 @@ pub enum McpClient {
     Stdio(StdioClient),
     /// Streamable HTTP — `POST`ed JSON-RPC with per-server headers (#312) and,
     /// optionally, an OAuth bearer token (ADR-0153).
-    #[cfg(feature = "mcp-http")]
     Http(McpHttpClient),
 }
 
@@ -51,8 +47,7 @@ impl McpClient {
     /// transport's OAuth token source (ADR-0153); the stdio transport ignores
     /// it and authenticates, if at all, through its own environment. `http`
     /// is the shared endpoint pool (#559) the HTTP transport's traffic rides.
-    #[cfg(feature = "mcp-http")]
-    pub async fn connect_with_auth(
+    pub async fn connect(
         server: &str,
         cfg: &McpServerConfig,
         secret_env: &[String],
@@ -74,33 +69,10 @@ impl McpClient {
         Ok(Arc::new(client))
     }
 
-    /// Connect to the server described by `cfg` in a build without the HTTP
-    /// transport: `secret_env` is scrubbed from a stdio server's child
-    /// environment (#164 parity); an HTTP server is a connect error.
-    #[cfg(not(feature = "mcp-http"))]
-    pub async fn connect(
-        server: &str,
-        cfg: &McpServerConfig,
-        secret_env: &[String],
-        _http: &entanglement_core::HttpClient,
-    ) -> Result<Arc<Self>> {
-        let client = match cfg.transport()? {
-            super::Transport::Stdio { command, args, env } => McpClient::Stdio(
-                StdioClient::spawn(server, &command, &args, &env, secret_env).await?,
-            ),
-            super::Transport::Http { .. } => anyhow::bail!(
-                "MCP server `{server}` uses the HTTP transport, but this build was compiled \
-                 without the `mcp-http` feature"
-            ),
-        };
-        Ok(Arc::new(client))
-    }
-
     /// Discover the server's tools.
     pub async fn list_tools(&self) -> Result<Vec<McpToolDef>> {
         match self {
             McpClient::Stdio(c) => c.list_tools().await,
-            #[cfg(feature = "mcp-http")]
             McpClient::Http(c) => c.list_tools().await,
         }
     }
@@ -109,7 +81,6 @@ impl McpClient {
     pub async fn call_tool(&self, name: &str, arguments: Value) -> Result<Value> {
         match self {
             McpClient::Stdio(c) => c.call_tool(name, arguments).await,
-            #[cfg(feature = "mcp-http")]
             McpClient::Http(c) => c.call_tool(name, arguments).await,
         }
     }

@@ -3,16 +3,11 @@
 //! config `mcp:` shape plus a credential slice), and the executor connects a
 //! scope's server lazily on first use.
 //!
-//! Gated `required-features = ["mcp-http"]` (Cargo.toml) since the HTTP
-//! transport is compiled out of the lean build the other examples target; the
-//! feature is on by default, so `make lint`'s `clippy --all-targets` compiles
-//! this on every change even with no server to connect to.
-//!
 //! Set `MCP_HTTP_URL` (and optionally `MCP_HTTP_TOKEN`) to connect a real
 //! server and list its tools; with neither set the example exits cleanly.
 //!
 //! Run with `MCP_HTTP_URL=https://example.com/mcp cargo run -p
-//! entanglement-runtime --example mcp_scopes --features mcp-http`.
+//! entanglement-runtime --example mcp_scopes`.
 
 use std::collections::HashMap;
 use std::sync::Arc;
