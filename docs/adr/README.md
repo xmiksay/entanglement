@@ -19,7 +19,7 @@ decision is verified in practice (adoption or live runs), then `Accepted`.
 ## Format
 
 File `NNNN-kebab-case-title.md`, numbered after the archive (the next is
-`0250`), so `ADR-NNNN` stays unambiguous:
+`0266`), so `ADR-NNNN` stays unambiguous:
 
 ```
 # NNNN. Title
@@ -38,8 +38,22 @@ One line per ADR.
 
 | # | Title | Status |
 | --- | --- | --- |
-
-_No topic ADRs yet._
+| [0250](0250-crate-layering-and-the-library-boundary.md) | Crate layering and the library boundary | Proposed |
+| [0251](0251-session-multiplexed-wire-protocol.md) | Session-multiplexed wire protocol and the trust split | Proposed |
+| [0252](0252-deterministic-turn-loop.md) | A deterministic turn loop with tool execution as a protocol round-trip | Proposed |
+| [0253](0253-session-lifecycle-and-persistence.md) | Session lifecycle and event-sourced persistence | Proposed |
+| [0254](0254-compaction-forks-a-successor.md) | Every compaction forks a successor the engine creates | Proposed |
+| [0255](0255-provider-layer-owns-llm-communication.md) | The provider layer owns all communication with LLM APIs | Proposed |
+| [0256](0256-one-advertised-tool-surface.md) | One advertised tool surface; hundreds of tools behind skills | Proposed |
+| [0257](0257-permission-modes-and-one-precedence.md) | Permission modes, one precedence, and resolver seams | Proposed |
+| [0258](0258-approvals-questions-and-plans.md) | Approval cards, questions and plans are protocol data | Proposed |
+| [0259](0259-sub-agents-and-background-work.md) | Sub-agents and background work: one launcher flag, one join | Proposed |
+| [0260](0260-native-sandboxed-rhai-scripting.md) | Native, sandboxed `rhai` scripting through the dispatch seam | Proposed |
+| [0261](0261-skills-agents-and-prompts-are-data.md) | Skills, agents and prompts are data the embedder hands in | Proposed |
+| [0262](0262-mcp-through-session-scopes.md) | MCP only through session scopes and the `mcp` envelope | Proposed |
+| [0263](0263-skutter-host-tools-containment-hooks-undo.md) | Host tools, filesystem containment, hooks and undo are `skutter`'s | Proposed |
+| [0264](0264-skutter-heads-config-and-local-trust.md) | `skutter`'s heads, layered config and local trust | Proposed |
+| [0265](0265-embedding-api-and-multi-user.md) | One engine builder; multi-user is an embedder API | Proposed |
 
 ## Archive
 
