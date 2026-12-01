@@ -6,7 +6,7 @@ read the authoritative sources it defers to:
 
 - **`.claude/CLAUDE.md`** — the full project brief (stack, crates, contract, conventions, open work). Read this first.
 - **`docs/architecture.md`** — architecture reference, now a per-module index under `docs/architecture/` (actor model, wire protocol, heads, host tools); each module file is an index over the sub-pages in its own directory (e.g. `docs/architecture/gates/`), and every doc page stays under the 400-line cap (`make doc-cap`).
-- **`docs/adr/`** — the *why* behind hard-to-reverse choices: topic ADRs indexed in `docs/adr/README.md`; ADR-0001…0249 archived unchanged in `docs/adr/archive/`, each `ADR-NNNN`'s current status in `docs/adr/archive/MAPPING.md`.
+- **`docs/adr/`** — the *why* behind hard-to-reverse choices: topic ADRs (ADR-0250…0265, `Proposed` until verified in practice) indexed in `docs/adr/README.md`; ADR-0001…0249 archived unchanged in `docs/adr/archive/`, each `ADR-NNNN`'s current status and topic ADR in `docs/adr/archive/MAPPING.md`.
 
 ## Commands — drive through `make`, NOT raw `cargo`
 

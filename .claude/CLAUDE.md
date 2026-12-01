@@ -9,8 +9,9 @@ Architecture & the four interfaces:
 [`../docs/architecture.md`](../docs/architecture.md). Overview:
 [`../README.md`](../README.md). Embedding guide:
 [`../docs/embedding.md`](../docs/embedding.md). Decisions:
-[`../docs/adr/`](../docs/adr/README.md) (topic ADRs; ADR-0001…0249 are
-archived unchanged, their status per number in
+[`../docs/adr/`](../docs/adr/README.md) (topic ADRs ADR-0250…0265, all `Proposed`
+until verified in practice; ADR-0001…0249 are archived unchanged, their
+status and topic ADR per number in
 [`archive/MAPPING.md`](../docs/adr/archive/MAPPING.md)).
 Intentional deferrals and docs-drift findings live as GitHub issues, one each
 (#689).
