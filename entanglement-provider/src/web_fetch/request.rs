@@ -41,7 +41,7 @@ pub fn parse_method(raw: &str) -> Result<String> {
 }
 
 impl WebFetcher {
-    /// Send `req`, following at most 5 redirects. Before each
+    /// Send `req`, following up to [`MAX_REDIRECTS`] redirects. Before each
     /// redirect hop — after the SSRF guard's URL check passed it —
     /// `check_hop(method, url)` may stop the request; `credentials(url)`
     /// is merged into the headers of every request sent, the first included.

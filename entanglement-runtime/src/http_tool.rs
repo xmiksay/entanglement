@@ -138,20 +138,18 @@ impl Tool for HttpTool {
         // it (the dispatcher already graded it), as every redirect hop does.
         let method = parse_method(&input.method).map_err(|e| anyhow::anyhow!("http: {e}"))?;
         let url = validate_target(&input.url).map_err(|e| anyhow::anyhow!("http: {e:#}"))?;
-        let hop = HttpHop {
-            method: &method,
-            url: &url,
-            index: 0,
-            session: session.as_ref(),
-        };
-        embedder_check(&self.gate, &hop)?;
+        embedder_check(
+            &self.gate,
+            &HttpHop::new(&method, &url, 0, session.as_ref()),
+        )?;
+        // Everything past the guard keys on the URL it vetted, not the raw one.
         let auth = self
             .gate
-            .credentials_for(&input.url)
+            .credentials_for(&url)
             .map_err(|e| anyhow::anyhow!("http: {e}"))?;
         let (credentials, secrets) = (auth.headers, auth.secrets);
-        let origin = scheme_and_host(&input.url).map(|(_, host)| host);
-        let req = self.request_for(method, input);
+        let origin = scheme_and_host(&url).map(|(_, host)| host);
+        let req = self.request_for(method, url, input);
         let max_bytes = req.max_bytes;
         let mut index = 0;
         let outcome = self
@@ -171,12 +169,13 @@ impl Tool for HttpTool {
 }
 
 impl HttpTool {
-    /// The provider request for `input`, sent as `method` and capped at the
+    /// The provider request for `input`, sent as `method` to the vetted `url`
+    /// and capped at the
     /// gate's `max_bytes`.
-    fn request_for(&self, method: String, input: Input) -> HttpRequest {
+    fn request_for(&self, method: String, url: String, input: Input) -> HttpRequest {
         HttpRequest {
             method,
-            url: input.url,
+            url,
             headers: input.headers.into_iter().collect(),
             body: input.body,
             max_bytes: self.gate.max_bytes(),
@@ -194,13 +193,7 @@ async fn redirect_hop(
     url: String,
 ) -> Result<()> {
     check_hop(method.clone(), url.clone()).await?;
-    let hop = HttpHop {
-        method: &method,
-        url: &url,
-        index,
-        session,
-    };
-    embedder_check(gate, &hop)
+    embedder_check(gate, &HttpHop::new(&method, &url, index, session))
 }
 
 /// The embedder's hop check as a plain tool error naming its policy — never
@@ -226,8 +219,9 @@ pub(crate) const CUT_NOTE_ROOM: usize = 64;
 const MAX_SHOWN_MIME: usize = 64;
 
 /// The script-visible result: the body, never longer than `max_bytes` +
-/// [`CUT_NOTE_ROOM`], or a short binary placeholder; a non-2xx status is an error
-/// whose text — body included — is scrubbed of every secret value.
+/// [`CUT_NOTE_ROOM`], or a short binary placeholder; a non-2xx status is an
+/// error — under the same bound — whose text, body included, is scrubbed of
+/// every secret value.
 fn render(outcome: FetchOutcome, secrets: &[String], max_bytes: usize) -> Result<String> {
     let body = match outcome.body {
         FetchBody::Binary { size } => format!(
@@ -247,14 +241,7 @@ fn render(outcome: FetchOutcome, secrets: &[String], max_bytes: usize) -> Result
         } => {
             // Lossy UTF-8 decoding can grow the cut bytes (each invalid byte
             // becomes a 3-byte U+FFFD), so the cap is re-applied to the text.
-            if text.len() > max_bytes {
-                let mut end = max_bytes;
-                while !text.is_char_boundary(end) {
-                    end -= 1;
-                }
-                text.truncate(end);
-                truncated = true;
-            }
+            truncated |= cut_at(&mut text, max_bytes);
             if truncated {
                 text.push_str(&format!("\n[response cut at {max_bytes} bytes]"));
             }
@@ -262,12 +249,29 @@ fn render(outcome: FetchOutcome, secrets: &[String], max_bytes: usize) -> Result
         }
     };
     if !(200..300).contains(&outcome.status) {
-        bail!(scrub(
+        // The URL and the `[redacted]` swaps can push the error past the
+        // body's bound; the script string cap must still fit it.
+        let mut err = scrub(
             &format!("HTTP {} from {}: {body}", outcome.status, outcome.final_url),
-            secrets
-        ));
+            secrets,
+        );
+        cut_at(&mut err, max_bytes + CUT_NOTE_ROOM);
+        bail!(err);
     }
     Ok(body)
+}
+
+/// Cut `text` to at most `max` bytes on a char boundary; whether it cut.
+fn cut_at(text: &mut String, max: usize) -> bool {
+    if text.len() <= max {
+        return false;
+    }
+    let mut end = max;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text.truncate(end);
+    true
 }
 
 /// The credentials a hop to `url` may carry: all of them over https to the

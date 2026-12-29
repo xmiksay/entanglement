@@ -25,7 +25,8 @@ use super::{
 /// path buffers them for the final result, the background path (#637) streams
 /// them into its registry entry. `timed_out` is set when the deadline branch
 /// fires, so the background path can distinguish a timeout from an ordinary
-/// script error without parsing the eval error text.
+/// script error without parsing the eval error text. `max_string_size` is
+/// the run's string cap ([`max_string_size`]).
 pub(super) fn configure_engine(
     engine: &mut Engine,
     timeout: Duration,
@@ -33,11 +34,12 @@ pub(super) fn configure_engine(
     on_print: impl Fn(&str) + Send + Sync + 'static,
     stop: Arc<AtomicBool>,
     timed_out: Arc<AtomicBool>,
+    max_string_size: usize,
 ) {
     engine.register_global_module(StandardPackage::new().as_shared_module());
     engine.set_max_operations(MAX_OPERATIONS);
     engine.set_max_call_levels(MAX_CALL_LEVELS);
-    engine.set_max_string_size(MAX_STRING_SIZE);
+    engine.set_max_string_size(max_string_size);
     engine.set_max_array_size(MAX_ARRAY_SIZE);
     engine.set_max_map_size(MAX_MAP_SIZE);
     // No re-entry into the parser from inside a script.
@@ -259,55 +261,5 @@ mod tests {
             .with_max_bytes(5 * 1024 * 1024)
             .longest_result();
         assert_eq!(max_string_size(Some(big)), big);
-    }
-
-    /// Run `script` on an engine capped at `string_cap` whose `http()`
-    /// answers every call with `reply`.
-    fn eval_http(string_cap: usize, reply: String, script: &str) -> Result<Dynamic, String> {
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<BindingCall>();
-        let mut engine = Engine::new_raw();
-        configure_engine(
-            &mut engine,
-            Duration::from_secs(30),
-            Instant::now(),
-            |_| {},
-            Arc::new(AtomicBool::new(false)),
-            Arc::new(AtomicBool::new(false)),
-        );
-        engine.set_max_string_size(string_cap);
-        register_bindings(
-            &mut engine,
-            tx,
-            &[],
-            true,
-            Instant::now(),
-            Duration::from_secs(30),
-        );
-        let responder = std::thread::spawn(move || {
-            while let Some(call) = rx.blocking_recv() {
-                let _ = call.reply.send(Ok(reply.clone()));
-            }
-        });
-        let out = engine.eval::<Dynamic>(script).map_err(|e| e.to_string());
-        drop(engine);
-        responder.join().unwrap();
-        out
-    }
-
-    /// #1000: a 300 KiB body (plus a cut note) under a 5 MiB gate reaches the
-    /// script intact; under the sandbox default it would not fit.
-    #[test]
-    fn a_body_over_256_kib_reaches_the_script_under_a_larger_cap() {
-        let gate = HttpGate::default().with_max_bytes(5 * 1024 * 1024);
-        let body = format!("{}\n[response cut at 307200 bytes]", "x".repeat(300 * 1024));
-        let script = r#"let b = http("GET", "https://example.com/"); b.len"#;
-        let cap = max_string_size(Some(gate.longest_result()));
-        let len = eval_http(cap, body.clone(), script)
-            .unwrap()
-            .as_int()
-            .unwrap();
-        assert_eq!(usize::try_from(len).unwrap(), body.len());
-        let err = eval_http(max_string_size(None), body, script).unwrap_err();
-        assert!(err.contains("Length of string"), "{err}");
     }
 }

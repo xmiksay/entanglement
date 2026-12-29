@@ -306,7 +306,27 @@ fn the_request_carries_the_gates_cap() {
     let tool = HttpTool::new(Arc::new(gate)).unwrap();
     let input: Input =
         serde_json::from_str(r#"{"method":"GET","url":"https://example.com/"}"#).unwrap();
-    assert_eq!(tool.request_for("GET".into(), input).max_bytes, 1234);
+    let req = tool.request_for("GET".into(), "https://example.com/".into(), input);
+    assert_eq!(req.max_bytes, 1234);
+}
+
+/// A non-2xx error stays under `longest_result` too, however long its URL
+/// or however much the `[redacted]` swaps grew it — cut on a char boundary.
+#[test]
+fn a_non_2xx_error_fits_the_longest_result() {
+    let cap = 1024;
+    let outcome = FetchOutcome {
+        final_url: format!("https://example.com/{}", "é".repeat(2000)),
+        status: 500,
+        // Every 1-byte `k` becomes 10-byte `[redacted]`.
+        ..text("k".repeat(cap), false)
+    };
+    let err = render(outcome, &["k".into()], cap).unwrap_err().to_string();
+    assert!(err.len() <= cap + CUT_NOTE_ROOM, "{}", err.len());
+    assert!(
+        err.starts_with("HTTP 500 from https://example.com/é"),
+        "{err}"
+    );
 }
 
 fn text(text: String, truncated: bool) -> FetchOutcome {

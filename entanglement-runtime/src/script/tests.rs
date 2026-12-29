@@ -6,7 +6,7 @@ use rhai::{Dynamic, Engine, EvalAltResult};
 use tokio::sync::mpsc;
 
 use super::output::{format_output, serialize_return};
-use super::{configure_engine, data, register_bindings, BindingCall};
+use super::{configure_engine, data, register_bindings, BindingCall, MAX_STRING_SIZE};
 use crate::host_ns::{ScriptArg, ScriptBinding};
 use crate::tools::ToolRegistry;
 
@@ -22,6 +22,7 @@ fn sandbox_engine(timeout: Duration) -> Engine {
         |_text| {},
         Arc::new(AtomicBool::new(false)),
         Arc::new(AtomicBool::new(false)),
+        MAX_STRING_SIZE,
     );
     engine
 }
@@ -121,6 +122,7 @@ fn stop_flag_terminates_and_cannot_be_caught() {
         |_text| {},
         stop,
         Arc::new(AtomicBool::new(false)),
+        MAX_STRING_SIZE,
     );
     let err = engine
         .eval::<Dynamic>(r#"try { let i = 0; loop { i += 1; } } catch(e) { 0 }"#)
@@ -163,6 +165,7 @@ fn print_output_is_captured() {
         },
         Arc::new(AtomicBool::new(false)),
         Arc::new(AtomicBool::new(false)),
+        MAX_STRING_SIZE,
     );
     let _ = engine
         .eval::<Dynamic>(r#"print("hello"); print("world");"#)
@@ -233,13 +236,30 @@ fn eval_bound(
     reply: &'static str,
     script: &str,
 ) -> (Result<Dynamic, String>, Vec<(String, serde_json::Value)>) {
+    eval_on(
+        Engine::new_raw(),
+        bindings,
+        false,
+        reply.to_string(),
+        script,
+    )
+}
+
+/// [`eval_bound`] on a caller-configured `engine`, with `http()` bound when
+/// `http` is set.
+fn eval_on(
+    mut engine: Engine,
+    bindings: &[(String, ScriptBinding)],
+    http: bool,
+    reply: String,
+    script: &str,
+) -> (Result<Dynamic, String>, Vec<(String, serde_json::Value)>) {
     let (tx, mut rx) = mpsc::unbounded_channel::<BindingCall>();
-    let mut engine = Engine::new_raw();
     register_bindings(
         &mut engine,
         tx,
         bindings,
-        false,
+        http,
         Instant::now(),
         Duration::from_secs(5),
     );
@@ -247,7 +267,7 @@ fn eval_bound(
         let mut seen = Vec::new();
         while let Some(call) = rx.blocking_recv() {
             seen.push((call.tool, serde_json::from_str(&call.input).unwrap()));
-            let _ = call.reply.send(Ok(reply.to_string()));
+            let _ = call.reply.send(Ok(reply.clone()));
         }
         seen
     });
@@ -508,4 +528,34 @@ fn http_binding_keeps_a_script_content_type() {
     );
     let second: serde_json::Value = serde_json::from_str(&seen[1]).unwrap();
     assert!(second.get("headers").is_none(), "{second}");
+}
+
+/// #1000: a 300 KiB body (plus a cut note) under a 5 MiB gate reaches the
+/// script intact; under the sandbox default it would not fit.
+#[test]
+fn a_body_over_256_kib_reaches_the_script_under_a_larger_cap() {
+    use super::bindings::max_string_size;
+    let gate = crate::http_gate::HttpGate::default().with_max_bytes(5 * 1024 * 1024);
+    let body = format!("{}\n[response cut at 307200 bytes]", "x".repeat(300 * 1024));
+    let script = r#"let b = http("GET", "https://example.com/"); b.len"#;
+    let engine = |cap| {
+        let mut engine = Engine::new_raw();
+        configure_engine(
+            &mut engine,
+            Duration::from_secs(30),
+            Instant::now(),
+            |_| {},
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicBool::new(false)),
+            cap,
+        );
+        engine
+    };
+    let big = engine(max_string_size(Some(gate.longest_result())));
+    let (len, _) = eval_on(big, &[], true, body.clone(), script);
+    let len = len.unwrap().as_int().unwrap();
+    assert_eq!(usize::try_from(len).unwrap(), body.len());
+    let (err, _) = eval_on(engine(max_string_size(None)), &[], true, body, script);
+    let err = err.unwrap_err();
+    assert!(err.contains("Length of string"), "{err}");
 }

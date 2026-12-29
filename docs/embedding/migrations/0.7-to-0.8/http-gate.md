@@ -13,10 +13,12 @@ before (256 KiB body cap, no extra check).
   -> Self`, `HttpGate::max_bytes(&self) -> usize`,
   `HttpGate::longest_result(&self) -> usize` (the cap plus room for the cut
   note), the `#[non_exhaustive]` `HttpHop<'a> { method, url, index,
-  session }` and `DEFAULT_HTTP_MAX_BYTES` (256 KiB).
-- **Changed behaviour (runtime):** a `rhai` run whose `http` tool sits on a
-  gate with a cap above 256 KiB raises its engine's string cap to the gate's
-  `longest_result()`, so a body under the cap reaches the script; a cut
+  session }` with `HttpHop::new(method, url, index, session)` (to unit-test
+  a closure) and `DEFAULT_HTTP_MAX_BYTES` (256 KiB).
+- **Changed behaviour (runtime):** a `rhai` run that can call `http()` sets
+  its engine's string cap to the gate's `longest_result()`, never below
+  256 KiB — with any `http` tool registered, 256 KiB plus room for the cut
+  note by default — so a body under the cap reaches the script and a cut
   body's note always fits.
 - **New API (`entanglement_provider::web_fetch`, re-exported by core):**
   `validate_target(raw) -> Result<String>` — the SSRF guard's URL check,
@@ -26,7 +28,12 @@ before (256 KiB body cap, no extra check).
   `check_hop` never sees a target the guard refuses (before, the guard ran
   right after it; the request was refused either way). A redirect past the
   fifth now fails before the guard or `check_hop` sees its target.
+- **The `web_fetch` tool (`fetch_checked`) rides the same reorder:** a
+  redirect to a private address now gets the SSRF error instead of a
+  grading/approval error, and a 6th redirect is no longer graded.
 - **Instead of** registering your own `http` tool on `WebFetcher::request`
   just to add a host policy or a larger cap, set `with_hop_check` /
   `with_max_bytes`; replacing the tool stays the route for an async policy —
   see [embedding §4](../../tool-execution.md#tightening-http--hop-check-and-body-cap).
+
+Why: [ADR-0268](../../../adr/0268-http-gate-hop-check-and-body-cap.md).

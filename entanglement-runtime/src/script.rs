@@ -90,7 +90,8 @@ const BG_MAX_TIMEOUT_SECS: u64 = 600;
 // Resource limits (see module docs).
 const MAX_OPERATIONS: u64 = 10_000_000;
 const MAX_CALL_LEVELS: usize = 64;
-const MAX_STRING_SIZE: usize = 256 * 1024;
+/// Also the `http` tool's default body cap (`http_gate::DEFAULT_HTTP_MAX_BYTES`).
+pub(crate) const MAX_STRING_SIZE: usize = 256 * 1024;
 const MAX_ARRAY_SIZE: usize = 100_000;
 const MAX_MAP_SIZE: usize = 100_000;
 

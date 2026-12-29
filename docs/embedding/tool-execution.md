@@ -150,7 +150,7 @@ The script `http()` binding always runs the built-in checks on every hop
 (public addresses only, re-validated per hop, enforced again by the DNS
 resolver at connect time) and the session's grading of the hop as a fresh
 `http` call. Two `HttpGate` setters let an embedder with its own outbound
-policy tighten that (#1000):
+policy tighten that ([ADR-0268](../adr/0268-http-gate-hop-check-and-body-cap.md)):
 
 ```rust,ignore
 let gate = HttpGate::new(auth, secrets)
@@ -170,7 +170,8 @@ let gate = HttpGate::new(auth, secrets)
   the closure). `HttpHop` (`#[non_exhaustive]`) carries the
   hop's `method`, its normalized `url`, its `index` (0 = the script's own
   request, `n` = the n-th redirect) and the calling `session` when the call
-  runs under an executor. It is consulted only for a hop the built-in checks
+  runs under an executor; `HttpHop::new(method, url, index, session)` builds
+  one to unit-test your closure. It is consulted only for a hop the built-in checks
   let through, so it can refuse but never allow what they refuse.
   `Err(reason)` fails the call with a tool error naming the embedder's http
   policy and `reason` — the script can `catch` it; it is never turned into
@@ -181,11 +182,12 @@ let gate = HttpGate::new(auth, secrets)
 - **`with_max_bytes`** — the response body cap; a longer textual body is cut
   with a `[response cut at N bytes]` note. Clamped to
   `1..=web_fetch::HARD_MAX_BYTES` (10 MiB): 0 becomes 1, anything above
-  10 MiB becomes 10 MiB. `max_bytes()` reads the effective value. A script's
-  strings are capped at 256 KiB, so a run whose `http` tool sits on a gate
-  with a larger cap raises its engine's string cap to
-  `longest_result()` (the cap plus room for the cut note) — the 5 MiB above
-  reaches the script whole. The raised cap is per run and per value, but
+  10 MiB becomes 10 MiB. `max_bytes()` reads the effective value. A run
+  that can call `http()` sets its engine's string cap to the gate's
+  `longest_result()` (the cap plus 64 bytes of room for the cut note), never
+  below the sandbox's 256 KiB — so with any `http` tool registered it is at
+  least 256 KiB plus room for the cut note, and the 5 MiB above reaches the
+  script whole. The raised cap is per run and per value, but
   applies to every string that run builds, not only `http()` results.
 
 **Or replace the tool.** A policy that needs more than a sync yes/no per hop
@@ -197,7 +199,9 @@ the same SSRF-guarded resolver, at most 5 redirects, a `max_bytes` clamped to
 the SSRF guard passed the target; `web_fetch::validate_target` runs the same
 URL check for the first hop) and a per-hop `credentials(url)` seam. You then
 own credential injection, scrubbing and the once-per-host approval the gate
-gives `HttpTool`; the script engine's string cap stays 256 KiB.
+gives `HttpTool`; the script engine's string cap stays the default gate's,
+256 KiB plus room for the cut note. See
+[ADR-0268](../adr/0268-http-gate-hop-check-and-body-cap.md).
 
 ### The policy seams
 

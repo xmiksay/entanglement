@@ -26,8 +26,9 @@ use crate::tool_names::HTTP_TOOL;
 type SecretLookup = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
 /// The `http` tool's response body cap unless [`HttpGate::with_max_bytes`]
-/// sets another — the script engine's own default string cap.
-pub const DEFAULT_HTTP_MAX_BYTES: usize = 256 * 1024;
+/// sets another — the script engine's own default string cap, so a default
+/// gate's body always fits a script string.
+pub const DEFAULT_HTTP_MAX_BYTES: usize = crate::script::MAX_STRING_SIZE;
 
 /// One request target the `http` tool is about to send, as an embedder's
 /// [`HttpGate::with_hop_check`] sees it.
@@ -42,6 +43,24 @@ pub struct HttpHop<'a> {
     pub index: usize,
     /// The calling session, when the call runs under an executor.
     pub session: Option<&'a SessionId>,
+}
+
+impl<'a> HttpHop<'a> {
+    /// A hop as the `http` tool builds one — public so an embedder can
+    /// unit-test its [`HttpGate::with_hop_check`] closure.
+    pub fn new(
+        method: &'a str,
+        url: &'a str,
+        index: usize,
+        session: Option<&'a SessionId>,
+    ) -> Self {
+        Self {
+            method,
+            url,
+            index,
+            session,
+        }
+    }
 }
 
 /// An embedder's per-hop policy over the `http` tool: `Err(reason)` refuses
@@ -199,13 +218,32 @@ mod tests {
     fn defaults_are_256_kib_and_no_hop_check() {
         let g = HttpGate::default();
         assert_eq!(g.max_bytes(), 256 * 1024);
-        let hop = HttpHop {
-            method: "GET",
-            url: "https://example.com/",
-            index: 0,
-            session: None,
-        };
+        let hop = HttpHop::new("GET", "https://example.com/", 0, None);
         assert_eq!(g.check_hop(&hop), Ok(()));
+    }
+
+    /// `HttpHop::new` lets an embedder drive its closure directly.
+    #[test]
+    fn a_hop_check_closure_is_testable_through_http_hop_new() {
+        let g = HttpGate::default().with_hop_check(|hop| {
+            if hop.index == 0 && hop.url.starts_with("https://ok.example/") {
+                Ok(())
+            } else {
+                Err(format!("{} {} #{}", hop.method, hop.url, hop.index))
+            }
+        });
+        let session = SessionId::new("s1");
+        let hop = HttpHop::new("POST", "https://ok.example/a", 0, Some(&session));
+        assert_eq!(
+            (hop.method, hop.url, hop.index, hop.session),
+            ("POST", "https://ok.example/a", 0, Some(&session))
+        );
+        assert_eq!(g.check_hop(&hop), Ok(()));
+        let redirect = HttpHop::new("GET", "https://evil.example/", 2, None);
+        assert_eq!(
+            g.check_hop(&redirect),
+            Err("GET https://evil.example/ #2".to_string())
+        );
     }
 
     #[test]

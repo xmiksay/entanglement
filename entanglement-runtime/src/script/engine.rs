@@ -81,8 +81,15 @@ pub(super) async fn run_engine(
         .collect();
     let handle = tokio::task::spawn_blocking(move || {
         let mut engine = Engine::new_raw();
-        configure_engine(&mut engine, timeout, start, on_print, stop, timed_out);
-        engine.set_max_string_size(string_cap);
+        configure_engine(
+            &mut engine,
+            timeout,
+            start,
+            on_print,
+            stop,
+            timed_out,
+            string_cap,
+        );
         register_bindings(
             &mut engine,
             tx.clone(),
