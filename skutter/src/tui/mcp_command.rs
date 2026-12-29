@@ -98,6 +98,11 @@ fn build_mcp_add_spec(add: super::command_args::McpAddArgs) -> Result<McpCommand
         })
     } else if add.command.is_empty() {
         Err(MCP_USAGE.to_string())
+    } else if misplaced_http_form(&add.command) {
+        // A `--header`/`-H` before `--url` makes clap fold everything into the
+        // stdio `command`; spawning or persisting it would carry the header
+        // value as a program/arg, so refuse — without echoing any token.
+        Err(MISPLACED_URL.to_string())
     } else {
         let command = add.command[0].clone();
         let args = add.command[1..].to_vec();
@@ -118,31 +123,48 @@ fn build_mcp_add_spec(add: super::command_args::McpAddArgs) -> Result<McpCommand
 /// Extract `KEY:VALUE` header pairs from the leftover tokens clap didn't
 /// consume (the `--header` flag isn't a clap field on `McpAddArgs`; it rides
 /// the same `command` trailing-var-arg vec when `--url` is used). Each
-/// `--header` must be followed by a `KEY:VALUE` token; a missing value or a
-/// value without a `:` separator is a friendly error, matching the pre-Issue-2
-/// parser exactly.
+/// `--header` must be followed by a `KEY:VALUE` token.
+///
+/// No error ever echoes a token's text: the TUI splits on whitespace, so a
+/// value with a space (`Authorization:Bearer ghp_…`) or a `--header=K:V` /
+/// `-H K:V` spelling leaves a credential in a stray token.
 fn parse_headers_from_remaining(
     tokens: &[String],
 ) -> Result<HashMap<String, SecretString>, String> {
     let mut headers = HashMap::new();
     let mut i = 0;
     while i < tokens.len() {
-        if tokens[i] == "--header" {
-            let kv = tokens
-                .get(i + 1)
-                .ok_or_else(|| "usage: --header KEY:VALUE".to_string())?;
-            let (k, v) = kv
-                .split_once(':')
-                .ok_or_else(|| format!("invalid --header value: {kv} (expected KEY:VALUE)"))?;
-            headers.insert(k.to_string(), v.into());
-            i += 2;
-        } else {
-            // An unexpected token after `--url <url>` — only `--header` is valid.
-            return Err(format!("unknown /mcp add flag: {}", tokens[i]));
+        if tokens[i] != "--header" {
+            return Err(UNEXPECTED_ADD_TOKEN.to_string());
         }
+        let kv = tokens.get(i + 1).ok_or_else(|| HEADER_HINT.to_string())?;
+        let (k, v) = kv
+            .split_once(':')
+            .ok_or_else(|| format!("invalid --header value: no ':' found ({HEADER_HINT})"))?;
+        headers.insert(k.to_string(), v.into());
+        i += 2;
     }
     Ok(headers)
 }
+
+/// Whether a stdio-form `command` is really a mis-ordered HTTP form: a
+/// dash-led program (`--header=…`/`-H …` before `--url`) or a `--url` among
+/// the tokens.
+fn misplaced_http_form(command: &[String]) -> bool {
+    command.first().is_some_and(|p| p.starts_with('-'))
+        || command
+            .iter()
+            .any(|t| t == "--url" || t.starts_with("--url="))
+}
+
+const HEADER_HINT: &str =
+    "only `--header KEY:VALUE` is accepted after --url, and a header value cannot contain spaces";
+
+const UNEXPECTED_ADD_TOKEN: &str = "unexpected /mcp add argument after --url: \
+     only `--header KEY:VALUE` is accepted, and a header value cannot contain spaces";
+
+const MISPLACED_URL: &str = "/mcp add: put --url <url> before any --header \
+     (`/mcp add <name> --url <url> --header KEY:VALUE`), or use `-- <command>` for a stdio server";
 
 /// Send `/mcp list|add|remove ...`: `list` records the query's correlation id
 /// (so only its own reply opens the panel, `App::handle_mcp_list`) and sends
@@ -335,5 +357,56 @@ mod tests {
         assert!(parse_mcp_args("/mcp add myserver --url").is_err());
         assert!(parse_mcp_args("/mcp add myserver --url http://x --header bad").is_err());
         assert!(parse_mcp_args("/mcp add myserver --url http://x --bogus x:y").is_err());
+    }
+
+    #[test]
+    fn parse_mcp_args_bad_header_error_omits_the_value() {
+        let err = parse_mcp_args("/mcp add s --url http://x --header ghp_s3cr3tT0ken").unwrap_err();
+        assert!(!err.contains("ghp_s3cr3tT0ken"), "{err}");
+        assert!(err.contains("KEY:VALUE"), "{err}");
+    }
+
+    #[test]
+    fn parse_mcp_args_stray_token_errors_omit_header_values() {
+        for line in [
+            "/mcp add gh --url https://x --header Authorization:Bearer ghp_tok",
+            "/mcp add gh --url https://x --header X-Api-Key: ghp_tok",
+            "/mcp add gh --url https://x --header=Authorization:ghp_tok",
+            "/mcp add gh --url https://x -H Authorization:ghp_tok",
+        ] {
+            let err = parse_mcp_args(line).unwrap_err();
+            assert!(!err.contains("ghp_tok"), "{line}: {err}");
+        }
+    }
+
+    #[test]
+    fn parse_mcp_args_dash_led_stray_tokens_are_never_echoed() {
+        for line in [
+            "/mcp add gh --url https://x -HAuthorization:ghp_tok",
+            "/mcp add gh --url https://x --header Authorization:Bearer -Zx9ghp_tok",
+            "/mcp add gh --url https://x --header=Authorization:ghp_tok",
+        ] {
+            let err = parse_mcp_args(line).unwrap_err();
+            assert!(!err.contains("ghp_tok"), "{line}: {err}");
+            assert!(err.contains("--header KEY:VALUE"), "{line}: {err}");
+        }
+    }
+
+    #[test]
+    fn parse_mcp_args_header_before_url_is_refused_without_echo() {
+        for line in [
+            "/mcp add gh --header=Authorization:ghp_tok --url https://x",
+            "/mcp add gh -H Authorization:ghp_tok --url https://x",
+            "/mcp add gh --header Authorization:ghp_tok --url https://x",
+        ] {
+            let err = parse_mcp_args(line).unwrap_err();
+            assert!(!err.contains("ghp_tok"), "{line}: {err}");
+            assert!(
+                err.contains("put --url <url> before any --header"),
+                "{line}: {err}"
+            );
+        }
+        // A real stdio server still parses.
+        assert!(parse_mcp_args("/mcp add s -- npx mcp-remote https://x").is_ok());
     }
 }

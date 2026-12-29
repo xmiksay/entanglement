@@ -52,19 +52,12 @@ pub struct SetArgs {
     pub value: String,
 }
 
-/// `/mcp add`'s streamable-HTTP header (`--header KEY:VALUE`, repeatable).
-#[derive(Parser, Debug)]
-#[command(name = "header")]
-pub struct HeaderArgs {
-    #[arg(long)]
-    pub header: Vec<String>,
-}
-
 /// `/mcp add <name> -- <command> [args…]` (stdio) **or**
 /// `/mcp add <name> --url <url> [--header KEY:VALUE]…` (streamable HTTP).
 /// One of `--`/`--url` must be present; clap's `required_unless_present` keeps
 /// the two forms mutually exclusive without a custom validator.
-#[derive(Parser, Debug, PartialEq)]
+// No derived `Debug`: `command` and `url` can carry credentials.
+#[derive(Parser, PartialEq)]
 #[command(name = "/mcp add")]
 pub struct McpAddArgs {
     /// Server name (the `mcp__<name>__*` tool-namespace prefix).
@@ -76,6 +69,52 @@ pub struct McpAddArgs {
     #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
     pub command: Vec<String>,
 }
+
+impl std::fmt::Debug for McpAddArgs {
+    /// Never prints a trailing token's text: in the HTTP form they are header
+    /// args (a value split by a space, `--header=K:V` or `-H K:V` lands
+    /// anywhere), in the stdio form a program's args can carry a secret too.
+    /// Shows only the key part of each `--header KEY:VALUE` (HTTP) or a
+    /// non-flag program name (stdio), plus a count; the URL only its origin.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut out = f.debug_struct("McpAddArgs");
+        out.field("name", &self.name);
+        if let Some(url) = &self.url {
+            out.field("url", &redact_url(url));
+            let keys: Vec<&str> = self
+                .command
+                .windows(2)
+                .filter(|pair| pair[0] == "--header")
+                .filter_map(|pair| pair[1].split_once(':').map(|(key, _)| key))
+                .collect();
+            out.field("header_keys", &keys);
+        } else if let Some(program) = self.command.first() {
+            // A dash-led "program" is a mis-ordered `--header` (B2), not a name.
+            let program = if program.starts_with('-') {
+                "<redacted>"
+            } else {
+                program
+            };
+            out.field("program", &program);
+        }
+        out.field("tokens", &self.command.len()).finish()
+    }
+}
+
+/// `url` reduced to `scheme://host[:port]`: userinfo, path, query and
+/// fragment can all carry a credential, so none of them is ever shown.
+fn redact_url(url: &str) -> String {
+    match url::Url::parse(url) {
+        Ok(parsed) => match (parsed.host_str(), parsed.port()) {
+            (Some(host), Some(port)) => format!("{}://{host}:{port}", parsed.scheme()),
+            (Some(host), None) => format!("{}://{host}", parsed.scheme()),
+            (None, _) => UNPARSEABLE_URL.to_string(),
+        },
+        Err(_) => UNPARSEABLE_URL.to_string(),
+    }
+}
+
+const UNPARSEABLE_URL: &str = "<unparseable url>";
 
 /// `/mcp` subcommands (#373). A bare `/mcp` defaults to `list`, handled by the
 /// caller before reaching clap (clap requires a subcommand).
@@ -115,4 +154,112 @@ pub struct LifecycleArgs {
     /// Fan out to every live session (default: active session only).
     #[arg(long, short)]
     pub all: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn http_args(command: &[&str]) -> McpAddArgs {
+        McpAddArgs {
+            name: "srv".into(),
+            url: Some("https://example.test/mcp".into()),
+            command: command.iter().map(|t| t.to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn mcp_add_args_debug_omits_header_values() {
+        let cases: [&[&str]; 5] = [
+            &[
+                "--header",
+                "Authorization:Bearer s3cr3t",
+                "--header",
+                "bare-s3cr3t",
+            ],
+            &["--header", "Authorization:Bearer", "s3cr3t"],
+            &["--header=Authorization:s3cr3t"],
+            &["-H", "Authorization:s3cr3t"],
+            &[
+                "--header",
+                "X-Api-Key:s3cr3t",
+                "--header",
+                "Authorization:s3cr3t",
+            ],
+        ];
+        for command in cases {
+            let debug = format!("{:?}", http_args(command));
+            assert!(!debug.contains("s3cr3t"), "{debug}");
+        }
+        let debug = format!("{:?}", http_args(cases[4]));
+        assert!(
+            debug.contains("[\"X-Api-Key\", \"Authorization\"]"),
+            "{debug}"
+        );
+        assert!(debug.contains("tokens: 4"), "{debug}");
+    }
+
+    #[test]
+    fn mcp_add_args_debug_stdio_shows_program_not_args() {
+        let args = McpAddArgs {
+            name: "srv".into(),
+            url: None,
+            command: ["node", "server.js", "--token", "s3cr3t"]
+                .map(String::from)
+                .to_vec(),
+        };
+        let debug = format!("{args:?}");
+        assert!(debug.contains("\"node\""), "{debug}");
+        assert!(debug.contains("tokens: 4"), "{debug}");
+        assert!(!debug.contains("s3cr3t"), "{debug}");
+    }
+
+    #[test]
+    fn mcp_add_args_debug_header_before_url_redacts_program() {
+        for first in ["--header=Authorization:s3cr3t", "-H"] {
+            let args = McpAddArgs {
+                name: "srv".into(),
+                url: None,
+                command: [first, "Authorization:s3cr3t", "--url", "https://x"]
+                    .map(String::from)
+                    .to_vec(),
+            };
+            let debug = format!("{args:?}");
+            assert!(!debug.contains("s3cr3t"), "{debug}");
+            assert!(debug.contains("\"<redacted>\""), "{debug}");
+        }
+    }
+
+    #[test]
+    fn redact_url_keeps_only_scheme_host_and_port() {
+        for (url, want) in [
+            (
+                "https://user:s3cr3t@example.test:8443/mcp?key=s3cr3t#frag",
+                "https://example.test:8443",
+            ),
+            ("https://example.test/s3cr3t/mcp", "https://example.test"),
+            ("https://t@example.test", "https://example.test"),
+            ("https://u:pa/ss@host/mcp", UNPARSEABLE_URL),
+            ("https://u:p?ss@host", UNPARSEABLE_URL),
+            ("u:s3cr3t@host/mcp", UNPARSEABLE_URL),
+            ("https:u:s3cr3t@host", "https://host"),
+            ("not a url?k=v", UNPARSEABLE_URL),
+        ] {
+            let got = redact_url(url);
+            assert!(
+                !got.contains("s3cr3t") && !got.contains("ss"),
+                "{url} -> {got}"
+            );
+            assert_eq!(got, want, "{url}");
+        }
+    }
+
+    #[test]
+    fn mcp_add_args_debug_redacts_url() {
+        let mut args = http_args(&[]);
+        args.url = Some("https://u:s3cr3t@example.test/mcp?token=s3cr3t".into());
+        let debug = format!("{args:?}");
+        assert!(!debug.contains("s3cr3t"), "{debug}");
+        assert!(debug.contains("\"https://example.test\""), "{debug}");
+    }
 }

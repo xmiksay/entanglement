@@ -65,6 +65,8 @@ pulldown-cmark = { workspace = true }
 syntect = { workspace = true }
 diffy = { workspace = true }
 unicode-width = { workspace = true }
+# `/mcp add` Debug reduces a server URL to its origin (#997).
+url = { workspace = true }
 
 [dev-dependencies]
 tempfile = "3"

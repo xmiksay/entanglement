@@ -113,7 +113,8 @@ resolved at send time through the secret lookup the embedder hands
 startup. **User layer only** —
 a project layer's is dropped before the merge with a warning. Matched on host
 only (exact or dot-boundary suffix, longest key wins), injected per hop over
-https to the original host only — a redirect elsewhere goes bare. A
+https to the original host only — a redirect elsewhere goes bare — each
+injected value marked sensitive (never HPACK-indexed or `Debug`-printed). A
 script-supplied `Authorization`/`Cookie`/`Proxy-Authorization`/`Host`/
 `X-Forwarded-Host` header or URL userinfo is refused; a map/array body is sent
 as JSON with `Content-Type: application/json` unless the script set one;

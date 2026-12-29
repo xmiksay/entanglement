@@ -87,8 +87,8 @@ impl WebFetcher {
                 USER_AGENT,
                 concat!("entanglement-web-fetch/", env!("CARGO_PKG_VERSION")),
             );
-            for (name, value) in req.headers.iter().chain(&credentials(url.as_str())) {
-                builder = builder.header(header_name(name)?, header_value(name, value)?);
+            for (name, value) in hop_headers(&req.headers, &credentials(url.as_str()))? {
+                builder = builder.header(name, value);
             }
             if let Some(b) = &body {
                 builder = builder.body(b.clone());
@@ -129,6 +129,27 @@ fn redacted(url: &Url) -> String {
     shown.to_string()
 }
 
+/// The caller's own headers, then the per-hop credentials. A credential value
+/// is marked sensitive (as the MCP path does) so hyper's HPACK never indexes
+/// it and `Debug` of the header map shows `Sensitive`, not the secret.
+fn hop_headers(
+    own: &[(String, String)],
+    credentials: &[(String, String)],
+) -> Result<Vec<(HeaderName, HeaderValue)>> {
+    let tagged = own
+        .iter()
+        .map(|kv| (kv, false))
+        .chain(credentials.iter().map(|kv| (kv, true)));
+    tagged
+        .map(|((name, value), sensitive)| {
+            let header = header_name(name)?;
+            let mut value = header_value(name, value)?;
+            value.set_sensitive(sensitive);
+            Ok((header, value))
+        })
+        .collect()
+}
+
 fn header_name(name: &str) -> Result<HeaderName> {
     HeaderName::from_bytes(name.as_bytes()).with_context(|| format!("invalid header name `{name}`"))
 }
@@ -136,4 +157,66 @@ fn header_name(name: &str) -> Result<HeaderName> {
 /// The value never appears in the error: it may be a credential.
 fn header_value(name: &str, value: &str) -> Result<HeaderValue> {
     HeaderValue::from_str(value).with_context(|| format!("invalid value for header `{name}`"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use reqwest::header::HeaderMap;
+
+    fn pair(name: &str, value: &str) -> (String, String) {
+        (name.to_string(), value.to_string())
+    }
+
+    #[test]
+    fn hop_headers_marks_only_credentials_sensitive() {
+        let own = [pair("Accept", "application/json")];
+        let creds = [
+            pair("Authorization", "Bearer s3cr3t-token"),
+            pair("Cookie", "sid=c00kie-secret"),
+        ];
+        let headers = hop_headers(&own, &creds).expect("valid headers");
+        let sensitive: Vec<_> = headers
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.is_sensitive()))
+            .collect();
+        assert_eq!(
+            sensitive,
+            [("accept", false), ("authorization", true), ("cookie", true)]
+        );
+        let map: HeaderMap = headers.into_iter().collect();
+        let debug = format!("{map:?}");
+        assert!(!debug.contains("s3cr3t-token"), "{debug}");
+        assert!(!debug.contains("c00kie-secret"), "{debug}");
+        assert!(debug.contains("application/json"), "{debug}");
+    }
+
+    #[test]
+    fn hop_headers_errors_name_the_header_never_the_value() {
+        let secret = "s3cr3t\ntoken";
+        for (own, creds, want) in [
+            // Invalid name and invalid value together: the name fails first.
+            (
+                vec![pair("Bad Name", secret)],
+                vec![],
+                "invalid header name",
+            ),
+            (
+                vec![],
+                vec![pair("Bad Name", secret)],
+                "invalid header name",
+            ),
+            (vec![], vec![pair("Authorization", secret)], "Authorization"),
+            (
+                vec![pair("X-Ok", "fine")],
+                vec![pair("Bad Name", secret)],
+                "Bad Name",
+            ),
+        ] {
+            let err = hop_headers(&own, &creds).expect_err("invalid header");
+            let text = format!("{err:#} {err:?}");
+            assert!(text.contains(want), "{text}");
+            assert!(!text.contains("s3cr3t"), "{text}");
+        }
+    }
 }
