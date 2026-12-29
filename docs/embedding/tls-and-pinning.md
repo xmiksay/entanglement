@@ -47,7 +47,7 @@ release is tagged `vX.Y.Z` (see [`releasing.md`](../releasing.md)), so pin the
 tag instead:
 
 ```toml
-entanglement-runtime = { git = "https://github.com/xmiksay/entanglement", tag = "v0.7.0", default-features = false }
+entanglement-runtime = { git = "https://github.com/xmiksay/entanglement", tag = "v0.8.0", default-features = false }
 ```
 
 Prefer `tag =` over `rev =` in a site-style consumer — it survives a
@@ -59,7 +59,7 @@ Every tagged release also publishes to crates.io (see
 a plain registry dependency works too and needs no `git`/`tag` at all:
 
 ```toml
-entanglement-runtime = { version = "0.7", default-features = false }
+entanglement-runtime = { version = "0.8", default-features = false }
 ```
 
 ---

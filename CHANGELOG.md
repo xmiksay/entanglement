@@ -14,6 +14,222 @@ alternatives behind each design decision live in the ADRs under
 > must never edit it; there is deliberately no `[Unreleased]` section to append
 > to, because concurrent PRs each extending one conflict on every merge.
 
+## [0.8.0] - 2026-12-29
+
+A cleanup release (epic #914): entanglement is cut down to a minimal,
+deterministic, embeddable core. The workspace gains a fourth crate,
+**`skutter`**, which takes the binary, every head and the whole coding layer
+(host tools, containment, hooks, config, file-backed stores, session files,
+file-based agents/skills, aux models, the global MCP roster). The
+`entanglement-runtime` library is now config-free and file-free, with
+in-memory defaults and one **`Engine::builder`**. Rarely-used features were
+removed outright with no shim. The permission model resolves one way:
+**deny > ask > allow, first match**. The ADR set was rewritten as
+topic ADRs 0250–0265, amended this cycle by 0266–0268, with
+ADR-0001..0249 moved unchanged to `docs/adr/archive/`. The cycle closes with
+a secrets pass: credentials are `SecretString`s and URLs are redacted from
+errors and `Debug` output (#996/#997/#1004).
+
+> **Breaking changes — read before upgrading.** Embedders should follow
+> [`docs/embedding/migrations/0.7-to-0.8.md`](docs/embedding/migrations/0.7-to-0.8.md),
+> which has one section per cleanup issue with the exact before → after. A
+> summary follows. Every removal is outright: no compatibility alias, no
+> config migration shim.
+>
+> **Wire shapes**
+> - *Removed `InMsg` variants:* `PauseSession`/`ResumeSession` (#921),
+>   `RetractQuestion`/`ReplaceQuestion` (#922) and `SetToolOverlay` (#923).
+>   A frame with one of these tags is rejected like any unknown message.
+> - *Removed `OutEvent` variants:* `ToolOverlayChanged` (#923) and
+>   `SearchResult` (provider-side web search, #919).
+> - *Moved out of the engine protocol* (#939): `McpList`/`McpAdd`/
+>   `McpRemove`/`McpAuth`/`ReplayFrom` and their replies `McpList`/
+>   `McpChanged`/`McpAuthChanged`/`History` are now `skutter`'s coding
+>   protocol extension (`skutter::protocol::{CodingMsg, CodingEvent}` on a
+>   `CodingBus`). The JSON shapes and `kind` tags are unchanged, and
+>   `mcp_list`/`replay_from` stay wire-allowed on `skutter`'s heads. An
+>   embedder that relied on these frames answers them itself.
+> - *Removed values and fields:* `ApprovalScope::SessionDir`
+>   (`"session_dir"`, #925); `AgentState::Paused` (#921);
+>   `McpServerStatus.state` (#915; an old frame's field is ignored).
+>   `SkillActive.allowed_tools` stays on the wire, but it is always `None`.
+> - *Changed meaning:* `ToolRequest.tool` (and `PendingApproval.tool`) names
+>   the **graded** target, which is a `Tool::call_grading` target rather than
+>   its envelope tool, plus ` (rhai)` on a script's nested card (#934,
+>   ADR-0249). `request_id` still names the call as issued.
+> - *Trust split* (#937): `Holly::send_from_wire` admits what
+>   `EngineConfig::wire_policy` admits. The default is the old
+>   `InMsg::wire_allowed` table, so nothing changes unless an embedder opts a
+>   trusted-only kind in (`WirePolicy::default().allow("set_mode")`). The
+>   `List*` queries stay wire frames.
+> - *Session logs:* a 0.7 log loads and resumes. `set_tool_overlay`,
+>   `tool_overlay_changed` and `history` records are skipped as retirements
+>   (the overlay is not restored). Two kinds of 0.7 log **no longer
+>   deserialize**: one that recorded a provider-side search (`search_result`,
+>   or a `provider_search` content part), and one that recorded a
+>   `Status { state: "paused" }`.
+>
+> **Public API breaks** (embedders; see the migration pages for every item)
+> - *Crate split* (#931/#932/#933/#964–#968): the binary, all heads, host
+>   tools, the bwrap sandbox, escape-root handling, hooks, `config.yml` and
+>   the managed files, the on-disk session store and per-write backups,
+>   file-based agent/skill discovery, the aux models and the global MCP
+>   roster moved to `skutter`, which is `publish = false` (install it with
+>   `make install`). The library keeps the `Tool` trait, dispatch, the
+>   persistence tap (`RecordSink`), in-memory grant/MCP stores, `SkillRegistry`
+>   and `McpScopes`. A tool's advertisement is the per-tool
+>   `Tool::advertised` flag, which replaces the `KERNEL` name list (#965). A
+>   tool declares its own permission argument and scope shape (#962).
+> - *One constructor* (#935): `Engine::builder(llm, tools, resolver, sink)`
+>   composes engine, executor and persistence tap. `spawn_tool_executor`/
+>   `_with_hooks` and the other positional executor constructors are gone.
+> - *Permissions* (#936): `PermissionResolver::resolve` takes a
+>   `&ResolveCtx` (graded session + calling `origin`) and returns
+>   `policy::Grade` (`Deny` can carry a reason, #964). `Agent` gains
+>   `disallowed_tools`. An `allow` no longer carves an exception out of a
+>   `deny` or `prompt`, and a named rule no longer outranks a class rule.
+>   Tuning that relied on either is now inert, so check it with
+>   `skutter inspect modes <name>`.
+> - *Provider* (#940/#918/#917): every backend is built from a catalog entry
+>   (`factory_for`, `resolve_model`). One `Limiter` per endpoint
+>   (`RateLimits {rpm, tpm, concurrency}`) replaces the AIMD pacing gate,
+>   endpoint semaphore, `ModelSlot` and `UserBudget`. LLM-endpoint OAuth and
+>   the catalog `oauth:` block are removed. `HttpClient::new` no longer
+>   touches disk, and cross-process shared state is opt-in (#929).
+> - *MCP* (#941/#915): MCP attaches only through `McpScopes` + a transport.
+>   The global roster, the public client and the last-seen tool cache are
+>   gone, as are provider-bundled MCP servers. The `mcp-http` feature is
+>   removed and the HTTP transport + OAuth are in every build; `provider` is
+>   the one Cargo feature (#942).
+> - *Cuts:* `UnknownSession::Refuse` (#927); the `IdGen` trait, replaced by
+>   `entanglement_core::mint_id` (#928); `Limits.max_turns`/`max_duration`
+>   and the `run_budget` module (#924); `GrantStore::grant_session_dir`
+>   (#925); `seam::Decision::Retract`/`Replace` (#922); `Mode::sandbox`/
+>   `sandbox_network` (#978); importable rhai modules (#926); the `rhai`
+>   Cargo feature, since rhai is always built (#933).
+> - *Secrets* (#996/#997): OAuth client secrets, `TokenSet`/`TokenResponse`
+>   tokens, MCP `headers`/`env` and `http_auth` headers/cookies are
+>   `secrecy::SecretString`. Their serialized form is unchanged.
+>
+> **Config, tools and CLI (`skutter`)**
+> - *Tools:* the argv `call` tool and the rhai `exec` binding are removed
+>   (#916), so use `bash`. Provider-side `web_search` is removed (#919). A
+>   `call` rule now grades nothing and warns.
+> - *Config migration shims removed* (#920): retired `config.yml`/catalog
+>   keys and retired env vars no longer warn and translate. A retired key is
+>   an unknown-field error, and skill `tools:`/`user_only`/`allowed_tools`
+>   frontmatter is a parse error. A `web_search:` section or a
+>   `web_search_tool_version:` catalog key is rejected.
+> - *TUI:* `/pause` and the pause keys, `/enable`/`/disable`, the `/set`
+>   Tools tab, `/allow <dir>` and the card's `[d]` (allow dir) key are gone
+>   (#921/#923/#925).
+
+### Added
+
+- **`Engine::builder`** (#935): one constructor for engine, executor and
+  persistence tap, with setters for wire policy, unknown-session policy,
+  modes, skills and stores. It forwards the executor's active map and flags
+  mismatched mode knobs.
+- **Per-variant wire policy** (#937): `EngineConfig::wire_policy` /
+  `WirePolicy::allow(kind)`, with `ConfigError::NotWireAdmittable` for a
+  typo or an internal kind.
+- **Embedder seams**: per-call grading (`Tool::call_grading`) so an envelope
+  tool is graded as the target it dispatches to; host script namespaces
+  (`ToolExecutorBuilder::host_namespace`); per-session skills via a
+  `SkillResolver` (ADR-0249). The engine builder's skill resolver also
+  serves `load_skill`/`list_skills` (#998, ADR-0266).
+- **`request_mode` knob** (#999, ADR-0267): `EngineBuilder::request_mode(bool)`
+  drops or serves the tool, and widening follows the configured
+  `mode_ladder`. `ServedRequestMode`/`request_mode_spec()` expose the served
+  spec.
+- **`HttpGate` hop check and body cap** (#1000, ADR-0268):
+  `with_hop_check` (an embedder per-hop policy that can only refuse, run
+  after the SSRF guard) and `with_max_bytes`. The script string cap follows
+  the body cap.
+- **Agents narrow their mode** with `disallowed_tools` (#936). An
+  ancestor's list binds its sub-agents.
+- **`skutter` coding protocol extension** (#939): `CodingMsg`/`CodingEvent`
+  over a `CodingBus`, ordered and drained alongside the engine stream.
+- **Guard test**: hundreds of tools reachable through skills without
+  context bloat (#934).
+- **Topic ADRs 0250–0265** describe the 0.8 core, each archived ADR is
+  mapped to its topic ADR, and new ADRs are reserved for hard-to-reverse
+  boundary, protocol and security decisions.
+
+### Changed
+
+- **Crate layout**: `entanglement-provider` ← `entanglement-core` ←
+  `entanglement-runtime` ← `skutter` (#931). `make check-lean` gates exactly
+  the two embedder feature sets (default and `--no-default-features`, #942).
+- **Permission precedence** (#936): deny > ask > allow, first match, for
+  every rule set (mode, `modes:` tuning, `permissions:` ceiling, embedder
+  rules). A resolver learns the calling session through `ResolveCtx`.
+  `skutter`'s `pre_tool_use` hooks run once per call, naming the caller.
+- **Hooks are `skutter`'s** (#964): `post_tool_use` runs inside the host
+  tools before their result returns, so a formatter hook finishes before
+  the next call and a script's calls are covered too. It gets the
+  workdir-rewritten input and never fires for a refused call. A resolver
+  `Deny` carries the hook's veto reason to the model.
+- **`rhai` is native** in the library (#933). Its sandbox, `mcp::`/`skill::`
+  namespaces and `http()` are always built. Its file and exec bindings and
+  background/trusted scripts come from `skutter`'s tools, and a binding no
+  script can call, or one that shadows a library function, is skipped.
+- **Providers**: one rate/concurrency limiter per endpoint, optionally per
+  model (#918); every backend comes from a catalog entry, and an entry's
+  unset fields and capability flags are filled from its endpoint's facts
+  (#940); the Gemini explicit `cachedContents` cache is cut (#929).
+- **Approval cards and refusals name the graded target** (#934).
+- **MCP** attaches only through scopes (#941). `skutter` keeps one scope
+  over its `mcp:` map, and a script's named servers connect at launch.
+- **Ids** come from one built-in `mint_id`, still tenant-prefixed for
+  children and successors (#928).
+- **Build**: `make test-live`/`test-live-matrix` run independently, and the
+  matrix sources `live.env`.
+
+### Removed
+
+- Provider-bundled MCP servers (#915); the argv `call` tool and rhai `exec`
+  binding (#916); OAuth for LLM endpoints (#917); provider-side web search
+  (#919); config/env/catalog migration shims and the legacy agent-file
+  self-heal (#920).
+- `PauseSession`/`ResumeSession` and the paused state (#921);
+  `RetractQuestion`/`ReplaceQuestion` (#922); `SetToolOverlay` and the
+  per-session tool overlay (#923); mode run budgets
+  `Limits.max_turns`/`max_duration` (#924), since `EngineConfig::max_turns`
+  remains the one bound; `ApprovalScope::SessionDir` and `/allow` (#925).
+- Importable rhai library modules, including the built-in `json_schema`
+  (#926); `UnknownSession::Refuse` (#927); the pluggable `IdGen` (#928);
+  `UserBudget` (#918).
+- Cargo features `mcp-http` (#942) and `rhai` (#933).
+- `Mode::sandbox`/`sandbox_network`: `skutter`'s bwrap sandbox comes from
+  `ENTANGLEMENT_SANDBOX*` only (#978).
+
+### Fixed
+
+- **Secrets never reach logs** (#996/#997/#1004): MCP, `http_auth` and
+  OAuth secrets are `SecretString`. `--header` values, `McpServerSpec` and
+  endpoint `Debug` output are redacted. OAuth server URLs are reduced to
+  their origin, with userinfo dropped from discovery, and an ambiguous `@`
+  in a URL origin is refused. MCP transport and LLM retry-ladder errors no
+  longer print the URL.
+- **Provider**: a billing/quota 429 (z.ai 1113/1308–1321, OpenAI
+  `insufficient_quota`, Anthropic `enforced_spend_limit_reached`) fails fast
+  with the provider's message instead of parking for up to 15 minutes
+  (#982). Gemini tool-schema `$ref`s are inlined instead of stripped.
+- **Containment (`skutter`)**: `glob`/`grep` stay in the root, and escape
+  grants are keyed on what escapes (`<tool>#outside-root`; for `bash`,
+  `[workdir, command]`). `read_raw` is strictly root-contained again, with
+  no escape-root card.
+- **`http()`**: the redirect limit is checked before hop checks; an error
+  result fits the script cap once wrapped, and secrets are scrubbed before
+  the cut.
+- **MCP**: a clashing disabled server stays out of dispatch routing; a
+  live-added server connects with the roster's token store.
+- **`skutter`**: `config.yml` is written only on a changed MCP set, and a
+  failed write is reported; the definitions reload survives a broken
+  command file; `--url` is accepted in explicit stdio commands; coding
+  responders end with the bus.
+
 ## [0.7.0] - 2026-10-22
 
 A major release built around three redesigns. **Permission modes** replace
@@ -772,6 +988,7 @@ Initial (untagged) crates.io publish — the three-layer engine foundation
 streaming LLM providers, the stdio/TUI/`serve` heads, and the root-contained
 host tools.
 
+[0.8.0]: https://github.com/xmiksay/entanglement/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/xmiksay/entanglement/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/xmiksay/entanglement/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/xmiksay/entanglement/releases/tag/v0.5.0
