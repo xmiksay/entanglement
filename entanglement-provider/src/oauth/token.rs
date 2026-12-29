@@ -16,6 +16,8 @@ use async_trait::async_trait;
 use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
 
+use crate::secret::redact_url;
+
 use super::{AccessTokenSource, StoredAuth, TokenSet, TokenStore};
 
 /// Refresh this many seconds before the recorded expiry, so a token doesn't
@@ -199,7 +201,8 @@ pub async fn revoke(
     let resp = req
         .send()
         .await
-        .with_context(|| format!("POST {revocation_endpoint}"))?;
+        .map_err(reqwest::Error::without_url)
+        .with_context(|| format!("POST {}", redact_url(revocation_endpoint)))?;
     if !resp.status().is_success() {
         bail!("revocation endpoint returned HTTP {}", resp.status());
     }
@@ -228,7 +231,8 @@ async fn post_token(
     let resp = req
         .send()
         .await
-        .with_context(|| format!("POST {token_endpoint}"))?;
+        .map_err(reqwest::Error::without_url)
+        .with_context(|| format!("POST {}", redact_url(token_endpoint)))?;
     let status = resp.status();
     let body = resp.text().await.unwrap_or_default();
     if !status.is_success() {
@@ -237,8 +241,12 @@ async fn post_token(
             oauth_error(&body)
         );
     }
-    let parsed: TokenResponse = serde_json::from_str(&body)
-        .with_context(|| format!("parsing the token response from {token_endpoint}"))?;
+    let parsed: TokenResponse = serde_json::from_str(&body).with_context(|| {
+        format!(
+            "parsing the token response from {}",
+            redact_url(token_endpoint)
+        )
+    })?;
     Ok(parsed.into_token_set(previous))
 }
 

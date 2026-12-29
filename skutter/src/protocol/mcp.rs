@@ -3,7 +3,8 @@
 
 use std::collections::HashMap;
 
-use entanglement_core::{secret, SecretString};
+use entanglement_core::secret::{self, redact_url};
+use entanglement_core::SecretString;
 use serde::{Deserialize, Serialize};
 
 #[cfg(doc)]
@@ -90,21 +91,6 @@ fn sorted_keys(map: &HashMap<String, SecretString>) -> Vec<&str> {
     keys.sort_unstable();
     keys
 }
-
-/// `url` reduced to `scheme://host[:port]`: userinfo, path, query and
-/// fragment can all carry a credential, so none of them is ever shown.
-pub fn redact_url(url: &str) -> String {
-    match url::Url::parse(url) {
-        Ok(parsed) => match (parsed.host_str(), parsed.port()) {
-            (Some(host), Some(port)) => format!("{}://{host}:{port}", parsed.scheme()),
-            (Some(host), None) => format!("{}://{host}", parsed.scheme()),
-            (None, _) => UNPARSEABLE_URL.to_string(),
-        },
-        Err(_) => UNPARSEABLE_URL.to_string(),
-    }
-}
-
-const UNPARSEABLE_URL: &str = "<unparseable url>";
 
 /// One server's live status, as reported in a [`CodingEvent::McpList`]
 /// snapshot (#375). `connected`/`tools` reflect `skutter`'s MCP scope
@@ -261,30 +247,6 @@ mod tests {
         }
         let debug = format!("{spec:?}");
         assert!(debug.contains("has_command: true, args: 2"), "{debug}");
-    }
-
-    #[test]
-    fn redact_url_keeps_only_scheme_host_and_port() {
-        for (url, want) in [
-            (
-                "https://user:s3cr3t@example.test:8443/mcp?key=s3cr3t#frag",
-                "https://example.test:8443",
-            ),
-            ("https://example.test/s3cr3t/mcp", "https://example.test"),
-            ("https://t@example.test", "https://example.test"),
-            ("https://u:pa/ss@host/mcp", UNPARSEABLE_URL),
-            ("https://u:p?ss@host", UNPARSEABLE_URL),
-            ("u:s3cr3t@host/mcp", UNPARSEABLE_URL),
-            ("https:u:s3cr3t@host", "https://host"),
-            ("not a url?k=v", UNPARSEABLE_URL),
-        ] {
-            let got = redact_url(url);
-            assert!(
-                !got.contains("s3cr3t") && !got.contains("ss"),
-                "{url} -> {got}"
-            );
-            assert_eq!(got, want, "{url}");
-        }
     }
 
     /// A pre-#915 log carried a (always-`None`, later string) `state` on every

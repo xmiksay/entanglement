@@ -18,6 +18,8 @@ use std::time::{Duration, Instant};
 use anyhow::{bail, Context, Result};
 use secrecy::ExposeSecret;
 
+use crate::secret::redact_url;
+
 use super::{dcr, discovery, http_client, token, ClientRegistration, OauthConfig, StoredAuth};
 
 /// The client name presented at dynamic registration, mirroring
@@ -164,7 +166,8 @@ async fn request_device_code(
     let resp = req
         .send()
         .await
-        .with_context(|| format!("POST {device_endpoint}"))?;
+        .map_err(reqwest::Error::without_url)
+        .with_context(|| format!("POST {}", redact_url(device_endpoint)))?;
     let status = resp.status();
     let body = resp.text().await.unwrap_or_default();
     if !status.is_success() {
@@ -174,7 +177,10 @@ async fn request_device_code(
         );
     }
     serde_json::from_str(&body).with_context(|| {
-        format!("parsing the device-authorization response from {device_endpoint}")
+        format!(
+            "parsing the device-authorization response from {}",
+            redact_url(device_endpoint)
+        )
     })
 }
 
@@ -284,11 +290,16 @@ async fn poll_once(
     let resp = req
         .send()
         .await
-        .with_context(|| format!("POST {token_endpoint}"))?;
+        .map_err(reqwest::Error::without_url)
+        .with_context(|| format!("POST {}", redact_url(token_endpoint)))?;
     let status = resp.status();
     let body = resp.text().await.unwrap_or_default();
-    classify_poll_response(status.is_success(), &body)
-        .with_context(|| format!("parsing the device-code poll response from {token_endpoint}"))
+    classify_poll_response(status.is_success(), &body).with_context(|| {
+        format!(
+            "parsing the device-code poll response from {}",
+            redact_url(token_endpoint)
+        )
+    })
 }
 
 /// Turn one token-endpoint poll response into a [`PollOutcome`] (RFC 8628

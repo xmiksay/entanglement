@@ -18,6 +18,8 @@
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 
+use crate::secret::{redact_url, url_origin};
+
 /// Endpoints resolved for one server — the union of what discovery found and
 /// what the user's `oauth:` block overrode.
 #[derive(Debug, Clone, PartialEq)]
@@ -112,8 +114,9 @@ pub async fn discover(
                         .any(|m| m == super::pkce::Pkce::method())
                 {
                     bail!(
-                        "authorization server `{issuer}` does not support PKCE S256 \
+                        "authorization server `{}` does not support PKCE S256 \
                          (advertises {:?})",
+                        redact_url(issuer),
                         meta.code_challenge_methods_supported
                     );
                 }
@@ -179,19 +182,24 @@ async fn fetch_as_metadata(http: &reqwest::Client, issuer: &str) -> Result<AuthS
     candidates.extend(well_known_candidates(issuer, "openid-configuration"));
     let mut last = None;
     for url in &candidates {
-        match http.get(url).send().await {
+        // The candidate's path is the MCP/issuer path, which may embed a token,
+        // so errors name only its origin — and drop reqwest's own copy of it.
+        let shown = redact_url(url);
+        let err = match http.get(url).send().await {
             Ok(resp) if resp.status().is_success() => match resp.json::<AuthServerMetadata>().await
             {
                 Ok(meta) => return Ok(meta),
-                Err(e) => last = Some(anyhow::Error::new(e).context(format!("parsing {url}"))),
+                Err(e) => anyhow::Error::new(e.without_url())
+                    .context(format!("parsing metadata from {shown}")),
             },
-            Ok(resp) => {
-                last = Some(anyhow::anyhow!("{url} returned HTTP {}", resp.status()));
-            }
-            Err(e) => last = Some(anyhow::Error::new(e).context(format!("fetching {url}"))),
-        }
+            Ok(resp) => anyhow::anyhow!("metadata at {shown} returned HTTP {}", resp.status()),
+            Err(e) => anyhow::Error::new(e.without_url())
+                .context(format!("fetching metadata from {shown}")),
+        };
+        last = Some(err);
     }
-    Err(last.unwrap_or_else(|| anyhow::anyhow!("no metadata candidates for `{issuer}`")))
+    Err(last
+        .unwrap_or_else(|| anyhow::anyhow!("no metadata candidates for `{}`", redact_url(issuer))))
 }
 
 /// The well-known URLs to try for `suffix`, per RFC 8414 §3.1 / RFC 9728 §3.1:
@@ -213,17 +221,17 @@ fn well_known_candidates(base: &str, suffix: &str) -> Vec<String> {
     out
 }
 
-/// `https://host:port` from a URL, without the path. Hand-rolled rather than
-/// pulling a `url` crate for two string splits.
+/// `scheme://host[:port]` of a URL — the base every well-known request is
+/// built on, and the AS-at-origin issuer fallback.
+///
+/// Userinfo is dropped on purpose (#1004): no OAuth metadata endpoint
+/// (RFC 8414/9728) authenticates with URL credentials, and reqwest would turn
+/// `user:tok@` into a `Basic` header sent to every well-known URL — and, as
+/// the issuer fallback, on to whatever authorization server that names. The
+/// error never echoes `url`, which is exactly what may hold the credential;
+/// the caller's context names the server.
 fn origin_of(url: &str) -> Result<String> {
-    let (scheme, rest) = url
-        .split_once("://")
-        .with_context(|| format!("`{url}` is not an absolute URL"))?;
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
-    if authority.is_empty() {
-        bail!("`{url}` has no host");
-    }
-    Ok(format!("{scheme}://{authority}"))
+    url_origin(url).context("the server URL is not an absolute URL with a host")
 }
 
 /// The path component of a URL (`""` when there is none), query/fragment stripped.
@@ -263,6 +271,34 @@ mod tests {
         assert!(origin_of("https://").is_err());
     }
 
+    /// #1004: URL credentials never reach the discovery origin, the
+    /// well-known requests built on it, or an error message.
+    #[test]
+    fn origin_and_its_errors_never_carry_userinfo() {
+        for (url, want) in [
+            ("https://user:s3cr3t@ex.com/mcp", "https://ex.com"),
+            (
+                "https://s3cr3t@ex.com:8443/mcp?k=v#f",
+                "https://ex.com:8443",
+            ),
+            ("http://user:s3cr3t@[::1]:9000/mcp", "http://[::1]:9000"),
+        ] {
+            assert_eq!(origin_of(url).unwrap(), want, "{url}");
+            for candidate in well_known_candidates(url, "oauth-authorization-server") {
+                assert!(!candidate.contains("s3cr3t"), "{candidate}");
+                assert!(candidate.starts_with(want), "{candidate}");
+            }
+        }
+        for bad in [
+            "user:s3cr3t@ex.com/mcp",
+            "https://u:s3/cr3t@ex.com",
+            "https://",
+        ] {
+            let err = format!("{:#}", origin_of(bad).unwrap_err());
+            assert!(!err.contains("s3") && !err.contains('@'), "{bad} -> {err}");
+        }
+    }
+
     #[test]
     fn path_extraction_drops_query_and_fragment() {
         assert_eq!(path_of("https://ex.com/mcp/v1?a=b"), "/mcp/v1");
@@ -288,6 +324,30 @@ mod tests {
         assert_eq!(
             got,
             vec!["https://ex.com/.well-known/openid-configuration".to_string()]
+        );
+    }
+
+    /// The fetch errors name the candidate only by origin: its path (the MCP
+    /// URL's) may embed a token.
+    #[tokio::test]
+    async fn as_metadata_errors_name_only_the_origin() {
+        let http = crate::client::client_builder().build().unwrap();
+        // A just-released loopback port refuses at once, so every candidate
+        // fails fast with a transport error.
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let issuer = format!("http://user:s3cr3t@127.0.0.1:{port}/tok3n/mcp?k=s3cr3t");
+        let err = fetch_as_metadata(&http, &issuer).await.unwrap_err();
+        let shown = format!("{err:#}");
+        for leak in ["s3cr3t", "tok3n", "user", "well-known"] {
+            assert!(!shown.contains(leak), "{leak} in {shown}");
+        }
+        assert!(
+            shown.contains(&format!("http://127.0.0.1:{port}")),
+            "{shown}"
         );
     }
 

@@ -46,6 +46,8 @@ secrecy = { workspace = true }
 # Rebuilds a 429 response after its body was read to classify it (#982);
 # already in the tree through `reqwest`.
 http = "1"
+# `secret::redact_url` (#1004); already in the tree through `reqwest`.
+url = { workspace = true }
 # CSPRNG for the MCP OAuth PKCE verifier + `state` (ADR-0153). Direct OS
 # entropy — no `uuid` wrapper needed for 32 raw bytes.
 getrandom = "0.4"

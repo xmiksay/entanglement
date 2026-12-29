@@ -6,13 +6,18 @@
 //! carrying one cannot leak it into a log line, a panic message or an
 //! accidental `to_string`. The structs that *must* write it back to disk opt in
 //! field by field through [`serialize_exposed`]; the ones that need value
-//! equality use [`same`].
+//! equality use [`same`]. A URL that may embed one is shown only through
+//! [`redact_url`].
 
 use std::collections::{BTreeMap, HashMap};
 use std::hash::Hash;
 
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Serialize, Serializer};
+
+mod origin;
+
+pub use origin::{redact_url, url_origin};
 
 /// A field shape holding secrets: a bare [`SecretString`], an `Option` of one,
 /// or a `HashMap`/`BTreeMap` whose *values* are secrets (the keys — header or

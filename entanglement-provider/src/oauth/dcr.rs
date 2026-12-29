@@ -16,6 +16,8 @@ use secrecy::SecretString;
 use serde::Deserialize;
 use serde_json::json;
 
+use crate::secret::redact_url;
+
 /// What registration yields: the client identity used for every later
 /// authorization and refresh. `Debug` redacts the secret (#996).
 #[derive(Debug, Clone)]
@@ -93,7 +95,8 @@ pub async fn register(
         .json(&body)
         .send()
         .await
-        .with_context(|| format!("POST {registration_endpoint}"))?;
+        .map_err(reqwest::Error::without_url)
+        .with_context(|| format!("POST {}", redact_url(registration_endpoint)))?;
     let status = resp.status();
     let text = resp.text().await.unwrap_or_default();
     if !status.is_success() {
@@ -103,7 +106,10 @@ pub async fn register(
         );
     }
     let parsed: RegistrationResponse = serde_json::from_str(&text).with_context(|| {
-        format!("parsing the registration response from {registration_endpoint}")
+        format!(
+            "parsing the registration response from {}",
+            redact_url(registration_endpoint)
+        )
     })?;
     Ok(ClientRegistration {
         client_id: parsed.client_id,

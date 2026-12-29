@@ -10,7 +10,7 @@
 
 use clap::Parser;
 
-use crate::protocol::redact_url;
+use entanglement_core::secret::redact_url;
 
 /// `/compact [--keep N] [instructions…]` (#397, ADR-0102). `--keep` preserves the
 /// trailing `N` messages verbatim before summarizing the rest; `instructions`
