@@ -15,6 +15,7 @@ use tokio::sync::broadcast;
 
 mod mcp;
 
+pub use mcp::redact_url;
 pub use mcp::{McpAction, McpAuthAction, McpAuthStatus, McpServerSpec, McpServerStatus};
 
 /// Room for a burst of replies before a slow subscriber lags.

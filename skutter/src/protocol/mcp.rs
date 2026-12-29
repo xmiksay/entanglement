@@ -14,9 +14,9 @@ use super::{CodingEvent, CodingMsg};
 /// choice is validated on connect, by `McpServerConfig::transport`.
 ///
 /// `env`/`headers` values are credentials, so they are [`SecretString`]s
-/// (#997): `Debug` shows names only, while the wire shape still carries the
-/// plaintext — the frame exists to hand them to the engine.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// (#997), while the wire shape still carries the plaintext — the frame exists
+/// to hand them to the engine. `Debug` is hand-written to match.
+#[derive(Clone, Serialize, Deserialize)]
 pub struct McpServerSpec {
     #[serde(default)]
     pub command: Option<String>,
@@ -60,6 +60,51 @@ impl PartialEq for McpServerSpec {
             && disabled == o_disabled
     }
 }
+
+impl std::fmt::Debug for McpServerSpec {
+    /// The URL shows only its origin, the stdio command and args only their
+    /// presence and count (an arg or a program path can carry a token), and
+    /// `env`/`headers` only their names (#997).
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self {
+            command,
+            args,
+            env,
+            url,
+            headers,
+            disabled,
+        } = self;
+        f.debug_struct("McpServerSpec")
+            .field("has_command", &command.is_some())
+            .field("args", &args.len())
+            .field("env_keys", &sorted_keys(env))
+            .field("url", &url.as_deref().map(redact_url))
+            .field("header_keys", &sorted_keys(headers))
+            .field("disabled", disabled)
+            .finish()
+    }
+}
+
+fn sorted_keys(map: &HashMap<String, SecretString>) -> Vec<&str> {
+    let mut keys: Vec<&str> = map.keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    keys
+}
+
+/// `url` reduced to `scheme://host[:port]`: userinfo, path, query and
+/// fragment can all carry a credential, so none of them is ever shown.
+pub fn redact_url(url: &str) -> String {
+    match url::Url::parse(url) {
+        Ok(parsed) => match (parsed.host_str(), parsed.port()) {
+            (Some(host), Some(port)) => format!("{}://{host}:{port}", parsed.scheme()),
+            (Some(host), None) => format!("{}://{host}", parsed.scheme()),
+            (None, _) => UNPARSEABLE_URL.to_string(),
+        },
+        Err(_) => UNPARSEABLE_URL.to_string(),
+    }
+}
+
+const UNPARSEABLE_URL: &str = "<unparseable url>";
 
 /// One server's live status, as reported in a [`CodingEvent::McpList`]
 /// snapshot (#375). `connected`/`tools` reflect `skutter`'s MCP scope
@@ -184,6 +229,62 @@ mod tests {
             .headers
             .insert("Authorization".into(), "Bearer x".into());
         assert_ne!(other, spec);
+    }
+
+    /// #997: no url userinfo/path/query, stdio command/args text or env/header
+    /// value reaches `{:?}` of a spec or of the `McpAdd` frame carrying it.
+    #[test]
+    fn spec_debug_shows_only_origin_counts_and_keys() {
+        let spec = McpServerSpec {
+            command: Some("/opt/s3cr3t-bin".into()),
+            args: vec!["--token".into(), "s3cr3t-arg".into()],
+            env: HashMap::from([("API_KEY".to_string(), "s3cr3t-env".into())]),
+            url: Some("https://user:s3cr3t-pw@example.test:8443/s3cr3t-path?k=s3cr3t-q".into()),
+            headers: HashMap::from([("Authorization".to_string(), "s3cr3t-hdr".into())]),
+            disabled: true,
+        };
+        let frame = crate::protocol::CodingMsg::McpAdd {
+            name: "srv".into(),
+            config: spec.clone(),
+        };
+        for rendered in [
+            format!("{spec:?}"),
+            format!("{spec:#?}"),
+            format!("{frame:?}"),
+        ] {
+            assert!(!rendered.contains("s3cr3t"), "{rendered}");
+            assert!(!rendered.contains("--token"), "{rendered}");
+            assert!(rendered.contains("https://example.test:8443"), "{rendered}");
+            assert!(rendered.contains("API_KEY"), "{rendered}");
+            assert!(rendered.contains("Authorization"), "{rendered}");
+            assert!(rendered.contains("disabled: true"), "{rendered}");
+        }
+        let debug = format!("{spec:?}");
+        assert!(debug.contains("has_command: true, args: 2"), "{debug}");
+    }
+
+    #[test]
+    fn redact_url_keeps_only_scheme_host_and_port() {
+        for (url, want) in [
+            (
+                "https://user:s3cr3t@example.test:8443/mcp?key=s3cr3t#frag",
+                "https://example.test:8443",
+            ),
+            ("https://example.test/s3cr3t/mcp", "https://example.test"),
+            ("https://t@example.test", "https://example.test"),
+            ("https://u:pa/ss@host/mcp", UNPARSEABLE_URL),
+            ("https://u:p?ss@host", UNPARSEABLE_URL),
+            ("u:s3cr3t@host/mcp", UNPARSEABLE_URL),
+            ("https:u:s3cr3t@host", "https://host"),
+            ("not a url?k=v", UNPARSEABLE_URL),
+        ] {
+            let got = redact_url(url);
+            assert!(
+                !got.contains("s3cr3t") && !got.contains("ss"),
+                "{url} -> {got}"
+            );
+            assert_eq!(got, want, "{url}");
+        }
     }
 
     /// A pre-#915 log carried a (always-`None`, later string) `state` on every

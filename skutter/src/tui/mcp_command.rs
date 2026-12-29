@@ -13,7 +13,8 @@ use std::collections::HashMap;
 use entanglement_core::{mint_id, IdKind, SecretString};
 
 use super::app::App;
-use super::command_args::{parse_mcp_via_clap, McpSub};
+use super::command_args::{parse_mcp_via_clap, tokens_after_slash, McpSub};
+use super::commands::Command;
 use crate::protocol::{CodingMsg, McpAuthAction, McpServerSpec};
 
 /// One parsed `/mcp` subcommand: `List` needs no further data; `Add`/
@@ -53,7 +54,7 @@ pub fn parse_mcp_args(text: &str) -> Result<McpCommand, String> {
     match sub {
         None | Some(McpSub::List) => Ok(McpCommand::List),
         Some(McpSub::Remove { name }) => Ok(McpCommand::Remove { name }),
-        Some(McpSub::Add(add)) => build_mcp_add_spec(add),
+        Some(McpSub::Add(add)) => build_mcp_add_spec(add, explicit_stdio(text)),
         Some(McpSub::Connect { name, device_code }) => Ok(McpCommand::Auth {
             name,
             action: if device_code {
@@ -79,7 +80,10 @@ pub fn parse_mcp_args(text: &str) -> Result<McpCommand, String> {
 /// — but clap's standard `Vec<String>` can't collect a repeatable `--header`
 /// alongside a `trailing_var_arg` command, so headers are re-extracted from the
 /// raw tokens here (mirroring the pre-Issue-2 behavior exactly).
-fn build_mcp_add_spec(add: super::command_args::McpAddArgs) -> Result<McpCommand, String> {
+fn build_mcp_add_spec(
+    add: super::command_args::McpAddArgs,
+    explicit_stdio: bool,
+) -> Result<McpCommand, String> {
     let name = add.name;
     if let Some(url) = add.url {
         // HTTP form: re-scan the original tokens for `--header KEY:VALUE` pairs.
@@ -98,7 +102,7 @@ fn build_mcp_add_spec(add: super::command_args::McpAddArgs) -> Result<McpCommand
         })
     } else if add.command.is_empty() {
         Err(MCP_USAGE.to_string())
-    } else if misplaced_http_form(&add.command) {
+    } else if misplaced_http_form(&add.command, explicit_stdio) {
         // A `--header`/`-H` before `--url` makes clap fold everything into the
         // stdio `command`; spawning or persisting it would carry the header
         // value as a program/arg, so refuse — without echoing any token.
@@ -148,13 +152,27 @@ fn parse_headers_from_remaining(
 }
 
 /// Whether a stdio-form `command` is really a mis-ordered HTTP form: a
-/// dash-led program (`--header=…`/`-H …` before `--url`) or a `--url` among
-/// the tokens.
-fn misplaced_http_form(command: &[String]) -> bool {
+/// dash-led program (`--header=…`/`-H …` before `--url`) or — unless the
+/// user wrote an explicit `--`, after which a `--url` is the program's own
+/// arg (`-- npx proxy --url …`) — a `--url` among the tokens.
+fn misplaced_http_form(command: &[String], explicit_stdio: bool) -> bool {
     command.first().is_some_and(|p| p.starts_with('-'))
-        || command
-            .iter()
-            .any(|t| t == "--url" || t.starts_with("--url="))
+        || (!explicit_stdio
+            && command
+                .iter()
+                .any(|t| t == "--url" || t.starts_with("--url=")))
+}
+
+/// Whether the raw `/mcp add <name> …` text puts a literal `--` right after
+/// the name: clap drops that `--`, so only the raw text can tell an explicit
+/// stdio command from tokens clap folded into `command`.
+fn explicit_stdio(text: &str) -> bool {
+    tokens_after_slash(text, &Command::Mcp)
+        .unwrap_or_default()
+        .iter()
+        .skip_while(|t| *t != "add")
+        .nth(2)
+        .is_some_and(|t| t == "--")
 }
 
 const HEADER_HINT: &str =
@@ -408,5 +426,26 @@ mod tests {
         }
         // A real stdio server still parses.
         assert!(parse_mcp_args("/mcp add s -- npx mcp-remote https://x").is_ok());
+    }
+
+    /// After an explicit `--`, a `--url` is the stdio program's own arg.
+    #[test]
+    fn parse_mcp_args_explicit_stdio_keeps_a_url_arg() {
+        assert_eq!(
+            parse_mcp_args("/mcp add s -- npx proxy --url https://x"),
+            Ok(McpCommand::Add {
+                name: "s".to_string(),
+                spec: McpServerSpec {
+                    command: Some("npx".to_string()),
+                    args: ["proxy", "--url", "https://x"].map(String::from).to_vec(),
+                    env: HashMap::new(),
+                    url: None,
+                    headers: HashMap::new(),
+                    disabled: false,
+                },
+            })
+        );
+        // A dash-led program is refused even after `--`.
+        assert!(parse_mcp_args("/mcp add s -- -H Authorization:t --url https://x").is_err());
     }
 }
