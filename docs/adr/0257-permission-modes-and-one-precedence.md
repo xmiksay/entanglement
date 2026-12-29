@@ -1,5 +1,5 @@
 # 0257. Permission modes, one precedence, and resolver seams
-- Status: Proposed
+- Status: Proposed — Amended by ADR-0267
 - Date: 2026-12-01
 
 ## Context

@@ -19,7 +19,7 @@ decision is verified in practice (adoption or live runs), then `Accepted`.
 ## Format
 
 File `NNNN-kebab-case-title.md`, numbered after the archive (the next is
-`0267`), so `ADR-NNNN` stays unambiguous:
+`0268`), so `ADR-NNNN` stays unambiguous:
 
 ```
 # NNNN. Title
@@ -45,7 +45,7 @@ One line per ADR.
 | [0254](0254-compaction-forks-a-successor.md) | Every compaction forks a successor the engine creates | Proposed |
 | [0255](0255-provider-layer-owns-llm-communication.md) | The provider layer owns all communication with LLM APIs | Proposed |
 | [0256](0256-one-advertised-tool-surface.md) | One advertised tool surface; hundreds of tools behind skills | Proposed |
-| [0257](0257-permission-modes-and-one-precedence.md) | Permission modes, one precedence, and resolver seams | Proposed |
+| [0257](0257-permission-modes-and-one-precedence.md) | Permission modes, one precedence, and resolver seams | Proposed — Amended by ADR-0267 |
 | [0258](0258-approvals-questions-and-plans.md) | Approval cards, questions and plans are protocol data | Proposed |
 | [0259](0259-sub-agents-and-background-work.md) | Sub-agents and background work: one launcher flag, one join | Proposed |
 | [0260](0260-native-sandboxed-rhai-scripting.md) | Native, sandboxed `rhai` scripting through the dispatch seam | Proposed |
@@ -55,6 +55,7 @@ One line per ADR.
 | [0264](0264-skutter-heads-config-and-local-trust.md) | `skutter`'s heads, layered config and local trust | Proposed |
 | [0265](0265-embedding-api-and-multi-user.md) | One engine builder; multi-user is an embedder API | Proposed |
 | [0266](0266-executor-served-load-skill.md) | The executor serves `load_skill` when a skill resolver is set | Proposed |
+| [0267](0267-request-mode-knob-and-configured-ladder.md) | `request_mode` is an embedder knob and widens along the configured ladder | Proposed |
 
 ## Archive
 

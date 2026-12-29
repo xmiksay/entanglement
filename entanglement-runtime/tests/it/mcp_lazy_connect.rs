@@ -216,6 +216,7 @@ async fn run_turns(
             tools: shared_tools.clone(),
             advertising: advertising.clone(),
             agent_specs: Vec::new(),
+            request_mode: true,
         })),
         ..EngineConfig::default()
     };
@@ -394,6 +395,7 @@ async fn a_direct_mcp_call_connects_at_dispatch_and_is_still_graded() {
             tools: shared_tools.clone(),
             advertising: advertising.clone(),
             agent_specs: Vec::new(),
+            request_mode: true,
         })),
         ..EngineConfig::default()
     });

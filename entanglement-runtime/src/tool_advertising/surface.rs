@@ -9,13 +9,15 @@
 //! that sets [`Tool::advertised`][crate::Tool::advertised] plus the
 //! executor's own routes (the runtime-owned specs, `agent`/`agent_send`, a
 //! served `load_skill`), which are always advertised and beat a registered
-//! tool of the same name; there is no name list (#965).
+//! tool of the same name; there is no name list (#965). The one exception is
+//! `request_mode`, left off when the embedder turned it off (ADR-0267).
 
 use std::sync::Arc;
 
 use entanglement_core::{SessionId, SessionModel, ToolSpec, ToolSpecResolver};
 
 use super::SharedAdvertisingState;
+use crate::tool_names::REQUEST_MODE_TOOL;
 use crate::{discover, SharedRegistry, ToolRegistry};
 
 /// Everything the resolver reads.
@@ -31,6 +33,9 @@ pub struct SurfaceSources {
     /// installed, which is how `propose_plan` and then `agent`/`agent_send`
     /// each went missing once.
     pub agent_specs: Vec<ToolSpec>,
+    /// Whether `request_mode` is advertised — `false` when the executor was
+    /// told not to serve it (ADR-0267).
+    pub request_mode: bool,
 }
 
 /// Wrap [`resolve_surface`] as the engine's resolver.
@@ -54,6 +59,7 @@ pub fn resolve_surface(src: &SurfaceSources, session: &SessionId) -> Vec<ToolSpe
     let specs = build_surface(
         &src.tools.read().expect("tool registry lock poisoned"),
         src.agent_specs.clone(),
+        src.request_mode,
     );
     surfaces.insert(session.clone(), specs.clone());
     specs
@@ -68,7 +74,14 @@ pub fn resolve_surface(src: &SurfaceSources, session: &SessionId) -> Vec<ToolSpe
 /// name, a served `load_skill` laid over the call's snapshot — so a
 /// registered tool of the same name never runs, and advertising its schema
 /// would fail every call's argument validation.
-pub fn build_surface(registry: &ToolRegistry, agent_specs: Vec<ToolSpec>) -> Vec<ToolSpec> {
+///
+/// `request_mode: false` leaves `request_mode` off (ADR-0267): the executor
+/// then refuses every call to it, so advertising it would only invite them.
+pub fn build_surface(
+    registry: &ToolRegistry,
+    agent_specs: Vec<ToolSpec>,
+    request_mode: bool,
+) -> Vec<ToolSpec> {
     let mut specs: Vec<ToolSpec> = agent_specs
         .into_iter()
         .chain(
@@ -82,6 +95,9 @@ pub fn build_surface(registry: &ToolRegistry, agent_specs: Vec<ToolSpec>) -> Vec
     // Stable, so the dedup below keeps the first of each name.
     specs.sort_by(|a, b| a.name.cmp(&b.name));
     specs.dedup_by(|a, b| a.name == b.name);
+    if !request_mode {
+        specs.retain(|s| s.name != REQUEST_MODE_TOOL);
+    }
     specs
 }
 
@@ -129,7 +145,7 @@ mod tests {
         ] {
             registry.register(Flagged(name, advertised));
         }
-        let specs = build_surface(&registry, vec![ToolSpec::new("agent", "d")]);
+        let specs = build_surface(&registry, vec![ToolSpec::new("agent", "d")], true);
         let got = names(&specs);
         for hidden in [
             "glob",
@@ -178,7 +194,7 @@ mod tests {
             ),
             ToolSpec::with_schema("agent", "route", serde_json::json!({"type": "null"})),
         ];
-        let specs = build_surface(&registry, routes.clone());
+        let specs = build_surface(&registry, routes.clone(), true);
         for route in routes {
             let same: Vec<_> = specs.iter().filter(|s| s.name == route.name).collect();
             assert_eq!(same.len(), 1, "{} once: {specs:?}", route.name);
@@ -195,7 +211,23 @@ mod tests {
     fn a_kernel_name_without_the_flag_is_not_advertised() {
         let mut registry = ToolRegistry::new();
         registry.register(Flagged("read", false));
-        let specs = build_surface(&registry, Vec::new());
+        let specs = build_surface(&registry, Vec::new(), true);
         assert!(!names(&specs).contains(&"read"), "{:?}", names(&specs));
+    }
+
+    /// ADR-0267: `request_mode` is advertised unless turned off, and then
+    /// not even a registered tool of its name shows.
+    #[test]
+    fn request_mode_off_leaves_it_off_the_surface() {
+        let mut registry = ToolRegistry::new();
+        assert!(names(&build_surface(&registry, Vec::new(), true)).contains(&"request_mode"));
+        registry.register(Flagged("request_mode", true));
+        let specs = build_surface(&registry, Vec::new(), false);
+        assert!(
+            !names(&specs).contains(&"request_mode"),
+            "{:?}",
+            names(&specs)
+        );
+        assert!(names(&specs).contains(&"propose_plan"), "the rest stays");
     }
 }

@@ -43,7 +43,7 @@ data knob takes the field's type, `Option` included; a seam the bare value).
 | `agents(AgentCatalog)` / `live_agents(Arc<RwLock<AgentCatalog>>)` | `AgentCatalog::new()` (the built-in `general` agent only); the engine keeps the catalog it held at `build`, the executor reads every swap |
 | `tool_spec_resolver(..)` | the one advertised surface (`tool_advertising::surface`), snapshotted at a session's first round |
 | `system_prompt_resolver(..)` | the agent's prompt with its `<env>` date pinned per session (`system_prompt_mode::resolver`) |
-| `modes_preamble(Option<String>)` / `mode_ladder(Vec<String>)` | the built-in modes' text and ladder — set both with a custom `mode_table` |
+| `modes_preamble(Option<String>)` / `mode_ladder(Vec<String>)` | the built-in modes' text and ladder — set both with a custom `mode_table`. The ladder is also what `request_mode` widens along; `build` forwards it to the executor ([ADR-0267](../adr/0267-request-mode-knob-and-configured-ladder.md)) |
 | `default_model` / `context_window` / `generation` / `pricing` | none — unpriced, core's flat window, the backend's own knobs |
 | `model_resolver` / `generation_resolver` / `aux_llm_resolver` | none — `SetModel` refused, no persisted override, compaction on the session's own backend |
 | `reoffer_interval` / `max_turns` / `max_ambiguous_stop_retries` | `Some(60 s)` / 200 / 2 |
@@ -58,6 +58,7 @@ name:
 | Executor knob | Default when not called |
 | --- | --- |
 | `live_skills(Arc<RwLock<Arc<SkillRegistry>>>)` / `skill_resolver(..)` | empty registry / none. With a resolver set the executor serves `load_skill` per session itself, ahead of any registered one, and never writes the registry (#998); without one the registry's `load_skill` runs as before |
+| `request_mode(bool)` | on. Off, `request_mode` is left off the default surface and a call gets a tool error, never an approval card; it stays non-maskable, so this is the one way to drop it (ADR-0267). A bare `ToolExecutor` also takes `mode_ladder(Vec<String>)` (empty = the built-in ladder) for the widening check |
 | `base(PermissionProfile)` | allow-all ceiling (no clamp — same as an absent `permissions:`) |
 | `grants(Arc<dyn GrantStore>)` | `InMemoryGrantStore` — `Always` grants last for the executor's lifetime; the library never writes a grants file (#966) |
 | `mode_table(Arc<ModeTable>)` | `ModeTable::builtin()`. With your own table set `mode_ladder` and `modes_preamble` too: `build` logs a warning when the ladder names a mode the table lacks, or the preamble is still the built-in modes' text |
@@ -207,7 +208,8 @@ matching call whatever you grade (#936). Spawning is asked about too: `agent`/
 doesn't know also refuses every spawn
 ([ADR-0232](../adr/archive/0232-spawning-is-graded-bookkeeping-control-tools-non-maskable.md)).
 `poll`/`ask_user`/`update_tasks`/`request_mode` and the discovery tools are
-never asked about; `propose_plan` is (by its `plan` class). A tenant-keyed
+never asked about (turn `request_mode` off with `.request_mode(false)`,
+not a deny); `propose_plan` is (by its `plan` class). A tenant-keyed
 resolver grades each tenant's rules as a `Mode`, so they follow the one
 precedence every rule set uses (deny > prompt > allow, first match, #936):
 

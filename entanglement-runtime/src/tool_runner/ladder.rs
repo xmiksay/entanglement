@@ -143,6 +143,10 @@ pub(super) struct LadderCtx {
     pub agents: Arc<RwLock<AgentCatalog>>,
     pub perm_modes: Arc<Mutex<HashMap<SessionId, String>>>,
     pub mode_table: Arc<ModeTable>,
+    /// Whether `request_mode` is served, and the ladder it widens along
+    /// (ADR-0267).
+    pub request_mode: bool,
+    pub mode_ladder: Arc<[String]>,
     pub plan_files: Arc<PlanFileRegistry>,
     pub plan_root: std::path::PathBuf,
     pub cancels: CancelRegistry,

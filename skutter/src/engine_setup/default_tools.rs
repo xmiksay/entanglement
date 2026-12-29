@@ -150,6 +150,7 @@ mod tests {
         let surface = crate::tool_advertising::surface::build_surface(
             &registry,
             entanglement_runtime::subagent::agent_specs(),
+            true,
         );
         assert_eq!(format!("{surface:?}"), format!("{former:?}"));
         let names: Vec<&str> = surface.iter().map(|s| s.name.as_str()).collect();

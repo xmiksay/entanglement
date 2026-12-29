@@ -65,6 +65,10 @@ pub(crate) struct Dispatcher {
     pub perm_modes: Arc<Mutex<HashMap<SessionId, String>>>,
     /// Read only for an explicit `http(...)` rule (ADR-0227).
     pub mode_table: Arc<ModeTable>,
+    /// Whether `request_mode` is served, and the ladder it widens along
+    /// (ADR-0267).
+    pub request_mode: bool,
+    pub mode_ladder: Arc<[String]>,
     pub limits: Limits,
     /// Who watches which session: an attended chain never collapses an
     /// `Ask` and parks with no deadline (ADR-0247).
@@ -141,8 +145,24 @@ impl Dispatcher {
     /// A model call: run it through the seam and reply to core.
     pub(crate) async fn dispatch(self, call: Call) {
         // `request_mode` (ADR-0207 §10) is a Control pseudo-tool that always
-        // parks its own approval and replies itself.
+        // parks its own approval and replies itself — unless the embedder
+        // turned it off (ADR-0267): then a plain tool error, never a card.
         if call.tool == REQUEST_MODE_TOOL {
+            if !self.request_mode {
+                let output = format!(
+                    "tool `{REQUEST_MODE_TOOL}` is not available in this host — only the \
+                     user can change this session's mode"
+                );
+                seam::reply(
+                    &self.holly,
+                    self.session.clone(),
+                    call.request_id,
+                    output,
+                    true,
+                )
+                .await;
+                return;
+            }
             crate::request_mode::run_request_mode(
                 &self.holly,
                 &self.pending,
@@ -150,6 +170,7 @@ impl Dispatcher {
                 call.request_id,
                 call.input,
                 self.mode.clone(),
+                &self.mode_ladder,
             )
             .await;
             return;

@@ -74,7 +74,15 @@ impl ToolExecutorBuilder {
             skill_dirs: Vec::new(),
             attendance: crate::attendance::Attendance::new(),
             host_namespaces: Vec::new(),
+            request_mode: true,
+            mode_ladder: Vec::new(),
         }
+    }
+
+    /// Whether the executor serves `request_mode` — the engine builder
+    /// leaves its spec off the surface when not (ADR-0267).
+    pub(crate) fn serves_request_mode(&self) -> bool {
+        self.request_mode
     }
 
     pub(crate) fn session_skills(&self) -> &SessionSkills {
@@ -119,6 +127,8 @@ pub struct ToolExecutorBuilder {
     pub(super) skill_dirs: Vec<std::path::PathBuf>,
     pub(super) attendance: crate::attendance::Attendance,
     pub(super) host_namespaces: Vec<crate::host_ns::HostNamespace>,
+    pub(super) request_mode: bool,
+    pub(super) mode_ladder: Vec<String>,
 }
 
 impl ToolExecutorBuilder {
@@ -335,6 +345,24 @@ impl ToolExecutorBuilder {
         self
     }
 
+    /// Serve the `request_mode` tool (ADR-0267). Off: a call gets a tool
+    /// error and never parks a card; it stays non-maskable, so this is the
+    /// one way to drop it — leave its spec off a custom surface too
+    /// ([`crate::Engine::builder`] does that for its own). Default: on.
+    pub fn request_mode(mut self, enabled: bool) -> Self {
+        self.request_mode = enabled;
+        self
+    }
+
+    /// The modes narrowest → widest that `request_mode` widens along
+    /// (ADR-0267) — the engine's `EngineConfig::mode_ladder`, which
+    /// [`crate::Engine::builder`] forwards here. Default: empty, meaning
+    /// the built-in ladder.
+    pub fn mode_ladder(mut self, ladder: Vec<String>) -> Self {
+        self.mode_ladder = ladder;
+        self
+    }
+
     /// Spawn the executor. Subscribes to the engine synchronously, before
     /// returning, so no `ToolExec`/`Prompt` sent right after is missed; runs
     /// until the engine's outbox closes.
@@ -344,51 +372,4 @@ impl ToolExecutorBuilder {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn builder(holly: &Holly) -> ToolExecutorBuilder {
-        ToolExecutor::builder(holly, crate::tools::ToolRegistry::new().shared())
-    }
-
-    /// The defaults embedders rely on (and `docs/embedding/tool-execution.md` documents):
-    /// no clamp, no persisted grants, no custom policy, no project root,
-    /// single-user.
-    #[tokio::test]
-    async fn bare_builder_carries_the_documented_defaults() {
-        let holly = Holly::spawn(entanglement_core::EngineConfig::default());
-        let b = builder(&holly);
-        assert_eq!(b.base, PermissionProfile::new(Permission::Allow));
-        assert!(
-            b.resolver.is_none(),
-            "resolver defaults to ModeResolver at spawn"
-        );
-        assert!(b.grants.is_none(), "grants default to in-memory at spawn");
-        assert!(
-            b.mode_table.is_none(),
-            "mode table defaults to built-in at spawn"
-        );
-        assert!(b.root.is_none());
-        assert!(b.mcp_scopes.is_none());
-        assert!(b.catalog.is_none());
-        assert!(b.active.lock().unwrap().is_empty());
-        assert!(b.perm_modes.lock().unwrap().is_empty());
-    }
-
-    #[tokio::test]
-    async fn setters_replace_their_default() {
-        let holly = Holly::spawn(entanglement_core::EngineConfig::default());
-        let base = PermissionProfile::new(Permission::Ask);
-        let table = Arc::new(ModeTable::builtin().expect("built-in modes parse"));
-        let modes = Arc::new(Mutex::new(HashMap::new()));
-        let b = builder(&holly)
-            .base(base.clone())
-            .mode_table(table.clone())
-            .perm_modes(modes.clone())
-            .grants(Arc::new(crate::policy::InMemoryGrantStore::new()));
-        assert_eq!(b.base, base);
-        assert!(Arc::ptr_eq(b.mode_table.as_ref().unwrap(), &table));
-        assert!(Arc::ptr_eq(&b.perm_modes, &modes));
-        assert!(b.grants.is_some());
-    }
-}
+mod tests;

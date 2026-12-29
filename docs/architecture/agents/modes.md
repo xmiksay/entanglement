@@ -71,7 +71,8 @@ naming the agent; `skutter inspect agents <name>` shows the list.
 - **Resumes in the TUI.** The TUI applies the same launch mode to the
   sessions it resumes (`LaunchMode`, `resume_with_mode`).
 - **Spawned children.** The ladder is `research` < `plan` < `build` <
-  `auto`, the same one `request_mode` widens along. A child takes its
+  `auto` (`EngineConfig::mode_ladder`), the same one `request_mode` widens
+  along ([ADR-0267](../../adr/0267-request-mode-knob-and-configured-ladder.md)). A child takes its
   requested mode, else its agent's hint, only when the ladder shows it is no
   wider than its parent's mode. Otherwise, including any pair not on the
   ladder, the child inherits the parent's mode, so neither can widen a

@@ -91,6 +91,24 @@ What site and nexial can delete (audited read-only: site at `master`
   `.mcp_scopes`, `.attendance`). The `executor` field and the tap's handle
   go into one `Engine`; the DB writer task stays its own.
 
+## `request_mode` knob and the configured ladder (#999)
+
+- **New:** `EngineBuilder::request_mode(bool)` /
+  `ToolExecutorBuilder::request_mode(bool)`, default on. Off, the executor
+  answers a `request_mode` call with a tool error (no approval card) and
+  `Engine::build` leaves its spec off the default surface; a custom
+  `tool_spec_resolver` leaves it off itself. A deny rule or
+  `disallowed_tools` entry naming it still has no effect (non-maskable) —
+  drop the custom resolver you kept only to hide it.
+- **New:** `ToolExecutorBuilder::mode_ladder(Vec<String>)` (empty = the
+  built-in ladder); `Engine::build` forwards `EngineConfig::mode_ladder`.
+- **Behaviour:** `request_mode` widens along the engine's `mode_ladder`, not
+  the built-in one, and its schema's `mode` enum lists that ladder's targets
+  (unchanged on the built-in ladder). An engine whose ladder reorders the
+  built-in modes now widens by its own order; a bare executor with a custom
+  ladder sets `.mode_ladder(..)` on the executor too
+  ([ADR-0267](../../../adr/0267-request-mode-knob-and-configured-ladder.md)).
+
 ## `skill_resolver` serves `load_skill` (#998)
 
 `EngineBuilder::skill_resolver(r)` used to reach only the executor

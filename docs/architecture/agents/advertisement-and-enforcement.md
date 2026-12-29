@@ -126,8 +126,11 @@
   outputs, open questions and parked approvals, #829).
 - **`request_mode` — a blocked model's escape hatch**
   ([ADR-0207](../../adr/archive/0207-permission-modes-replace-agent-borne-authority.md)
-  §10): a `Capability::Control` tool advertised unconditionally, so a blocked
-  model can always name what it needs. It force-parks an approval exactly
+  §10): a `Capability::Control` tool advertised in every mode, so a blocked
+  model can always name what it needs — unless the embedder turned it off
+  (`EngineBuilder::request_mode(false)`, [ADR-0267](../../adr/0267-request-mode-knob-and-configured-ladder.md)):
+  then it is left off the default surface and a call gets a tool error
+  before any check, never a card. It force-parks an approval exactly
   like `propose_plan` — widening a session's own authority is a decision
   only the user makes — after four checked-in-order refusal shapes, each
   replying immediately with **no** approval ever parked: malformed input (no
@@ -136,9 +139,11 @@
   which is the property that makes `auto` safe to leave running); the
   *target* is `auto` (refused from any current mode — asking to switch off
   supervision is not a request anyone should be one keystroke from
-  granting); or the pair doesn't widen (only `research`→`plan`,
-  `research`→`build`, `plan`→`build` widen — narrowing is `/mode`'s job, not
-  something the model requests on its own behalf). On approval it applies
+  granting); or the pair doesn't widen on the engine's configured
+  `mode_ladder` (ADR-0267; on the built-in ladder only `research`→`plan`,
+  `research`→`build`, `plan`→`build` widen, and the schema's `mode` enum
+  lists the ladder past its narrowest, minus `auto` — narrowing is
+  `/mode`'s job, not something the model requests on its own behalf). On approval it applies
   the switch exactly as a live `InMsg::SetMode` always has (cascading over
   the session's spawn sub-tree) and replies at once, continuing the same
   turn; on rejection the typed reason folds back so the model can adjust its

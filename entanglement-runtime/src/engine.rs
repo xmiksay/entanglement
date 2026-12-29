@@ -164,24 +164,36 @@ impl EngineBuilder {
                 .served_load_skill()
                 .map(|t| crate::tools::spec_of(t.as_ref())),
         );
+        // `request_mode` widens along this engine's ladder, so its schema
+        // names that ladder's targets; off, it is not advertised (ADR-0267).
+        let request_mode = executor.serves_request_mode();
+        if request_mode {
+            routes.push(crate::request_mode::request_mode_spec_for(
+                &config.mode_ladder,
+            ));
+        }
         // The engine-global fallback for a session no resolver shapes; the
         // default resolver below snapshots the same surface per session.
         config.tool_specs = build_surface(
             &tools.read().unwrap_or_else(PoisonError::into_inner),
             routes.clone(),
+            request_mode,
         );
         if config.tool_spec_resolver.is_none() {
             config.tool_spec_resolver = Some(tool_spec_resolver(SurfaceSources {
                 tools: tools.clone(),
                 advertising: advertising.clone(),
                 agent_specs: routes,
+                request_mode,
             }));
         }
         if config.system_prompt_resolver.is_none() {
             config.system_prompt_resolver = Some(system_prompt_mode::resolver(advertising.clone()));
         }
+        let config_ladder = config.mode_ladder.clone();
         let holly = Holly::spawn(config);
         let executor = executor
+            .mode_ladder(config_ladder)
             .live_agents(agents)
             .discovery(DiscoverySurface {
                 advertising: advertising.clone(),

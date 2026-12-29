@@ -116,6 +116,8 @@ fn spawn_executor(b: ToolExecutorBuilder) -> tokio::task::JoinHandle<()> {
         skill_dirs,
         attendance,
         host_namespaces,
+        request_mode,
+        mode_ladder,
     } = b;
     let holly =
         holly.expect("invariant: `ToolExecutor::builder` binds a Holly, `spawn_on` the rest");
@@ -265,6 +267,8 @@ fn spawn_executor(b: ToolExecutorBuilder) -> tokio::task::JoinHandle<()> {
             http_gate,
             trust: Arc::new(crate::rhai_trust::Trust::new(rhai_trusted, &skill_dirs)),
             host_namespaces,
+            request_mode,
+            mode_ladder: mode_ladder.into(),
         };
         background::spawn_file_change_listener(&mut background, &ctx);
         background::spawn_decision_router(&mut background, inbound, &ctx);
