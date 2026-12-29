@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
-use entanglement_core::{DeviceFlow, OauthConfig};
+use entanglement_core::{DeviceFlow, ExposeSecret, OauthConfig};
 
 // ── hand-rolled mock server ─────────────────────────────────────────────────
 
@@ -192,9 +192,15 @@ async fn device_flow_polls_through_pending_and_slow_down_to_a_grant() {
     let auth = pending.poll().await.expect("poll through to a grant");
     let elapsed = started.elapsed();
 
-    assert_eq!(auth.tokens.access_token, "granted-access-token");
     assert_eq!(
-        auth.tokens.refresh_token.as_deref(),
+        auth.tokens.access_token.expose_secret(),
+        "granted-access-token"
+    );
+    assert_eq!(
+        auth.tokens
+            .refresh_token
+            .as_ref()
+            .map(|s| s.expose_secret()),
         Some("granted-refresh-token")
     );
     assert_eq!(auth.client_id, "test-client");

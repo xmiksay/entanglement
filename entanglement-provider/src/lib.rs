@@ -43,6 +43,7 @@ pub mod oauth;
 mod openai;
 mod openai_responses;
 pub mod response;
+pub mod secret;
 mod sse_frame;
 pub mod web_fetch;
 

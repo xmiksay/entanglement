@@ -20,7 +20,7 @@ use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
-use entanglement_provider::{OauthConfig, PendingWebAuthorization, WebFlow};
+use entanglement_provider::{ExposeSecret, OauthConfig, PendingWebAuthorization, WebFlow};
 
 // ── hand-rolled mock server ─────────────────────────────────────────────────
 
@@ -228,9 +228,15 @@ async fn web_flow_registers_with_the_embedders_redirect_and_completes_after_a_re
         .expect("exchange the code");
     assert_eq!(auth.client_id, "dcr-minted-client");
     assert_eq!(auth.token_endpoint, format!("{base}/token"));
-    assert_eq!(auth.tokens.access_token, "granted-access-token");
     assert_eq!(
-        auth.tokens.refresh_token.as_deref(),
+        auth.tokens.access_token.expose_secret(),
+        "granted-access-token"
+    );
+    assert_eq!(
+        auth.tokens
+            .refresh_token
+            .as_ref()
+            .map(|s| s.expose_secret()),
         Some("granted-refresh-token")
     );
 

@@ -147,7 +147,7 @@ impl UserTokenStore for InMemoryUserTokenStore {
 
 #[cfg(test)]
 mod tests {
-    use super::super::TokenSet;
+    use super::super::{ExposeSecret, TokenSet};
     use super::*;
 
     fn auth(token: &str) -> StoredAuth {
@@ -175,7 +175,7 @@ mod tests {
         store.save(&alice, "linear", &auth("alice-token")).unwrap();
 
         let loaded = store.load(&alice, "linear").unwrap().unwrap();
-        assert_eq!(loaded.tokens.access_token, "alice-token");
+        assert_eq!(loaded.tokens.access_token.expose_secret(), "alice-token");
         assert!(store.load(&bob, "linear").unwrap().is_none());
         assert_eq!(store.servers(&alice), vec!["linear".to_string()]);
         assert!(store.servers(&bob).is_empty());
@@ -199,7 +199,8 @@ mod tests {
                 .unwrap()
                 .unwrap()
                 .tokens
-                .access_token,
+                .access_token
+                .expose_secret(),
             "alice-token"
         );
         assert!(bob_view.load("linear").unwrap().is_none());
@@ -211,7 +212,8 @@ mod tests {
                 .unwrap()
                 .unwrap()
                 .tokens
-                .access_token,
+                .access_token
+                .expose_secret(),
             "alice-token"
         );
     }
@@ -227,19 +229,23 @@ mod tests {
                 &alice,
                 "linear",
                 Box::new(|current| {
-                    assert_eq!(current.unwrap().tokens.access_token, "stale");
+                    assert_eq!(
+                        current.unwrap().tokens.access_token.expose_secret(),
+                        "stale"
+                    );
                     Ok(auth("fresh"))
                 }),
             )
             .unwrap();
-        assert_eq!(updated.tokens.access_token, "fresh");
+        assert_eq!(updated.tokens.access_token.expose_secret(), "fresh");
         assert_eq!(
             store
                 .load(&alice, "linear")
                 .unwrap()
                 .unwrap()
                 .tokens
-                .access_token,
+                .access_token
+                .expose_secret(),
             "fresh"
         );
     }

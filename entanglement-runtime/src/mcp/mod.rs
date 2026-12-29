@@ -32,7 +32,8 @@ use crate::tool_names;
 
 // Via core's re-export (ADR-0053), not `entanglement_provider` directly —
 // that dep is optional (`provider` feature) and absent from the lean build.
-pub use entanglement_core::OauthConfig;
+use entanglement_core::secret;
+pub use entanglement_core::{OauthConfig, SecretString};
 
 mod client;
 #[path = "connect.rs"]
@@ -62,7 +63,12 @@ pub(crate) use tool::McpTool;
 /// (#375) lets a head write a live server change straight back to its config
 /// (`skutter` rewrites `config.yml`'s `mcp:` section) — the wire shape stays
 /// whatever a hand-edited file already used, field-for-field.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+///
+/// `env` and `headers` values are credentials (API keys, auth headers), held as
+/// [`SecretString`] (#997): `Debug` shows only their names, and the plaintext
+/// is exposed only when spawning the process / building the request — and by
+/// `Serialize`, which exists to persist the user's own `config.yml`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct McpServerConfig {
     /// stdio transport: executable to spawn (looked up on `PATH`).
@@ -72,15 +78,15 @@ pub struct McpServerConfig {
     #[serde(default)]
     pub args: Vec<String>,
     /// Extra environment variables for the server process (stdio transport only).
-    #[serde(default)]
-    pub env: HashMap<String, String>,
+    #[serde(default, serialize_with = "secret::serialize_exposed")]
+    pub env: HashMap<String, SecretString>,
     /// HTTP transport: the streamable-HTTP endpoint (e.g. `https://example.com/mcp`).
     #[serde(default)]
     pub url: Option<String>,
     /// Static request headers for the HTTP transport (e.g. `Authorization`).
     /// Values may reference `${VAR}` from the environment.
-    #[serde(default)]
-    pub headers: HashMap<String, String>,
+    #[serde(default, serialize_with = "secret::serialize_exposed")]
+    pub headers: HashMap<String, SecretString>,
     /// OAuth for the HTTP transport (ADR-0153). Present (even empty) ⇒ this
     /// server authenticates with a browser-obtained bearer token from the
     /// scope's [`TokenStore`][entanglement_core::TokenStore] instead of a
@@ -116,13 +122,52 @@ pub enum Transport {
     Stdio {
         command: String,
         args: Vec<String>,
-        env: HashMap<String, String>,
+        env: HashMap<String, SecretString>,
     },
     /// `POST` JSON-RPC to a remote streamable-HTTP endpoint.
     Http {
         url: String,
-        headers: HashMap<String, String>,
+        headers: HashMap<String, SecretString>,
     },
+}
+
+// Hand-written only because `SecretString` has no `PartialEq` (skutter's
+// "skip the save if unchanged" needs value equality). Both sides are
+// destructured without `..` so a new field is a compile error here.
+impl PartialEq for McpServerConfig {
+    fn eq(&self, other: &Self) -> bool {
+        let Self {
+            command,
+            args,
+            env,
+            url,
+            headers,
+            oauth,
+            disabled,
+            description,
+            capabilities,
+        } = self;
+        let Self {
+            command: o_command,
+            args: o_args,
+            env: o_env,
+            url: o_url,
+            headers: o_headers,
+            oauth: o_oauth,
+            disabled: o_disabled,
+            description: o_description,
+            capabilities: o_capabilities,
+        } = other;
+        command == o_command
+            && args == o_args
+            && secret::same(env, o_env)
+            && url == o_url
+            && secret::same(headers, o_headers)
+            && oauth == o_oauth
+            && disabled == o_disabled
+            && description == o_description
+            && capabilities == o_capabilities
+    }
 }
 
 impl McpServerConfig {
@@ -185,6 +230,7 @@ pub fn capability_index(servers: &HashMap<String, McpServerConfig>) -> Result<Mc
 #[cfg(test)]
 mod tests {
     use super::*;
+    use entanglement_core::ExposeSecret;
 
     #[test]
     fn parses_a_stdio_block() {
@@ -200,7 +246,7 @@ env:
             cfg.args,
             vec!["-y", "@modelcontextprotocol/server-everything"]
         );
-        assert_eq!(cfg.env.get("FOO").map(String::as_str), Some("bar"));
+        assert_eq!(cfg.env.get("FOO").map(|s| s.expose_secret()), Some("bar"));
         assert!(!cfg.disabled);
         assert!(matches!(cfg.transport().unwrap(), Transport::Stdio { .. }));
     }
@@ -218,7 +264,7 @@ headers:
             Transport::Http { url, headers } => {
                 assert_eq!(url, "https://example.com/mcp");
                 assert_eq!(
-                    headers.get("Authorization").map(String::as_str),
+                    headers.get("Authorization").map(|s| s.expose_secret()),
                     Some("Bearer xyz")
                 );
             }
@@ -256,6 +302,46 @@ headers:
         assert!(cfg.oauth.as_ref().unwrap().client_secret.is_some());
         assert!(!format!("{cfg:?}").contains("s3cr3t-996"));
         assert!(!format!("{cfg:#?}").contains("s3cr3t-996"));
+    }
+
+    /// Header and env *values* are credentials; their names stay visible for
+    /// debugging (#997).
+    #[test]
+    fn debug_redacts_header_and_env_values() {
+        let yaml = "url: https://example.com/mcp\nheaders:\n  Authorization: Bearer tok-997\n\
+                    env:\n  API_KEY: key-997\n";
+        let cfg: McpServerConfig = serde_yaml::from_str(yaml).unwrap();
+        for rendered in [format!("{cfg:?}"), format!("{cfg:#?}")] {
+            assert!(!rendered.contains("tok-997"), "{rendered}");
+            assert!(!rendered.contains("key-997"), "{rendered}");
+            assert!(rendered.contains("Authorization"), "{rendered}");
+            assert!(rendered.contains("API_KEY"), "{rendered}");
+        }
+    }
+
+    /// skutter rewrites `config.yml`'s `mcp:` section from this struct: the
+    /// header/env values must come back byte-identical, not redacted.
+    #[test]
+    fn yaml_round_trip_keeps_header_and_env_values() {
+        let yaml = "command: srv\nargs: []\nenv:\n  API_KEY: key-997\nurl: null\n\
+                    headers:\n  X-Token: ${TOKEN}\ndisabled: false\ncapabilities: {}\n";
+        let cfg: McpServerConfig = serde_yaml::from_str(yaml).unwrap();
+        let written = serde_yaml::to_string(&cfg).unwrap();
+        assert_eq!(written, yaml);
+        let back: McpServerConfig = serde_yaml::from_str(&written).unwrap();
+        assert_eq!(back, cfg);
+    }
+
+    #[test]
+    fn equality_compares_header_and_env_values() {
+        let with = |header: &str, env: &str| McpServerConfig {
+            headers: [("X-Token".to_string(), header.into())].into(),
+            env: [("KEY".to_string(), env.into())].into(),
+            ..serde_yaml::from_str("command: srv").unwrap()
+        };
+        assert_eq!(with("a", "b"), with("a", "b"));
+        assert_ne!(with("a", "b"), with("x", "b"));
+        assert_ne!(with("a", "b"), with("a", "x"));
     }
 
     #[test]

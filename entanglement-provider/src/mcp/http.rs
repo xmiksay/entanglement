@@ -34,6 +34,7 @@ use std::sync::{Arc, Mutex};
 use anyhow::{Context, Result};
 use reqwest::header::HeaderMap;
 use reqwest::StatusCode;
+use secrecy::SecretString;
 use serde_json::{json, Value};
 
 use crate::client::{HttpClient, RequestLimits, StreamGuard};
@@ -86,7 +87,7 @@ impl McpHttpClient {
     pub async fn connect(
         server: &str,
         url: &str,
-        headers: &HashMap<String, String>,
+        headers: &HashMap<String, SecretString>,
         http: HttpClient,
     ) -> Result<Self> {
         Self::connect_with(server, url, headers, None, http).await
@@ -98,7 +99,7 @@ impl McpHttpClient {
     pub async fn connect_authenticated(
         server: &str,
         url: &str,
-        headers: &HashMap<String, String>,
+        headers: &HashMap<String, SecretString>,
         auth: Arc<dyn AccessTokenSource>,
         http: HttpClient,
     ) -> Result<Self> {
@@ -108,7 +109,7 @@ impl McpHttpClient {
     async fn connect_with(
         server: &str,
         url: &str,
-        headers: &HashMap<String, String>,
+        headers: &HashMap<String, SecretString>,
         auth: Option<Arc<dyn AccessTokenSource>>,
         http: HttpClient,
     ) -> Result<Self> {

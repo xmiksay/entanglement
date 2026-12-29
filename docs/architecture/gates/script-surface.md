@@ -105,7 +105,8 @@ Returns the body; a non-2xx status is an error (thrown in the script).
 
 **Hidden credentials — `config.yml` `http_auth:`** (the plain
 `http_auth::HttpAuth` the embedder hands `http_gate::HttpGate`; `skutter`
-reads it from `config.yml`, `skutter::config::http_auth`): host → `headers:`/`cookies:` with `${VAR}`
+reads it from `config.yml`, `skutter::config::http_auth`): host → `headers:`/`cookies:`,
+values held as `SecretString` (#997, `Debug` shows names only), with `${VAR}`
 resolved at send time through the secret lookup the embedder hands
 `HttpGate::new` — the library never reads the process env for it (#976);
 `skutter`'s lookup is the process env, where the managed `.env` lands at

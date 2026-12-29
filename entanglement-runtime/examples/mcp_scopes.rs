@@ -30,7 +30,10 @@ async fn main() -> anyhow::Result<()> {
     // `user_scoped` credential slice) from its own store in the resolver.
     let mut headers = HashMap::new();
     if let Ok(token) = std::env::var("MCP_HTTP_TOKEN") {
-        headers.insert("Authorization".to_string(), format!("Bearer {token}"));
+        headers.insert(
+            "Authorization".to_string(),
+            format!("Bearer {token}").into(),
+        );
     }
     let server = McpServerConfig {
         command: None,

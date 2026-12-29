@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, AUTHORIZATION, CONTENT_TYPE};
+use secrecy::ExposeSecret;
 use serde_json::Value;
 
 use super::{McpHttpClient, PROTOCOL_HEADER, SESSION_HEADER};
@@ -64,8 +65,9 @@ impl McpHttpClient {
                 })
                 .context(format!("obtaining an access token: {e}"))
             })?;
-            let value = HeaderValue::from_str(&format!("Bearer {token}"))
+            let mut value = HeaderValue::from_str(&format!("Bearer {}", token.expose_secret()))
                 .context("building the MCP bearer header")?;
+            value.set_sensitive(true);
             headers.insert(AUTHORIZATION, value);
         }
         if let Some(v) = self

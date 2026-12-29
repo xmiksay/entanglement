@@ -19,7 +19,9 @@ use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
-use entanglement_core::{AccessTokenSource, StoredAuth, StoredTokenSource, TokenSet, TokenStore};
+use entanglement_core::{
+    AccessTokenSource, ExposeSecret, StoredAuth, StoredTokenSource, TokenSet, TokenStore,
+};
 use skutter::state::McpTokenStore;
 
 // ── hand-rolled mock token endpoint ─────────────────────────────────────────
@@ -228,8 +230,14 @@ async fn losing_racer_gets_the_winners_token_instead_of_an_invalid_grant_error()
 
     // Both "processes" hit the expired token at once and race to refresh it.
     let (a, b) = tokio::join!(source_a.access_token(false), source_b.access_token(false));
-    let a = a.expect("racer a must not fail");
-    let b = b.expect("racer b must not fail");
+    let a = a
+        .expect("racer a must not fail")
+        .expose_secret()
+        .to_string();
+    let b = b
+        .expect("racer b must not fail")
+        .expose_secret()
+        .to_string();
 
     assert_eq!(
         a, b,

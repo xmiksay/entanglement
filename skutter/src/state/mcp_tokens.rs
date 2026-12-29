@@ -298,7 +298,7 @@ fn quarantine(path: &Path, parse_err: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use entanglement_core::TokenSet;
+    use entanglement_core::{ExposeSecret, TokenSet};
 
     fn store_at(label: &str) -> (McpTokenStore, PathBuf) {
         let path = std::env::temp_dir().join(format!(
@@ -334,7 +334,7 @@ mod tests {
 
         store.save("srv", &auth("token-a")).unwrap();
         let got = store.load("srv").unwrap().unwrap();
-        assert_eq!(got.tokens.access_token, "token-a");
+        assert_eq!(got.tokens.access_token.expose_secret(), "token-a");
         assert_eq!(got.client_id, "cid");
         assert!(store.has("srv"));
         assert_eq!(store.servers(), vec!["srv".to_string()]);
@@ -355,7 +355,16 @@ mod tests {
         // A delete of one leaves the other intact.
         store.delete("a").unwrap();
         assert!(store.load("b").unwrap().is_some());
-        assert_eq!(store.load("b").unwrap().unwrap().tokens.access_token, "tb");
+        assert_eq!(
+            store
+                .load("b")
+                .unwrap()
+                .unwrap()
+                .tokens
+                .access_token
+                .expose_secret(),
+            "tb"
+        );
         let _ = std::fs::remove_file(&path);
     }
 
@@ -368,7 +377,13 @@ mod tests {
         // And the store is still writable afterwards (fail-open, not wedged).
         store.save("srv", &auth("recovered")).unwrap();
         assert_eq!(
-            store.load("srv").unwrap().unwrap().tokens.access_token,
+            store
+                .load("srv")
+                .unwrap()
+                .unwrap()
+                .tokens
+                .access_token
+                .expose_secret(),
             "recovered"
         );
         let _ = std::fs::remove_file(&path);
@@ -386,7 +401,13 @@ mod tests {
 
         // The live file now holds only what was just saved.
         assert_eq!(
-            store.load("srv").unwrap().unwrap().tokens.access_token,
+            store
+                .load("srv")
+                .unwrap()
+                .unwrap()
+                .tokens
+                .access_token
+                .expose_secret(),
             "fresh"
         );
 
@@ -470,8 +491,13 @@ mod tests {
                             "srv",
                             Box::new(|current| {
                                 let mut current = current.expect("seeded above");
-                                let count: u32 = current.tokens.access_token.parse().unwrap_or(0);
-                                current.tokens.access_token = (count + 1).to_string();
+                                let count: u32 = current
+                                    .tokens
+                                    .access_token
+                                    .expose_secret()
+                                    .parse()
+                                    .unwrap_or(0);
+                                current.tokens.access_token = (count + 1).to_string().into();
                                 Ok(current)
                             }),
                         )
@@ -489,6 +515,7 @@ mod tests {
             .unwrap()
             .tokens
             .access_token
+            .expose_secret()
             .parse()
             .unwrap();
         assert_eq!(final_count, 8 * 25);

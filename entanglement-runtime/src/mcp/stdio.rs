@@ -20,6 +20,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
+use entanglement_core::{ExposeSecret, SecretString};
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
@@ -72,7 +73,7 @@ pub struct StdioClient {
 fn build_command(
     command: &str,
     args: &[String],
-    env: &HashMap<String, String>,
+    env: &HashMap<String, SecretString>,
     secret_env: &[String],
 ) -> Command {
     let mut cmd = Command::new(command);
@@ -81,7 +82,7 @@ fn build_command(
     }
     crate::secret_env::scrub(&mut cmd);
     cmd.args(args)
-        .envs(env)
+        .envs(env.iter().map(|(k, v)| (k, v.expose_secret())))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         // The server's own logs go to *its* stderr; inherit so they surface
@@ -104,7 +105,7 @@ impl StdioClient {
         server: &str,
         command: &str,
         args: &[String],
-        env: &HashMap<String, String>,
+        env: &HashMap<String, SecretString>,
         secret_env: &[String],
     ) -> Result<Self> {
         let mut cmd = build_command(command, args, env, secret_env);
@@ -469,8 +470,8 @@ mod tests {
     #[test]
     fn build_command_scrubs_secret_env_but_explicit_server_env_wins() {
         let mut env = HashMap::new();
-        env.insert("SERVER_TOKEN".to_string(), "abc".to_string());
-        env.insert("ZAI_API_KEY".to_string(), "explicit".to_string());
+        env.insert("SERVER_TOKEN".to_string(), "abc".into());
+        env.insert("ZAI_API_KEY".to_string(), "explicit".into());
         let secret = vec!["ZAI_API_KEY".to_string(), "ANTHROPIC_API_KEY".to_string()];
         let cmd = build_command("srv-bin", &[], &env, &secret);
         let envs: HashMap<_, _> = cmd

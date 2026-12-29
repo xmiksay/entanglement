@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+use entanglement_core::{secret, SecretString};
 use serde::{Deserialize, Serialize};
 
 #[cfg(doc)]
@@ -11,20 +12,53 @@ use super::{CodingEvent, CodingMsg};
 /// Wire shape of one MCP server's spawn/connect config, carried by
 /// [`CodingMsg::McpAdd`]. A passive DTO: the `command` XOR `url` transport
 /// choice is validated on connect, by `McpServerConfig::transport`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+///
+/// `env`/`headers` values are credentials, so they are [`SecretString`]s
+/// (#997): `Debug` shows names only, while the wire shape still carries the
+/// plaintext — the frame exists to hand them to the engine.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct McpServerSpec {
     #[serde(default)]
     pub command: Option<String>,
     #[serde(default)]
     pub args: Vec<String>,
-    #[serde(default)]
-    pub env: HashMap<String, String>,
+    #[serde(default, serialize_with = "secret::serialize_exposed")]
+    pub env: HashMap<String, SecretString>,
     #[serde(default)]
     pub url: Option<String>,
-    #[serde(default)]
-    pub headers: HashMap<String, String>,
+    #[serde(default, serialize_with = "secret::serialize_exposed")]
+    pub headers: HashMap<String, SecretString>,
     #[serde(default)]
     pub disabled: bool,
+}
+
+// Hand-written only because `SecretString` has no `PartialEq`; destructured
+// without `..` so a new field is a compile error here.
+impl PartialEq for McpServerSpec {
+    fn eq(&self, other: &Self) -> bool {
+        let Self {
+            command,
+            args,
+            env,
+            url,
+            headers,
+            disabled,
+        } = self;
+        let Self {
+            command: o_command,
+            args: o_args,
+            env: o_env,
+            url: o_url,
+            headers: o_headers,
+            disabled: o_disabled,
+        } = other;
+        command == o_command
+            && args == o_args
+            && secret::same(env, o_env)
+            && url == o_url
+            && secret::same(headers, o_headers)
+            && disabled == o_disabled
+    }
 }
 
 /// One server's live status, as reported in a [`CodingEvent::McpList`]
@@ -131,6 +165,26 @@ impl From<McpServerSpec> for entanglement_runtime::mcp::McpServerConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An `McpAdd` frame's header/env values never reach `{:?}` (#997), but
+    /// the wire still carries them verbatim.
+    #[test]
+    fn spec_debug_redacts_values_and_the_wire_keeps_them() {
+        let wire = r#"{"command":null,"args":[],"env":{"KEY":"env-997"},"url":"https://x.io/mcp","headers":{"Authorization":"Bearer hdr-997"},"disabled":false}"#;
+        let spec: McpServerSpec = serde_json::from_str(wire).unwrap();
+        for rendered in [format!("{spec:?}"), format!("{spec:#?}")] {
+            assert!(!rendered.contains("env-997"), "{rendered}");
+            assert!(!rendered.contains("hdr-997"), "{rendered}");
+            assert!(rendered.contains("Authorization"), "{rendered}");
+        }
+        assert_eq!(serde_json::to_string(&spec).unwrap(), wire);
+        let mut other = spec.clone();
+        assert_eq!(other, spec);
+        other
+            .headers
+            .insert("Authorization".into(), "Bearer x".into());
+        assert_ne!(other, spec);
+    }
 
     /// A pre-#915 log carried a (always-`None`, later string) `state` on every
     /// server status; the struct has no `deny_unknown_fields`, so replaying

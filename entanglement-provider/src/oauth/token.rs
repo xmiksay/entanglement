@@ -25,13 +25,13 @@ const EXPIRY_SKEW_SECS: u64 = 60;
 /// The token endpoint's success response (RFC 6749 §5.1).
 #[derive(Debug, Deserialize)]
 pub(crate) struct TokenResponse {
-    access_token: String,
+    access_token: SecretString,
     #[serde(default)]
     token_type: Option<String>,
     #[serde(default)]
     expires_in: Option<u64>,
     #[serde(default)]
-    refresh_token: Option<String>,
+    refresh_token: Option<SecretString>,
     #[serde(default)]
     scope: Option<String>,
 }
@@ -102,7 +102,7 @@ pub async fn refresh_token(
     previous: &TokenSet,
     resource: Option<&str>,
 ) -> Result<TokenSet> {
-    let Some(refresh) = previous.refresh_token.as_deref() else {
+    let Some(refresh) = previous.refresh_token.as_ref().map(|s| s.expose_secret()) else {
         bail!("stored token has no refresh token — re-authorization is required");
     };
     let mut form = vec![
@@ -133,7 +133,7 @@ pub(crate) async fn refresh_locked(
     store: Arc<dyn TokenStore>,
     http: reqwest::Client,
     force_refresh: bool,
-) -> Result<String> {
+) -> Result<SecretString> {
     tokio::task::spawn_blocking(move || {
         // `key` (not `server`) backs the `&str` argument: `server` itself is
         // moved into the boxed closure below (for its error message), and a
@@ -317,7 +317,7 @@ impl StoredTokenSource {
 
 #[async_trait]
 impl AccessTokenSource for StoredTokenSource {
-    async fn access_token(&self, force_refresh: bool) -> Result<String> {
+    async fn access_token(&self, force_refresh: bool) -> Result<SecretString> {
         let _guard = self.refresh_lock.lock().await;
         let current = self
             .store
@@ -361,8 +361,11 @@ mod tests {
             scope: None,
         };
         let got = resp.into_token_set(Some(&previous));
-        assert_eq!(got.access_token, "new");
-        assert_eq!(got.refresh_token.as_deref(), Some("keep-me"));
+        assert_eq!(got.access_token.expose_secret(), "new");
+        assert_eq!(
+            got.refresh_token.as_ref().map(|s| s.expose_secret()),
+            Some("keep-me")
+        );
         assert_eq!(got.scope.as_deref(), Some("read"));
         // Defaults to Bearer when the server omits the type.
         assert_eq!(got.token_type, "Bearer");
@@ -386,7 +389,10 @@ mod tests {
             scope: None,
         };
         let got = resp.into_token_set(Some(&previous));
-        assert_eq!(got.refresh_token.as_deref(), Some("new-refresh"));
+        assert_eq!(
+            got.refresh_token.as_ref().map(|s| s.expose_secret()),
+            Some("new-refresh")
+        );
         // No `expires_in` → no recorded expiry → never treated as expired.
         assert!(got.expires_at.is_none());
         assert!(!got.is_expired(60));

@@ -65,8 +65,12 @@ graded by the same permission modes as `read`/`bash`. Their schemas are **never 
     that secret's live value to the configured server — consent, not a bug,
     since the config file is trusted and enabling a server is consent
     ([ADR-0047](../../adr/archive/0047-local-trust-boundary.md)), same as the stdio
-    transport's `env:` block. Any future logging of resolved request headers
-    must redact expanded values; none exists today. An `Mcp-Session-Id`
+    transport's `env:` block. Header and `env:` *values* are
+    `secrecy::SecretString`s (`McpServerConfig`, `Transport`, skutter's
+    `McpServerSpec`, #997): `Debug` prints only their names, they are exposed
+    only when the request headers are built (each marked sensitive) or the
+    child env is set, and `serialize_with = "secret::serialize_exposed"`
+    persists them (`config.yml` on a live `/mcp add`) in the unchanged shape. An `Mcp-Session-Id`
     handed back on `initialize` is echoed on every later request
     (and the negotiated `MCP-Protocol-Version`). Since
     [ADR-0153](../../adr/archive/0153-mcp-server-oauth.md) the transport itself lives in
@@ -113,10 +117,13 @@ graded by the same permission modes as `read`/`bash`. Their schemas are **never 
     `/mcp connect`. Tokens refresh on expiry and once more on a `401`; every
     `Debug` impl in the provider's `oauth` module redacts secrets. A pre-issued `oauth.client_secret` is a
     `secrecy::SecretString` end to end (`OauthConfig`, `ClientRegistration`,
-    `StoredAuth`, `PendingWebAuthorization`, #996): exposed only for HTTP
-    client authentication and by one `serialize_with` that persists it
-    (`config.yml` on a live `/mcp add`, the token store, the web flow's
-    pending entry) — the on-disk shape is unchanged. Driven by the trusted-only, **wire-refused**
+    `StoredAuth`, `PendingWebAuthorization`, #996), and so are the
+    `TokenSet` access/refresh tokens and what `AccessTokenSource` returns
+    (#997): exposed only for HTTP client authentication, the bearer header
+    and by the one `serialize_with` (`entanglement_provider::secret`, re-exported
+    as `entanglement_core::secret`) that persists them (`config.yml` on a live
+    `/mcp add`, the token store, the web flow's pending entry) — the on-disk
+    shape is unchanged. Driven by the trusted-only, **wire-refused**
     `CodingMsg::McpAuth { name, action: Connect|Check|Disconnect }` →
     `CodingEvent::McpAuthChanged` (`skutter`'s coding protocol, #939; a forged connect would open a browser and mint a
     durable credential; even `Check` mutates state by refreshing), answered by the

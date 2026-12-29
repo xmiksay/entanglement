@@ -10,7 +10,7 @@
 
 use std::collections::HashMap;
 
-use entanglement_core::{mint_id, IdKind};
+use entanglement_core::{mint_id, IdKind, SecretString};
 
 use super::app::App;
 use super::command_args::{parse_mcp_via_clap, McpSub};
@@ -121,7 +121,9 @@ fn build_mcp_add_spec(add: super::command_args::McpAddArgs) -> Result<McpCommand
 /// `--header` must be followed by a `KEY:VALUE` token; a missing value or a
 /// value without a `:` separator is a friendly error, matching the pre-Issue-2
 /// parser exactly.
-fn parse_headers_from_remaining(tokens: &[String]) -> Result<HashMap<String, String>, String> {
+fn parse_headers_from_remaining(
+    tokens: &[String],
+) -> Result<HashMap<String, SecretString>, String> {
     let mut headers = HashMap::new();
     let mut i = 0;
     while i < tokens.len() {
@@ -132,7 +134,7 @@ fn parse_headers_from_remaining(tokens: &[String]) -> Result<HashMap<String, Str
             let (k, v) = kv
                 .split_once(':')
                 .ok_or_else(|| format!("invalid --header value: {kv} (expected KEY:VALUE)"))?;
-            headers.insert(k.to_string(), v.to_string());
+            headers.insert(k.to_string(), v.into());
             i += 2;
         } else {
             // An unexpected token after `--url <url>` — only `--header` is valid.
@@ -237,10 +239,7 @@ mod tests {
                     args: Vec::new(),
                     env: HashMap::new(),
                     url: Some("http://localhost:1234".to_string()),
-                    headers: HashMap::from([(
-                        "Authorization".to_string(),
-                        "Bearer123".to_string()
-                    )]),
+                    headers: HashMap::from([("Authorization".to_string(), "Bearer123".into())]),
                     disabled: false,
                 },
             })

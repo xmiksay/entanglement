@@ -27,17 +27,16 @@
 //!    expiry or on a forced retry after a `401`.
 //!
 //! **Secrets never reach the log.** No token, refresh token, client secret, or
-//! authorization code is ever `Debug`-printed or traced; the [`Debug`] impl on
-//! [`TokenSet`] redacts the tokens explicitly (so a [`StoredAuth`] holding it
-//! derives a safe `Debug`), and the client
-//! secret is a [`SecretString`] end to end (#996), exposed only for HTTP client
-//! authentication and the persistence paths in the private `secret` module.
-
-use std::fmt;
+//! authorization code is ever `Debug`-printed or traced: the client secret
+//! (#996) and the [`TokenSet`] tokens (#997) are [`SecretString`]s end to end,
+//! exposed only for HTTP client authentication, the bearer header and the
+//! persistence paths through [`crate::secret`].
 
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
+
+use crate::secret;
 
 pub mod dcr;
 pub mod device;
@@ -45,7 +44,6 @@ pub mod discovery;
 pub mod flow;
 pub mod loopback;
 pub mod pkce;
-mod secret;
 pub mod token;
 pub mod user_store;
 pub mod web;
@@ -142,11 +140,21 @@ impl PartialEq for OauthConfig {
 }
 
 /// An OAuth credential set for one server.
-#[derive(Clone, Serialize, Deserialize)]
+///
+/// Both tokens are [`SecretString`]s (#997), so the derived `Debug` redacts
+/// them — a token set is routinely carried inside error contexts and structs
+/// that *are* logged. `Serialize` writes them in plaintext on purpose: it is
+/// the token store's on-disk shape.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TokenSet {
-    pub access_token: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub refresh_token: Option<String>,
+    #[serde(serialize_with = "secret::serialize_exposed")]
+    pub access_token: SecretString,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "secret::serialize_exposed"
+    )]
+    pub refresh_token: Option<SecretString>,
     #[serde(default = "default_token_type")]
     pub token_type: String,
     /// Unix seconds at which the access token expires. `None` ⇒ the server gave
@@ -173,30 +181,13 @@ impl TokenSet {
     }
 }
 
-/// Redacts every secret: a token set is routinely carried inside error contexts
-/// and structs that *are* logged.
-impl fmt::Debug for TokenSet {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("TokenSet")
-            .field("access_token", &"[REDACTED]")
-            .field(
-                "refresh_token",
-                &self.refresh_token.as_ref().map(|_| "[REDACTED]"),
-            )
-            .field("token_type", &self.token_type)
-            .field("expires_at", &self.expires_at)
-            .field("scope", &self.scope)
-            .finish()
-    }
-}
-
 /// Everything persisted for one authenticated server: the credential plus the
 /// context needed to refresh it. Storing the resolved endpoints and client id
 /// alongside the token is what lets a *startup* connect skip discovery and
 /// registration entirely — those run only during an explicit `/mcp connect`.
 ///
-/// `Debug` is derived: the client secret is a [`SecretString`] and [`TokenSet`]'s
-/// `Debug` redacts the tokens, so nothing secret is printed.
+/// `Debug` is derived: the client secret and both tokens are [`SecretString`]s,
+/// so nothing secret is printed.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StoredAuth {
     pub client_id: String,
@@ -250,7 +241,7 @@ pub trait TokenStore: Send + Sync {
 /// `force_refresh` is set when the transport retries after a `401`.
 #[async_trait]
 pub trait AccessTokenSource: Send + Sync {
-    async fn access_token(&self, force_refresh: bool) -> Result<String>;
+    async fn access_token(&self, force_refresh: bool) -> Result<SecretString>;
 }
 
 /// The error a transport returns when a request needs authorization it doesn't
@@ -312,9 +303,9 @@ pub async fn disconnect(store: &dyn TokenStore, server: &str) -> Result<AuthOutc
     if let Some(endpoint) = current.revocation_endpoint.as_deref() {
         // Revoke the refresh token when present: revoking the grant root takes
         // the access token with it on a conforming server.
-        let (token_value, hint) = match current.tokens.refresh_token.as_deref() {
-            Some(rt) => (rt, "refresh_token"),
-            None => (current.tokens.access_token.as_str(), "access_token"),
+        let (token_value, hint) = match current.tokens.refresh_token.as_ref() {
+            Some(rt) => (rt.expose_secret(), "refresh_token"),
+            None => (current.tokens.access_token.expose_secret(), "access_token"),
         };
         let revoked = match http_client() {
             Ok(http) => {
@@ -393,6 +384,20 @@ mod tests {
         // Non-secret context stays visible for debugging.
         assert!(rendered.contains("public-id"));
         assert!(rendered.contains("as.example"));
+    }
+
+    #[test]
+    fn token_set_debug_redacts_both_tokens() {
+        let set = TokenSet {
+            access_token: "ACCESS-997".into(),
+            refresh_token: Some("REFRESH-997".into()),
+            ..token(None)
+        };
+        for rendered in [format!("{set:?}"), format!("{set:#?}")] {
+            assert!(!rendered.contains("ACCESS-997"), "{rendered}");
+            assert!(!rendered.contains("REFRESH-997"), "{rendered}");
+            assert!(rendered.contains("Bearer"), "{rendered}");
+        }
     }
 
     #[test]

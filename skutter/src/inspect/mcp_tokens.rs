@@ -112,7 +112,7 @@ mod tests {
             resource: None,
             tokens: TokenSet {
                 access_token: "very-secret-access-token".into(),
-                refresh_token: refresh.map(|s| s.to_string()),
+                refresh_token: refresh.map(Into::into),
                 token_type: "Bearer".into(),
                 expires_at,
                 scope: None,

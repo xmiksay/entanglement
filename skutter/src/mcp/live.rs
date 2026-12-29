@@ -134,7 +134,7 @@ pub fn mcp_remove(name: &str, mcp: &LocalMcp) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use entanglement_core::TokenStore;
+    use entanglement_core::{ExposeSecret, SecretString, TokenStore};
 
     fn stdio_cfg(command: &str) -> McpServerConfig {
         McpServerConfig {
@@ -144,7 +144,7 @@ mod tests {
         }
     }
 
-    fn http_cfg(url: &str, headers: HashMap<String, String>) -> McpServerConfig {
+    fn http_cfg(url: &str, headers: HashMap<String, SecretString>) -> McpServerConfig {
         McpServerConfig {
             command: None,
             args: vec![],
@@ -163,12 +163,12 @@ mod tests {
     fn carry_forward_keeps_existing_headers_when_new_spec_is_headerless() {
         let existing = http_cfg(
             "https://example.com/mcp",
-            HashMap::from([("Authorization".to_string(), "Bearer ${TOKEN}".to_string())]),
+            HashMap::from([("Authorization".to_string(), "Bearer ${TOKEN}".into())]),
         );
         let mut cfg = http_cfg("https://example.com/mcp", HashMap::new());
         carry_forward_unspecified_fields(&mut cfg, &existing, "srv");
         assert_eq!(
-            cfg.headers.get("Authorization").map(String::as_str),
+            cfg.headers.get("Authorization").map(|s| s.expose_secret()),
             Some("Bearer ${TOKEN}")
         );
     }
@@ -178,15 +178,15 @@ mod tests {
     fn carry_forward_leaves_an_explicit_new_header_set_untouched() {
         let existing = http_cfg(
             "https://example.com/mcp",
-            HashMap::from([("Authorization".to_string(), "Bearer old".to_string())]),
+            HashMap::from([("Authorization".to_string(), "Bearer old".into())]),
         );
         let mut cfg = http_cfg(
             "https://example.com/mcp",
-            HashMap::from([("Authorization".to_string(), "Bearer new".to_string())]),
+            HashMap::from([("Authorization".to_string(), "Bearer new".into())]),
         );
         carry_forward_unspecified_fields(&mut cfg, &existing, "srv");
         assert_eq!(
-            cfg.headers.get("Authorization").map(String::as_str),
+            cfg.headers.get("Authorization").map(|s| s.expose_secret()),
             Some("Bearer new")
         );
     }

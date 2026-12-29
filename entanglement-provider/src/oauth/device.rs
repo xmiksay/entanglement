@@ -356,7 +356,7 @@ mod tests {
         let body = r#"{"access_token":"at","token_type":"Bearer","expires_in":3600}"#;
         let got = classify_poll_response(true, body).unwrap();
         match got {
-            PollOutcome::Granted(tokens) => assert_eq!(tokens.access_token, "at"),
+            PollOutcome::Granted(tokens) => assert_eq!(tokens.access_token.expose_secret(), "at"),
             other => panic!("expected Granted, got {other:?}"),
         }
     }

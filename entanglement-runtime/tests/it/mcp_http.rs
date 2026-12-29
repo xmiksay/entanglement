@@ -111,7 +111,8 @@ async fn spawn_server() -> String {
 #[tokio::test]
 async fn http_transport_lists_and_calls_with_auth() {
     let url = spawn_server().await;
-    let headers = HashMap::from([("Authorization".to_string(), TOKEN.to_string())]);
+    let headers: HashMap<String, entanglement_core::SecretString> =
+        HashMap::from([("Authorization".to_string(), TOKEN.into())]);
 
     let client = HttpClient::connect("test", &url, &headers, test_http_client())
         .await

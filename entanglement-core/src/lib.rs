@@ -62,6 +62,9 @@ pub use entanglement_provider::oauth::{
 pub use entanglement_provider::oauth::check as mcp_auth_check;
 pub use entanglement_provider::oauth::disconnect as mcp_auth_disconnect;
 pub use entanglement_provider::web_fetch;
+// Serde/equality glue for `SecretString` fields (#997): the runtime's MCP
+// config persists its headers/env through it, in the lean build too.
+pub use entanglement_provider::secret;
 pub use protocol::{
     Agent, AgentState, ApprovalKind, ApprovalOutcome, ApprovalScope, CardReason, CompactionMode,
     FileChangeKind, FileRevertReport, InMsg, ModelChoice, OperationInfo, OperationKind,

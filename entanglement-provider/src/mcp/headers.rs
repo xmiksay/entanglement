@@ -10,6 +10,7 @@ use std::collections::HashMap;
 
 use anyhow::{Context, Result};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
+use secrecy::{ExposeSecret, SecretString};
 
 /// The challenge header a `401` carries, pointing at the protected-resource
 /// metadata document (RFC 9728) that bootstraps OAuth discovery.
@@ -17,15 +18,17 @@ const WWW_AUTHENTICATE: &str = "WWW-Authenticate";
 
 /// Parse the config header map into a `HeaderMap`, expanding `${VAR}` references
 /// in each value from the environment. An invalid header name/value is a hard
-/// error so a misconfigured auth header fails loudly at connect time.
-pub fn build_headers(headers: &HashMap<String, String>) -> Result<HeaderMap> {
+/// error so a misconfigured auth header fails loudly at connect time. Every
+/// value is marked sensitive: these are the server's credentials (#997).
+pub fn build_headers(headers: &HashMap<String, SecretString>) -> Result<HeaderMap> {
     let mut out = HeaderMap::new();
     for (name, raw) in headers {
-        let value = expand_env(raw);
+        let value = expand_env(raw.expose_secret());
         let name = HeaderName::from_bytes(name.as_bytes())
             .with_context(|| format!("invalid header name `{name}`"))?;
-        let value = HeaderValue::from_str(&value)
+        let mut value = HeaderValue::from_str(&value)
             .with_context(|| format!("invalid value for header `{name}`"))?;
+        value.set_sensitive(true);
         out.insert(name, value);
     }
     Ok(out)
@@ -107,15 +110,17 @@ mod tests {
     #[test]
     fn builds_auth_header() {
         let mut h = HashMap::new();
-        h.insert("Authorization".to_string(), "Bearer abc".to_string());
+        h.insert("Authorization".to_string(), "Bearer abc".into());
         let map = build_headers(&h).unwrap();
         assert_eq!(map.get("authorization").unwrap(), "Bearer abc");
+        assert!(map.get("authorization").unwrap().is_sensitive());
+        assert!(!format!("{map:?}").contains("abc"));
     }
 
     #[test]
     fn rejects_invalid_header_name() {
         let mut h = HashMap::new();
-        h.insert("bad header".to_string(), "x".to_string());
+        h.insert("bad header".to_string(), "x".into());
         assert!(build_headers(&h).is_err());
     }
 

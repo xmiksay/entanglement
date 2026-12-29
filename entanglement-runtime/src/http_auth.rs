@@ -6,19 +6,37 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use entanglement_core::{secret, ExposeSecret, SecretString};
 use serde::Deserialize;
 
-/// One host's credentials.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+/// One host's credentials. Header and cookie *values* are [`SecretString`]s
+/// (#997): `Debug` shows only their names, and the plaintext is exposed only
+/// by [`resolve`](Self::resolve), at send time.
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HttpAuthEntry {
     /// Request headers, e.g. `Authorization: "Bearer ${GITHUB_TOKEN}"`.
     #[serde(default)]
-    pub headers: BTreeMap<String, String>,
+    pub headers: BTreeMap<String, SecretString>,
     /// Cookies, joined into one `Cookie` header.
     #[serde(default)]
-    pub cookies: BTreeMap<String, String>,
+    pub cookies: BTreeMap<String, SecretString>,
 }
+
+// Hand-written only because `SecretString` has no `PartialEq`; destructured
+// without `..` so a new field is a compile error here.
+impl PartialEq for HttpAuthEntry {
+    fn eq(&self, other: &Self) -> bool {
+        let Self { headers, cookies } = self;
+        let Self {
+            headers: o_headers,
+            cookies: o_cookies,
+        } = other;
+        secret::same(headers, o_headers) && secret::same(cookies, o_cookies)
+    }
+}
+
+impl Eq for HttpAuthEntry {}
 
 /// The `http_auth:` map, keyed by host (lowercased on lookup).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -48,7 +66,7 @@ impl HttpAuth {
         let mut vars = Vec::new();
         for entry in self.0.values() {
             for value in entry.headers.values().chain(entry.cookies.values()) {
-                let mut rest = value.as_str();
+                let mut rest = value.expose_secret();
                 while let Some(start) = rest.find("${") {
                     let after = &rest[start + 2..];
                     let Some(end) = after.find('}') else { break };
@@ -81,11 +99,25 @@ impl HttpAuth {
 /// An entry's headers resolved for sending, plus every secret value they
 /// carry — each expanded `${VAR}`, each cookie value and each whole header
 /// value — so an error can be scrubbed of any of them, not just a full
-/// header a server would never echo verbatim.
-#[derive(Debug, Default, PartialEq, Eq)]
+/// header a server would never echo verbatim. This is the exposed, send-time
+/// form, so its `Debug` prints header names only.
+#[derive(Default, PartialEq, Eq)]
 pub struct ResolvedAuth {
     pub headers: Vec<(String, String)>,
     pub secrets: Vec<String>,
+}
+
+impl std::fmt::Debug for ResolvedAuth {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self { headers, secrets } = self;
+        f.debug_struct("ResolvedAuth")
+            .field(
+                "headers",
+                &headers.iter().map(|(n, _)| n).collect::<Vec<_>>(),
+            )
+            .field("secrets", &format_args!("[REDACTED; {}]", secrets.len()))
+            .finish()
+    }
 }
 
 fn host_matches(host: &str, key: &str) -> bool {
@@ -104,14 +136,14 @@ impl HttpAuthEntry {
     pub fn resolve(&self, lookup: impl Fn(&str) -> Option<String>) -> Result<ResolvedAuth, String> {
         let mut out = ResolvedAuth::default();
         for (name, value) in &self.headers {
-            let expanded = expand(value, &lookup, &mut out.secrets)?;
+            let expanded = expand(value.expose_secret(), &lookup, &mut out.secrets)?;
             out.secrets.push(expanded.clone());
             out.headers.push((name.clone(), expanded));
         }
         if !self.cookies.is_empty() {
             let mut pairs = Vec::new();
             for (name, value) in &self.cookies {
-                let expanded = expand(value, &lookup, &mut out.secrets)?;
+                let expanded = expand(value.expose_secret(), &lookup, &mut out.secrets)?;
                 out.secrets.push(expanded.clone());
                 pairs.push(format!("{name}={expanded}"));
             }
@@ -203,6 +235,7 @@ mod tests {
                 ("Cookie".to_string(), "a=1; b=x".to_string()),
             ]
         );
+        assert!(!format!("{got:?}").contains("t0k"), "{got:?}");
         // The bare token and each cookie value are scrub targets, not only
         // the whole header.
         for secret in ["t0k", "Bearer t0k", "1", "x", "a=1; b=x"] {
@@ -232,6 +265,31 @@ mod tests {
         let warnings = a.key_warnings();
         assert_eq!(warnings.len(), 3, "{warnings:?}");
         assert!(warnings.iter().all(|w| w.contains("never matches")));
+    }
+
+    /// A literal credential in `config.yml` must never reach a log through
+    /// `{:?}` of the entry or the whole map (#997); names stay visible.
+    #[test]
+    fn debug_redacts_header_and_cookie_values() {
+        let a: HttpAuth = serde_yaml::from_str(
+            "github.com: {headers: {Authorization: \"Bearer lit-997\"}, cookies: {session: c-997}}",
+        )
+        .unwrap();
+        for rendered in [format!("{a:?}"), format!("{a:#?}")] {
+            assert!(!rendered.contains("lit-997"), "{rendered}");
+            assert!(!rendered.contains("c-997"), "{rendered}");
+            assert!(rendered.contains("Authorization"), "{rendered}");
+            assert!(rendered.contains("session"), "{rendered}");
+        }
+    }
+
+    #[test]
+    fn equality_compares_the_secret_values() {
+        let entry = |v: &str| -> HttpAuthEntry {
+            serde_yaml::from_str(&format!("headers: {{A: {v}}}\ncookies: {{c: {v}}}")).unwrap()
+        };
+        assert_eq!(entry("x"), entry("x"));
+        assert_ne!(entry("x"), entry("y"));
     }
 
     #[test]
