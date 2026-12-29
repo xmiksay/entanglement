@@ -96,17 +96,36 @@ What site and nexial can delete (audited read-only: site at `master`
 - **New:** `EngineBuilder::request_mode(bool)` /
   `ToolExecutorBuilder::request_mode(bool)`, default on. Off, the executor
   answers a `request_mode` call with a tool error (no approval card) and
-  `Engine::build` leaves its spec off the default surface; a custom
-  `tool_spec_resolver` leaves it off itself. A deny rule or
+  `Engine::build` leaves its spec off the default surface. A deny rule or
   `disallowed_tools` entry naming it still has no effect (non-maskable) —
   drop the custom resolver you kept only to hide it.
-- **New:** `ToolExecutorBuilder::mode_ladder(Vec<String>)` (empty = the
-  built-in ladder); `Engine::build` forwards `EngineConfig::mode_ladder`.
+- **New:** `ToolExecutorBuilder::mode_ladder(Vec<String>)` (never set = the
+  built-in ladder; an explicitly empty one widens nothing, as in core);
+  `Engine::build` forwards `EngineConfig::mode_ladder`.
+- **New:** `ToolExecutorBuilder::request_mode_spec() -> Option<ToolSpec>` —
+  the spec the executor serves: its ladder's, or `None` when off or the
+  ladder has nothing to widen into (`["build", "auto"]`, one mode, empty),
+  which the executor then refuses exactly as off.
+- **Changed:** `SurfaceSources::request_mode` is now `Option<ToolSpec>`
+  (was `bool`), and `build_surface(registry, agent_specs, request_mode)`,
+  `discover::runtime_owned_specs(tools, request_mode)` and
+  `discover::index_rows(registry, mcp, skills, request_mode)` take that
+  same `Option<ToolSpec>`. Pass your executor's `request_mode_spec()`
+  (before `spawn`), or `Some(request_mode::request_mode_spec())` for a
+  default executor; `None` leaves the tool off:
+
+  ```rust
+  let request_mode = executor_builder.request_mode_spec();
+  let sources = SurfaceSources { tools, advertising, agent_specs, request_mode };
+  ```
 - **Behaviour:** `request_mode` widens along the engine's `mode_ladder`, not
-  the built-in one, and its schema's `mode` enum lists that ladder's targets
-  (unchanged on the built-in ladder). An engine whose ladder reorders the
-  built-in modes now widens by its own order; a bare executor with a custom
-  ladder sets `.mode_ladder(..)` on the executor too
+  the built-in one, and its description and `mode` enum are rendered from
+  that ladder's widening pairs (byte-identical on the built-in ladder). An
+  engine whose ladder reorders the built-in modes now widens by its own
+  order; a bare executor with a custom ladder sets `.mode_ladder(..)` on the
+  executor too. Unserved, the default `modes_preamble` and `propose_plan`'s
+  description no longer name `request_mode`; served, their bytes are
+  unchanged
   ([ADR-0267](../../../adr/0267-request-mode-knob-and-configured-ladder.md)).
 
 ## `skill_resolver` serves `load_skill` (#998)

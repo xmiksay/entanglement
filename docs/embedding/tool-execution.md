@@ -58,7 +58,7 @@ name:
 | Executor knob | Default when not called |
 | --- | --- |
 | `live_skills(Arc<RwLock<Arc<SkillRegistry>>>)` / `skill_resolver(..)` | empty registry / none. With a resolver set the executor serves `load_skill` per session itself, ahead of any registered one, and never writes the registry (#998); without one the registry's `load_skill` runs as before |
-| `request_mode(bool)` | on. Off, `request_mode` is left off the default surface and a call gets a tool error, never an approval card; it stays non-maskable, so this is the one way to drop it (ADR-0267). A bare `ToolExecutor` also takes `mode_ladder(Vec<String>)` (empty = the built-in ladder) for the widening check |
+| `request_mode(bool)` | on. Off — or with a ladder that has nothing to widen into — `request_mode` is left off the default surface, a call gets a tool error, never an approval card, and the default modes preamble and `propose_plan` description stop naming it; it stays non-maskable, so this is the one way to drop it (ADR-0267). A bare `ToolExecutor` also takes `mode_ladder(Vec<String>)` (never set = the built-in ladder, empty = nothing widens) and hands its `request_mode_spec()` to `SurfaceSources` |
 | `base(PermissionProfile)` | allow-all ceiling (no clamp — same as an absent `permissions:`) |
 | `grants(Arc<dyn GrantStore>)` | `InMemoryGrantStore` — `Always` grants last for the executor's lifetime; the library never writes a grants file (#966) |
 | `mode_table(Arc<ModeTable>)` | `ModeTable::builtin()`. With your own table set `mode_ladder` and `modes_preamble` too: `build` logs a warning when the ladder names a mode the table lacks, or the preamble is still the built-in modes' text |

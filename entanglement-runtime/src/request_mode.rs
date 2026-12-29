@@ -33,8 +33,10 @@
 //!    own behalf.
 //!
 //! An embedder may turn the tool off (`EngineBuilder::request_mode(false)`,
-//! ADR-0267): it is then neither advertised nor dispatched — a call gets a
-//! tool error before any of the checks above.
+//! ADR-0267), and a configured ladder with no widening pair turns it off by
+//! itself ([`request_mode_spec_for`] is `None`): it is then neither
+//! advertised nor dispatched — a call gets a tool error before any of the
+//! checks above, and no prompt text mentions it.
 //!
 //! Past all four, the call force-parks on `Ask` unconditionally — approval
 //! *is* the tool's semantics, mirroring `propose_plan`. On approval it
@@ -44,7 +46,7 @@
 
 use entanglement_core::{AgentState, ApprovalKind, Holly, InMsg, SessionId};
 
-use crate::mode::{ladder_rank, BUILTIN_LADDER};
+use crate::mode::BUILTIN_LADDER;
 use crate::pending::{self, PendingDecisions};
 use crate::seam::{self, ApprovalDecision};
 use crate::tool_names::REQUEST_MODE_TOOL;
@@ -54,71 +56,71 @@ use crate::tool_names::REQUEST_MODE_TOOL;
 /// nothing may ask its way into the one mode with no one watching to approve.
 const AUTO_MODE: &str = "auto";
 
-/// Whether `from` → `to` widens along `ladder` (narrowest → widest, the
-/// engine's `mode_ladder`; empty means the built-in one, ADR-0267), never
-/// into [`AUTO_MODE`]. Narrowing, a same-mode request, and a mode name off
-/// the ladder all refuse as non-widening.
-fn widens(ladder: &[String], from: &str, to: &str) -> bool {
-    let rank = |mode: &str| {
-        if ladder.is_empty() {
-            ladder_rank(mode)
-        } else {
-            ladder.iter().position(|m| m == mode)
-        }
-    };
-    to != AUTO_MODE && matches!((rank(from), rank(to)), (Some(f), Some(t)) if t > f)
-}
-
-/// The `request_mode` schema for `ladder` (ADR-0267): the built-in spec when
-/// it is the built-in ladder (or empty), else one whose `enum` lists every
-/// mode a request could widen into — the ladder past its narrowest, minus
-/// [`AUTO_MODE`].
-pub fn request_mode_spec_for(ladder: &[String]) -> entanglement_core::ToolSpec {
-    if ladder.is_empty() || ladder.iter().eq(BUILTIN_LADDER.iter()) {
-        return request_mode_spec();
-    }
-    let targets: Vec<&str> = ladder
+/// Every `(from, to)` pair `request_mode` may ask for along `ladder`
+/// (narrowest → widest, ADR-0267): `to` sits wider than `from`, and neither
+/// is [`AUTO_MODE`]. In ladder order, so the built-in ladder yields
+/// `research -> plan, research -> build, plan -> build`. An empty ladder (or
+/// one whose only wider mode is `auto`) yields none — nothing widens.
+fn widening_pairs<S: AsRef<str>>(ladder: &[S]) -> Vec<(&str, &str)> {
+    let modes: Vec<&str> = ladder
         .iter()
-        .skip(1)
-        .map(String::as_str)
+        .map(AsRef::as_ref)
         .filter(|m| *m != AUTO_MODE)
         .collect();
-    let mut spec = request_mode_spec();
-    spec.description = format!(
-        "Ask the user to widen this session's permission mode when a tool you \
-         need is blocked. Only widens along the mode ladder (narrowest -> \
-         widest): {}. Never targets auto, and is refused outright while \
-         already in auto mode. The user approves or rejects; to narrow the \
-         mode instead, that's the user's own action via /mode, not something \
-         to request.",
-        ladder.join(" -> ")
-    );
-    spec.schema["properties"]["mode"]["enum"] = serde_json::json!(targets);
-    spec
+    modes
+        .iter()
+        .enumerate()
+        .flat_map(|(i, from)| modes[i + 1..].iter().map(move |to| (*from, *to)))
+        .collect()
 }
 
-/// The `request_mode` tool schema. Advertised **unconditionally** (ADR-0207
-/// §10), riding [`crate::discover::runtime_owned_specs`] like
-/// `propose_plan` — a blocked model must always be
-/// able to name what it needs, in every mode including the one that would
-/// deny the ask itself. The `enum` names only the two real widening targets;
-/// `run_request_mode` still validates at the widening-pair level regardless,
-/// since a raw/scripted backend can send anything.
-pub fn request_mode_spec() -> entanglement_core::ToolSpec {
-    entanglement_core::ToolSpec::with_schema(
+/// Whether `from` → `to` is one of `ladder`'s [`widening_pairs`]. The
+/// executor resolves an unset ladder to the built-in one before calling
+/// this; an explicitly empty ladder compares nothing, as in core, so it
+/// refuses every request (fail closed). Narrowing, a same-mode request, a
+/// mode name off the ladder and `auto` all refuse as non-widening.
+fn widens(ladder: &[String], from: &str, to: &str) -> bool {
+    widening_pairs(ladder).contains(&(from, to))
+}
+
+/// The `request_mode` schema for `ladder` (narrowest → widest, ADR-0267):
+/// the description names the ladder's [`widening_pairs`] and the `enum`
+/// every mode a request could widen into. `None` when the ladder has no
+/// widening pair (e.g. `["build", "auto"]`, one mode, or empty): the tool
+/// is then neither advertised nor served, exactly as if the embedder had
+/// turned it off. `run_request_mode` still validates the pair, since a
+/// raw/scripted backend can send anything.
+pub fn request_mode_spec_for<S: AsRef<str>>(ladder: &[S]) -> Option<entanglement_core::ToolSpec> {
+    let pairs = widening_pairs(ladder);
+    if pairs.is_empty() {
+        return None;
+    }
+    let mut targets: Vec<&str> = Vec::new();
+    for (_, to) in &pairs {
+        if !targets.contains(to) {
+            targets.push(to);
+        }
+    }
+    let pairs = pairs
+        .iter()
+        .map(|(from, to)| format!("{from} -> {to}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some(entanglement_core::ToolSpec::with_schema(
         REQUEST_MODE_TOOL,
-        "Ask the user to widen this session's permission mode when a tool you \
-         need is blocked. Only widens: research -> plan, research -> build, \
-         plan -> build. Never targets auto, and is refused outright while \
-         already in auto mode — an unattended run cannot grant itself more \
-         authority. The user approves or rejects; to narrow the mode instead, \
-         that's the user's own action via /mode, not something to request.",
+        format!(
+            "Ask the user to widen this session's permission mode when a tool you \
+             need is blocked. Only widens: {pairs}. Never targets auto, and is refused \
+             outright while already in auto mode — an unattended run cannot grant \
+             itself more authority. The user approves or rejects; to narrow the mode \
+             instead, that's the user's own action via /mode, not something to request."
+        ),
         serde_json::json!({
             "type": "object",
             "properties": {
                 "mode": {
                     "type": "string",
-                    "enum": ["plan", "build"],
+                    "enum": targets,
                     "description": "The mode to request switching to."
                 },
                 "reason": {
@@ -128,7 +130,16 @@ pub fn request_mode_spec() -> entanglement_core::ToolSpec {
             },
             "required": ["mode", "reason"]
         }),
-    )
+    ))
+}
+
+/// The `request_mode` schema for the built-in ladder — what every default
+/// engine advertises. Advertised unless the embedder turns the tool off or
+/// its configured ladder has nothing to widen into (ADR-0267, amending
+/// ADR-0207 §10's "unconditionally"); its `enum` is `["plan", "build"]`.
+pub fn request_mode_spec() -> entanglement_core::ToolSpec {
+    request_mode_spec_for(&BUILTIN_LADDER)
+        .expect("invariant: the built-in ladder has widening pairs")
 }
 
 /// Parse `request_mode`'s `{"mode": ..., "reason": ...}` input. `reason`
@@ -244,81 +255,4 @@ pub async fn run_request_mode(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn spec_names_the_two_real_widening_targets() {
-        let spec = request_mode_spec();
-        assert_eq!(spec.name, REQUEST_MODE_TOOL);
-        let enum_vals = spec.schema["properties"]["mode"]["enum"]
-            .as_array()
-            .unwrap();
-        assert_eq!(enum_vals, &["plan", "build"]);
-    }
-
-    #[test]
-    fn parse_target_mode_reads_the_mode_field() {
-        assert_eq!(
-            parse_target_mode(r#"{"mode":"build","reason":"need to write"}"#).as_deref(),
-            Some("build")
-        );
-        assert_eq!(parse_target_mode(r#"{"reason":"x"}"#), None);
-        assert_eq!(parse_target_mode("not json"), None);
-    }
-
-    fn ladder(modes: &[&str]) -> Vec<String> {
-        modes.iter().map(|m| m.to_string()).collect()
-    }
-
-    #[test]
-    fn widening_table_allows_exactly_the_three_documented_pairs() {
-        // Empty and the explicit built-in ladder grade alike.
-        for builtin in [Vec::new(), ladder(&BUILTIN_LADDER)] {
-            let widens = |from, to| widens(&builtin, from, to);
-            assert!(widens("research", "plan"));
-            assert!(widens("research", "build"));
-            assert!(widens("plan", "build"));
-            // Everything else — narrowing, same-mode, sideways, or unknown —
-            // does not widen.
-            assert!(!widens("build", "plan"));
-            assert!(!widens("plan", "research"));
-            assert!(!widens("build", "research"));
-            assert!(!widens("build", "build"));
-            assert!(!widens("research", "research"));
-            assert!(!widens("research", "auto"));
-            assert!(!widens("bogus", "build"));
-        }
-    }
-
-    /// ADR-0267: a custom ladder decides, not the built-in one.
-    #[test]
-    fn widening_follows_a_custom_ladder() {
-        let custom = ladder(&["build", "plan", "review", "auto"]);
-        // Narrowing on the built-in ladder, widening on this one.
-        assert!(widens(&custom, "build", "plan"));
-        assert!(widens(&custom, "plan", "review"));
-        // Widening on the built-in ladder, narrowing on this one.
-        assert!(!widens(&custom, "plan", "build"));
-        // `research` is off this ladder; `auto` is never a target.
-        assert!(!widens(&custom, "research", "plan"));
-        assert!(!widens(&custom, "review", "auto"));
-    }
-
-    #[test]
-    fn the_spec_lists_a_custom_ladders_targets() {
-        let builtin = format!("{:?}", request_mode_spec());
-        assert_eq!(format!("{:?}", request_mode_spec_for(&[])), builtin);
-        assert_eq!(
-            format!("{:?}", request_mode_spec_for(&ladder(&BUILTIN_LADDER))),
-            builtin
-        );
-        let spec = request_mode_spec_for(&ladder(&["read", "write", "auto"]));
-        assert_eq!(spec.name, REQUEST_MODE_TOOL);
-        assert_eq!(
-            spec.schema["properties"]["mode"]["enum"],
-            serde_json::json!(["write"])
-        );
-        assert!(spec.description.contains("read -> write -> auto"));
-    }
-}
+mod tests;

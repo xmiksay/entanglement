@@ -69,8 +69,9 @@ impl EngineBuilder {
     }
 
     /// The modes narrowest → widest — core's child-spawn clamp and the
-    /// ladder `request_mode` widens along (ADR-0267). Default: the built-in
-    /// ladder; set it with a custom [`Self::mode_table`].
+    /// ladder `request_mode` widens along (ADR-0267); an empty ladder
+    /// compares nothing, so `request_mode` is then not served. Default: the
+    /// built-in ladder; set it with a custom [`Self::mode_table`].
     pub fn mode_ladder(mut self, ladder: Vec<String>) -> Self {
         self.config.mode_ladder = ladder;
         self
@@ -249,8 +250,8 @@ impl EngineBuilder {
     }
 
     /// Serve and advertise `request_mode` (ADR-0267). Off, it is left off
-    /// the default surface and a call gets a tool error, never an approval
-    /// card. Default: on.
+    /// the default surface, a call gets a tool error, never an approval
+    /// card, and the default modes preamble stops naming it. Default: on.
     pub fn request_mode(mut self, enabled: bool) -> Self {
         self.executor = self.executor.request_mode(enabled);
         self

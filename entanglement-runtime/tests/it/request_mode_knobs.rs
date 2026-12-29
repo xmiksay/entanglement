@@ -1,7 +1,9 @@
 //! The embedder's `request_mode` knobs through `Engine::builder` (#999,
 //! ADR-0267): `.request_mode(false)` leaves the tool off the advertised
 //! surface and refuses a call with a tool error, never a card; a custom
-//! `.mode_ladder(..)` decides what widens and what the schema offers.
+//! `.mode_ladder(..)` decides what widens and what the schema offers, and
+//! one with nothing to widen into (an explicit empty one included) serves
+//! the tool exactly as off. Off, no default prompt text names it.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -18,17 +20,20 @@ use entanglement_runtime::tool_names::REQUEST_MODE_TOOL;
 use entanglement_runtime::{Engine, EngineBuilder, ToolRegistry};
 
 /// Calls `request_mode` for `target` once, then answers; keeps every
-/// round's advertised specs.
+/// round's system text and advertised specs.
 struct Requester {
     target: &'static str,
     round: usize,
-    seen: Arc<Mutex<Vec<Vec<ToolSpec>>>>,
+    seen: Seen,
 }
 
 #[async_trait]
 impl Llm for Requester {
     async fn stream(&mut self, req: LlmRequest<'_>) -> anyhow::Result<LlmStream> {
-        self.seen.lock().unwrap().push(req.tools.to_vec());
+        self.seen
+            .lock()
+            .unwrap()
+            .push((req.system.to_string(), req.tools.to_vec()));
         self.round += 1;
         let resp = match self.round {
             1 => LlmResponse {
@@ -67,7 +72,7 @@ impl RecordSink for NoSink {
     }
 }
 
-type Seen = Arc<Mutex<Vec<Vec<ToolSpec>>>>;
+type Seen = Arc<Mutex<Vec<(String, Vec<ToolSpec>)>>>;
 
 fn builder(target: &'static str) -> (EngineBuilder, Seen) {
     let seen: Seen = Arc::default();
@@ -91,6 +96,9 @@ fn builder(target: &'static str) -> (EngineBuilder, Seen) {
 struct Run {
     /// The first round's `request_mode` spec, if advertised.
     spec: Option<ToolSpec>,
+    /// The first round's system text and full surface.
+    system: String,
+    specs: Vec<ToolSpec>,
     parked: bool,
     /// The call's `ToolOutput`, if it got one before the card or `Done`.
     output: Option<(String, bool)>,
@@ -143,13 +151,13 @@ async fn run(builder: EngineBuilder, seen: Seen, mode: &str) -> Run {
             _ => {}
         }
     }
-    let spec = seen.lock().unwrap()[0]
-        .iter()
-        .find(|s| s.name == REQUEST_MODE_TOOL)
-        .cloned();
+    let (system, specs) = seen.lock().unwrap()[0].clone();
+    let spec = specs.iter().find(|s| s.name == REQUEST_MODE_TOOL).cloned();
     engine.shutdown().await;
     Run {
         spec,
+        system,
+        specs,
         parked,
         output,
     }
@@ -166,18 +174,54 @@ async fn request_mode_is_served_by_default() {
         serde_json::json!(["plan", "build"])
     );
     assert!(got.parked, "research -> build parks a card");
+    assert!(
+        got.system.contains("the request_mode tool"),
+        "{}",
+        got.system
+    );
+}
+
+/// Unserved — off, or nothing to widen into — means unadvertised, a plain
+/// tool error with no card, and no default prompt text naming the tool.
+fn assert_unserved(got: Run) {
+    assert!(got.spec.is_none(), "not advertised");
+    assert!(!got.parked, "never parks");
+    let (out, is_error) = got.output.expect("the call gets a result");
+    assert!(is_error, "{out}");
+    assert!(out.contains("not available"), "{out}");
+    assert!(!got.system.contains("request_mode"), "{}", got.system);
+    for spec in &got.specs {
+        assert!(
+            !spec.description.contains("request_mode"),
+            "{}: {}",
+            spec.name,
+            spec.description
+        );
+    }
 }
 
 /// Off: not advertised, and a call is a plain tool error — no card.
 #[tokio::test]
 async fn request_mode_off_is_unadvertised_and_refused_without_a_card() {
     let (b, seen) = builder("build");
-    let got = run(b.request_mode(false), seen, "research").await;
-    assert!(got.spec.is_none(), "not advertised when off");
-    assert!(!got.parked, "never parks when off");
-    let (out, is_error) = got.output.expect("the call gets a result");
-    assert!(is_error, "{out}");
-    assert!(out.contains("not available"), "{out}");
+    assert_unserved(run(b.request_mode(false), seen, "research").await);
+}
+
+/// ADR-0267: an explicit empty ladder compares nothing, as in core — it
+/// fails closed rather than falling back to the built-in ladder.
+#[tokio::test]
+async fn an_explicit_empty_ladder_serves_nothing() {
+    let (b, seen) = builder("build");
+    assert_unserved(run(b.mode_ladder(Vec::new()), seen, "research").await);
+}
+
+/// ADR-0267: a ladder whose only wider mode is `auto` has nothing to
+/// request, so the tool is served exactly as off.
+#[tokio::test]
+async fn a_ladder_without_widening_targets_serves_nothing() {
+    let ladder = ["build", "auto"].map(String::from).to_vec();
+    let (b, seen) = builder("auto");
+    assert_unserved(run(b.mode_ladder(ladder), seen, "build").await);
 }
 
 /// A custom ladder ranks `plan` above `build`: `build` -> `plan` narrows on

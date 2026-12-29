@@ -140,7 +140,10 @@ mod tests {
         let mut former: Vec<_> = registry
             .specs()
             .into_iter()
-            .chain(crate::discover::runtime_owned_specs(&registry))
+            .chain(crate::discover::runtime_owned_specs(
+                &registry,
+                Some(entanglement_runtime::request_mode::request_mode_spec()),
+            ))
             .chain(entanglement_runtime::subagent::agent_specs())
             .filter(|s| FORMER_KERNEL.contains(&s.name.as_str()))
             .collect();
@@ -150,7 +153,7 @@ mod tests {
         let surface = crate::tool_advertising::surface::build_surface(
             &registry,
             entanglement_runtime::subagent::agent_specs(),
-            true,
+            Some(entanglement_runtime::request_mode::request_mode_spec()),
         );
         assert_eq!(format!("{surface:?}"), format!("{former:?}"));
         let names: Vec<&str> = surface.iter().map(|s| s.name.as_str()).collect();
@@ -203,7 +206,7 @@ mod tests {
                 "write"
             ]
         );
-        let rhai = crate::discover::runtime_owned_specs(&registry)
+        let rhai = crate::discover::runtime_owned_specs(&registry, None)
             .into_iter()
             .find(|s| s.name == "rhai")
             .unwrap();

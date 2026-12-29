@@ -23,29 +23,52 @@ the schema (#999).
 1. **An executor knob turns `request_mode` off.**
    `ToolExecutorBuilder::request_mode(bool)` and its `EngineBuilder`
    forward, default on. Off, the executor answers a call with a tool error
-   (`is_error`) before any check — never a park, never a card — and
-   `Engine::build` leaves the spec off its default surface. A custom
-   surface leaves it off itself.
+   (`is_error`) before any check — never a park, never a card.
 2. **It stays non-maskable.** A rule or overlay entry naming `request_mode`
    is still refused or warned, never honored
    ([ADR-0232](archive/0232-spawning-is-graded-bookkeeping-control-tools-non-maskable.md));
    the knob is the embedder's control, not a permission grade.
 3. **`widens` grades against the engine's `mode_ladder`.**
    `Engine::build` forwards `EngineConfig::mode_ladder` to the executor
-   (`ToolExecutorBuilder::mode_ladder`); an empty ladder means the built-in
-   one. `auto` is still never a target and still refuses every request.
-4. **The schema follows the ladder.** The advertised `mode` enum lists the
-   ladder past its narrowest, minus `auto`; on the built-in ladder the spec
-   is byte-identical to before.
+   (`ToolExecutorBuilder::mode_ladder`). A pair widens when `to` sits wider
+   than `from` on that ladder and neither is `auto`. An executor whose
+   ladder was never set uses the built-in one; an explicitly empty ladder
+   compares nothing — core's own reading of an empty `mode_ladder` — so
+   nothing widens (fail closed). `auto` still refuses every request.
+4. **The schema follows the ladder.** One formatter renders the spec from
+   the ladder's widening pairs: the description lists them, the `mode` enum
+   lists every mode a request could widen into. On the built-in ladder the
+   spec is byte-identical to before.
+5. **Nothing to widen into means not served.** A ladder with no widening
+   pair (`["build", "auto"]`, one mode, empty) has no spec, and the executor
+   treats it exactly as off. Served and advertised are one value:
+   `ToolExecutorBuilder::request_mode_spec()` returns `Option<ToolSpec>`,
+   `None` when off or nothing widens.
+6. **The surface takes that value.** `SurfaceSources::request_mode`,
+   `build_surface`, `runtime_owned_specs` and the `/tools` index
+   (`index_rows`) take the served `Option<ToolSpec>`, so a custom
+   `tool_spec_resolver` that calls `build_surface` advertises the enum the
+   executor grades. `None` leaves the tool off, along with a registered
+   tool of its name.
+7. **No prompt text points at an unserved tool.** Unserved, the
+   `propose_plan` description drops its "request it with request_mode"
+   clause, and `Engine::build` swaps the default `modes_preamble` for one
+   that names only `/mode` (an embedder's own preamble is left as given).
+   Served, both texts are byte-identical to before, so the default prompt
+   cache is unaffected.
 
 ## Consequences
 
 - An embedder drops `request_mode` with one call, and a stray call costs a
   tool error, not a stuck card.
 - An engine with a custom ladder gets requests on that ladder; one whose
-  ladder reorders the built-in modes changes what widens.
+  ladder reorders the built-in modes changes what widens; one with an empty
+  ladder gets no `request_mode` at all.
 - A bare `ToolExecutor` with a custom ladder must set `mode_ladder` on the
-  executor too; nothing ties it to `EngineConfig` there.
+  executor too, and pass `request_mode_spec()` to its `SurfaceSources`;
+  nothing ties them to `EngineConfig` there.
+- `SurfaceSources`, `build_surface`, `runtime_owned_specs` and `index_rows`
+  change signature (0.7→0.8 migration note).
 
 ## Alternatives considered
 

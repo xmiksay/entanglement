@@ -122,13 +122,22 @@ pub fn mcp_spec() -> ToolSpec {
 /// [`crate::tools::ToolRegistry`] — so their schema exists only as one of
 /// these pure functions. The single place that builds this list (ADR-0190's
 /// original `poll`-omission bug was exactly this kind of drift). `tools` is
-/// the registry whose script bindings the `rhai` spec lists (#933).
-pub fn runtime_owned_specs(tools: &crate::tools::ToolRegistry) -> Vec<ToolSpec> {
-    vec![
+/// the registry whose script bindings the `rhai` spec lists (#933);
+/// `request_mode` is the spec the executor serves, `None` when it serves
+/// none — then it is left out and `propose_plan` does not point at it
+/// (ADR-0267).
+pub fn runtime_owned_specs(
+    tools: &crate::tools::ToolRegistry,
+    request_mode: Option<ToolSpec>,
+) -> Vec<ToolSpec> {
+    let propose_plan = crate::propose_plan::propose_plan_spec_for(request_mode.is_some());
+    let mut specs = vec![
         crate::plan_tasks::update_tasks_spec(),
         crate::ask_user::ask_user_spec(),
-        crate::propose_plan::propose_plan_spec(),
-        crate::request_mode::request_mode_spec(),
+        propose_plan,
+    ];
+    specs.extend(request_mode);
+    specs.extend([
         crate::poll::poll_spec(),
         list_agents_spec(),
         list_models_spec(),
@@ -137,7 +146,8 @@ pub fn runtime_owned_specs(tools: &crate::tools::ToolRegistry) -> Vec<ToolSpec> 
         mcp_tools_spec(),
         mcp_spec(),
         crate::script::rhai_spec(tools),
-    ]
+    ]);
+    specs
 }
 
 #[cfg(test)]
@@ -173,10 +183,13 @@ mod tests {
 
     #[test]
     fn runtime_owned_specs_names_the_expected_roster() {
-        let names: Vec<String> = runtime_owned_specs(&crate::tools::ToolRegistry::new())
-            .into_iter()
-            .map(|s| s.name)
-            .collect();
+        let names: Vec<String> = runtime_owned_specs(
+            &crate::tools::ToolRegistry::new(),
+            Some(crate::request_mode::request_mode_spec()),
+        )
+        .into_iter()
+        .map(|s| s.name)
+        .collect();
         for expected in [
             "update_tasks",
             "ask_user",
@@ -193,5 +206,21 @@ mod tests {
             assert!(names.iter().any(|n| n == expected), "{expected}: {names:?}");
         }
         assert!(names.contains(&"rhai".to_string()));
+    }
+
+    /// ADR-0267: no served `request_mode`, no spec of it and no pointer to
+    /// it from `propose_plan`.
+    #[test]
+    fn runtime_owned_specs_without_request_mode_never_mention_it() {
+        let specs = runtime_owned_specs(&crate::tools::ToolRegistry::new(), None);
+        for spec in &specs {
+            assert_ne!(spec.name, "request_mode");
+            assert!(
+                !spec.description.contains("request_mode"),
+                "{}: {}",
+                spec.name,
+                spec.description
+            );
+        }
     }
 }

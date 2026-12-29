@@ -27,7 +27,11 @@ async fn bare_builder_carries_the_documented_defaults() {
     assert!(b.active.lock().unwrap().is_empty());
     assert!(b.perm_modes.lock().unwrap().is_empty());
     assert!(b.request_mode, "request_mode is served by default");
-    assert!(b.mode_ladder.is_empty(), "empty ladder = the built-in one");
+    assert!(b.mode_ladder.is_none(), "unset ladder = the built-in one");
+    assert_eq!(
+        format!("{:?}", b.request_mode_spec()),
+        format!("{:?}", Some(crate::request_mode::request_mode_spec()))
+    );
 }
 
 #[tokio::test]
@@ -47,6 +51,28 @@ async fn setters_replace_their_default() {
     assert!(Arc::ptr_eq(b.mode_table.as_ref().unwrap(), &table));
     assert!(Arc::ptr_eq(&b.perm_modes, &modes));
     assert!(b.grants.is_some());
-    assert!(!b.serves_request_mode());
-    assert_eq!(b.mode_ladder, ["a", "b"]);
+    assert!(b.request_mode_spec().is_none(), "turned off");
+    assert_eq!(
+        b.mode_ladder.as_deref(),
+        Some(&["a".to_string(), "b".into()][..])
+    );
+}
+
+/// ADR-0267: the served spec follows the set ladder; an explicitly empty
+/// one (or one with no widening pair) serves nothing, unlike an unset one.
+#[tokio::test]
+async fn the_served_spec_follows_the_set_ladder() {
+    let holly = Holly::spawn(entanglement_core::EngineConfig::default());
+    let spec = |modes: &[&str]| {
+        builder(&holly)
+            .mode_ladder(modes.iter().map(|m| m.to_string()).collect())
+            .request_mode_spec()
+    };
+    assert!(spec(&[]).is_none());
+    assert!(spec(&["build", "auto"]).is_none());
+    let custom = spec(&["ro", "rw"]).expect("ro -> rw widens");
+    assert_eq!(
+        custom.schema["properties"]["mode"]["enum"],
+        serde_json::json!(["rw"])
+    );
 }

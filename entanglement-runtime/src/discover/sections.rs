@@ -3,8 +3,11 @@
 //! and MCP server of the session's scope (its tools when connected), each
 //! with a kind label. Built fresh per call from live state — never cached.
 
+use entanglement_core::ToolSpec;
+
 use crate::mcp::ServerRow;
 use crate::skills::SkillRegistry;
+use crate::tool_names::REQUEST_MODE_TOOL;
 use crate::tools::ToolRegistry;
 
 use super::runtime_owned_specs;
@@ -36,19 +39,23 @@ fn row(name: String, description: &str, source: String, kind: &'static str) -> I
 
 /// The full index, name-sorted within each source. `mcp` is the session's
 /// scope rows ([`McpScopes::rows`][crate::mcp::McpScopes::rows]); a connected
-/// server's tools carry their own descriptions.
+/// server's tools carry their own descriptions. `request_mode` is the spec
+/// the executor serves — `None` hides the tool, as it is then neither
+/// advertised nor served (ADR-0267).
 pub fn index_rows(
     registry: &ToolRegistry,
     mcp: &[ServerRow],
     skills: &SkillRegistry,
+    request_mode: Option<ToolSpec>,
 ) -> Vec<IndexRow> {
+    let served = request_mode.is_some();
     let mut rows = Vec::new();
     for spec in registry
         .specs()
         .into_iter()
-        .chain(runtime_owned_specs(registry))
+        .chain(runtime_owned_specs(registry, request_mode))
     {
-        if spec.name.starts_with("mcp__") {
+        if spec.name.starts_with("mcp__") || (!served && spec.name == REQUEST_MODE_TOOL) {
             continue; // listed per server below
         }
         rows.push(row(
@@ -131,7 +138,12 @@ mod tests {
             }],
             ..kb.clone()
         };
-        let rows = index_rows(&registry, &[kb, gh], &SkillRegistry::default());
+        let rows = index_rows(
+            &registry,
+            &[kb, gh],
+            &SkillRegistry::default(),
+            Some(crate::request_mode::request_mode_spec()),
+        );
         let kind = |name: &str| rows.iter().find(|r| r.name == name).map(|r| r.kind);
         assert_eq!(kind("glob"), Some("tool"));
         assert_eq!(kind("list_mcp"), Some("tool"));
@@ -145,5 +157,19 @@ mod tests {
             (search.description.as_str(), search.source.as_str()),
             ("search issues", "mcp:gh")
         );
+    }
+
+    /// ADR-0267: a `request_mode` the executor does not serve is not
+    /// indexed, not even as a registered tool of its name.
+    #[test]
+    fn an_unserved_request_mode_is_not_indexed() {
+        let mut registry = ToolRegistry::new();
+        let skills = SkillRegistry::default();
+        let has = |rows: Vec<IndexRow>| rows.iter().any(|r| r.name == "request_mode");
+        let served = Some(crate::request_mode::request_mode_spec());
+        assert!(has(index_rows(&registry, &[], &skills, served)));
+        assert!(!has(index_rows(&registry, &[], &skills, None)));
+        registry.register(Fake("request_mode"));
+        assert!(!has(index_rows(&registry, &[], &skills, None)));
     }
 }

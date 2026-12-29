@@ -104,23 +104,37 @@ use resolve::{parse_plan_input, resolve_plan};
 /// (ADR-0207 §7 — the old default-closed, per-profile allowlist gate is
 /// retired along with the mask it read): every session sees it, and the mode
 /// grade below is the gate that actually decides authorship. Rides the
-/// shared `tool_specs`, like `update_tasks`.
+/// shared `tool_specs`, like `update_tasks`. The built-in engine's text,
+/// which points a model outside `plan` mode at `request_mode`.
 pub fn propose_plan_spec() -> ToolSpec {
+    propose_plan_spec_for(true)
+}
+
+/// [`propose_plan_spec`], pointing at `request_mode` only when the executor
+/// serves it (ADR-0267) — `true` renders the default bytes unchanged, so the
+/// default prompt cache is unaffected.
+pub fn propose_plan_spec_for(request_mode: bool) -> ToolSpec {
+    let request = if request_mode {
+        " — request it with request_mode if you are not there yet"
+    } else {
+        ""
+    };
     ToolSpec::with_schema(
         PROPOSE_PLAN_TOOL,
-        "Submit the plan for the user's acceptance. Provide exactly one of \
-         `content` (plan markdown to materialize as a new plan file under \
-         .entanglement/plans/) or `path` (an existing .md plan file to submit \
-         as-is — a file changed by someone else since you last read it is \
-         refused, re-read it first). \
-         Only usable in `plan` mode — request it with request_mode if you are \
-         not there yet. The user approves or rejects; on approval this \
-         session's mode switches to whichever of `build`/`auto` the user \
-         picked at the prompt (a bare accept defaults to `auto`) and you \
-         continue the same turn implementing the plan directly. Optionally \
-         suggest which one with `mode` — it only pre-selects that option for \
-         the user, who always makes the actual choice. On rejection you \
-         receive their reason and should revise and call propose_plan again.",
+        format!(
+            "Submit the plan for the user's acceptance. Provide exactly one of \
+             `content` (plan markdown to materialize as a new plan file under \
+             .entanglement/plans/) or `path` (an existing .md plan file to submit \
+             as-is — a file changed by someone else since you last read it is \
+             refused, re-read it first). \
+             Only usable in `plan` mode{request}. The user approves or rejects; on \
+             approval this session's mode switches to whichever of `build`/`auto` \
+             the user picked at the prompt (a bare accept defaults to `auto`) and \
+             you continue the same turn implementing the plan directly. Optionally \
+             suggest which one with `mode` — it only pre-selects that option for \
+             the user, who always makes the actual choice. On rejection you \
+             receive their reason and should revise and call propose_plan again."
+        ),
         serde_json::json!({
             "type": "object",
             "properties": {
@@ -318,5 +332,37 @@ mod tests {
             .as_array()
             .unwrap();
         assert_eq!(enum_vals, &["build", "auto"]);
+    }
+
+    /// ADR-0267: the default text is pinned byte for byte (it rides the
+    /// cached prompt prefix); without a served `request_mode` it never names
+    /// the tool.
+    #[test]
+    fn description_names_request_mode_only_when_served() {
+        let golden = concat!(
+            "Submit the plan for the user's acceptance. Provide exactly one of `content` ",
+            "(plan markdown to materialize as a new plan file under .entanglement/plans/) ",
+            "or `path` (an existing .md plan file to submit as-is — a file changed by ",
+            "someone else since you last read it is refused, re-read it first). Only ",
+            "usable in `plan` mode — request it with request_mode if you are not there ",
+            "yet. The user approves or rejects; on approval this session's mode switches ",
+            "to whichever of `build`/`auto` the user picked at the prompt (a bare accept ",
+            "defaults to `auto`) and you continue the same turn implementing the plan ",
+            "directly. Optionally suggest which one with `mode` — it only pre-selects ",
+            "that option for the user, who always makes the actual choice. On rejection ",
+            "you receive their reason and should revise and call propose_plan again.",
+        );
+        assert_eq!(propose_plan_spec().description, golden);
+        assert_eq!(propose_plan_spec_for(true).description, golden);
+        let off = propose_plan_spec_for(false);
+        assert!(
+            !off.description.contains("request_mode"),
+            "{}",
+            off.description
+        );
+        assert!(off
+            .description
+            .contains("Only usable in `plan` mode. The user"));
+        assert_eq!(off.schema, propose_plan_spec().schema);
     }
 }

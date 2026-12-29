@@ -51,10 +51,23 @@ pub const MODE_SUMMARIES: [(&str, &str); 4] = [
 /// call-by-call via denials. The *current* mode is a separate, per-round
 /// notice core appends itself (`mode_notice`) — this text never names it.
 pub fn modes_preamble() -> String {
-    let mut out = String::from(
+    modes_preamble_for(true)
+}
+
+/// [`modes_preamble`], naming `request_mode` only when the engine serves it
+/// (ADR-0267). `true` renders the default bytes unchanged, so the default
+/// prompt cache is unaffected; the engine builder swaps in the `false` text
+/// when it would otherwise advertise a tool it does not serve.
+pub fn modes_preamble_for(request_mode: bool) -> String {
+    let switching = if request_mode {
+        "Switching mode is the user's own action (/mode), or — for a narrow, \
+         bounded widening — the request_mode tool."
+    } else {
+        "Switching mode is the user's own action (/mode)."
+    };
+    let mut out = format!(
         "This session runs under a permission mode that grades every tool \
-         call. Switching mode is the user's own action (/mode), or — for a \
-         narrow, bounded widening — the request_mode tool. The four modes:",
+         call. {switching} The four modes:"
     );
     for (name, summary) in MODE_SUMMARIES {
         out.push_str(&format!("\n- {name}: {summary}"));
@@ -84,5 +97,29 @@ mod tests {
         assert!(!a.contains(".entanglement/plans"), "{a}");
         let (_, plan) = MODE_SUMMARIES[1];
         assert!(plan.contains("every write denied"), "{plan}");
+    }
+
+    /// ADR-0267: the default preamble's opening is pinned byte for byte (it
+    /// rides the cached prompt prefix); without a served `request_mode` the
+    /// preamble never names the tool.
+    #[test]
+    fn preamble_names_request_mode_only_when_served() {
+        let intro = concat!(
+            "This session runs under a permission mode that grades every tool call. ",
+            "Switching mode is the user's own action (/mode), or — for a narrow, bounded ",
+            "widening — the request_mode tool. The four modes:",
+        );
+        let mut golden = intro.to_string();
+        for (name, summary) in MODE_SUMMARIES {
+            golden.push_str(&format!("\n- {name}: {summary}"));
+        }
+        assert_eq!(modes_preamble(), golden);
+        assert_eq!(modes_preamble_for(true), golden);
+        let off = modes_preamble_for(false);
+        assert!(!off.contains("request_mode"), "{off}");
+        assert!(off.starts_with(
+            "This session runs under a permission mode that grades every tool call. \
+             Switching mode is the user's own action (/mode). The four modes:\n- research: "
+        ));
     }
 }

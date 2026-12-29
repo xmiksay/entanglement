@@ -127,10 +127,14 @@
 - **`request_mode` — a blocked model's escape hatch**
   ([ADR-0207](../../adr/archive/0207-permission-modes-replace-agent-borne-authority.md)
   §10): a `Capability::Control` tool advertised in every mode, so a blocked
-  model can always name what it needs — unless the embedder turned it off
-  (`EngineBuilder::request_mode(false)`, [ADR-0267](../../adr/0267-request-mode-knob-and-configured-ladder.md)):
-  then it is left off the default surface and a call gets a tool error
-  before any check, never a card. It force-parks an approval exactly
+  model can always name what it needs — unless it is not served: the
+  embedder turned it off (`EngineBuilder::request_mode(false)`,
+  [ADR-0267](../../adr/0267-request-mode-knob-and-configured-ladder.md)) or
+  the configured ladder has nothing to widen into (an explicitly empty one
+  included). Then it is left off the surface and the `/tools` index, a call
+  gets a tool error before any check, never a card, and neither the default
+  modes preamble nor `propose_plan`'s description names it (served, both
+  stay byte-identical). It force-parks an approval exactly
   like `propose_plan` — widening a session's own authority is a decision
   only the user makes — after four checked-in-order refusal shapes, each
   replying immediately with **no** approval ever parked: malformed input (no
@@ -140,10 +144,12 @@
   *target* is `auto` (refused from any current mode — asking to switch off
   supervision is not a request anyone should be one keystroke from
   granting); or the pair doesn't widen on the engine's configured
-  `mode_ladder` (ADR-0267; on the built-in ladder only `research`→`plan`,
-  `research`→`build`, `plan`→`build` widen, and the schema's `mode` enum
-  lists the ladder past its narrowest, minus `auto` — narrowing is
-  `/mode`'s job, not something the model requests on its own behalf). On approval it applies
+  `mode_ladder` (ADR-0267: `to` wider than `from`, neither `auto`; an
+  unset executor ladder is the built-in one, an empty one widens nothing;
+  on the built-in ladder only `research`→`plan`, `research`→`build`,
+  `plan`→`build` widen, and the spec's description and `mode` enum are
+  rendered from the ladder's widening pairs — narrowing is `/mode`'s job,
+  not something the model requests on its own behalf). On approval it applies
   the switch exactly as a live `InMsg::SetMode` always has (cascading over
   the session's spawn sub-tree) and replies at once, continuing the same
   turn; on rejection the typed reason folds back so the model can adjust its

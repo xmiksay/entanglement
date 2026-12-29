@@ -17,10 +17,13 @@ envelope. On `Engine::build`'s default surface `load_skill` joins those
 routes when a skill resolver makes the executor serve it
 ([ADR-0266](../../adr/0266-executor-served-load-skill.md), #998); a bare
 executor does not advertise it, so its embedder keeps a registered
-`LoadSkillTool` for that. `request_mode` leaves those routes when the
-embedder turns it off (`request_mode(false)`): the executor then answers a
-call with a tool error and `Engine::build` drops its spec; it stays
-non-maskable
+`LoadSkillTool` for that. `request_mode` is advertised as the executor
+serves it: `ToolExecutorBuilder::request_mode_spec()` is its configured
+ladder's spec, or `None` when the embedder turns it off
+(`request_mode(false)`) or the ladder has nothing to widen into — then the
+executor answers a call with a tool error and `SurfaceSources`/
+`build_surface`/`runtime_owned_specs` leave it (and a registered tool of
+its name) off; it stays non-maskable
 ([ADR-0267](../../adr/0267-request-mode-knob-and-configured-ladder.md), #999). There is no name list (#965): an embedder's tool
 joins the surface by setting the flag.
 `tool_advertising::surface::build_surface` builds it from the registry and

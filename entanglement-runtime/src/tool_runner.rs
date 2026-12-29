@@ -91,6 +91,9 @@ pub(crate) fn lock_modes(
 /// spawning its detached task (never held across a tool's `.await`), so a
 /// reload mid-flight is invisible to an in-progress dispatch.
 fn spawn_executor(b: ToolExecutorBuilder) -> tokio::task::JoinHandle<()> {
+    // Served iff advertised: off, or a ladder with nothing to widen into,
+    // both refuse every call alike (ADR-0267).
+    let request_mode = b.request_mode_spec().is_some();
     let ToolExecutorBuilder {
         holly,
         tools,
@@ -116,9 +119,13 @@ fn spawn_executor(b: ToolExecutorBuilder) -> tokio::task::JoinHandle<()> {
         skill_dirs,
         attendance,
         host_namespaces,
-        request_mode,
+        request_mode: _,
         mode_ladder,
     } = b;
+    // Unset is the built-in ladder; an explicit empty one stays empty, so
+    // nothing widens — core's own reading of an empty ladder.
+    let mode_ladder =
+        mode_ladder.unwrap_or_else(|| crate::mode::BUILTIN_LADDER.map(String::from).to_vec());
     let holly =
         holly.expect("invariant: `ToolExecutor::builder` binds a Holly, `spawn_on` the rest");
     let mode_table = mode_table.unwrap_or_else(|| {

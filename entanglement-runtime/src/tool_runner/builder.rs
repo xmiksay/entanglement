@@ -75,14 +75,8 @@ impl ToolExecutorBuilder {
             attendance: crate::attendance::Attendance::new(),
             host_namespaces: Vec::new(),
             request_mode: true,
-            mode_ladder: Vec::new(),
+            mode_ladder: None,
         }
-    }
-
-    /// Whether the executor serves `request_mode` — the engine builder
-    /// leaves its spec off the surface when not (ADR-0267).
-    pub(crate) fn serves_request_mode(&self) -> bool {
-        self.request_mode
     }
 
     pub(crate) fn session_skills(&self) -> &SessionSkills {
@@ -128,7 +122,7 @@ pub struct ToolExecutorBuilder {
     pub(super) attendance: crate::attendance::Attendance,
     pub(super) host_namespaces: Vec<crate::host_ns::HostNamespace>,
     pub(super) request_mode: bool,
-    pub(super) mode_ladder: Vec<String>,
+    pub(super) mode_ladder: Option<Vec<String>>,
 }
 
 impl ToolExecutorBuilder {
@@ -347,8 +341,9 @@ impl ToolExecutorBuilder {
 
     /// Serve the `request_mode` tool (ADR-0267). Off: a call gets a tool
     /// error and never parks a card; it stays non-maskable, so this is the
-    /// one way to drop it — leave its spec off a custom surface too
-    /// ([`crate::Engine::builder`] does that for its own). Default: on.
+    /// one way to drop it — pass [`Self::request_mode_spec`] to a custom
+    /// surface ([`crate::Engine::builder`] does that for its own). Default:
+    /// on.
     pub fn request_mode(mut self, enabled: bool) -> Self {
         self.request_mode = enabled;
         self
@@ -356,11 +351,27 @@ impl ToolExecutorBuilder {
 
     /// The modes narrowest → widest that `request_mode` widens along
     /// (ADR-0267) — the engine's `EngineConfig::mode_ladder`, which
-    /// [`crate::Engine::builder`] forwards here. Default: empty, meaning
-    /// the built-in ladder.
+    /// [`crate::Engine::builder`] forwards here. As in core, an empty
+    /// ladder compares nothing, so nothing widens and the tool is not
+    /// served. Default (never called): the built-in ladder.
     pub fn mode_ladder(mut self, ladder: Vec<String>) -> Self {
-        self.mode_ladder = ladder;
+        self.mode_ladder = Some(ladder);
         self
+    }
+
+    /// The `request_mode` spec this executor serves, for the advertised
+    /// surface ([`crate::tool_advertising::surface::SurfaceSources`]):
+    /// `None` when [`Self::request_mode`] is off or the ladder has nothing
+    /// to widen into — the executor then refuses every call to it
+    /// (ADR-0267).
+    pub fn request_mode_spec(&self) -> Option<entanglement_core::ToolSpec> {
+        if !self.request_mode {
+            return None;
+        }
+        match &self.mode_ladder {
+            Some(ladder) => crate::request_mode::request_mode_spec_for(ladder),
+            None => Some(crate::request_mode::request_mode_spec()),
+        }
     }
 
     /// Spawn the executor. Subscribes to the engine synchronously, before

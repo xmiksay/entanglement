@@ -10,7 +10,8 @@
 //! executor's own routes (the runtime-owned specs, `agent`/`agent_send`, a
 //! served `load_skill`), which are always advertised and beat a registered
 //! tool of the same name; there is no name list (#965). The one exception is
-//! `request_mode`, left off when the embedder turned it off (ADR-0267).
+//! `request_mode`, advertised as the executor serves it — its configured
+//! ladder's spec, or nothing when it is off (ADR-0267).
 
 use std::sync::Arc;
 
@@ -33,9 +34,11 @@ pub struct SurfaceSources {
     /// installed, which is how `propose_plan` and then `agent`/`agent_send`
     /// each went missing once.
     pub agent_specs: Vec<ToolSpec>,
-    /// Whether `request_mode` is advertised — `false` when the executor was
-    /// told not to serve it (ADR-0267).
-    pub request_mode: bool,
+    /// The `request_mode` spec the executor serves
+    /// ([`ToolExecutorBuilder::request_mode_spec`][crate::ToolExecutorBuilder::request_mode_spec]):
+    /// its configured ladder's targets, or `None` — not advertised — when
+    /// it is off or nothing widens (ADR-0267).
+    pub request_mode: Option<ToolSpec>,
 }
 
 /// Wrap [`resolve_surface`] as the engine's resolver.
@@ -59,7 +62,7 @@ pub fn resolve_surface(src: &SurfaceSources, session: &SessionId) -> Vec<ToolSpe
     let specs = build_surface(
         &src.tools.read().expect("tool registry lock poisoned"),
         src.agent_specs.clone(),
-        src.request_mode,
+        src.request_mode.clone(),
     );
     surfaces.insert(session.clone(), specs.clone());
     specs
@@ -75,29 +78,24 @@ pub fn resolve_surface(src: &SurfaceSources, session: &SessionId) -> Vec<ToolSpe
 /// registered tool of the same name never runs, and advertising its schema
 /// would fail every call's argument validation.
 ///
-/// `request_mode: false` leaves `request_mode` off (ADR-0267): the executor
-/// then refuses every call to it, so advertising it would only invite them.
+/// `request_mode` is the spec the executor serves (ADR-0267), `None` when it
+/// serves none: the executor dispatches the name ahead of the registry, so a
+/// registered tool of that name is never advertised either way.
 pub fn build_surface(
     registry: &ToolRegistry,
     agent_specs: Vec<ToolSpec>,
-    request_mode: bool,
+    request_mode: Option<ToolSpec>,
 ) -> Vec<ToolSpec> {
     let mut specs: Vec<ToolSpec> = agent_specs
         .into_iter()
-        .chain(
-            registry
-                .specs()
-                .into_iter()
-                .filter(|s| registry.get(&s.name).is_some_and(|t| t.advertised())),
-        )
-        .chain(discover::runtime_owned_specs(registry))
+        .chain(registry.specs().into_iter().filter(|s| {
+            s.name != REQUEST_MODE_TOOL && registry.get(&s.name).is_some_and(|t| t.advertised())
+        }))
+        .chain(discover::runtime_owned_specs(registry, request_mode))
         .collect();
     // Stable, so the dedup below keeps the first of each name.
     specs.sort_by(|a, b| a.name.cmp(&b.name));
     specs.dedup_by(|a, b| a.name == b.name);
-    if !request_mode {
-        specs.retain(|s| s.name != REQUEST_MODE_TOOL);
-    }
     specs
 }
 
@@ -125,6 +123,10 @@ mod tests {
         }
     }
 
+    fn on() -> Option<ToolSpec> {
+        Some(crate::request_mode::request_mode_spec())
+    }
+
     fn names(specs: &[ToolSpec]) -> Vec<&str> {
         specs.iter().map(|s| s.name.as_str()).collect()
     }
@@ -145,7 +147,7 @@ mod tests {
         ] {
             registry.register(Flagged(name, advertised));
         }
-        let specs = build_surface(&registry, vec![ToolSpec::new("agent", "d")], true);
+        let specs = build_surface(&registry, vec![ToolSpec::new("agent", "d")], on());
         let got = names(&specs);
         for hidden in [
             "glob",
@@ -194,7 +196,7 @@ mod tests {
             ),
             ToolSpec::with_schema("agent", "route", serde_json::json!({"type": "null"})),
         ];
-        let specs = build_surface(&registry, routes.clone(), true);
+        let specs = build_surface(&registry, routes.clone(), on());
         for route in routes {
             let same: Vec<_> = specs.iter().filter(|s| s.name == route.name).collect();
             assert_eq!(same.len(), 1, "{} once: {specs:?}", route.name);
@@ -211,23 +213,40 @@ mod tests {
     fn a_kernel_name_without_the_flag_is_not_advertised() {
         let mut registry = ToolRegistry::new();
         registry.register(Flagged("read", false));
-        let specs = build_surface(&registry, Vec::new(), true);
+        let specs = build_surface(&registry, Vec::new(), on());
         assert!(!names(&specs).contains(&"read"), "{:?}", names(&specs));
     }
 
-    /// ADR-0267: `request_mode` is advertised unless turned off, and then
-    /// not even a registered tool of its name shows.
+    /// ADR-0267: `request_mode` is advertised as the executor serves it —
+    /// its ladder's spec, over a registered tool of its name — or not at all,
+    /// and then nothing else on the surface mentions it.
     #[test]
-    fn request_mode_off_leaves_it_off_the_surface() {
+    fn request_mode_is_advertised_as_served() {
         let mut registry = ToolRegistry::new();
-        assert!(names(&build_surface(&registry, Vec::new(), true)).contains(&"request_mode"));
         registry.register(Flagged("request_mode", true));
-        let specs = build_surface(&registry, Vec::new(), false);
+        let custom = crate::request_mode::request_mode_spec_for(&["ro", "rw"]);
+        let specs = build_surface(&registry, Vec::new(), custom);
+        let served: Vec<_> = specs.iter().filter(|s| s.name == "request_mode").collect();
+        assert_eq!(served.len(), 1, "{:?}", names(&specs));
+        assert_eq!(
+            served[0].schema["properties"]["mode"]["enum"],
+            serde_json::json!(["rw"])
+        );
+
+        let specs = build_surface(&registry, Vec::new(), None);
         assert!(
             !names(&specs).contains(&"request_mode"),
             "{:?}",
             names(&specs)
         );
         assert!(names(&specs).contains(&"propose_plan"), "the rest stays");
+        for spec in &specs {
+            assert!(
+                !spec.description.contains("request_mode"),
+                "{}: {}",
+                spec.name,
+                spec.description
+            );
+        }
     }
 }

@@ -95,7 +95,14 @@ impl App {
                 let skills =
                     crate::skills::load_registry(self.root(), &self.inspect.user_layers.skills)
                         .unwrap_or_default();
-                crate::discover::index_rows(&registry, &handles.mcp.rows(), &skills)
+                // `skutter` never turns `request_mode` off and runs the
+                // built-in ladder, so the default spec is what it serves.
+                crate::discover::index_rows(
+                    &registry,
+                    &handles.mcp.rows(),
+                    &skills,
+                    Some(entanglement_runtime::request_mode::request_mode_spec()),
+                )
             }
             None => Vec::new(),
         };
