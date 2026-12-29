@@ -198,11 +198,7 @@ pub async fn revoke(
     if let Some(secret) = client_secret {
         req = req.basic_auth(client_id, Some(secret.expose_secret()));
     }
-    let resp = req
-        .send()
-        .await
-        .map_err(reqwest::Error::without_url)
-        .with_context(|| format!("POST {}", redact_url(revocation_endpoint)))?;
+    let resp = super::send_post(req, revocation_endpoint).await?;
     if !resp.status().is_success() {
         bail!("revocation endpoint returned HTTP {}", resp.status());
     }
@@ -228,11 +224,7 @@ async fn post_token(
             .unwrap_or_default();
         req = req.basic_auth(client_id, Some(secret.expose_secret()));
     }
-    let resp = req
-        .send()
-        .await
-        .map_err(reqwest::Error::without_url)
-        .with_context(|| format!("POST {}", redact_url(token_endpoint)))?;
+    let resp = super::send_post(req, token_endpoint).await?;
     let status = resp.status();
     let body = resp.text().await.unwrap_or_default();
     if !status.is_success() {

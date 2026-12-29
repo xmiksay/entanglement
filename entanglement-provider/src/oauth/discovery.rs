@@ -18,7 +18,7 @@
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 
-use crate::secret::{redact_url, url_origin};
+use crate::secret::{parse_with_origin, redact_url, url_origin};
 
 /// Endpoints resolved for one server — the union of what discovery found and
 /// what the user's `oauth:` block overrode.
@@ -180,11 +180,11 @@ async fn fetch_resource_metadata(
 async fn fetch_as_metadata(http: &reqwest::Client, issuer: &str) -> Result<AuthServerMetadata> {
     let mut candidates = well_known_candidates(issuer, "oauth-authorization-server");
     candidates.extend(well_known_candidates(issuer, "openid-configuration"));
+    // Every candidate's path is the MCP/issuer path, which may embed a token,
+    // so errors name only the (shared) origin — and drop reqwest's own copy.
+    let shown = redact_url(issuer);
     let mut last = None;
     for url in &candidates {
-        // The candidate's path is the MCP/issuer path, which may embed a token,
-        // so errors name only its origin — and drop reqwest's own copy of it.
-        let shown = redact_url(url);
         let err = match http.get(url).send().await {
             Ok(resp) if resp.status().is_success() => match resp.json::<AuthServerMetadata>().await
             {
@@ -198,24 +198,20 @@ async fn fetch_as_metadata(http: &reqwest::Client, issuer: &str) -> Result<AuthS
         };
         last = Some(err);
     }
-    Err(last
-        .unwrap_or_else(|| anyhow::anyhow!("no metadata candidates for `{}`", redact_url(issuer))))
+    Err(last.unwrap_or_else(|| anyhow::anyhow!("no metadata candidates for `{shown}`")))
 }
 
 /// The well-known URLs to try for `suffix`, per RFC 8414 §3.1 / RFC 9728 §3.1:
 /// the path-aware form (`/.well-known/<suffix><path>`) first, then the plain
 /// origin form. A URL with no path yields just the latter.
 fn well_known_candidates(base: &str, suffix: &str) -> Vec<String> {
-    let Ok(origin) = origin_of(base) else {
+    let Some((parsed, origin)) = parse_with_origin(base) else {
         return Vec::new();
     };
-    let path = path_of(base);
+    let path = parsed.path().trim_end_matches('/');
     let mut out = Vec::new();
-    if !path.is_empty() && path != "/" {
-        out.push(format!(
-            "{origin}/.well-known/{suffix}{}",
-            path.trim_end_matches('/')
-        ));
+    if !path.is_empty() {
+        out.push(format!("{origin}/.well-known/{suffix}{path}"));
     }
     out.push(format!("{origin}/.well-known/{suffix}"));
     out
@@ -231,21 +227,7 @@ fn well_known_candidates(base: &str, suffix: &str) -> Vec<String> {
 /// error never echoes `url`, which is exactly what may hold the credential;
 /// the caller's context names the server.
 fn origin_of(url: &str) -> Result<String> {
-    url_origin(url).context("the server URL is not an absolute URL with a host")
-}
-
-/// The path component of a URL (`""` when there is none), query/fragment stripped.
-fn path_of(url: &str) -> String {
-    let Some((_, rest)) = url.split_once("://") else {
-        return String::new();
-    };
-    match rest.find('/') {
-        Some(i) => {
-            let path = &rest[i..];
-            path.split(['?', '#']).next().unwrap_or(path).to_string()
-        }
-        None => String::new(),
-    }
+    url_origin(url).context("the server URL is not an absolute URL with an unambiguous host")
 }
 
 #[cfg(test)]
@@ -300,10 +282,20 @@ mod tests {
     }
 
     #[test]
-    fn path_extraction_drops_query_and_fragment() {
-        assert_eq!(path_of("https://ex.com/mcp/v1?a=b"), "/mcp/v1");
-        assert_eq!(path_of("https://ex.com"), "");
-        assert_eq!(path_of("https://ex.com/"), "/");
+    fn well_known_path_ignores_query_and_fragment() {
+        let plain = vec!["https://ex.com/.well-known/openid-configuration".to_string()];
+        assert_eq!(
+            well_known_candidates("https://ex.com?next=/a", "openid-configuration"),
+            plain
+        );
+        assert_eq!(
+            well_known_candidates("https://ex.com/#/a", "openid-configuration"),
+            plain
+        );
+        assert_eq!(
+            well_known_candidates("https://ex.com/mcp/v1/?a=b", "openid-configuration")[0],
+            "https://ex.com/.well-known/openid-configuration/mcp/v1"
+        );
     }
 
     #[test]

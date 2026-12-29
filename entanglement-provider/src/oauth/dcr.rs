@@ -90,13 +90,8 @@ pub async fn register(
     client_name: &str,
 ) -> Result<ClientRegistration> {
     let body = registration_body(client_name, redirect_uri, grant_types, scopes);
-    let resp = http
-        .post(registration_endpoint)
-        .json(&body)
-        .send()
-        .await
-        .map_err(reqwest::Error::without_url)
-        .with_context(|| format!("POST {}", redact_url(registration_endpoint)))?;
+    let req = http.post(registration_endpoint).json(&body);
+    let resp = super::send_post(req, registration_endpoint).await?;
     let status = resp.status();
     let text = resp.text().await.unwrap_or_default();
     if !status.is_success() {

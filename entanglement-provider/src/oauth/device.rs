@@ -163,11 +163,7 @@ async fn request_device_code(
     if let Some(secret) = &client.client_secret {
         req = req.basic_auth(&client.client_id, Some(secret.expose_secret()));
     }
-    let resp = req
-        .send()
-        .await
-        .map_err(reqwest::Error::without_url)
-        .with_context(|| format!("POST {}", redact_url(device_endpoint)))?;
+    let resp = super::send_post(req, device_endpoint).await?;
     let status = resp.status();
     let body = resp.text().await.unwrap_or_default();
     if !status.is_success() {
@@ -287,11 +283,7 @@ async fn poll_once(
     if let Some(secret) = &client.client_secret {
         req = req.basic_auth(&client.client_id, Some(secret.expose_secret()));
     }
-    let resp = req
-        .send()
-        .await
-        .map_err(reqwest::Error::without_url)
-        .with_context(|| format!("POST {}", redact_url(token_endpoint)))?;
+    let resp = super::send_post(req, token_endpoint).await?;
     let status = resp.status();
     let body = resp.text().await.unwrap_or_default();
     classify_poll_response(status.is_success(), &body).with_context(|| {

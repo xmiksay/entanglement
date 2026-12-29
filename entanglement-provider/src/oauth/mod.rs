@@ -268,6 +268,19 @@ pub(crate) fn http_client() -> Result<reqwest::Client> {
         .context("failed to build the OAuth HTTP client")
 }
 
+/// Send a `POST` to an OAuth `endpoint`. The endpoint may embed a credential
+/// (#1004), so a transport error drops reqwest's copy of the URL and names
+/// the endpoint only by origin.
+pub(crate) async fn send_post(
+    req: reqwest::RequestBuilder,
+    endpoint: &str,
+) -> Result<reqwest::Response> {
+    req.send()
+        .await
+        .map_err(reqwest::Error::without_url)
+        .with_context(|| format!("POST {}", secret::redact_url(endpoint)))
+}
+
 /// Report on a server's stored authorization, refreshing an expired token when
 /// a refresh token is available.
 ///
