@@ -10,9 +10,12 @@
 //!
 //! The `${VAR}` secrets resolve through the embedder's lookup, never the
 //! process env (#976): an embedder may resolve them from its own store.
+//!
+//! An embedder may also tighten the `http` tool (#1000): a per-hop check
+//! that can only refuse, and the response body cap.
 
 use std::collections::HashSet;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use entanglement_core::SessionId;
 
@@ -22,9 +25,35 @@ use crate::tool_names::HTTP_TOOL;
 /// Resolves a `${VAR}` an `http_auth` credential names to its value.
 type SecretLookup = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
+/// The `http` tool's response body cap unless [`HttpGate::with_max_bytes`]
+/// sets another — a Rhai string is capped at 256 KiB anyway.
+pub const DEFAULT_HTTP_MAX_BYTES: usize = 256 * 1024;
+
+/// One request target the `http` tool is about to send, as an embedder's
+/// [`HttpHopCheck`] sees it.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy)]
+pub struct HttpHop<'a> {
+    /// The method this hop goes out with (a 303 turns it into `GET`).
+    pub method: &'a str,
+    /// The hop's URL in its normalized (`web_fetch::normalize_url`) form.
+    pub url: &'a str,
+    /// 0 for the script's own request, `n` for the n-th redirect.
+    pub index: usize,
+    /// The calling session, when the call runs under an executor.
+    pub session: Option<&'a SessionId>,
+}
+
+/// An embedder's per-hop policy over the `http` tool: `Err(reason)` refuses
+/// the hop. Consulted only after the built-in SSRF guard and the session's
+/// grading pass the hop, so it can tighten, never loosen.
+pub type HttpHopCheck = Arc<dyn Fn(&HttpHop<'_>) -> Result<(), String> + Send + Sync>;
+
 pub struct HttpGate {
     auth: HttpAuth,
     secrets: SecretLookup,
+    hop_check: Option<HttpHopCheck>,
+    max_bytes: usize,
     approved: Mutex<HashSet<(SessionId, String)>>,
     /// Per mode, project-layer-only `http(...)` rules: never the explicit
     /// unlock (ADR-0227).
@@ -52,9 +81,44 @@ impl HttpGate {
         Self {
             auth,
             secrets: Box::new(secrets),
+            hop_check: None,
+            max_bytes: DEFAULT_HTTP_MAX_BYTES,
             approved: Mutex::default(),
             untrusted_rules: ProjectHttpRules::new(),
         }
+    }
+
+    /// Add an embedder policy every hop of an `http` call must pass — the
+    /// script's own request (index 0) and each redirect — run after the
+    /// built-in SSRF guard and the session's grading pass the hop, so it can
+    /// only refuse. An `Err(reason)` fails the call with an error naming the
+    /// embedder's policy and `reason`; it never turns into an approval card.
+    /// Synchronous: it runs inline on the request path.
+    pub fn with_hop_check(
+        mut self,
+        check: impl Fn(&HttpHop<'_>) -> Result<(), String> + Send + Sync + 'static,
+    ) -> Self {
+        self.hop_check = Some(Arc::new(check));
+        self
+    }
+
+    /// The response body cap (default [`DEFAULT_HTTP_MAX_BYTES`]; a longer
+    /// textual body is cut with a note). Clamped to
+    /// `1..=`[`entanglement_core::web_fetch::HARD_MAX_BYTES`] — 0 becomes 1,
+    /// anything above the hard cap becomes the hard cap.
+    pub fn with_max_bytes(mut self, max_bytes: usize) -> Self {
+        self.max_bytes = max_bytes.clamp(1, entanglement_core::web_fetch::HARD_MAX_BYTES);
+        self
+    }
+
+    /// The effective response body cap.
+    pub fn max_bytes(&self) -> usize {
+        self.max_bytes
+    }
+
+    /// Run the embedder's hop check, if one is set.
+    pub(crate) fn check_hop(&self, hop: &HttpHop<'_>) -> Result<(), String> {
+        self.hop_check.as_ref().map_or(Ok(()), |check| check(hop))
     }
 
     /// Rules that grade but never count as an explicit `http(...)` allow —
@@ -117,6 +181,30 @@ impl HttpGate {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn defaults_are_256_kib_and_no_hop_check() {
+        let g = HttpGate::default();
+        assert_eq!(g.max_bytes(), 256 * 1024);
+        let hop = HttpHop {
+            method: "GET",
+            url: "https://example.com/",
+            index: 0,
+            session: None,
+        };
+        assert_eq!(g.check_hop(&hop), Ok(()));
+    }
+
+    #[test]
+    fn max_bytes_clamps_into_one_to_the_hard_cap() {
+        let hard = entanglement_core::web_fetch::HARD_MAX_BYTES;
+        let cap = |n| HttpGate::default().with_max_bytes(n).max_bytes();
+        assert_eq!(cap(0), 1);
+        assert_eq!(cap(5 * 1024 * 1024), 5 * 1024 * 1024);
+        assert_eq!(cap(hard), hard);
+        assert_eq!(cap(hard + 1), hard);
+        assert_eq!(cap(usize::MAX), hard);
+    }
 
     fn gate() -> HttpGate {
         HttpGate::new(

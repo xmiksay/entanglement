@@ -20,17 +20,16 @@ use async_trait::async_trait;
 use serde::Deserialize;
 
 use entanglement_core::web_fetch::{
-    has_userinfo, scheme_and_host, FetchBody, FetchOutcome, HttpRequest, WebFetcher,
+    has_userinfo, parse_method, scheme_and_host, validate_target, FetchBody, FetchOutcome,
+    HttpRequest, WebFetcher,
 };
+use entanglement_core::SessionId;
 
 use crate::capability::Capability;
-use crate::http_gate::HttpGate;
+use crate::http_gate::{HttpGate, HttpHop};
 use crate::policy::Grade;
 use crate::tool_names::HTTP_TOOL;
 use crate::tools::{ArgKind, PermissionScope, Tool};
-
-/// Response bytes kept — a Rhai string is capped at 256 KiB anyway.
-const MAX_BODY_BYTES: usize = 256 * 1024;
 
 /// Headers a script may not set: the credential carriers only `http_auth`
 /// may fill, and the host overrides that would let a request matched (and
@@ -134,34 +133,96 @@ impl Tool for HttpTool {
         if has_userinfo(&input.url) {
             bail!("http: a URL with embedded credentials (user@host) is refused");
         }
+        let session = crate::tool_runner::call_grader::session_in_scope();
+        // Hop 0 meets the embedder's check only once the SSRF guard passed
+        // it (the dispatcher already graded it), as every redirect hop does.
+        let method = parse_method(&input.method).map_err(|e| anyhow::anyhow!("http: {e}"))?;
+        let url = validate_target(&input.url).map_err(|e| anyhow::anyhow!("http: {e:#}"))?;
+        let hop = HttpHop {
+            method: &method,
+            url: &url,
+            index: 0,
+            session: session.as_ref(),
+        };
+        embedder_check(&self.gate, &hop)?;
         let auth = self
             .gate
             .credentials_for(&input.url)
             .map_err(|e| anyhow::anyhow!("http: {e}"))?;
         let (credentials, secrets) = (auth.headers, auth.secrets);
         let origin = scheme_and_host(&input.url).map(|(_, host)| host);
+        let max_bytes = self.gate.max_bytes();
         let req = HttpRequest {
-            method: input.method,
+            method,
             url: input.url,
             headers: input.headers.into_iter().collect(),
             body: input.body,
-            max_bytes: MAX_BODY_BYTES,
+            max_bytes,
         };
         let outcome = self
             .fetcher
-            .request(req, check_hop, |url| {
-                hop_credentials(&credentials, origin.as_deref(), url)
-            })
+            .request(
+                req,
+                redirect_checker(Arc::clone(&self.gate), session),
+                |url| hop_credentials(&credentials, origin.as_deref(), url),
+            )
             .await
             .map_err(|e| anyhow::anyhow!(scrub(&format!("{e:#}"), &secrets)))?;
-        render(outcome, &secrets)
+        render(outcome, &secrets, max_bytes)
     }
+}
+
+/// The per-redirect seam handed to `WebFetcher::request`: numbers the hops
+/// from 1 and runs [`redirect_hop`] on each.
+fn redirect_checker(
+    gate: Arc<HttpGate>,
+    session: Option<SessionId>,
+) -> impl FnMut(String, String) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send>>
+{
+    let mut index = 0;
+    move |method, url| {
+        index += 1;
+        let (gate, session) = (Arc::clone(&gate), session.clone());
+        Box::pin(async move { redirect_hop(&gate, session.as_ref(), index, method, url).await })
+    }
+}
+
+/// One redirect hop (already past the SSRF guard): graded as a fresh `http`
+/// call first, then — only if that lets it through — the embedder's check.
+async fn redirect_hop(
+    gate: &HttpGate,
+    session: Option<&SessionId>,
+    index: usize,
+    method: String,
+    url: String,
+) -> Result<()> {
+    check_hop(method.clone(), url.clone()).await?;
+    let hop = HttpHop {
+        method: &method,
+        url: &url,
+        index,
+        session,
+    };
+    embedder_check(gate, &hop)
+}
+
+/// The embedder's hop check as a plain tool error naming its policy — never
+/// an approval: the embedder said no, nobody in the session can say yes.
+fn embedder_check(gate: &HttpGate, hop: &HttpHop<'_>) -> Result<()> {
+    gate.check_hop(hop).map_err(|reason| {
+        let what = if hop.index == 0 {
+            format!("http: request to {} refused", hop.url)
+        } else {
+            format!("redirect to {} not followed", hop.url)
+        };
+        anyhow::anyhow!("{what}: the embedder's http policy refused it: {reason}")
+    })
 }
 
 /// The script-visible result: the body (or a binary placeholder); a non-2xx
 /// status is an error whose text — body included — is scrubbed of every
 /// secret value.
-fn render(outcome: FetchOutcome, secrets: &[String]) -> Result<String> {
+fn render(outcome: FetchOutcome, secrets: &[String], max_bytes: usize) -> Result<String> {
     let body = match outcome.body {
         FetchBody::Binary { size } => format!(
             "[binary omitted: {}, {} bytes]",
@@ -169,7 +230,7 @@ fn render(outcome: FetchOutcome, secrets: &[String]) -> Result<String> {
             size.map_or_else(|| "unknown".to_string(), |n| n.to_string())
         ),
         FetchBody::Text { text, truncated } if truncated => {
-            format!("{text}\n[response cut at {MAX_BODY_BYTES} bytes]")
+            format!("{text}\n[response cut at {max_bytes} bytes]")
         }
         FetchBody::Text { text, .. } => text,
     };
@@ -226,159 +287,5 @@ async fn check_hop(method: String, url: String) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn creds() -> Vec<(String, String)> {
-        vec![("Authorization".into(), "Bearer s3cret".into())]
-    }
-
-    #[test]
-    fn credentials_ride_only_https_hops_to_the_original_host() {
-        let origin = Some("api.github.com");
-        assert_eq!(
-            hop_credentials(&creds(), origin, "https://api.github.com/next"),
-            creds()
-        );
-        assert!(hop_credentials(&creds(), origin, "https://evil.example/x").is_empty());
-        assert!(hop_credentials(&creds(), origin, "http://api.github.com/x").is_empty());
-        assert!(hop_credentials(&creds(), None, "https://api.github.com/").is_empty());
-    }
-
-    #[test]
-    fn scrub_redacts_every_secret_value() {
-        let out = scrub(
-            "failed: Bearer s3cret at s3cret",
-            &["s3cret".into(), String::new()],
-        );
-        assert_eq!(out, "failed: Bearer [redacted] at [redacted]");
-    }
-
-    /// ADR-0228: inside a trusted / **Run all** script's call, an
-    /// `Ask`-graded redirect hop is followed like the call itself was; a
-    /// `Deny` hop still stops. Outside one, the `Ask` hop stops.
-    #[tokio::test]
-    async fn a_run_all_call_follows_an_ask_hop_but_never_a_deny_hop() {
-        use crate::mode::{Limits, Mode, Rules};
-        use crate::tool_runner::call_grader::{scope, test_support::grader_for};
-        use entanglement_core::Permission;
-        let mode = || Mode {
-            name: "build".into(),
-            default: Permission::Ask,
-            rules: Rules::from_lists(&["http(GET https://evil.example/*)".into()], &[], &[]),
-            limits: Limits::default(),
-        };
-        let hops = || async {
-            (
-                check_hop("GET".into(), "https://ok.example/x".into()).await,
-                check_hop("GET".into(), "https://evil.example/x".into()).await,
-            )
-        };
-        let tools = || {
-            let mut reg = crate::tools::ToolRegistry::new();
-            reg.register(tool());
-            reg
-        };
-        let mut grader = grader_for(mode(), tools());
-        grader.run_all = true;
-        let (ask, deny) = scope(grader, hops()).await;
-        assert!(ask.is_ok(), "{ask:?}");
-        assert!(deny.unwrap_err().to_string().contains("denied"));
-        let grader = grader_for(mode(), tools());
-        let (ask, _) = scope(grader, hops()).await;
-        assert!(ask.unwrap_err().to_string().contains("needs approval"));
-    }
-
-    /// The argument is `{METHOD} {url}`, both normalized (ADR-0227).
-    #[test]
-    fn the_argument_is_the_normalized_method_and_url() {
-        let arg = |input: &str| tool().permission_arg(input);
-        assert_eq!(
-            arg(r#"{"method":"get","url":"HTTPS://API.github.com./r"}"#).as_deref(),
-            Some("GET https://api.github.com/r")
-        );
-        assert_eq!(arg(r#"{"method":"TRACE","url":"https://a/"}"#), None);
-    }
-
-    fn tool() -> HttpTool {
-        let gate = HttpGate::new(
-            serde_yaml::from_str(
-                "example.com: {headers: {X-Key: \"${ENTANGLEMENT_TEST_UNSET_VAR}\"}}",
-            )
-            .unwrap(),
-            |_| None,
-        );
-        HttpTool::new(Arc::new(gate)).unwrap()
-    }
-
-    #[tokio::test]
-    async fn a_script_supplied_credential_or_host_header_is_refused() {
-        for name in [
-            "Authorization",
-            "cookie",
-            "Proxy-Authorization",
-            "Host",
-            "X-Forwarded-Host",
-        ] {
-            let input = serde_json::json!({
-                "method": "GET",
-                "url": "https://example.com/",
-                "headers": { name: "x" },
-            });
-            let err = tool().run(&input.to_string()).await.unwrap_err();
-            assert!(format!("{err}").contains("may not set"), "{name}: {err}");
-        }
-    }
-
-    #[tokio::test]
-    async fn an_unset_credential_var_fails_naming_the_var() {
-        let input = serde_json::json!({ "method": "GET", "url": "https://api.example.com/" });
-        let err = tool().run(&input.to_string()).await.unwrap_err();
-        assert!(
-            format!("{err}").contains("ENTANGLEMENT_TEST_UNSET_VAR"),
-            "{err}"
-        );
-    }
-
-    #[tokio::test]
-    async fn a_url_with_userinfo_is_refused_before_anything_else() {
-        let input = serde_json::json!({ "method": "GET", "url": "https://u:p@api.example.com/" });
-        let err = tool().run(&input.to_string()).await.unwrap_err();
-        assert!(format!("{err}").contains("embedded credentials"), "{err}");
-        let input = serde_json::json!({ "method": "GET", "url": "https:u:p@api.example.com/" });
-        let err = tool().run(&input.to_string()).await.unwrap_err();
-        assert!(format!("{err}").contains("embedded credentials"), "{err}");
-    }
-
-    /// The runtime has no loopback bypass to fetch from a local server (the
-    /// SSRF guard's test switch is provider-`cfg(test)`-only, by design), so
-    /// the non-2xx rendering `run` ends with is driven directly: a body
-    /// echoing the bare token comes back scrubbed.
-    #[test]
-    fn a_non_2xx_body_echoing_the_bare_token_is_scrubbed() {
-        let entry: crate::http_auth::HttpAuthEntry =
-            serde_yaml::from_str("headers: {Authorization: \"Bearer ${T}\"}").unwrap();
-        let auth = entry.resolve(|_| Some("tok123".into())).unwrap();
-        let outcome = FetchOutcome {
-            final_url: "https://api.example.com/x".into(),
-            status: 401,
-            mime: Some("text/plain".into()),
-            body: FetchBody::Text {
-                text: "bad token tok123".into(),
-                truncated: false,
-            },
-        };
-        let err = render(outcome, &auth.secrets).unwrap_err().to_string();
-        assert!(!err.contains("tok123"), "{err}");
-        assert!(
-            err.contains("HTTP 401") && err.contains("[redacted]"),
-            "{err}"
-        );
-    }
-
-    #[tokio::test]
-    async fn the_ssrf_guard_still_applies() {
-        let input = serde_json::json!({ "method": "GET", "url": "http://127.0.0.1:9/" });
-        assert!(tool().run(&input.to_string()).await.is_err());
-    }
-}
+#[path = "http_tool_tests.rs"]
+mod tests;

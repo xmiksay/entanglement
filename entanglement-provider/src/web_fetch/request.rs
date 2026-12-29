@@ -42,7 +42,8 @@ pub fn parse_method(raw: &str) -> Result<String> {
 
 impl WebFetcher {
     /// Send `req`, following up to [`MAX_REDIRECTS`] redirects. Before each
-    /// hop `check_hop(method, url)` may stop the request; `credentials(url)`
+    /// redirect hop — after the SSRF guard's URL check passed it —
+    /// `check_hop(method, url)` may stop the request; `credentials(url)`
     /// is merged into the headers of every request sent, the first included.
     /// A non-2xx status is a normal result, as for [`WebFetcher::fetch`].
     pub async fn request<C, Fut, A>(
@@ -81,8 +82,8 @@ impl WebFetcher {
             .context("invalid HTTP method")?;
         let mut body = req.body;
         let mut url = parse_normalized(&req.url)?;
+        ssrf::validate_url(&url, &self.guard)?;
         for _ in 0..=MAX_REDIRECTS {
-            ssrf::validate_url(&url, &self.guard)?;
             let mut builder = self.client.request(method.clone(), url.clone()).header(
                 USER_AGENT,
                 concat!("entanglement-web-fetch/", env!("CARGO_PKG_VERSION")),
@@ -110,6 +111,9 @@ impl WebFetcher {
                         method = Method::GET;
                         body = None;
                     }
+                    // The guard runs first, so `check_hop` (and any embedder
+                    // policy behind it) never sees a target it would refuse.
+                    ssrf::validate_url(&next, &self.guard)?;
                     check_hop(method.to_string(), next.to_string()).await?;
                     url = next;
                     continue;
@@ -217,6 +221,66 @@ mod tests {
             let text = format!("{err:#} {err:?}");
             assert!(text.contains(want), "{text}");
             assert!(!text.contains("s3cr3t"), "{text}");
+        }
+    }
+
+    /// #1000: a redirect to a target the SSRF guard refuses stops there —
+    /// `check_hop` (where an embedder's own policy sits) is never asked.
+    #[tokio::test]
+    async fn the_guard_refuses_a_redirect_hop_before_check_hop_sees_it() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        let addr = listener.local_addr().expect("local addr");
+        std::thread::spawn(move || {
+            if let Ok((mut sock, _)) = listener.accept() {
+                let _ = sock.read(&mut [0u8; 4096]);
+                let _ = sock.write_all(
+                    b"HTTP/1.1 302 Found\r\nConnection: close\r\nContent-Length: 0\r\n\
+                      Location: http://10.0.0.1/x\r\n\r\n",
+                );
+            }
+        });
+        let fetcher = WebFetcher::with_guard(ssrf::Guard {
+            allow_loopback: true,
+            fake_dns: Vec::new(),
+        })
+        .unwrap();
+        let asked = std::sync::atomic::AtomicUsize::new(0);
+        let req = HttpRequest {
+            method: "GET".into(),
+            url: format!("http://{addr}/"),
+            headers: Vec::new(),
+            body: None,
+            max_bytes: 1024,
+        };
+        let err = fetcher
+            .request(
+                req,
+                |_, _| {
+                    asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    async { Ok(()) }
+                },
+                |_| Vec::new(),
+            )
+            .await
+            .unwrap_err();
+        assert!(format!("{err:#}").contains("10.0.0.1"), "{err:#}");
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn validate_target_normalizes_or_refuses() {
+        use super::super::validate_target;
+        assert_eq!(
+            validate_target("HTTPS://Example.COM./a").unwrap(),
+            "https://example.com/a"
+        );
+        for bad in [
+            "http://127.0.0.1/",
+            "ftp://example.com/",
+            "http://localhost/",
+        ] {
+            assert!(validate_target(bad).is_err(), "{bad}");
         }
     }
 }

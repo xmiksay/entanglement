@@ -67,7 +67,7 @@ name:
 | `root(PathBuf)` | none — path arguments grade verbatim and plans resolve against the cwd. The library keeps no containment: a tool that must stay inside a root checks it itself or through your resolver (`skutter`'s `host::EscapeResolver` returns `Grade::ask_keyed(..)` for an out-of-root path, #968) |
 | `jobs` / `retained` / `scripts` / `plan_files` | private registries (share them with your exec tool/plans watcher if you wire those) |
 | `mcp_scopes(Arc<McpScopes>)` | none — no session sees an MCP server; this is the one MCP attach route (#941) |
-| `http_gate(Arc<HttpGate>)` | no `http` tool — set it to enable the script `http()` binding; the builder registers the tool over this gate (ADR-0227). `HttpGate::new(auth, secrets)` takes the lookup its `${VAR}` credentials resolve through (#976) |
+| `http_gate(Arc<HttpGate>)` | no `http` tool — set it to enable the script `http()` binding; the builder registers the tool over this gate (ADR-0227). `HttpGate::new(auth, secrets)` takes the lookup its `${VAR}` credentials resolve through (#976); `with_hop_check`/`with_max_bytes` tighten it ([below](#tightening-http--hop-check-and-body-cap)) |
 | `workdirs(SessionWorkdirs)` | private — share it with your search tools so they list relative to a session's workdir (ADR-0224) |
 | `catalog(Arc<Catalog>)` | none — `list_models` and `agent`'s `model` validation report "no catalog configured" |
 | `skill_dirs(Vec<PathBuf>)` / `rhai_trusted(..)` / `host_namespace(..)` | none |
@@ -142,6 +142,53 @@ over: the fork's id is minted in its source's lineage.
 + `spawn_persistence_subscriber_with_sink` quartet becomes one builder
 chain; the positional `spawn_tool_executor{,_with_policy}` are gone — see
 [engine builder](migrations/0.7-to-0.8/engine-builder.md).
+
+### Tightening `http()` — hop check and body cap
+
+The script `http()` binding always runs the built-in checks on every hop
+(the script's request and each of at most 5 redirects): the SSRF guard
+(public addresses only, re-validated per hop, enforced again by the DNS
+resolver at connect time) and the session's grading of the hop as a fresh
+`http` call. Two `HttpGate` setters let an embedder with its own outbound
+policy tighten that (#1000):
+
+```rust,ignore
+let gate = HttpGate::new(auth, secrets)
+    // Runs per hop, after the SSRF guard and the grading passed it.
+    .with_hop_check(|hop: &HttpHop<'_>| {
+        if hop.url.starts_with("https://api.example.com/") {
+            Ok(())
+        } else {
+            Err(format!("hop {} leaves the allowlist", hop.index))
+        }
+    })
+    .with_max_bytes(5 * 1024 * 1024); // default 256 KiB
+```
+
+- **`with_hop_check`** — a synchronous `Fn(&HttpHop<'_>) -> Result<(), String>`
+  (stored as `HttpHopCheck`). `HttpHop` (`#[non_exhaustive]`) carries the
+  hop's `method`, its normalized `url`, its `index` (0 = the script's own
+  request, `n` = the n-th redirect) and the calling `session` when the call
+  runs under an executor. It is consulted only for a hop the built-in checks
+  let through, so it can refuse but never allow what they refuse.
+  `Err(reason)` fails the call with a tool error naming the embedder's http
+  policy and `reason` — the script can `catch` it; it is never turned into
+  an approval card.
+- **`with_max_bytes`** — the response body cap; a longer textual body is cut
+  with a `[response cut at N bytes]` note. Clamped to
+  `1..=web_fetch::HARD_MAX_BYTES` (10 MiB): 0 becomes 1, anything above the
+  hard cap becomes the hard cap. `max_bytes()` reads the effective value.
+
+**Or replace the tool.** A policy that needs more than a sync yes/no per hop
+(async lookups, DNS pinning of its own, response headers) registers its own
+tool named `http` (`tool_names::HTTP_TOOL`, `Capability::Exec`) instead of
+setting `http_gate`, built on `entanglement_core::web_fetch::WebFetcher::request`:
+the same SSRF-guarded resolver, `MAX_REDIRECTS` = 5, a `max_bytes` clamped to
+`HARD_MAX_BYTES`, an async `check_hop(method, url)` per redirect (called once
+the SSRF guard passed the target; `web_fetch::validate_target` runs the same
+URL check for the first hop) and a per-hop `credentials(url)` seam. You then
+own credential injection, scrubbing and the once-per-host approval the gate
+gives `HttpTool`.
 
 ### The policy seams
 

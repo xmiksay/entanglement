@@ -101,7 +101,14 @@ single backing tool.
 allows reads only, `http(* https://api.github.com/*)` every method. Rides
 `web_fetch`'s SSRF-guarded client (`WebFetcher::request`); every redirect hop
 is graded as a fresh `http` call (ADR-0225's `check_hop`), `Ask` stops it.
-Returns the body; a non-2xx status is an error (thrown in the script).
+Returns the body (cut at `HttpGate::max_bytes`, default 256 KiB, clamped to
+`web_fetch::HARD_MAX_BYTES`); a non-2xx status is an error (thrown in the
+script). Per hop the order is fixed: SSRF URL check → grading (redirects;
+hop 0 was graded by the dispatcher) → the embedder's optional
+`HttpGate::with_hop_check` (#1000), which only ever sees a hop the first two
+passed, so it can refuse but never allow — its refusal is a plain tool error
+naming the embedder's policy, never a card
+([embedding §4](../../embedding/tool-execution.md#tightening-http--hop-check-and-body-cap)).
 
 **Hidden credentials — `config.yml` `http_auth:`** (the plain
 `http_auth::HttpAuth` the embedder hands `http_gate::HttpGate`; `skutter`

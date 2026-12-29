@@ -229,6 +229,18 @@ pub fn normalize_url(raw: &str) -> Option<String> {
     parse_normalized(raw).ok().map(String::from)
 }
 
+/// `raw` in its [`normalize_url`] form, once the SSRF guard's URL check
+/// (scheme, userinfo, IP literal, `localhost`-style name) passes it — the
+/// check every hop of [`WebFetcher::request`] runs before anything else. A
+/// caller layering its own per-hop policy on top runs this first, so its
+/// policy never sees a target the guard refuses. Resolved addresses are
+/// still vetted at connect time.
+pub fn validate_target(raw: &str) -> Result<String> {
+    let url = parse_normalized(raw)?;
+    ssrf::validate_url(&url, &ssrf::Guard::default())?;
+    Ok(url.into())
+}
+
 /// The scheme and host of `raw` in its [`normalize_url`] form — what the
 /// runtime matches `http_auth` entries against (ADR-0227).
 pub fn scheme_and_host(raw: &str) -> Option<(String, String)> {
