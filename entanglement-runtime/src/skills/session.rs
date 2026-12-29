@@ -59,15 +59,16 @@ impl SessionSkills {
         self.live = live;
     }
 
-    /// A `load_skill` reading exactly these skills — only when a resolver is
-    /// set, since without one any `LoadSkillTool` over the same live registry
-    /// already agrees (#998).
-    pub(crate) fn bound_load_skill(&self) -> Option<super::LoadSkillTool> {
+    /// The `load_skill` the executor serves in place of any registered one
+    /// (#998) — only with a resolver: without one, every `LoadSkillTool`
+    /// over the live registry already agrees with `list_skills`, so the
+    /// registry's own stays in charge.
+    pub(crate) fn served_load_skill(&self) -> Option<Arc<dyn crate::tools::Tool>> {
         let resolver = self.resolver.clone()?;
-        Some(super::LoadSkillTool::with_resolver(
+        Some(Arc::new(super::LoadSkillTool::with_resolver(
             self.live.clone(),
             resolver,
-        ))
+        )))
     }
 }
 
@@ -128,17 +129,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_bound_load_skill_reads_the_resolver_only_when_one_is_set() {
-        use crate::tools::Tool;
+    async fn the_served_load_skill_reads_the_resolver_only_when_one_is_set() {
         let live = Arc::new(RwLock::new(registry("global")));
         assert!(SessionSkills::new(live.clone())
-            .bound_load_skill()
+            .served_load_skill()
             .is_none());
         let tenant_a = registry("a");
         let tool = SessionSkills::new(live)
             .with_resolver(Arc::new(move |_: &SessionId| Some(tenant_a.clone())))
-            .bound_load_skill()
-            .expect("a resolver binds load_skill");
+            .served_load_skill()
+            .expect("a resolver serves load_skill");
         let sid = SessionId::new("a:1");
         assert!(tool
             .run_for_session(&sid, "r", r#"{"skill_name":"a"}"#)

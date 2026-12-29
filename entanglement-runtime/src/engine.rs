@@ -14,7 +14,7 @@
 use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
-use entanglement_core::{AgentCatalog, ConfigError, EngineConfig, Holly, LlmFactory};
+use entanglement_core::{AgentCatalog, ConfigError, EngineConfig, Holly, LlmFactory, ToolSpec};
 use tokio::task::JoinHandle;
 
 use crate::mode::ModeTable;
@@ -149,29 +149,28 @@ impl EngineBuilder {
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
         config.validate()?;
-        // `list_skills` and a script's `skill::` read the executor's
-        // per-session skills; any other `load_skill` (skutter's global
-        // `LoadSkillTool::new`, an embedder's own) would load a different
-        // set for the same session. So a resolver owns `load_skill`: it
-        // replaces whatever the registry holds under that name (#998). Done
-        // before the surface is built so the tool is advertised.
-        if let Some(load_skill) = executor.session_skills().bound_load_skill() {
-            tools
-                .write()
-                .unwrap_or_else(PoisonError::into_inner)
-                .register(load_skill);
-        }
+        // The executor's own routes, advertised from here because the
+        // registry never holds them: `agent`/`agent_send`, and `load_skill`
+        // when a skill resolver makes the executor serve it (#998) — the
+        // caller's registry is shared and never written.
+        let mut routes = subagent::agent_specs();
+        routes.extend(
+            executor
+                .session_skills()
+                .served_load_skill()
+                .map(|t| ToolSpec::with_schema(t.name(), t.description(), t.schema())),
+        );
         // The engine-global fallback for a session no resolver shapes; the
         // default resolver below snapshots the same surface per session.
         config.tool_specs = build_surface(
             &tools.read().unwrap_or_else(PoisonError::into_inner),
-            subagent::agent_specs(),
+            routes.clone(),
         );
         if config.tool_spec_resolver.is_none() {
             config.tool_spec_resolver = Some(tool_spec_resolver(SurfaceSources {
                 tools: tools.clone(),
                 advertising: advertising.clone(),
-                agent_specs: subagent::agent_specs(),
+                agent_specs: routes,
             }));
         }
         if config.system_prompt_resolver.is_none() {

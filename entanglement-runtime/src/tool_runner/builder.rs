@@ -173,12 +173,12 @@ impl ToolExecutorBuilder {
         self
     }
 
-    /// Serve each session its own skills (ADR-0249): `list_skills`, the
-    /// executor's `load_skill` bookkeeping and a script's `skill::` namespace
-    /// read `resolver(session)`, falling back to the live registry on `None`.
-    /// Register the matching [`LoadSkillTool::with_resolver`](crate::skills::LoadSkillTool::with_resolver)
-    /// so the tool itself agrees ([`crate::Engine::builder`] does it for you,
-    /// #998). Default: none.
+    /// Serve each session its own skills (ADR-0249): `list_skills`,
+    /// `load_skill` and a script's `skill::` namespace read
+    /// `resolver(session)`, falling back to the live registry on `None`. The
+    /// executor then serves `load_skill` itself, ahead of any registered one,
+    /// without writing the registry (#998); advertising it is the surface's
+    /// job ([`crate::Engine::builder`] does it). Default: none.
     pub fn skill_resolver(mut self, resolver: SkillResolver) -> Self {
         self.skills = self.skills.with_resolver(resolver);
         self

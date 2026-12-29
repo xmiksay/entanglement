@@ -22,9 +22,10 @@ use super::LadderCtx;
 /// with the lifecycle events the loop already folded: the ancestor chain
 /// (ADR-0024), the session's mode and its limits (ADR-0207
 /// §8/§11), and the registry (#372 — a brief read lock, never held across an
-/// `.await`). An unseen session's empty mode name never matches a grant, and
-/// its resolver grade fails closed (#156). Shared with the spawning routes,
-/// which climb the same ladder before launching (ADR-0232).
+/// `.await`) with the executor's own `load_skill` laid over it. An unseen
+/// session's empty mode name never matches a grant, and its resolver grade
+/// fails closed (#156). Shared with the spawning routes, which climb the
+/// same ladder before launching (ADR-0232).
 pub(super) fn dispatcher(
     ctx: &LadderCtx,
     spawn_guard: &SpawnGuard,
@@ -42,13 +43,21 @@ pub(super) fn dispatcher(
         .get(&mode)
         .map(|m| m.limits)
         .unwrap_or_default();
+    let mut tools = ctx
+        .tools
+        .read()
+        .expect("tool registry lock poisoned")
+        .clone();
+    // With a skill resolver the executor serves `load_skill` itself, so it
+    // loads the same per-session skills `list_skills` lists (#998). It goes
+    // into this call's snapshot only: the shared registry may serve other
+    // executors with other resolvers, so it is never written.
+    if let Some(load_skill) = ctx.skills.served_load_skill() {
+        tools.register_arc(load_skill);
+    }
     Dispatcher {
         holly: ctx.holly.clone(),
-        tools: ctx
-            .tools
-            .read()
-            .expect("tool registry lock poisoned")
-            .clone(),
+        tools,
         active_skill: ctx.active_skill.clone(),
         resolver: ctx.resolver.clone(),
         chain,

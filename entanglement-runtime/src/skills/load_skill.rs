@@ -60,8 +60,10 @@ impl LoadSkillTool {
     }
 
     /// Resolve each session's skills through `resolver` (ADR-0249), falling
-    /// back to `registry` — pair it with the executor's
-    /// [`skill_resolver`](crate::tool_runner::ToolExecutorBuilder::skill_resolver).
+    /// back to `registry`. The executor's
+    /// [`skill_resolver`](crate::tool_runner::ToolExecutorBuilder::skill_resolver)
+    /// already serves this itself (#998); construct it only to run
+    /// `load_skill` outside the executor.
     pub fn with_resolver(
         registry: Arc<RwLock<Arc<SkillRegistry>>>,
         resolver: SkillResolver,

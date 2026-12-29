@@ -22,7 +22,9 @@ use crate::{discover, SharedRegistry, ToolRegistry};
 pub struct SurfaceSources {
     pub tools: SharedRegistry,
     pub advertising: SharedAdvertisingState,
-    /// The `agent`/`agent_send` specs. They ride here rather than
+    /// The executor's own route specs the registry does not hold —
+    /// `agent`/`agent_send`, and `load_skill` when a skill resolver makes the
+    /// executor serve it (#998). They ride here rather than
     /// `EngineConfig::tool_specs` because this resolver *replaces* that field
     /// — a spec pushed there never reaches the model when a resolver is
     /// installed, which is how `propose_plan` and then `agent`/`agent_send`

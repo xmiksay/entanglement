@@ -13,7 +13,8 @@ whose **`Tool::advertised`** returns `true` (default `false`; the host tools
 it), plus the executor's own routes, always advertised:
 `poll`/`ask_user`/`update_tasks`, `propose_plan`/`request_mode`,
 `agent`/`agent_send`, `rhai`, the other five discovery tools and the `mcp`
-envelope. There is no name list (#965): an embedder's tool joins the surface
+envelope — and `load_skill` too when a skill resolver makes the executor
+serve it (#998). There is no name list (#965): an embedder's tool joins the surface
 by setting the flag. `tool_advertising::surface::build_surface` builds it
 from the registry and the runtime-owned specs (deduped, name-sorted), **snapshots it at the session's first
 resolution** (`AdvertisingState::surfaces`) and returns the same bytes every
@@ -109,7 +110,8 @@ the tool part exactly, so a mode/ceiling rule spelling a name glob such as
 `mcp::<server>::<tool>()` binding identically, since both reach
 `Dispatcher::grade` under the inner name; a server the user never wants is
 removed from config. `list_agents`, `list_models` and `list_skills`
-render static rosters (`discover::lists`); `load_skill` is the registry tool;
+render static rosters (`discover::lists`); `load_skill` is the registry tool
+(the executor's own, laid over the call's snapshot, under a skill resolver);
 `list_mcp`/`mcp_tools` are the MCP pair (§10). The five non-registry ones
 route through `Intercept::Discover`. Discovery is **pull-only**: the system
 prompt carries no roster, only the static `system_prompt::TOOL_CONVENTIONS`

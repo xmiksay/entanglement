@@ -209,13 +209,14 @@ seam implementations over it. Per seam:
   `SkillMeta::new(name, description, body)` (and `.with_lib(source)` for a
   `lib.rhai`), collect them in a `SkillRegistry`, and serve each session its
   own through one `SkillResolver`:
-  `Engine::builder(..).skill_resolver(r)` serves `list_skills`, the
-  `skill::` namespaces and `load_skill` — `build` registers
-  `LoadSkillTool::with_resolver(live, r)` itself, replacing any `load_skill`
-  already in the registry, so the two never disagree (#998). `None` falls
-  back to the live registry. Keep it an in-memory lookup. (A bare
-  `ToolExecutor::builder` still needs the matching `LoadSkillTool` registered
-  by hand.)
+  `Engine::builder(..).skill_resolver(r)` (or a bare
+  `ToolExecutor::builder(..).skill_resolver(r)`) serves `list_skills`, the
+  `skill::` namespaces and `load_skill`. The executor serves `load_skill`
+  itself, ahead of any `load_skill` in the registry, so the two never
+  disagree; the registry is never written, so engines sharing one
+  `SharedRegistry` each keep their own resolver (#998). `Engine::build`
+  advertises it; a bare executor's own surface must. `None` falls back to
+  the live registry. Keep it an in-memory lookup.
 
 ---
 

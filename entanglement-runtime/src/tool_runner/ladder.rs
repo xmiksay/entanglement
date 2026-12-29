@@ -82,8 +82,9 @@ pub(super) enum Intercept {
     /// (ADR-0226): read-only catalog lookups, starting nothing and touching
     /// no host resource — `mcp_tools` may connect an MCP server, but reading
     /// a catalog grants nothing; every call through `mcp` is still graded.
-    /// (`load_skill`, the sixth, is a registry tool taking the `Control`
-    /// bypass in `dispatch`.)
+    /// (`load_skill`, the sixth, takes the `Control` bypass in `dispatch`:
+    /// the registry's tool, or the executor's own when a skill resolver is
+    /// set — `graded::dispatcher` lays it over the call's snapshot.)
     Discover,
     /// `rhai`: a sandboxed script tool (#122, ADR-0046) that resolves its own
     /// permission live against the loop's profile snapshot inside the script task.

@@ -1,52 +1,82 @@
-//! `EngineBuilder::skill_resolver` binds `load_skill` too (#998): with a
+//! `EngineBuilder::skill_resolver` serves `load_skill` too (#998): with a
 //! per-session resolver, `list_skills` and `load_skill` serve one session
-//! the same skills, a changed selection shows on the next call of both, and
-//! the resolver's `load_skill` replaces one already in the registry.
+//! the same skills, a changed selection shows on the next call of both, the
+//! executor's `load_skill` wins over one already in the registry, and two
+//! engines sharing one registry each keep their own resolver — the registry
+//! is never written.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use entanglement_core::{
-    stream_from_response, InMsg, Llm, LlmRequest, LlmResponse, LlmStream, OutEvent, SessionId,
-    ToolCall,
+    content_text, stream_from_response, InMsg, Llm, LlmRequest, LlmResponse, LlmStream,
+    MessageRole, OutEvent, SessionId, ToolCall,
 };
 use entanglement_runtime::persistence::RecordSink;
 use entanglement_runtime::policy::{Grade, PermissionResolver, ResolveCtx};
 use entanglement_runtime::session_store::LogRecord;
 use entanglement_runtime::skills::{LoadSkillTool, SkillMeta, SkillRegistry, SkillResolver};
-use entanglement_runtime::{Engine, ToolRegistry};
+use entanglement_runtime::{Engine, SharedRegistry, ToolRegistry};
 
-fn call(id: &str, name: &str, input: &str) -> LlmResponse {
-    LlmResponse {
-        tool_calls: vec![ToolCall {
-            id: id.into(),
-            name: name.into(),
-            input: input.into(),
-            provider_meta: None,
-        }],
-        ..Default::default()
+/// One scripted call: `(request id, tool, input)`.
+type Step = (&'static str, &'static str, String);
+
+fn load(id: &'static str, skill: &str) -> Step {
+    (id, "load_skill", format!(r#"{{"skill_name":"{skill}"}}"#))
+}
+
+fn list(id: &'static str) -> Step {
+    (id, "list_skills", "{}".into())
+}
+
+/// Each prompt's calls, one per round. The round is read off the request
+/// itself — the tool results since the prompt — so the script never depends
+/// on how many backends the engine builds or how turns interleave.
+#[derive(Clone)]
+struct Scripted {
+    turns: Arc<Vec<(&'static str, Vec<Step>)>>,
+    /// Set once a request advertised `load_skill`.
+    advertised: Arc<AtomicBool>,
+}
+
+impl Scripted {
+    fn next(&self, req: &LlmRequest<'_>) -> Option<Step> {
+        let at = req.messages.iter().rposition(|m| {
+            m.role == MessageRole::User
+                && self
+                    .turns
+                    .iter()
+                    .any(|(p, _)| content_text(&m.content) == *p)
+        })?;
+        let prompt = content_text(&req.messages[at].content);
+        let round = req.messages[at..]
+            .iter()
+            .filter(|m| m.role == MessageRole::Tool)
+            .count();
+        let (_, steps) = self.turns.iter().find(|(p, _)| *p == prompt)?;
+        steps.get(round).cloned()
     }
 }
 
-/// Two turns: list then load `alpha`; after the selection changes, list
-/// then load `beta`, then `alpha` again. The round counter is shared so the
-/// script continues whether the engine reuses or rebuilds the backend.
-struct Scripted(Arc<AtomicUsize>);
-
 #[async_trait]
 impl Llm for Scripted {
-    async fn stream(&mut self, _req: LlmRequest<'_>) -> anyhow::Result<LlmStream> {
-        let load =
-            |id: &str, name: &str| call(id, "load_skill", &format!(r#"{{"skill_name":"{name}"}}"#));
-        let resp = match self.0.fetch_add(1, Ordering::SeqCst) {
-            0 => call("l1", "list_skills", "{}"),
-            1 => load("k1", "alpha"),
-            3 => call("l2", "list_skills", "{}"),
-            4 => load("k2", "beta"),
-            5 => load("k3", "alpha"),
-            _ => LlmResponse {
+    async fn stream(&mut self, req: LlmRequest<'_>) -> anyhow::Result<LlmStream> {
+        if req.tools.iter().any(|t| t.name == "load_skill") {
+            self.advertised.store(true, Ordering::SeqCst);
+        }
+        let resp = match self.next(&req) {
+            Some((id, name, input)) => LlmResponse {
+                tool_calls: vec![ToolCall {
+                    id: id.into(),
+                    name: name.into(),
+                    input,
+                    provider_meta: None,
+                }],
+                ..Default::default()
+            },
+            None => LlmResponse {
                 text: "done".into(),
                 ..Default::default()
             },
@@ -82,12 +112,32 @@ fn registry(name: &str) -> Arc<SkillRegistry> {
     Arc::new(reg)
 }
 
-/// One prompt on `sid`; its `ToolOutput`s by request id, with `is_error`.
-async fn turn(engine: &Engine, sid: &SessionId) -> Vec<(String, String, bool)> {
+fn engine(
+    script: Scripted,
+    tools: SharedRegistry,
+    live: Arc<RwLock<Arc<SkillRegistry>>>,
+    resolver: SkillResolver,
+) -> Engine {
+    Engine::builder(
+        Arc::new(move || Box::new(script.clone()) as Box<dyn Llm>),
+        tools,
+        Arc::new(AllowAll),
+        Arc::new(NullSink),
+    )
+    .live_skills(live)
+    .skill_resolver(resolver)
+    .build()
+    .expect("the default config is valid")
+}
+
+type Outputs = Vec<(String, String, bool)>;
+
+/// One `prompt` on `sid`; its `ToolOutput`s by request id, with `is_error`.
+async fn turn(engine: &Engine, sid: &SessionId, prompt: &str) -> Outputs {
     let mut events = engine.holly().subscribe();
     engine
         .holly()
-        .send(InMsg::prompt(sid.clone(), "go"))
+        .send(InMsg::prompt(sid.clone(), prompt))
         .await
         .unwrap();
     let mut outputs = Vec::new();
@@ -98,71 +148,128 @@ async fn turn(engine: &Engine, sid: &SessionId) -> Vec<(String, String, bool)> {
             .expect("outbox closed");
         match ev {
             OutEvent::ToolOutput {
+                session,
                 request_id,
                 output,
                 is_error,
                 ..
-            } => outputs.push((request_id, output, is_error)),
+            } if &session == sid => outputs.push((request_id, output, is_error)),
             OutEvent::Done { session, .. } if &session == sid => return outputs,
             _ => {}
         }
     }
 }
 
-fn output<'a>(outs: &'a [(String, String, bool)], id: &str) -> (&'a str, bool) {
+fn output<'a>(outs: &'a Outputs, id: &str) -> (&'a str, bool) {
     outs.iter()
         .find(|(rid, ..)| rid == id)
         .map(|(_, out, err)| (out.as_str(), *err))
         .unwrap_or_else(|| panic!("no output for {id}: {outs:?}"))
 }
 
+/// `load_skill` refused `skill` by name, not for some other reason.
+fn assert_refused(outs: &Outputs, id: &str, skill: &str) {
+    let (text, is_error) = output(outs, id);
+    assert!(
+        is_error && text.contains(&format!("unknown skill `{skill}`")),
+        "{id}: {text}"
+    );
+}
+
+fn assert_loaded(outs: &Outputs, id: &str, skill: &str) {
+    let (text, is_error) = output(outs, id);
+    assert!(
+        !is_error && text.contains(&format!("{skill} body")),
+        "{id}: {text}"
+    );
+}
+
 #[tokio::test]
 async fn list_skills_and_load_skill_follow_the_resolver() {
     let live = Arc::new(RwLock::new(registry("global")));
     // The registry already holds the global `load_skill` (skutter's
-    // `LoadSkillTool::new`): the resolver's binding must replace it.
+    // `LoadSkillTool::new`): the executor's must win over it.
     let mut tools = ToolRegistry::new();
     tools.register(LoadSkillTool::new(live.clone()));
     let selection = Arc::new(Mutex::new(registry("alpha")));
     let selected = selection.clone();
     let resolver: SkillResolver =
         Arc::new(move |_: &SessionId| Some(selected.lock().unwrap().clone()));
-    let rounds = Arc::new(AtomicUsize::new(0));
-    let engine = Engine::builder(
-        Arc::new(move || Box::new(Scripted(rounds.clone())) as Box<dyn Llm>),
-        tools.shared(),
-        Arc::new(AllowAll),
-        Arc::new(NullSink),
-    )
-    .live_skills(live)
-    .skill_resolver(resolver)
-    .build()
-    .expect("the default config is valid");
+    let script = Scripted {
+        turns: Arc::new(vec![
+            ("one", vec![list("l1"), load("k1", "alpha")]),
+            (
+                "two",
+                vec![list("l2"), load("k2", "beta"), load("k3", "alpha")],
+            ),
+        ]),
+        advertised: Arc::default(),
+    };
+    let engine = engine(script, tools.shared(), live, resolver);
     let sid = SessionId::new("t:1");
 
-    let first = turn(&engine, &sid).await;
+    let first = turn(&engine, &sid, "one").await;
     let (listed, _) = output(&first, "l1");
     assert!(
         listed.contains("alpha") && !listed.contains("global"),
         "{listed}"
     );
-    let (loaded, is_error) = output(&first, "k1");
-    assert!(!is_error && loaded.contains("alpha body"), "{loaded}");
+    assert_loaded(&first, "k1", "alpha");
 
     *selection.lock().unwrap() = registry("beta");
-    let second = turn(&engine, &sid).await;
+    let second = turn(&engine, &sid, "two").await;
     let (listed, _) = output(&second, "l2");
     assert!(
         listed.contains("beta") && !listed.contains("alpha"),
         "{listed}"
     );
-    let (loaded, is_error) = output(&second, "k2");
-    assert!(!is_error && loaded.contains("beta body"), "{loaded}");
-    let (_, is_error) = output(&second, "k3");
-    assert!(
-        is_error,
-        "alpha left the selection, so load_skill refuses it"
-    );
+    assert_loaded(&second, "k2", "beta");
+    assert_refused(&second, "k3", "alpha");
 
     engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn engines_sharing_a_registry_each_keep_their_own_resolver() {
+    // One registry with no `load_skill` at all: each executor serves its
+    // own, and the surface still advertises it.
+    let tools = ToolRegistry::new().shared();
+    let live = Arc::new(RwLock::new(registry("global")));
+    let script = Scripted {
+        turns: Arc::new(vec![(
+            "go",
+            vec![list("l"), load("a", "alpha"), load("b", "beta")],
+        )]),
+        advertised: Arc::default(),
+    };
+    let tenant = |name: &str| -> SkillResolver {
+        let reg = registry(name);
+        Arc::new(move |_: &SessionId| Some(reg.clone()))
+    };
+    // Both built before either runs, so a build that rebinds the shared
+    // registry would leave the second resolver serving both.
+    let engine_a = engine(script.clone(), tools.clone(), live.clone(), tenant("alpha"));
+    let engine_b = engine(script.clone(), tools.clone(), live, tenant("beta"));
+    assert!(
+        !tools.read().unwrap().contains("load_skill"),
+        "the shared registry is never written"
+    );
+
+    for (engine, own, other) in [(&engine_a, "alpha", "beta"), (&engine_b, "beta", "alpha")] {
+        let outs = turn(engine, &SessionId::new("s:1"), "go").await;
+        let (listed, _) = output(&outs, "l");
+        assert!(
+            listed.contains(own) && !listed.contains(other),
+            "{own}: {listed}"
+        );
+        assert_loaded(&outs, if own == "alpha" { "a" } else { "b" }, own);
+        assert_refused(&outs, if own == "alpha" { "b" } else { "a" }, other);
+    }
+    assert!(
+        script.advertised.load(Ordering::SeqCst),
+        "load_skill is advertised"
+    );
+
+    engine_a.shutdown().await;
+    engine_b.shutdown().await;
 }

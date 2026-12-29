@@ -91,22 +91,25 @@ What site and nexial can delete (audited read-only: site at `master`
   `.mcp_scopes`, `.attendance`). The `executor` field and the tap's handle
   go into one `Engine`; the DB writer task stays its own.
 
-## `skill_resolver` binds `load_skill` (#998)
+## `skill_resolver` serves `load_skill` (#998)
 
 `EngineBuilder::skill_resolver(r)` used to reach only the executor
 (`list_skills`, the `skill::` namespaces); `load_skill` read whatever tool
 the registry held — usually `LoadSkillTool::new(live)`, the global registry —
 so a session could list a skill it could not load.
 
-- **Behaviour:** with a resolver set, `build` registers
-  `LoadSkillTool::with_resolver(live, r)` over the same live registry and
-  resolver, **replacing** any `load_skill` already in the registry (the
-  registry is keyed by name; the last registration wins). Without a resolver
-  the registry is left untouched — `skutter`, which sets none, keeps its own
-  `LoadSkillTool::new`.
+- **Behaviour:** with a resolver set, the executor serves `load_skill`
+  itself through the same resolver, **ahead of** any `load_skill` in the
+  registry — `Engine::builder` and a bare `ToolExecutor::builder` alike. The
+  registry is never written: engines sharing one `SharedRegistry` with
+  different resolvers each serve their own. Grading is unchanged (the
+  `Control` bypass). Without a resolver the registry's `load_skill` runs as
+  before — `skutter`, which sets none, keeps its own `LoadSkillTool::new`.
+- **Surface:** `Engine::build` now advertises `load_skill` whenever a
+  resolver is set, even with none in the registry — an engine that had no
+  `load_skill` before gains one on upgrade, so its tools array (and the
+  prompt cache keyed on it) changes once.
 - **Delete:** an embedder that registered `LoadSkillTool::with_resolver(live,
   r)` next to `.skill_resolver(r)` can drop that registration. A custom tool
-  named `load_skill` no longer survives a resolver; serve its skills through
-  the resolver instead.
-- **Unchanged:** a bare `ToolExecutor::builder(..).skill_resolver(r)` binds
-  nothing in the registry — register the matching `LoadSkillTool` yourself.
+  named `load_skill` is bypassed while a resolver is set; serve its skills
+  through the resolver instead.

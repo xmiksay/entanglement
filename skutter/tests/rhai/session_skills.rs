@@ -1,7 +1,8 @@
 //! Per-session skills (ADR-0249): `SkillResolver` + `SessionSkills` +
 //! `SkillMeta::new`/`with_lib` through the real executor — `list_skills`,
 //! `load_skill` and a script's `skill::<name>::<fn>()` read the session's
-//! registry.
+//! registry. The executor serves `load_skill` itself (#998), ahead of the
+//! global `LoadSkillTool::new` skutter registers.
 
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
@@ -20,7 +21,7 @@ use super::{allow_all_table, collect_auto_approving, ScriptedLlm, TempDir};
 fn skills(description: &str, who: &str) -> Arc<SkillRegistry> {
     let mut reg = SkillRegistry::default();
     reg.insert(
-        SkillMeta::new("inv", description, "Invoice steps.")
+        SkillMeta::new("inv", description, format!("Invoice steps for {who}."))
             .with_lib(&format!(r#"fn who() {{ "{who}" }}"#))
             .unwrap(),
     );
@@ -66,7 +67,7 @@ fn engine(dir: &TempDir) -> Holly {
         Arc::new(move |s: &SessionId| s.to_string().starts_with("a:").then(|| tenant_a.clone()));
     let live = Arc::new(RwLock::new(skills("global", "global")));
     let mut tools = host_tools(dir.path.clone());
-    tools.register(LoadSkillTool::with_resolver(live.clone(), resolver.clone()));
+    tools.register(LoadSkillTool::new(live.clone()));
     let tools = tools.shared();
     let agents = skutter::agents::built_in_registry().expect("built-in agents must parse");
     let holly = Holly::spawn(EngineConfig {
@@ -145,11 +146,13 @@ async fn each_session_sees_its_own_skills() {
             listed.contains(skill_desc),
             "{sid}: list_skills should show '{skill_desc}', got {listed}"
         );
-        // load_skill resolves from the session's registry.
+        // load_skill resolves from the session's registry, not the
+        // registered global tool's.
         let loaded = get("t2");
+        let body = format!("Invoice steps for {tenant}.");
         assert!(
-            loaded.contains("skill_id: inv"),
-            "{sid}: load_skill should resolve, got {loaded}"
+            loaded.contains("skill_id: inv") && loaded.contains(&body),
+            "{sid}: load_skill should load '{body}', got {loaded}"
         );
     }
 }

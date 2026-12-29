@@ -139,12 +139,14 @@
 - **Per-session skills (✅ [ADR-0249](../../adr/archive/0249-in-process-mcp-servers-and-per-session-skills.md)):**
   an embedder's `SkillResolver` picks each session's `SkillRegistry`
   (`skills::SessionSkills`: the live registry plus the resolver) for
-  `list_skills`, `load_skill` (`LoadSkillTool::with_resolver`, resolved in
-  `run_for_session`), a script's `skill::` namespaces and the `SkillActive`
-  bookkeeping; `None` is the live registry. `Engine::build` registers that
-  `load_skill` whenever a resolver is set, replacing any other one in the
-  registry — one source of truth per session (#998). `SkillMeta::new`/`with_lib` build
-  a skill in code, its lib compiled under the discovery rules.
+  `list_skills`, `load_skill`, a script's `skill::` namespaces and the
+  `SkillActive` bookkeeping; `None` is the live registry. With a resolver
+  set the executor serves `load_skill` itself, ahead of any registered one,
+  laid over each call's registry snapshot — the shared registry is never
+  written, so executors sharing it keep their own resolvers; `Engine::build`
+  advertises it (#998). Grading is unchanged: the same `Control` bypass.
+  `SkillMeta::new`/`with_lib` build a skill in code, its lib compiled under
+  the discovery rules.
 - **Skills are additive-only — the `allowed_tools` mask is removed (✅ ADR-0194,
   [0194](../../adr/archive/0194-skills-are-additive-only.md), superseding
   [ADR-0106](../../adr/archive/0106-skill-scoped-allowed-tools-enforcement.md) and retiring
