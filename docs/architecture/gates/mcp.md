@@ -120,7 +120,15 @@ graded by the same permission modes as `read`/`bash`. Their schemas are **never 
     (`scheme://host[:port]`) through the one redactor
     `entanglement_provider::secret::redact_url` (#1004), as do skutter's
     `McpServerSpec`/`/mcp add` `Debug`; other `Debug` impls and
-    `skutter inspect config` still print full URLs. A server URL's userinfo
+    `skutter inspect config` still print full URLs. A password with an
+    unescaped `/`, `?` or `#` ends the authority early, so an `@` past the
+    authority that does not directly follow a `/` or `\` (`https://admin:pw/x@host`,
+    but also `?user=a@b`) makes the shown URL fall back to
+    `<unparseable url>`; `https://host/@owner/mcp` still shows `https://host`.
+    Discovery is unaffected: it builds on the host `url::Url` parses, the
+    one the transport reaches anyway, and its fetch errors name the
+    well-known candidate (`<origin>/.well-known/<suffix>`, the path-aware
+    form marked `[/…]`), never the MCP path. A server URL's userinfo
     credentials are never sent to OAuth discovery (reqwest would send them as
     `Basic` auth to every well-known URL), so a host whose `.well-known` paths
     need that URL Basic auth fails discovery. A pre-issued

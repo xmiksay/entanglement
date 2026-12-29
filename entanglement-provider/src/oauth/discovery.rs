@@ -18,7 +18,7 @@
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 
-use crate::secret::{parse_with_origin, redact_url, url_origin};
+use crate::secret::{redact_url, shown_origin, url_origin};
 
 /// Endpoints resolved for one server — the union of what discovery found and
 /// what the user's `oauth:` block overrode.
@@ -92,20 +92,48 @@ pub async fn discover(
         });
     }
 
-    let resource_meta = fetch_resource_metadata(http, mcp_url, resource_metadata_hint).await;
+    let mcp = Base::parse(mcp_url);
+    let resource_meta = fetch_resource_metadata(http, mcp.as_ref(), resource_metadata_hint).await;
     let (issuers, resource, resource_scopes) = match resource_meta {
-        Some(m) => (m.authorization_servers, m.resource, m.scopes_supported),
+        Some(m) => {
+            if m.authorization_servers.is_empty() {
+                bail!("protected-resource metadata names no authorization server");
+            }
+            let issuers = m
+                .authorization_servers
+                .iter()
+                .map(|s| {
+                    Base::parse(s).with_context(|| {
+                        format!(
+                            "authorization server `{}` is not an absolute URL with a host",
+                            redact_url(s)
+                        )
+                    })
+                })
+                .collect();
+            (issuers, m.resource, m.scopes_supported)
+        }
         // No protected-resource document: many deployments still serve AS
         // metadata at the MCP server's own origin, so try that as the issuer.
-        None => (vec![origin_of(mcp_url)?], None, Vec::new()),
+        None => {
+            let origin = mcp
+                .as_ref()
+                .map(Base::origin_only)
+                .context("the server URL is not an absolute URL with a host")?;
+            (vec![Ok(origin)], None, Vec::new())
+        }
     };
-    if issuers.is_empty() {
-        bail!("protected-resource metadata names no authorization server");
-    }
 
     let mut last_err = None;
-    for issuer in &issuers {
-        match fetch_as_metadata(http, issuer).await {
+    for issuer in issuers {
+        let issuer = match issuer {
+            Ok(issuer) => issuer,
+            Err(e) => {
+                last_err = Some(e);
+                continue;
+            }
+        };
+        match fetch_as_metadata(http, &issuer).await {
             Ok(meta) => {
                 if !meta.code_challenge_methods_supported.is_empty()
                     && !meta
@@ -116,7 +144,7 @@ pub async fn discover(
                     bail!(
                         "authorization server `{}` does not support PKCE S256 \
                          (advertises {:?})",
-                        redact_url(issuer),
+                        issuer.shown,
                         meta.code_challenge_methods_supported
                     );
                 }
@@ -155,14 +183,17 @@ pub async fn discover(
 /// still worth trying.
 async fn fetch_resource_metadata(
     http: &reqwest::Client,
-    mcp_url: &str,
+    mcp: Option<&Base>,
     hint: Option<&str>,
 ) -> Option<ProtectedResourceMetadata> {
-    let mut candidates = Vec::new();
-    if let Some(h) = hint {
-        candidates.push(h.to_string());
+    let mut candidates: Vec<String> = hint.map(str::to_string).into_iter().collect();
+    if let Some(mcp) = mcp {
+        candidates.extend(
+            mcp.well_known("oauth-protected-resource")
+                .into_iter()
+                .map(|(url, _)| url),
+        );
     }
-    candidates.extend(well_known_candidates(mcp_url, "oauth-protected-resource"));
     for url in candidates {
         if let Ok(resp) = http.get(&url).send().await {
             if resp.status().is_success() {
@@ -177,14 +208,11 @@ async fn fetch_resource_metadata(
 
 /// Fetch RFC 8414 authorization-server metadata for `issuer`, trying the
 /// OAuth well-known path and then the OpenID Connect one.
-async fn fetch_as_metadata(http: &reqwest::Client, issuer: &str) -> Result<AuthServerMetadata> {
-    let mut candidates = well_known_candidates(issuer, "oauth-authorization-server");
-    candidates.extend(well_known_candidates(issuer, "openid-configuration"));
-    // Every candidate's path is the MCP/issuer path, which may embed a token,
-    // so errors name only the (shared) origin — and drop reqwest's own copy.
-    let shown = redact_url(issuer);
+async fn fetch_as_metadata(http: &reqwest::Client, issuer: &Base) -> Result<AuthServerMetadata> {
+    let mut candidates = issuer.well_known("oauth-authorization-server");
+    candidates.extend(issuer.well_known("openid-configuration"));
     let mut last = None;
-    for url in &candidates {
+    for (url, shown) in &candidates {
         let err = match http.get(url).send().await {
             Ok(resp) if resp.status().is_success() => match resp.json::<AuthServerMetadata>().await
             {
@@ -198,41 +226,77 @@ async fn fetch_as_metadata(http: &reqwest::Client, issuer: &str) -> Result<AuthS
         };
         last = Some(err);
     }
-    Err(last.unwrap_or_else(|| anyhow::anyhow!("no metadata candidates for `{shown}`")))
+    Err(last.unwrap_or_else(|| anyhow::anyhow!("no metadata candidates for `{}`", issuer.shown)))
 }
 
-/// The well-known URLs to try for `suffix`, per RFC 8414 §3.1 / RFC 9728 §3.1:
-/// the path-aware form (`/.well-known/<suffix><path>`) first, then the plain
-/// origin form. A URL with no path yields just the latter.
-fn well_known_candidates(base: &str, suffix: &str) -> Vec<String> {
-    let Some((parsed, origin)) = parse_with_origin(base) else {
-        return Vec::new();
-    };
-    let path = parsed.path().trim_end_matches('/');
-    let mut out = Vec::new();
-    if !path.is_empty() {
-        out.push(format!("{origin}/.well-known/{suffix}{path}"));
-    }
-    out.push(format!("{origin}/.well-known/{suffix}"));
-    out
-}
-
-/// `scheme://host[:port]` of a URL — the base every well-known request is
-/// built on, and the AS-at-origin issuer fallback.
+/// A server or issuer URL parsed once into what discovery builds on.
 ///
-/// Userinfo is dropped on purpose (#1004): no OAuth metadata endpoint
-/// (RFC 8414/9728) authenticates with URL credentials, and reqwest would turn
-/// `user:tok@` into a `Basic` header sent to every well-known URL — and, as
-/// the issuer fallback, on to whatever authorization server that names. The
-/// error never echoes `url`, which is exactly what may hold the credential;
-/// the caller's context names the server.
-fn origin_of(url: &str) -> Result<String> {
-    url_origin(url).context("the server URL is not an absolute URL with an unambiguous host")
+/// `origin` is `scheme://host[:port]` as `url::Url` parses it — the host the
+/// transport would reach anyway — with userinfo dropped on purpose (#1004): no
+/// OAuth metadata endpoint (RFC 8414/9728) authenticates with URL credentials,
+/// and reqwest would turn `user:tok@` into a `Basic` header sent to every
+/// well-known URL — and, as the issuer fallback, on to whatever authorization
+/// server that names. `shown` is the display form ([`redact_url`]'s rule).
+#[derive(Debug, Clone)]
+struct Base {
+    origin: String,
+    /// The URL path without its trailing `/`; may embed a token, so it is
+    /// requested but never shown.
+    path: String,
+    shown: String,
+}
+
+impl Base {
+    fn parse(url: &str) -> Option<Self> {
+        let parsed = url::Url::parse(url).ok()?;
+        let origin = url_origin(&parsed)?;
+        Some(Self {
+            path: parsed.path().trim_end_matches('/').to_string(),
+            shown: shown_origin(url, &origin),
+            origin,
+        })
+    }
+
+    /// The AS-at-origin issuer fallback: the same origin with no path.
+    fn origin_only(&self) -> Self {
+        Self {
+            path: String::new(),
+            ..self.clone()
+        }
+    }
+
+    /// The well-known `(url, shown)` pairs to try for `suffix`, per RFC 8414
+    /// §3.1 / RFC 9728 §3.1: the path-aware form (`/.well-known/<suffix><path>`,
+    /// shown as `…/<suffix>[/…]`) first, then the plain origin form. No path
+    /// yields just the latter.
+    fn well_known(&self, suffix: &str) -> Vec<(String, String)> {
+        let (origin, path, shown) = (&self.origin, &self.path, &self.shown);
+        let plain = format!("/.well-known/{suffix}");
+        let mut out = Vec::new();
+        if !path.is_empty() {
+            out.push((
+                format!("{origin}{plain}{path}"),
+                format!("{shown}{plain}[/…]"),
+            ));
+        }
+        out.push((format!("{origin}{plain}"), format!("{shown}{plain}")));
+        out
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn origin_of(url: &str) -> Option<String> {
+        Base::parse(url).map(|b| b.origin)
+    }
+
+    fn well_known_urls(base: &str, suffix: &str) -> Vec<String> {
+        Base::parse(base)
+            .map(|b| b.well_known(suffix).into_iter().map(|(u, _)| u).collect())
+            .unwrap_or_default()
+    }
 
     #[test]
     fn origin_strips_path_query_and_fragment() {
@@ -249,14 +313,16 @@ mod tests {
 
     #[test]
     fn origin_rejects_a_non_absolute_url() {
-        assert!(origin_of("/mcp").is_err());
-        assert!(origin_of("https://").is_err());
+        assert!(origin_of("/mcp").is_none());
+        assert!(origin_of("https://").is_none());
+        assert!(origin_of("user:s3cr3t@ex.com/mcp").is_none());
+        assert!(origin_of("https://u:s3/cr3t@ex.com").is_none());
     }
 
-    /// #1004: URL credentials never reach the discovery origin, the
-    /// well-known requests built on it, or an error message.
+    /// #1004: URL credentials never reach the discovery origin or the
+    /// well-known requests built on it.
     #[test]
-    fn origin_and_its_errors_never_carry_userinfo() {
+    fn origin_and_its_candidates_never_carry_userinfo() {
         for (url, want) in [
             ("https://user:s3cr3t@ex.com/mcp", "https://ex.com"),
             (
@@ -266,18 +332,60 @@ mod tests {
             ("http://user:s3cr3t@[::1]:9000/mcp", "http://[::1]:9000"),
         ] {
             assert_eq!(origin_of(url).unwrap(), want, "{url}");
-            for candidate in well_known_candidates(url, "oauth-authorization-server") {
+            for candidate in well_known_urls(url, "oauth-authorization-server") {
                 assert!(!candidate.contains("s3cr3t"), "{candidate}");
                 assert!(candidate.starts_with(want), "{candidate}");
             }
         }
-        for bad in [
-            "user:s3cr3t@ex.com/mcp",
-            "https://u:s3/cr3t@ex.com",
-            "https://",
-        ] {
-            let err = format!("{:#}", origin_of(bad).unwrap_err());
-            assert!(!err.contains("s3") && !err.contains('@'), "{bad} -> {err}");
+    }
+
+    /// An `@` in an MCP URL's path or query is ambiguous only for display:
+    /// discovery uses the host the transport reaches anyway.
+    #[test]
+    fn an_at_in_the_path_or_query_still_discovers() {
+        assert_eq!(
+            well_known_urls("https://host/@owner/mcp", "oauth-protected-resource"),
+            vec![
+                "https://host/.well-known/oauth-protected-resource/@owner/mcp".to_string(),
+                "https://host/.well-known/oauth-protected-resource".to_string(),
+            ]
+        );
+        assert_eq!(
+            well_known_urls("https://host/mcp?user=a@b.com", "oauth-protected-resource"),
+            vec![
+                "https://host/.well-known/oauth-protected-resource/mcp".to_string(),
+                "https://host/.well-known/oauth-protected-resource".to_string(),
+            ]
+        );
+        for url in ["https://host/@owner/mcp", "https://host/mcp?user=a@b.com"] {
+            let base = Base::parse(url).unwrap();
+            assert_eq!(base.origin, "https://host", "{url}");
+            assert_eq!(base.origin_only().well_known("x").len(), 1, "{url}");
+        }
+        assert_eq!(
+            Base::parse("https://host/@owner/mcp").unwrap().shown,
+            "https://host"
+        );
+        assert_eq!(
+            Base::parse("https://host/mcp?user=a@b.com").unwrap().shown,
+            "<unparseable url>"
+        );
+    }
+
+    /// An ambiguous URL is discovered on its parsed host but never shown by it.
+    #[test]
+    fn an_ambiguous_url_is_shown_as_the_placeholder() {
+        let base = Base::parse("https://admin:4711/s3cr3t@host/mcp").unwrap();
+        assert_eq!(base.origin, "https://admin:4711");
+        for (_, shown) in base.well_known("openid-configuration") {
+            assert!(
+                shown.starts_with("<unparseable url>/.well-known/"),
+                "{shown}"
+            );
+            assert!(
+                !shown.contains("admin") && !shown.contains("s3cr3t"),
+                "{shown}"
+            );
         }
     }
 
@@ -285,44 +393,51 @@ mod tests {
     fn well_known_path_ignores_query_and_fragment() {
         let plain = vec!["https://ex.com/.well-known/openid-configuration".to_string()];
         assert_eq!(
-            well_known_candidates("https://ex.com?next=/a", "openid-configuration"),
+            well_known_urls("https://ex.com?next=/a", "openid-configuration"),
             plain
         );
         assert_eq!(
-            well_known_candidates("https://ex.com/#/a", "openid-configuration"),
+            well_known_urls("https://ex.com/#/a", "openid-configuration"),
             plain
         );
         assert_eq!(
-            well_known_candidates("https://ex.com/mcp/v1/?a=b", "openid-configuration")[0],
+            well_known_urls("https://ex.com/mcp/v1/?a=b", "openid-configuration")[0],
             "https://ex.com/.well-known/openid-configuration/mcp/v1"
         );
     }
 
     #[test]
     fn well_known_tries_path_aware_form_first() {
-        let got = well_known_candidates("https://ex.com/mcp", "oauth-protected-resource");
+        let got = Base::parse("https://ex.com/mcp")
+            .unwrap()
+            .well_known("oauth-protected-resource");
         assert_eq!(
             got,
             vec![
-                "https://ex.com/.well-known/oauth-protected-resource/mcp".to_string(),
-                "https://ex.com/.well-known/oauth-protected-resource".to_string(),
+                (
+                    "https://ex.com/.well-known/oauth-protected-resource/mcp".to_string(),
+                    "https://ex.com/.well-known/oauth-protected-resource[/…]".to_string(),
+                ),
+                (
+                    "https://ex.com/.well-known/oauth-protected-resource".to_string(),
+                    "https://ex.com/.well-known/oauth-protected-resource".to_string(),
+                ),
             ]
         );
     }
 
     #[test]
     fn well_known_for_a_bare_origin_is_just_the_plain_form() {
-        let got = well_known_candidates("https://ex.com", "openid-configuration");
         assert_eq!(
-            got,
+            well_known_urls("https://ex.com", "openid-configuration"),
             vec!["https://ex.com/.well-known/openid-configuration".to_string()]
         );
     }
 
-    /// The fetch errors name the candidate only by origin: its path (the MCP
-    /// URL's) may embed a token.
+    /// The fetch errors name the candidate by origin and well-known suffix
+    /// only: its path (the MCP URL's) may embed a token.
     #[tokio::test]
-    async fn as_metadata_errors_name_only_the_origin() {
+    async fn as_metadata_errors_name_only_the_origin_and_suffix() {
         let http = crate::client::client_builder().build().unwrap();
         // A just-released loopback port refuses at once, so every candidate
         // fails fast with a transport error.
@@ -332,13 +447,17 @@ mod tests {
             .unwrap()
             .port();
         let issuer = format!("http://user:s3cr3t@127.0.0.1:{port}/tok3n/mcp?k=s3cr3t");
+        let issuer = Base::parse(&issuer).unwrap();
         let err = fetch_as_metadata(&http, &issuer).await.unwrap_err();
         let shown = format!("{err:#}");
-        for leak in ["s3cr3t", "tok3n", "user", "well-known"] {
+        for leak in ["s3cr3t", "tok3n", "user", "/mcp"] {
             assert!(!shown.contains(leak), "{leak} in {shown}");
         }
+        // The last candidate tried is the plain OpenID one.
         assert!(
-            shown.contains(&format!("http://127.0.0.1:{port}")),
+            shown.contains(&format!(
+                "http://127.0.0.1:{port}/.well-known/openid-configuration"
+            )),
             "{shown}"
         );
     }
