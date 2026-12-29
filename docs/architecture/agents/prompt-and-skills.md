@@ -90,7 +90,9 @@
   one generic `load_skill { skill_name }` tool (not one-per-skill) resolves a
   skill's body on demand. It is a *real host tool* in the `ToolRegistry`
   (`entanglement_runtime::skills::load_skill::LoadSkillTool`, holding a
-  shared `Arc<SkillRegistry>`), but since
+  shared `Arc<SkillRegistry>`; under a skill resolver the executor serves its
+  own instead, see below and
+  [ADR-0266](../../adr/0266-executor-served-load-skill.md)), but since
   [ADR-0226](../../adr/archive/0226-one-advertised-surface-mcp-envelope-registered-is-available.md)
   it is one of the six discovery tools: `Capability::Control`, ungraded, and
   non-maskable — it only reads the skill catalog the runtime already

@@ -60,9 +60,9 @@ impl SessionSkills {
     }
 
     /// The `load_skill` the executor serves in place of any registered one
-    /// (#998) — only with a resolver: without one, every `LoadSkillTool`
-    /// over the live registry already agrees with `list_skills`, so the
-    /// registry's own stays in charge.
+    /// (#998) — only with a resolver. Without one, the registry's own
+    /// `load_skill` stays in charge, as it did before #998: it reads the same
+    /// live registry `list_skills` lists, so the two already agree.
     pub(crate) fn served_load_skill(&self) -> Option<Arc<dyn crate::tools::Tool>> {
         let resolver = self.resolver.clone()?;
         Some(Arc::new(super::LoadSkillTool::with_resolver(

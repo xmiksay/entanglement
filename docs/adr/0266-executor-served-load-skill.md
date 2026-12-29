@@ -39,8 +39,9 @@ with its own resolver (one per tenant).
 
 - One `skill_resolver(r)` call is enough: `list_skills`, `load_skill` and
   `skill::` agree for every session.
-- An engine that had no `load_skill` registered gains one on upgrade, so its
-  tools array (and the prompt cache keyed on it) changes once.
+- An engine that had no `load_skill` registered gains one on upgrade when a
+  skill resolver is set, so its tools array (and the prompt cache keyed on
+  it) changes once.
 - A custom tool named `load_skill` is shadowed while a resolver is set; its
   skills must come through the resolver.
 - Grading is unchanged: `load_skill` keeps the `Control` bypass.

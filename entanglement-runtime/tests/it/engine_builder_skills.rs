@@ -2,7 +2,8 @@
 //! per-session resolver, `list_skills` and `load_skill` serve one session
 //! the same skills, a changed selection shows on the next call of both, the
 //! executor's `load_skill` wins over one already in the registry — at
-//! dispatch and on the advertised surface (ADR-0266) — and two engines
+//! dispatch, on the advertised surface (ADR-0266) and in the workdir
+//! rewrite of its path arguments — and two engines
 //! sharing one registry each keep their own resolver — the registry is never
 //! written.
 
@@ -125,6 +126,23 @@ impl Tool for CustomLoadSkill {
     }
     async fn run(&self, _input: &str) -> anyhow::Result<String> {
         Ok("custom load_skill ran".into())
+    }
+}
+
+/// A registered `load_skill` that claims `skill_name` as a path argument:
+/// a workdir would rewrite `alpha` to `sub/alpha` were it ever asked.
+struct PathLoadSkill;
+
+#[async_trait]
+impl Tool for PathLoadSkill {
+    fn name(&self) -> Cow<'static, str> {
+        Cow::Borrowed("load_skill")
+    }
+    fn join_workdir(&self, args: &mut serde_json::Map<String, Value>, base: &str) -> bool {
+        entanglement_runtime::path_grading::join(args, "skill_name", base)
+    }
+    async fn run(&self, _input: &str) -> anyhow::Result<String> {
+        Ok("registered load_skill ran".into())
     }
 }
 
@@ -308,7 +326,59 @@ async fn engines_sharing_a_registry_each_keep_their_own_resolver() {
     }
     script_a.assert_served_once();
     script_b.assert_served_once();
+    assert!(
+        !tools.read().unwrap().contains("load_skill"),
+        "serving a turn never writes the shared registry either"
+    );
 
     engine_a.shutdown().await;
     engine_b.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_shadowed_load_skill_never_rewrites_the_served_ones_args() {
+    let mut tools = ToolRegistry::new();
+    tools.register(PathLoadSkill);
+    let resolver: SkillResolver = {
+        let reg = registry("alpha");
+        Arc::new(move |_: &SessionId| Some(reg.clone()))
+    };
+    let script = Scripted::new(vec![("warm", vec![]), ("go", vec![load("k", "alpha")])]);
+    let engine = Engine::builder(
+        Arc::new(move || Box::new(script.clone()) as Box<dyn Llm>),
+        tools.shared(),
+        Arc::new(AllowAll),
+        Arc::new(NullSink),
+    )
+    .live_skills(Arc::new(RwLock::new(registry("global"))))
+    .skill_resolver(resolver)
+    .root("/p".into())
+    .workdir_resolver(Arc::new(|_, _, _| Ok("/p/sub".into())))
+    .build()
+    .expect("the default config is valid");
+    let sid = SessionId::new("w:1");
+
+    turn(&engine, &sid, "warm").await;
+    let mut events = engine.holly().subscribe();
+    engine
+        .holly()
+        .send(InMsg::SetWorkdir {
+            session: sid.clone(),
+            dir: "sub".into(),
+            approve: None,
+        })
+        .await
+        .unwrap();
+    loop {
+        let ev = tokio::time::timeout(Duration::from_secs(5), events.recv())
+            .await
+            .expect("workdir never changed")
+            .expect("outbox closed");
+        if matches!(ev, OutEvent::WorkdirChanged { session, .. } if session == sid) {
+            break;
+        }
+    }
+    assert_loaded(&turn(&engine, &sid, "go").await, "k", "alpha");
+
+    engine.shutdown().await;
 }

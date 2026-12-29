@@ -154,6 +154,9 @@ impl EngineBuilder {
         // when a skill resolver makes the executor serve it (ADR-0266) — the
         // caller's registry is shared and never written. They beat a
         // registered tool of the same name on the surface, as at dispatch.
+        // This `load_skill` instance only yields the spec: the executor's own is
+        // private to its spawn, and the schema is deterministic, so the
+        // advertised and the validated specs match.
         let mut routes = subagent::agent_specs();
         routes.extend(
             executor

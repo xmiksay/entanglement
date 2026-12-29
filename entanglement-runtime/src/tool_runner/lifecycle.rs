@@ -298,13 +298,19 @@ pub(super) async fn run(
                 // rewritten root-relative before any route grades them.
                 ctx.workdirs.observe(&session, workdir.as_deref());
                 let wd = workdir.as_deref().map(std::path::Path::new);
-                let rewritten = crate::path_grading::rewrite(
-                    &ctx.tools.read().expect("tool registry lock poisoned"),
-                    &ctx.plan_root,
-                    wd,
-                    &tool,
-                    &input,
-                );
+                // The served `load_skill` outranks a registered one here as
+                // at dispatch (ADR-0266), so the latter's path args never
+                // rewrite a call it will not run.
+                let owner = (ctx.served_load_skill.clone())
+                    .filter(|t| t.name() == tool.as_str())
+                    .or_else(|| {
+                        ctx.tools
+                            .read()
+                            .expect("tool registry lock poisoned")
+                            .get(&tool)
+                    });
+                let rewritten =
+                    crate::path_grading::rewrite_with(owner, &ctx.plan_root, wd, &tool, &input);
                 let input = rewritten.unwrap_or(input);
                 let route = Intercept::classify(&tool);
                 tracing::trace!(

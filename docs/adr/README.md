@@ -49,7 +49,7 @@ One line per ADR.
 | [0258](0258-approvals-questions-and-plans.md) | Approval cards, questions and plans are protocol data | Proposed |
 | [0259](0259-sub-agents-and-background-work.md) | Sub-agents and background work: one launcher flag, one join | Proposed |
 | [0260](0260-native-sandboxed-rhai-scripting.md) | Native, sandboxed `rhai` scripting through the dispatch seam | Proposed |
-| [0261](0261-skills-agents-and-prompts-are-data.md) | Skills, agents and prompts are data the embedder hands in | Amended by ADR-0266 |
+| [0261](0261-skills-agents-and-prompts-are-data.md) | Skills, agents and prompts are data the embedder hands in | Proposed — Amended by ADR-0266 |
 | [0262](0262-mcp-through-session-scopes.md) | MCP only through session scopes and the `mcp` envelope | Proposed |
 | [0263](0263-skutter-host-tools-containment-hooks-undo.md) | Host tools, filesystem containment, hooks and undo are `skutter`'s | Proposed |
 | [0264](0264-skutter-heads-config-and-local-trust.md) | `skutter`'s heads, layered config and local trust | Proposed |

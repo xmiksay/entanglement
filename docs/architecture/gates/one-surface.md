@@ -13,15 +13,19 @@ whose **`Tool::advertised`** returns `true` (default `false`; the host tools
 it), plus the executor's own routes, always advertised:
 `poll`/`ask_user`/`update_tasks`, `propose_plan`/`request_mode`,
 `agent`/`agent_send`, `rhai`, the other five discovery tools and the `mcp`
-envelope — and `load_skill` too when a skill resolver makes the executor
-serve it ([ADR-0266](../../adr/0266-executor-served-load-skill.md), #998). There is no name list (#965): an embedder's tool joins the surface
-by setting the flag. `tool_advertising::surface::build_surface` builds it
-from the registry and the runtime-owned specs (deduped, name-sorted; the
+envelope. On `Engine::build`'s default surface `load_skill` joins those
+routes when a skill resolver makes the executor serve it
+([ADR-0266](../../adr/0266-executor-served-load-skill.md), #998); a bare
+executor does not advertise it, so its embedder keeps a registered
+`LoadSkillTool` for that. There is no name list (#965): an embedder's tool
+joins the surface by setting the flag.
+`tool_advertising::surface::build_surface` builds it from the registry and
+the runtime-owned specs (deduped, name-sorted; the
 `agent`/`agent_send`/served-`load_skill` route specs win the dedup over a
-registered tool of their name, as they do at dispatch), **snapshots it at the session's first
-resolution** (`AdvertisingState::surfaces`) and returns the same bytes every
-later round — a tool registered or removed afterwards never moves the cached
-prefix, and an MCP connect never touches it. End/hibernate
+registered tool of their name, as they do at dispatch), **snapshots it at the
+session's first resolution** (`AdvertisingState::surfaces`) and returns the
+same bytes every later round — a tool registered or removed afterwards never
+moves the cached prefix, and an MCP connect never touches it. End/hibernate
 forgets the snapshot; a resume rebuilds the same bytes. Not advertised:
 `glob`/`grep` (script-only `rhai` bindings, graded under their own
 names, like `read_raw`/`glob_json`/`grep_json`) and every `mcp__*` tool.

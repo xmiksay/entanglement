@@ -230,10 +230,10 @@ fn spawn_executor(b: ToolExecutorBuilder) -> tokio::task::JoinHandle<()> {
         // `run_ask_user` (which owns insert/remove) and the router below
         // (which only reads it for a `ListQuestions` snapshot).
         let open_questions = crate::questions::OpenQuestions::default();
+        let served_load_skill = skills.served_load_skill();
         // The ladder's long-lived shared state (issue #451), built once here
         // by moving the locals above: the lifecycle loop, the background
         // listeners and every ladder handler read them off this one struct.
-        let served_load_skill = skills.served_load_skill();
         let ctx = LadderCtx {
             holly,
             registry,

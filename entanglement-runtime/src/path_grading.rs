@@ -21,7 +21,7 @@ use serde_json::{Map, Value};
 
 use crate::permission_path::normalize_lexical;
 use crate::tool_names::RHAI_TOOL;
-use crate::tools::ToolRegistry;
+use crate::tools::{Tool, ToolRegistry};
 
 /// What `tool`'s input becomes for a session working in `workdir` (absolute)
 /// under `root`, or `None` when nothing changes — no workdir, a workdir equal
@@ -35,13 +35,25 @@ pub fn rewrite(
     tool: &str,
     input: &str,
 ) -> Option<String> {
+    rewrite_with(tools.get(tool), root, workdir, tool, input)
+}
+
+/// [`rewrite`] with `tool`'s owner already resolved, for the executor, whose
+/// served `load_skill` (ADR-0266) is not in the registry it reads.
+pub(crate) fn rewrite_with(
+    owner: Option<Arc<dyn Tool>>,
+    root: &Path,
+    workdir: Option<&Path>,
+    tool: &str,
+    input: &str,
+) -> Option<String> {
     let base = base(root, workdir?)?;
     let mut value: Value = serde_json::from_str(input).ok()?;
     let args = value.as_object_mut()?;
     let changed = if tool == RHAI_TOOL {
         join(args, "path", &base)
     } else {
-        tools.get(tool)?.join_workdir(args, &base)
+        owner?.join_workdir(args, &base)
     };
     changed.then(|| value.to_string())
 }
