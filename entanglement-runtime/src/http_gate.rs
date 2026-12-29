@@ -15,7 +15,7 @@
 //! that can only refuse, and the response body cap.
 
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
 use entanglement_core::SessionId;
 
@@ -26,11 +26,11 @@ use crate::tool_names::HTTP_TOOL;
 type SecretLookup = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
 /// The `http` tool's response body cap unless [`HttpGate::with_max_bytes`]
-/// sets another — a Rhai string is capped at 256 KiB anyway.
+/// sets another — the script engine's own default string cap.
 pub const DEFAULT_HTTP_MAX_BYTES: usize = 256 * 1024;
 
 /// One request target the `http` tool is about to send, as an embedder's
-/// [`HttpHopCheck`] sees it.
+/// [`HttpGate::with_hop_check`] sees it.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy)]
 pub struct HttpHop<'a> {
@@ -45,14 +45,14 @@ pub struct HttpHop<'a> {
 }
 
 /// An embedder's per-hop policy over the `http` tool: `Err(reason)` refuses
-/// the hop. Consulted only after the built-in SSRF guard and the session's
-/// grading pass the hop, so it can tighten, never loosen.
-pub type HttpHopCheck = Arc<dyn Fn(&HttpHop<'_>) -> Result<(), String> + Send + Sync>;
+/// the hop. Private: the setter takes the closure itself, so there is no
+/// second, non-closure way in to keep in sync.
+type HopCheck = Box<dyn Fn(&HttpHop<'_>) -> Result<(), String> + Send + Sync>;
 
 pub struct HttpGate {
     auth: HttpAuth,
     secrets: SecretLookup,
-    hop_check: Option<HttpHopCheck>,
+    hop_check: Option<HopCheck>,
     max_bytes: usize,
     approved: Mutex<HashSet<(SessionId, String)>>,
     /// Per mode, project-layer-only `http(...)` rules: never the explicit
@@ -93,19 +93,26 @@ impl HttpGate {
     /// built-in SSRF guard and the session's grading pass the hop, so it can
     /// only refuse. An `Err(reason)` fails the call with an error naming the
     /// embedder's policy and `reason`; it never turns into an approval card.
-    /// Synchronous: it runs inline on the request path.
+    /// Synchronous: it runs inline on the request path. To share one policy
+    /// object across gates, move an `Arc` of it into the closure.
+    ///
+    /// Hop 0 is checked when the tool runs — after the dispatcher graded the
+    /// call, so a user may approve a card for a request this check then
+    /// refuses.
     pub fn with_hop_check(
         mut self,
         check: impl Fn(&HttpHop<'_>) -> Result<(), String> + Send + Sync + 'static,
     ) -> Self {
-        self.hop_check = Some(Arc::new(check));
+        self.hop_check = Some(Box::new(check));
         self
     }
 
     /// The response body cap (default [`DEFAULT_HTTP_MAX_BYTES`]; a longer
     /// textual body is cut with a note). Clamped to
     /// `1..=`[`entanglement_core::web_fetch::HARD_MAX_BYTES`] — 0 becomes 1,
-    /// anything above the hard cap becomes the hard cap.
+    /// anything above the hard cap becomes the hard cap. A script engine
+    /// run with this gate's `http` tool raises its string cap to fit
+    /// [`Self::longest_result`], never below its own 256 KiB default.
     pub fn with_max_bytes(mut self, max_bytes: usize) -> Self {
         self.max_bytes = max_bytes.clamp(1, entanglement_core::web_fetch::HARD_MAX_BYTES);
         self
@@ -114,6 +121,12 @@ impl HttpGate {
     /// The effective response body cap.
     pub fn max_bytes(&self) -> usize {
         self.max_bytes
+    }
+
+    /// The longest string the `http` tool returns over this gate: the body
+    /// cap plus room for the cut note.
+    pub fn longest_result(&self) -> usize {
+        self.max_bytes + crate::http_tool::CUT_NOTE_ROOM
     }
 
     /// Run the embedder's hop check, if one is set.

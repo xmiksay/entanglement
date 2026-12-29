@@ -151,19 +151,17 @@ impl Tool for HttpTool {
             .map_err(|e| anyhow::anyhow!("http: {e}"))?;
         let (credentials, secrets) = (auth.headers, auth.secrets);
         let origin = scheme_and_host(&input.url).map(|(_, host)| host);
-        let max_bytes = self.gate.max_bytes();
-        let req = HttpRequest {
-            method,
-            url: input.url,
-            headers: input.headers.into_iter().collect(),
-            body: input.body,
-            max_bytes,
-        };
+        let req = self.request_for(method, input);
+        let max_bytes = req.max_bytes;
+        let mut index = 0;
         let outcome = self
             .fetcher
             .request(
                 req,
-                redirect_checker(Arc::clone(&self.gate), session),
+                |method, url| {
+                    index += 1;
+                    redirect_hop(&self.gate, session.as_ref(), index, method, url)
+                },
                 |url| hop_credentials(&credentials, origin.as_deref(), url),
             )
             .await
@@ -172,18 +170,17 @@ impl Tool for HttpTool {
     }
 }
 
-/// The per-redirect seam handed to `WebFetcher::request`: numbers the hops
-/// from 1 and runs [`redirect_hop`] on each.
-fn redirect_checker(
-    gate: Arc<HttpGate>,
-    session: Option<SessionId>,
-) -> impl FnMut(String, String) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send>>
-{
-    let mut index = 0;
-    move |method, url| {
-        index += 1;
-        let (gate, session) = (Arc::clone(&gate), session.clone());
-        Box::pin(async move { redirect_hop(&gate, session.as_ref(), index, method, url).await })
+impl HttpTool {
+    /// The provider request for `input`, sent as `method` and capped at the
+    /// gate's `max_bytes`.
+    fn request_for(&self, method: String, input: Input) -> HttpRequest {
+        HttpRequest {
+            method,
+            url: input.url,
+            headers: input.headers.into_iter().collect(),
+            body: input.body,
+            max_bytes: self.gate.max_bytes(),
+        }
     }
 }
 
@@ -219,20 +216,50 @@ fn embedder_check(gate: &HttpGate, hop: &HttpHop<'_>) -> Result<()> {
     })
 }
 
-/// The script-visible result: the body (or a binary placeholder); a non-2xx
-/// status is an error whose text — body included — is scrubbed of every
-/// secret value.
+/// Room [`render`] keeps above `max_bytes` for the cut note (the longest,
+/// at a 10 MiB cap, is 33 bytes) — what the script engine's string cap
+/// adds on top of the body cap (`HttpGate::longest_result`).
+pub(crate) const CUT_NOTE_ROOM: usize = 64;
+
+/// The longest mime type a binary placeholder shows: the header is the
+/// server's, and the placeholder must stay far below any string cap.
+const MAX_SHOWN_MIME: usize = 64;
+
+/// The script-visible result: the body, never longer than `max_bytes` +
+/// [`CUT_NOTE_ROOM`], or a short binary placeholder; a non-2xx status is an error
+/// whose text — body included — is scrubbed of every secret value.
 fn render(outcome: FetchOutcome, secrets: &[String], max_bytes: usize) -> Result<String> {
     let body = match outcome.body {
         FetchBody::Binary { size } => format!(
             "[binary omitted: {}, {} bytes]",
-            outcome.mime.as_deref().unwrap_or("unknown"),
+            outcome
+                .mime
+                .as_deref()
+                .unwrap_or("unknown")
+                .chars()
+                .take(MAX_SHOWN_MIME)
+                .collect::<String>(),
             size.map_or_else(|| "unknown".to_string(), |n| n.to_string())
         ),
-        FetchBody::Text { text, truncated } if truncated => {
-            format!("{text}\n[response cut at {max_bytes} bytes]")
+        FetchBody::Text {
+            mut text,
+            mut truncated,
+        } => {
+            // Lossy UTF-8 decoding can grow the cut bytes (each invalid byte
+            // becomes a 3-byte U+FFFD), so the cap is re-applied to the text.
+            if text.len() > max_bytes {
+                let mut end = max_bytes;
+                while !text.is_char_boundary(end) {
+                    end -= 1;
+                }
+                text.truncate(end);
+                truncated = true;
+            }
+            if truncated {
+                text.push_str(&format!("\n[response cut at {max_bytes} bytes]"));
+            }
+            text
         }
-        FetchBody::Text { text, .. } => text,
     };
     if !(200..300).contains(&outcome.status) {
         bail!(scrub(

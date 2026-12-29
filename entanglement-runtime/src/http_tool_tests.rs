@@ -201,20 +201,32 @@ async fn a_rejecting_hop_check_blocks_the_first_hop() {
     );
 }
 
-/// #1000: redirect hops are numbered from 1 and carry the session; a
-/// refused one stops the request (outside an executor the grading lets
-/// every hop through, so only the embedder's check decides).
+/// #1000: redirect hops carry their index and the session; a refused one
+/// stops the request (outside an executor the grading lets every hop
+/// through, so only the embedder's check decides).
 #[tokio::test]
 async fn a_rejecting_hop_check_blocks_a_redirect_hop() {
     let (gate, seen) = policed();
-    let mut hop = redirect_checker(gate, Some(SessionId::new("s1")));
-    hop("GET".into(), "https://ok.example/1".into())
-        .await
-        .unwrap();
-    let err = hop("GET".into(), "https://evil.example/2".into())
-        .await
-        .unwrap_err()
-        .to_string();
+    let session = SessionId::new("s1");
+    redirect_hop(
+        &gate,
+        Some(&session),
+        1,
+        "GET".into(),
+        "https://ok.example/1".into(),
+    )
+    .await
+    .unwrap();
+    let err = redirect_hop(
+        &gate,
+        Some(&session),
+        2,
+        "GET".into(),
+        "https://evil.example/2".into(),
+    )
+    .await
+    .unwrap_err()
+    .to_string();
     assert!(
         err.contains("redirect to https://evil.example/2 not followed")
             && err.contains("embedder's http policy")
@@ -285,4 +297,48 @@ fn a_cut_body_names_the_configured_cap() {
     let cap = HttpGate::default().with_max_bytes(1024).max_bytes();
     let out = render(outcome, &[], cap).unwrap();
     assert!(out.ends_with("[response cut at 1024 bytes]"), "{out}");
+}
+
+/// #1000: the request `run` sends carries the gate's cap.
+#[test]
+fn the_request_carries_the_gates_cap() {
+    let gate = HttpGate::default().with_max_bytes(1234);
+    let tool = HttpTool::new(Arc::new(gate)).unwrap();
+    let input: Input =
+        serde_json::from_str(r#"{"method":"GET","url":"https://example.com/"}"#).unwrap();
+    assert_eq!(tool.request_for("GET".into(), input).max_bytes, 1234);
+}
+
+fn text(text: String, truncated: bool) -> FetchOutcome {
+    FetchOutcome {
+        final_url: "https://example.com/".into(),
+        status: 200,
+        mime: Some("text/plain".into()),
+        body: FetchBody::Text { text, truncated },
+    }
+}
+
+/// #1000: a textual result fits `HttpGate::longest_result` — a body cut at
+/// the cap plus its note, a lossy-decoded body grown past the cap — and a
+/// binary placeholder stays short whatever mime type the server sent.
+#[test]
+fn the_rendered_result_fits_the_longest_result() {
+    let gate = HttpGate::default().with_max_bytes(entanglement_core::web_fetch::HARD_MAX_BYTES);
+    let (cap, longest) = (gate.max_bytes(), gate.longest_result());
+    let cut = render(text("x".repeat(cap), true), &[], cap).unwrap();
+    assert!(cut.len() <= longest, "{}", cut.len());
+    assert!(cut.starts_with(&"x".repeat(cap)));
+
+    // 1000 invalid bytes decode to 3000 bytes of U+FFFD against a 1024 cap.
+    let grown = String::from_utf8_lossy(&[0xff; 1000]).into_owned();
+    let out = render(text(grown, false), &[], 1024).unwrap();
+    assert!(out.len() <= 1024 + CUT_NOTE_ROOM, "{}", out.len());
+    assert!(out.ends_with("[response cut at 1024 bytes]"), "{out}");
+
+    let binary = FetchOutcome {
+        mime: Some("a".repeat(100_000)),
+        body: FetchBody::Binary { size: Some(1) },
+        ..text(String::new(), false)
+    };
+    assert!(render(binary, &[], 1).unwrap().len() < 200);
 }

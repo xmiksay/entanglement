@@ -41,7 +41,7 @@ pub fn parse_method(raw: &str) -> Result<String> {
 }
 
 impl WebFetcher {
-    /// Send `req`, following up to [`MAX_REDIRECTS`] redirects. Before each
+    /// Send `req`, following at most 5 redirects. Before each
     /// redirect hop — after the SSRF guard's URL check passed it —
     /// `check_hop(method, url)` may stop the request; `credentials(url)`
     /// is merged into the headers of every request sent, the first included.
@@ -83,7 +83,8 @@ impl WebFetcher {
         let mut body = req.body;
         let mut url = parse_normalized(&req.url)?;
         ssrf::validate_url(&url, &self.guard)?;
-        for _ in 0..=MAX_REDIRECTS {
+        let mut redirects = 0;
+        loop {
             let mut builder = self.client.request(method.clone(), url.clone()).header(
                 USER_AGENT,
                 concat!("entanglement-web-fetch/", env!("CARGO_PKG_VERSION")),
@@ -99,6 +100,12 @@ impl WebFetcher {
             })?;
             if response.status().is_redirection() {
                 if let Some(next) = redirect_target(&url, &response)? {
+                    // Out of redirects: refuse before the guard or
+                    // `check_hop` ever sees a target that won't be sent.
+                    if redirects == MAX_REDIRECTS {
+                        bail!("too many redirects (more than {MAX_REDIRECTS})");
+                    }
+                    redirects += 1;
                     // 303 always, and 301/302 for anything but GET/HEAD, turn
                     // into a body-less GET — what every browser does.
                     if response.status() == StatusCode::SEE_OTHER
@@ -121,7 +128,6 @@ impl WebFetcher {
             }
             return read_body(url, response, max_bytes).await;
         }
-        bail!("too many redirects (more than {MAX_REDIRECTS})")
     }
 }
 
@@ -266,6 +272,60 @@ mod tests {
             .unwrap_err();
         assert!(format!("{err:#}").contains("10.0.0.1"), "{err:#}");
         assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
+
+    /// #1000: past the last allowed redirect the request fails before
+    /// `check_hop` is asked about a target it will never send.
+    #[tokio::test]
+    async fn check_hop_never_sees_the_redirect_past_the_limit() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        let addr = listener.local_addr().expect("local addr");
+        std::thread::spawn(move || {
+            for (n, sock) in listener.incoming().enumerate().take(MAX_REDIRECTS + 1) {
+                let Ok(mut sock) = sock else { return };
+                let _ = sock.read(&mut [0u8; 4096]);
+                let _ = sock.write_all(
+                    format!(
+                        "HTTP/1.1 302 Found\r\nConnection: close\r\nContent-Length: 0\r\n\
+                         Location: http://{addr}/{}\r\n\r\n",
+                        n + 1
+                    )
+                    .as_bytes(),
+                );
+            }
+        });
+        let fetcher = WebFetcher::with_guard(ssrf::Guard {
+            allow_loopback: true,
+            fake_dns: Vec::new(),
+        })
+        .unwrap();
+        let asked = std::sync::Mutex::new(Vec::new());
+        let req = HttpRequest {
+            method: "GET".into(),
+            url: format!("http://{addr}/0"),
+            headers: Vec::new(),
+            body: None,
+            max_bytes: 1024,
+        };
+        let err = fetcher
+            .request(
+                req,
+                |_, url| {
+                    asked.lock().unwrap().push(url);
+                    async { Ok(()) }
+                },
+                |_| Vec::new(),
+            )
+            .await
+            .unwrap_err();
+        assert!(format!("{err:#}").contains("too many redirects"), "{err:#}");
+        let asked = asked.into_inner().unwrap();
+        assert_eq!(asked.len(), MAX_REDIRECTS, "{asked:?}");
+        assert!(asked
+            .last()
+            .unwrap()
+            .ends_with(&format!("/{MAX_REDIRECTS}")));
     }
 
     #[test]

@@ -57,6 +57,10 @@ pub(super) async fn run_engine(
     // Plain values for the blocking closure: the registry stays here.
     let tool_bindings = super::spec::tool_bindings(&dispatcher.tools);
     let http_enabled = dispatcher.tools.contains(HTTP_TOOL);
+    // The gate the builder registered the `http` tool over (#1000).
+    let string_cap = super::bindings::max_string_size(
+        http_enabled.then(|| dispatcher.http_gate.longest_result()),
+    );
     let skills = launch.skills.clone();
     // Inside the budget (`start` is already set), and only half of it: a
     // server too slow to connect must leave the script the time to run and
@@ -78,6 +82,7 @@ pub(super) async fn run_engine(
     let handle = tokio::task::spawn_blocking(move || {
         let mut engine = Engine::new_raw();
         configure_engine(&mut engine, timeout, start, on_print, stop, timed_out);
+        engine.set_max_string_size(string_cap);
         register_bindings(
             &mut engine,
             tx.clone(),

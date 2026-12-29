@@ -166,29 +166,38 @@ let gate = HttpGate::new(auth, secrets)
 ```
 
 - **`with_hop_check`** — a synchronous `Fn(&HttpHop<'_>) -> Result<(), String>`
-  (stored as `HttpHopCheck`). `HttpHop` (`#[non_exhaustive]`) carries the
+  closure (to share one policy object across gates, move an `Arc` of it into
+  the closure). `HttpHop` (`#[non_exhaustive]`) carries the
   hop's `method`, its normalized `url`, its `index` (0 = the script's own
   request, `n` = the n-th redirect) and the calling `session` when the call
   runs under an executor. It is consulted only for a hop the built-in checks
   let through, so it can refuse but never allow what they refuse.
   `Err(reason)` fails the call with a tool error naming the embedder's http
   policy and `reason` — the script can `catch` it; it is never turned into
-  an approval card.
+  an approval card. Hop 0 is checked when the tool runs, *after* the
+  dispatcher graded the call: in a mode that asks, the user may approve a
+  card for a request your check then refuses. Mirror the policy in the
+  session's rules (an `http(...)` deny) if users should never see such a card.
 - **`with_max_bytes`** — the response body cap; a longer textual body is cut
   with a `[response cut at N bytes]` note. Clamped to
-  `1..=web_fetch::HARD_MAX_BYTES` (10 MiB): 0 becomes 1, anything above the
-  hard cap becomes the hard cap. `max_bytes()` reads the effective value.
+  `1..=web_fetch::HARD_MAX_BYTES` (10 MiB): 0 becomes 1, anything above
+  10 MiB becomes 10 MiB. `max_bytes()` reads the effective value. A script's
+  strings are capped at 256 KiB, so a run whose `http` tool sits on a gate
+  with a larger cap raises its engine's string cap to
+  `longest_result()` (the cap plus room for the cut note) — the 5 MiB above
+  reaches the script whole. The raised cap is per run and per value, but
+  applies to every string that run builds, not only `http()` results.
 
 **Or replace the tool.** A policy that needs more than a sync yes/no per hop
 (async lookups, DNS pinning of its own, response headers) registers its own
 tool named `http` (`tool_names::HTTP_TOOL`, `Capability::Exec`) instead of
 setting `http_gate`, built on `entanglement_core::web_fetch::WebFetcher::request`:
-the same SSRF-guarded resolver, `MAX_REDIRECTS` = 5, a `max_bytes` clamped to
-`HARD_MAX_BYTES`, an async `check_hop(method, url)` per redirect (called once
+the same SSRF-guarded resolver, at most 5 redirects, a `max_bytes` clamped to
+10 MiB, an async `check_hop(method, url)` per redirect (called once
 the SSRF guard passed the target; `web_fetch::validate_target` runs the same
 URL check for the first hop) and a per-hop `credentials(url)` seam. You then
 own credential injection, scrubbing and the once-per-host approval the gate
-gives `HttpTool`.
+gives `HttpTool`; the script engine's string cap stays 256 KiB.
 
 ### The policy seams
 
