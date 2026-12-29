@@ -40,6 +40,9 @@ reqwest = { workspace = true }
 rustls = { workspace = true }
 webpki-roots = { workspace = true }
 httpdate = "1"
+# `SecretString` for the OAuth client secret (#996) — redacting `Debug`,
+# plaintext only through `expose_secret()`.
+secrecy = { workspace = true }
 # Rebuilds a 429 response after its body was read to classify it (#982);
 # already in the tree through `reqwest`.
 http = "1"

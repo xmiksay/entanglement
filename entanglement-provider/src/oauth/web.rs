@@ -31,10 +31,11 @@
 use std::fmt;
 
 use anyhow::{bail, Context, Result};
+use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 
 use super::flow::prepare;
-use super::{token, ClientRegistration, OauthConfig, StoredAuth};
+use super::{secret, token, ClientRegistration, OauthConfig, StoredAuth};
 
 /// Entry point for starting a web-redirect authorization.
 pub struct WebFlow;
@@ -92,7 +93,10 @@ pub struct PendingWebAuthorization {
     state: String,
     pkce_verifier: String,
     client_id: String,
-    client_secret: Option<String>,
+    // The embedder's pending-flow store must get the secret back intact
+    // (module docs); `Debug` still redacts it.
+    #[serde(serialize_with = "secret::serialize_exposed")]
+    client_secret: Option<SecretString>,
     token_endpoint: String,
     revocation_endpoint: Option<String>,
     resource: Option<String>,
@@ -275,7 +279,11 @@ mod tests {
         assert_eq!(restored.state, pending.state);
         assert_eq!(restored.pkce_verifier, pending.pkce_verifier);
         assert_eq!(restored.client_id, pending.client_id);
-        assert_eq!(restored.client_secret, pending.client_secret);
+        assert!(secret::same(
+            &restored.client_secret,
+            &pending.client_secret
+        ));
+        assert!(restored.client_secret.is_some());
         assert_eq!(restored.token_endpoint, pending.token_endpoint);
         assert_eq!(restored.revocation_endpoint, pending.revocation_endpoint);
         assert_eq!(restored.resource, pending.resource);

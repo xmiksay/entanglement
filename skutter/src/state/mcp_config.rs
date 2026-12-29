@@ -199,6 +199,36 @@ mod tests {
         assert_eq!(resolved.mcp["everything"].command.as_deref(), Some("npx"));
     }
 
+    /// A live `/mcp add`/remove rewrites every server from the typed config:
+    /// an `oauth.client_secret` must survive that save verbatim (#996) — a
+    /// redacted placeholder here would destroy the user's credential.
+    #[test]
+    fn save_mcp_keeps_an_oauth_client_secret() {
+        use entanglement_core::ExposeSecret;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.yml");
+        std::fs::write(
+            &path,
+            "mcp:\n  kb:\n    url: https://mcp.example/mcp\n    oauth:\n      \
+             client_id: cid\n      client_secret: s3cr3t-996\n",
+        )
+        .unwrap();
+
+        let loaded = Config::load_with(dir.path(), Some(&path)).unwrap().mcp;
+        save_mcp(&path, &loaded).unwrap();
+        let reloaded = Config::load_with(dir.path(), Some(&path)).unwrap().mcp;
+
+        assert_eq!(reloaded, loaded);
+        let oauth = reloaded["kb"].oauth.as_ref().expect("oauth block kept");
+        assert_eq!(
+            oauth.client_secret.as_ref().map(|s| s.expose_secret()),
+            Some("s3cr3t-996")
+        );
+        // Persisting is the only plaintext path; `Debug` still redacts.
+        assert!(!format!("{reloaded:?}").contains("s3cr3t-996"));
+    }
+
     #[test]
     fn save_mcp_preserves_sibling_keys() {
         let dir = tempfile::tempdir().unwrap();

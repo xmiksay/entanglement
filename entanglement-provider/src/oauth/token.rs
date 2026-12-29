@@ -13,6 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Context, Result};
 use async_trait::async_trait;
+use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
 
 use super::{AccessTokenSource, StoredAuth, TokenSet, TokenStore};
@@ -85,7 +86,7 @@ pub async fn exchange_code(
     post_token(
         http,
         token_endpoint,
-        client.client_secret.as_deref(),
+        client.client_secret.as_ref(),
         &form,
         None,
     )
@@ -97,7 +98,7 @@ pub async fn refresh_token(
     http: &reqwest::Client,
     token_endpoint: &str,
     client_id: &str,
-    client_secret: Option<&str>,
+    client_secret: Option<&SecretString>,
     previous: &TokenSet,
     resource: Option<&str>,
 ) -> Result<TokenSet> {
@@ -160,7 +161,7 @@ pub(crate) async fn refresh_locked(
                     &http,
                     &current.token_endpoint,
                     &current.client_id,
-                    current.client_secret.as_deref(),
+                    current.client_secret.as_ref(),
                     &current.tokens,
                     current.resource.as_deref(),
                 ))?;
@@ -182,7 +183,7 @@ pub async fn revoke(
     http: &reqwest::Client,
     revocation_endpoint: &str,
     client_id: &str,
-    client_secret: Option<&str>,
+    client_secret: Option<&SecretString>,
     token: &str,
     token_type_hint: &str,
 ) -> Result<()> {
@@ -193,7 +194,7 @@ pub async fn revoke(
     ];
     let mut req = http.post(revocation_endpoint).form(&form);
     if let Some(secret) = client_secret {
-        req = req.basic_auth(client_id, Some(secret));
+        req = req.basic_auth(client_id, Some(secret.expose_secret()));
     }
     let resp = req
         .send()
@@ -210,7 +211,7 @@ pub async fn revoke(
 async fn post_token(
     http: &reqwest::Client,
     token_endpoint: &str,
-    client_secret: Option<&str>,
+    client_secret: Option<&SecretString>,
     form: &[(&str, &str)],
     previous: Option<&TokenSet>,
 ) -> Result<TokenSet> {
@@ -222,7 +223,7 @@ async fn post_token(
             .find(|(k, _)| *k == "client_id")
             .map(|(_, v)| *v)
             .unwrap_or_default();
-        req = req.basic_auth(client_id, Some(secret));
+        req = req.basic_auth(client_id, Some(secret.expose_secret()));
     }
     let resp = req
         .send()

@@ -16,6 +16,7 @@
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
+use secrecy::ExposeSecret;
 
 use super::{dcr, discovery, http_client, token, ClientRegistration, OauthConfig, StoredAuth};
 
@@ -158,7 +159,7 @@ async fn request_device_code(
     }
     let mut req = http.post(device_endpoint).form(&form);
     if let Some(secret) = &client.client_secret {
-        req = req.basic_auth(&client.client_id, Some(secret));
+        req = req.basic_auth(&client.client_id, Some(secret.expose_secret()));
     }
     let resp = req
         .send()
@@ -278,7 +279,7 @@ async fn poll_once(
     }
     let mut req = http.post(token_endpoint).form(&form);
     if let Some(secret) = &client.client_secret {
-        req = req.basic_auth(&client.client_id, Some(secret));
+        req = req.basic_auth(&client.client_id, Some(secret.expose_secret()));
     }
     let resp = req
         .send()

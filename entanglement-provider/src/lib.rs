@@ -78,7 +78,7 @@ pub use multi_user::{
 };
 pub use oauth::{
     auth_required_of, is_auth_required, user_scoped, AccessTokenSource, AuthFlow, AuthOutcome,
-    AuthRequired, InMemoryUserTokenStore, OauthConfig, PendingWebAuthorization, StoredAuth,
-    StoredTokenSource, TokenSet, TokenStore, UserTokenStore, WebFlow,
+    AuthRequired, ExposeSecret, InMemoryUserTokenStore, OauthConfig, PendingWebAuthorization,
+    SecretString, StoredAuth, StoredTokenSource, TokenSet, TokenStore, UserTokenStore, WebFlow,
 };
 pub use response::{stream_from_response, LlmResponse};

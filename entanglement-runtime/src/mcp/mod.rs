@@ -247,6 +247,17 @@ headers:
         assert!(cfg.transport().is_err());
     }
 
+    /// The `oauth.client_secret` a server config carries must never reach a
+    /// log through `{:?}` of the whole config (#996).
+    #[test]
+    fn debug_redacts_the_oauth_client_secret() {
+        let yaml = "url: https://example.com/mcp\noauth:\n  client_secret: s3cr3t-996\n";
+        let cfg: McpServerConfig = serde_yaml::from_str(yaml).unwrap();
+        assert!(cfg.oauth.as_ref().unwrap().client_secret.is_some());
+        assert!(!format!("{cfg:?}").contains("s3cr3t-996"));
+        assert!(!format!("{cfg:#?}").contains("s3cr3t-996"));
+    }
+
     #[test]
     fn unknown_field_is_a_loud_error() {
         assert!(serde_yaml::from_str::<McpServerConfig>("command: x\ntyop: 1").is_err());

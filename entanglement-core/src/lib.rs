@@ -51,8 +51,8 @@ pub use entanglement_provider::mcp::{
 };
 pub use entanglement_provider::oauth::{
     auth_required_of, is_auth_required, AccessTokenSource, AuthFlow, AuthOutcome, AuthRequired,
-    DeviceFlow, OauthConfig, PendingAuthorization, PendingDeviceAuthorization, StoredAuth,
-    StoredTokenSource, TokenSet, TokenStore,
+    DeviceFlow, ExposeSecret, OauthConfig, PendingAuthorization, PendingDeviceAuthorization,
+    SecretString, StoredAuth, StoredTokenSource, TokenSet, TokenStore,
 };
 // Renamed on the way through: bare `check`/`disconnect` would be far too
 // generic at the core crate root, where they sit beside the engine's own API.

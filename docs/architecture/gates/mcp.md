@@ -111,7 +111,12 @@ graded by the same permission modes as `read`/`bash`. Their schemas are **never 
     with the resolved endpoints and client id**, so a later (lazy) connect skips
     discovery/registration entirely — those run only during an explicit
     `/mcp connect`. Tokens refresh on expiry and once more on a `401`; every
-    `Debug` impl redacts secrets. Driven by the trusted-only, **wire-refused**
+    `Debug` impl redacts secrets. A pre-issued `oauth.client_secret` is a
+    `secrecy::SecretString` end to end (`OauthConfig`, `ClientRegistration`,
+    `StoredAuth`, `PendingWebAuthorization`, #996): exposed only for HTTP
+    client authentication and by one `serialize_with` that persists it
+    (`config.yml` on a live `/mcp add`, the token store, the web flow's
+    pending entry) — the on-disk shape is unchanged. Driven by the trusted-only, **wire-refused**
     `CodingMsg::McpAuth { name, action: Connect|Check|Disconnect }` →
     `CodingEvent::McpAuthChanged` (`skutter`'s coding protocol, #939; a forged connect would open a browser and mint a
     durable credential; even `Check` mutates state by refreshing), answered by the

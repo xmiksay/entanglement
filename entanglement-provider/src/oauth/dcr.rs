@@ -12,22 +12,30 @@
 //! break the connection.
 
 use anyhow::{bail, Context, Result};
+use secrecy::SecretString;
 use serde::Deserialize;
 use serde_json::json;
 
 /// What registration yields: the client identity used for every later
-/// authorization and refresh.
-#[derive(Debug, Clone, PartialEq)]
+/// authorization and refresh. `Debug` redacts the secret (#996).
+#[derive(Debug, Clone)]
 pub struct ClientRegistration {
     pub client_id: String,
-    pub client_secret: Option<String>,
+    pub client_secret: Option<SecretString>,
+}
+
+impl PartialEq for ClientRegistration {
+    fn eq(&self, other: &Self) -> bool {
+        self.client_id == other.client_id
+            && super::secret::same(&self.client_secret, &other.client_secret)
+    }
 }
 
 #[derive(Debug, Deserialize)]
 struct RegistrationResponse {
     client_id: String,
     #[serde(default)]
-    client_secret: Option<String>,
+    client_secret: Option<SecretString>,
 }
 
 /// Build the RFC 7591 registration request body. Split out from [`register`]
@@ -96,6 +104,7 @@ pub async fn register(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use secrecy::ExposeSecret;
 
     #[test]
     fn parses_a_public_client_response() {
@@ -109,7 +118,19 @@ mod tests {
     fn parses_a_confidential_client_response() {
         let r: RegistrationResponse =
             serde_json::from_str(r#"{"client_id":"abc","client_secret":"s3cr3t"}"#).unwrap();
-        assert_eq!(r.client_secret.as_deref(), Some("s3cr3t"));
+        assert_eq!(
+            r.client_secret.as_ref().map(|s| s.expose_secret()),
+            Some("s3cr3t")
+        );
+        // Neither the raw response nor the registration it becomes may
+        // `Debug`-print the secret.
+        assert!(!format!("{r:?}").contains("s3cr3t"));
+        let reg = ClientRegistration {
+            client_id: r.client_id,
+            client_secret: r.client_secret,
+        };
+        assert!(!format!("{reg:?}").contains("s3cr3t"));
+        assert_eq!(reg.clone(), reg);
     }
 
     #[test]

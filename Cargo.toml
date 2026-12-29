@@ -104,6 +104,12 @@ pulldown-cmark = { version = "0.12", default-features = false, features = ["html
 # against the bundled dumps).
 syntect = { version = "5", default-features = false, features = ["parsing", "default-syntaxes", "default-themes", "regex-fancy"] }
 unicode-width = "0.2"
+# Secret wrapper (#996): an OAuth `client_secret` is a `SecretString` from the
+# moment it is parsed, so `Debug` redacts it and only an explicit
+# `expose_secret()` (HTTP auth, the config/token-store persistence path) reads
+# it. `serde` gives `SecretString` its `Deserialize`; there is deliberately no
+# `Serialize` — each persisting field opts in via `serialize_with`.
+secrecy = { version = "0.10", features = ["serde"] }
 # Advisory cross-process file lock for the managed read-modify-write writes
 # (grants.yml / agent-models.yml / the env file, #329) — two `skutter`
 # instances must not silently clobber each other's update.

@@ -28,7 +28,9 @@
 //!
 //! **Secrets never reach the log.** No token, refresh token, client secret, or
 //! authorization code is ever `Debug`-printed or traced; the [`Debug`] impls on
-//! [`TokenSet`] and [`StoredAuth`] redact them explicitly.
+//! [`TokenSet`] and [`StoredAuth`] redact them explicitly, and the client
+//! secret is a [`SecretString`] end to end (#996), exposed only for HTTP client
+//! authentication and the persistence paths in [`secret`].
 
 use std::fmt;
 
@@ -42,6 +44,7 @@ pub mod discovery;
 pub mod flow;
 pub mod loopback;
 pub mod pkce;
+mod secret;
 pub mod token;
 pub mod user_store;
 pub mod web;
@@ -51,6 +54,9 @@ pub use device::{DeviceFlow, PendingDeviceAuthorization};
 pub use discovery::Endpoints;
 pub use flow::{AuthFlow, AuthOutcome, PendingAuthorization};
 pub use pkce::Pkce;
+// Re-exported so an embedder can build an `OauthConfig` (or read a
+// `StoredAuth`) without naming `secrecy` itself.
+pub use secrecy::{ExposeSecret, SecretString};
 pub use token::StoredTokenSource;
 pub use user_store::{user_scoped, InMemoryUserTokenStore, UserTokenStore};
 pub use web::{PendingWebAuthorization, WebFlow};
@@ -59,7 +65,11 @@ pub use web::{PendingWebAuthorization, WebFlow};
 /// *override* — with the block present but empty, discovery and dynamic client
 /// registration resolve everything. Declared here (not in the runtime): it is
 /// data the mechanism defines and the runtime merely parses.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+///
+/// `Debug` redacts [`client_secret`](Self::client_secret); `Serialize` writes it
+/// in plaintext on purpose — it exists so skutter can persist the user's own
+/// `config.yml` (see [`secret::serialize_exposed`]).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OauthConfig {
     /// Skip discovery for the authorization endpoint.
@@ -79,8 +89,12 @@ pub struct OauthConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_id: Option<String>,
     /// A pre-issued client secret, for the rare confidential-client server.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub client_secret: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "secret::serialize_exposed"
+    )]
+    pub client_secret: Option<SecretString>,
     /// Scopes to request. Empty ⇒ whatever the metadata advertises.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub scopes: Vec<String>,
@@ -88,6 +102,19 @@ pub struct OauthConfig {
     /// only by a server that requires a pre-registered static redirect URI.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub redirect_port: Option<u16>,
+}
+
+impl PartialEq for OauthConfig {
+    fn eq(&self, other: &Self) -> bool {
+        self.authorization_url == other.authorization_url
+            && self.token_url == other.token_url
+            && self.registration_url == other.registration_url
+            && self.device_authorization_url == other.device_authorization_url
+            && self.client_id == other.client_id
+            && secret::same(&self.client_secret, &other.client_secret)
+            && self.scopes == other.scopes
+            && self.redirect_port == other.redirect_port
+    }
 }
 
 /// An OAuth credential set for one server.
@@ -146,8 +173,12 @@ impl fmt::Debug for TokenSet {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct StoredAuth {
     pub client_id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub client_secret: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "secret::serialize_exposed"
+    )]
+    pub client_secret: Option<SecretString>,
     pub token_endpoint: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revocation_endpoint: Option<String>,
@@ -280,7 +311,7 @@ pub async fn disconnect(store: &dyn TokenStore, server: &str) -> Result<AuthOutc
                     &http,
                     endpoint,
                     &current.client_id,
-                    current.client_secret.as_deref(),
+                    current.client_secret.as_ref(),
                     token_value,
                     hint,
                 )
@@ -378,6 +409,71 @@ mod tests {
         assert_eq!(t.token_type, "Bearer");
         assert!(t.refresh_token.is_none());
         assert!(t.expires_at.is_none());
+    }
+
+    #[test]
+    fn oauth_config_debug_redacts_the_client_secret() {
+        let cfg = OauthConfig {
+            client_id: Some("public-id".into()),
+            client_secret: Some("SECRET-996".into()),
+            ..OauthConfig::default()
+        };
+        let rendered = format!("{cfg:?}");
+        assert!(!rendered.contains("SECRET-996"), "{rendered}");
+        assert!(rendered.contains("REDACTED"), "{rendered}");
+        assert!(rendered.contains("public-id"), "{rendered}");
+        // Pretty `{:#?}` takes a different formatter path — pin it too.
+        assert!(!format!("{cfg:#?}").contains("SECRET-996"));
+    }
+
+    /// skutter rewrites the user's `config.yml` from the typed config on a live
+    /// `/mcp add`/remove: a redacted (or dropped) secret on that path would
+    /// silently destroy the user's credential.
+    #[test]
+    fn oauth_config_yaml_round_trip_keeps_the_client_secret() {
+        let yaml = "client_id: cid\nclient_secret: s3cr3t\nscopes:\n- read\n";
+        let cfg: OauthConfig = serde_yaml::from_str(yaml).unwrap();
+        assert_eq!(
+            cfg.client_secret.as_ref().map(|s| s.expose_secret()),
+            Some("s3cr3t")
+        );
+        let written = serde_yaml::to_string(&cfg).unwrap();
+        assert_eq!(written, yaml);
+        let back: OauthConfig = serde_yaml::from_str(&written).unwrap();
+        assert_eq!(back, cfg);
+        // Absent stays absent rather than becoming an explicit `null`.
+        let bare = OauthConfig::default();
+        assert_eq!(serde_yaml::to_string(&bare).unwrap().trim(), "{}");
+    }
+
+    #[test]
+    fn oauth_config_equality_compares_the_secret_value() {
+        let with = |s: &str| OauthConfig {
+            client_secret: Some(s.into()),
+            ..OauthConfig::default()
+        };
+        assert_eq!(with("a"), with("a"));
+        assert_ne!(with("a"), with("b"));
+        assert_ne!(with("a"), OauthConfig::default());
+    }
+
+    /// The token store's on-disk shape predates `SecretString`: an existing
+    /// file must load, and re-save byte-identically, so upgrading never
+    /// invalidates a stored credential.
+    #[test]
+    fn stored_auth_on_disk_shape_is_unchanged() {
+        let on_disk = r#"{"client_id":"cid","client_secret":"s3cr3t","token_endpoint":"https://as.example/token","tokens":{"access_token":"at","refresh_token":"rt","token_type":"Bearer","expires_at":1}}"#;
+        let auth: StoredAuth = serde_json::from_str(on_disk).unwrap();
+        assert_eq!(
+            auth.client_secret.as_ref().map(|s| s.expose_secret()),
+            Some("s3cr3t")
+        );
+        assert_eq!(serde_json::to_string(&auth).unwrap(), on_disk);
+
+        let public = r#"{"client_id":"cid","token_endpoint":"https://as.example/token","tokens":{"access_token":"at","token_type":"Bearer"}}"#;
+        let auth: StoredAuth = serde_json::from_str(public).unwrap();
+        assert!(auth.client_secret.is_none());
+        assert_eq!(serde_json::to_string(&auth).unwrap(), public);
     }
 
     #[test]
