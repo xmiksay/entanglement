@@ -186,8 +186,8 @@ let gate = HttpGate::new(auth, secrets)
   10 MiB becomes 10 MiB. `max_bytes()` reads the effective value. A run
   that can call `http()` sets its engine's string cap to the gate's
   `longest_result()` (the cap plus 64 bytes of room for the cut note, plus
-  room for the ``tool `http` failed:`` prefix and loop-breaker note a caught
-  error carries), never
+  room for the ``tool `http` failed:`` prefix a caught error carries, plus
+  spare room for the loop-breaker note), never
   below the sandbox's 256 KiB — so with any `http` tool registered it is at
   least 256 KiB plus room for the cut note, and the 5 MiB above reaches the
   script whole. The raised cap is per run and per value, but

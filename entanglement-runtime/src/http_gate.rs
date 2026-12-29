@@ -26,8 +26,9 @@ use crate::tool_names::HTTP_TOOL;
 type SecretLookup = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
 /// The `http` tool's response body cap unless [`HttpGate::with_max_bytes`]
-/// sets another — the script engine's own default string cap, so a default
-/// gate's body always fits a script string.
+/// sets another — equal to the script engine's default string cap; a body
+/// plus its cut note fits because a run with an `http` tool raises the
+/// engine's string cap to [`HttpGate::longest_result`].
 pub const DEFAULT_HTTP_MAX_BYTES: usize = crate::script::MAX_STRING_SIZE;
 
 /// One request target the `http` tool is about to send, as an embedder's
@@ -113,7 +114,8 @@ impl HttpGate {
     /// only refuse. An `Err(reason)` fails the call with an error naming the
     /// embedder's policy and `reason`; it never turns into an approval card.
     /// Synchronous: it runs inline on the request path. To share one policy
-    /// object across gates, move an `Arc` of it into the closure.
+    /// object across gates, move an `Arc` of it into the closure. A second
+    /// call replaces the first check — compose policies inside one closure.
     ///
     /// Hop 0 is checked when the tool runs — after the dispatcher graded the
     /// call, so a user may approve a card for a request this check then

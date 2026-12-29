@@ -45,13 +45,15 @@ checked only after a sixth target had been graded.
 4. **`with_max_bytes` clamps, never rejects.** The cap is clamped to
    `1..=web_fetch::HARD_MAX_BYTES` (10 MiB); `max_bytes()` reads the
    effective value. `DEFAULT_HTTP_MAX_BYTES` (256 KiB) is the script
-   string cap, one constant. Every string the tool returns — a cut body
+   string cap, one constant. Every body-derived string the tool returns — a cut body
    with its note, a non-2xx error (cut to fit and marked `[error cut]`,
    its body scrubbed of `http_auth` secrets before any cut, so a cut never
    leaves a secret's prefix) — stays within cap + 64 bytes of note room;
    `longest_result()` adds the dispatch path's wrapping of a failed call
    (the ``tool `http` failed:`` prefix and the loop breaker's note), so
-   the string a script catches fits too.
+   the string a script catches fits too. Refusal messages (embedder,
+   grading, provider) repeat the hop URL and reason uncut and are not
+   bounded by this cap.
 5. **The run's string cap follows the gate.** A `rhai` run whose `http`
    tool is registered sets its engine's string cap to
    `max(256 KiB, longest_result())`, so a body under a larger cap reaches
