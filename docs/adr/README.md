@@ -19,7 +19,7 @@ decision is verified in practice (adoption or live runs), then `Accepted`.
 ## Format
 
 File `NNNN-kebab-case-title.md`, numbered after the archive (the next is
-`0268`), so `ADR-NNNN` stays unambiguous:
+`0269`), so `ADR-NNNN` stays unambiguous:
 
 ```
 # NNNN. Title
