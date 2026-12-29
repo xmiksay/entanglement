@@ -117,30 +117,41 @@ pub fn mcp_spec() -> ToolSpec {
     )
 }
 
+/// The registry's specs minus the names the executor serves ahead of the
+/// registry by itself (`request_mode`, ADR-0267): a registered tool of such
+/// a name never runs, so neither the surface nor the `/tools` index lists
+/// it — the executor's own spec stands in, when it serves one.
+pub fn registry_specs(registry: &crate::tools::ToolRegistry) -> impl Iterator<Item = ToolSpec> {
+    registry
+        .specs()
+        .into_iter()
+        .filter(|s| s.name != crate::tool_names::REQUEST_MODE_TOOL)
+}
+
 /// The runtime-owned pseudo-tool specs that dispatch by name in
 /// [`crate::tool_runner`]'s interception ladder rather than living in the
 /// [`crate::tools::ToolRegistry`] — so their schema exists only as one of
 /// these pure functions. The single place that builds this list (ADR-0190's
 /// original `poll`-omission bug was exactly this kind of drift). `tools` is
 /// the registry whose script bindings the `rhai` spec lists (#933);
-/// `request_mode` is the spec the executor serves, `None` when it serves
-/// none — then it is left out; `propose_plan` points at it only when it
+/// `request_mode` is what the executor serves, `None` when it serves
+/// nothing — then it is left out; `propose_plan` points at it only when it
 /// offers `plan` as a target (ADR-0267).
 pub fn runtime_owned_specs(
     tools: &crate::tools::ToolRegistry,
-    request_mode: Option<ToolSpec>,
+    request_mode: Option<crate::request_mode::ServedRequestMode>,
 ) -> Vec<ToolSpec> {
     let propose_plan = crate::propose_plan::propose_plan_spec_for(
         request_mode
             .as_ref()
-            .is_some_and(|spec| crate::request_mode::offers(spec, "plan")),
+            .is_some_and(|served| served.offers("plan")),
     );
     let mut specs = vec![
         crate::plan_tasks::update_tasks_spec(),
         crate::ask_user::ask_user_spec(),
         propose_plan,
     ];
-    specs.extend(request_mode);
+    specs.extend(request_mode.map(crate::request_mode::ServedRequestMode::into_spec));
     specs.extend([
         crate::poll::poll_spec(),
         list_agents_spec(),
@@ -189,7 +200,7 @@ mod tests {
     fn runtime_owned_specs_names_the_expected_roster() {
         let names: Vec<String> = runtime_owned_specs(
             &crate::tools::ToolRegistry::new(),
-            Some(crate::request_mode::request_mode_spec()),
+            Some(crate::request_mode::ServedRequestMode::builtin()),
         )
         .into_iter()
         .map(|s| s.name)
@@ -221,7 +232,7 @@ mod tests {
         let propose_plan = |ladder: &[&str]| {
             runtime_owned_specs(
                 &crate::tools::ToolRegistry::new(),
-                crate::request_mode::request_mode_spec_for(ladder),
+                crate::request_mode::ServedRequestMode::for_ladder(ladder),
             )
             .into_iter()
             .find(|s| s.name == "propose_plan")

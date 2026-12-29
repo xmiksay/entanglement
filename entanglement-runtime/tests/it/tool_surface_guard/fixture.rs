@@ -134,7 +134,7 @@ pub fn spawn(
             tools: tools.clone(),
             advertising: advertising.clone(),
             agent_specs: entanglement_runtime::subagent::agent_specs(),
-            request_mode: Some(entanglement_runtime::request_mode::request_mode_spec()),
+            request_mode: Some(entanglement_runtime::request_mode::ServedRequestMode::builtin()),
         })),
         system_prompt_resolver: Some(system_prompt_mode::resolver(advertising.clone())),
         ..EngineConfig::default()

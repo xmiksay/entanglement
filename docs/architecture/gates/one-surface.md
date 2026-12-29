@@ -18,8 +18,8 @@ routes when a skill resolver makes the executor serve it
 ([ADR-0266](../../adr/0266-executor-served-load-skill.md), #998); a bare
 executor does not advertise it, so its embedder keeps a registered
 `LoadSkillTool` for that. `request_mode` is advertised as the executor
-serves it: `ToolExecutorBuilder::request_mode_spec()` is its configured
-ladder's spec, or `None` when the embedder turns it off
+serves it: `EngineBuilder`/`ToolExecutorBuilder::request_mode_spec()` is
+its configured ladder's `ServedRequestMode` (spec + typed targets), or `None` when the embedder turns it off
 (`request_mode(false)`) or the ladder has nothing to widen into — then the
 executor answers a call with a tool error and `SurfaceSources`/
 `build_surface`/`runtime_owned_specs` leave it (and a registered tool of

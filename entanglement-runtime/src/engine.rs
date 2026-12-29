@@ -124,10 +124,22 @@ impl Engine {
 }
 
 impl EngineBuilder {
+    /// The `request_mode` the built engine will serve and advertise, from
+    /// the current [`Self::request_mode`] knob and
+    /// [`Self::mode_ladder`]: `None` when it is off or the ladder has
+    /// nothing to widen into (ADR-0267). A custom `tool_spec_resolver`
+    /// passes this to `build_surface`/`SurfaceSources` so its surface
+    /// matches what the executor serves.
+    pub fn request_mode_spec(&self) -> Option<crate::request_mode::ServedRequestMode> {
+        self.executor
+            .request_mode_spec_along(&self.config.mode_ladder)
+    }
+
     /// Validate the configuration and start the engine, the executor and
     /// the persistence tap. Both subscribe before this returns, so nothing
     /// sent afterwards is missed. Must run inside a Tokio runtime.
     pub fn build(self) -> Result<Engine, ConfigError> {
+        let request_mode = self.request_mode_spec();
         let Self {
             mut config,
             tools,
@@ -169,7 +181,6 @@ impl EngineBuilder {
         // targets; off, or with none, it is not advertised and the default
         // preamble stops pointing at it (ADR-0267).
         let executor = executor.mode_ladder(config.mode_ladder.clone());
-        let request_mode = executor.request_mode_spec();
         if request_mode.is_none()
             && config.modes_preamble.as_deref() == Some(mode::describe::modes_preamble().as_str())
         {

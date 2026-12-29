@@ -148,8 +148,7 @@ pub fn non_maskable_reason(tool: &str) -> Option<String> {
              authorized, so it is always available, not maskable (ADR-0232)"
         ),
         REQUEST_MODE_TOOL => "`request_mode` only asks the user to widen the mode, so a rule \
-                              cannot mask it (ADR-0232) — an embedder drops it with \
-                              `.request_mode(false)` (ADR-0267)"
+                              cannot mask it (ADR-0232); the host may turn it off (ADR-0267)"
             .to_string(),
         PROPOSE_PLAN_TOOL => "`propose_plan` is gated by the `plan` capability class alone \
                               (allowed only in `plan` mode) — name `plan` instead (ADR-0232)"
@@ -226,7 +225,9 @@ mod tests {
             assert!(why.contains("bookkeeping"), "{tool}: {why}");
         }
         let mode = non_maskable_reason(REQUEST_MODE_TOOL).unwrap();
-        assert!(mode.contains(".request_mode(false)"), "{mode}");
+        assert!(mode.contains("the host may turn it off"), "{mode}");
+        // skutter shows this to config.yml users: no embedder API in it.
+        assert!(!mode.contains(".request_mode("), "{mode}");
         let plan = non_maskable_reason(PROPOSE_PLAN_TOOL).unwrap();
         assert!(plan.contains("name `plan` instead"), "{plan}");
         for graded in [AGENT_TOOL, AGENT_SEND_TOOL] {

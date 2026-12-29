@@ -101,7 +101,7 @@ impl App {
                     &registry,
                     &handles.mcp.rows(),
                     &skills,
-                    Some(entanglement_runtime::request_mode::request_mode_spec()),
+                    Some(entanglement_runtime::request_mode::ServedRequestMode::builtin()),
                 )
             }
             None => Vec::new(),

@@ -142,7 +142,7 @@ mod tests {
             .into_iter()
             .chain(crate::discover::runtime_owned_specs(
                 &registry,
-                Some(entanglement_runtime::request_mode::request_mode_spec()),
+                Some(entanglement_runtime::request_mode::ServedRequestMode::builtin()),
             ))
             .chain(entanglement_runtime::subagent::agent_specs())
             .filter(|s| FORMER_KERNEL.contains(&s.name.as_str()))
@@ -153,7 +153,7 @@ mod tests {
         let surface = crate::tool_advertising::surface::build_surface(
             &registry,
             entanglement_runtime::subagent::agent_specs(),
-            Some(entanglement_runtime::request_mode::request_mode_spec()),
+            Some(entanglement_runtime::request_mode::ServedRequestMode::builtin()),
         );
         assert_eq!(format!("{surface:?}"), format!("{former:?}"));
         let names: Vec<&str> = surface.iter().map(|s| s.name.as_str()).collect();

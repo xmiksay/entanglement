@@ -124,7 +124,7 @@ pub fn harness(provider: &str, model: &str, script: Vec<LlmResponse>) -> Harness
             // Mirror `boot.rs`: the spawn specs reach the model through the
             // resolver, never `cfg.tool_specs`, which the resolver replaces.
             agent_specs: entanglement_runtime::subagent::agent_specs(),
-            request_mode: Some(entanglement_runtime::request_mode::request_mode_spec()),
+            request_mode: Some(entanglement_runtime::request_mode::ServedRequestMode::builtin()),
         })),
         system_prompt_resolver: Some(system_prompt_mode::resolver(advertising.clone())),
         ..EngineConfig::default()

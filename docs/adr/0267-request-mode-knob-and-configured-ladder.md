@@ -46,17 +46,19 @@ the schema (#999).
 5. **Nothing to widen into means not served.** A ladder with no widening
    pair (`["build", "auto"]`, one mode, empty) has no spec, and the executor
    treats it exactly as off. Served and advertised are one value:
-   `ToolExecutorBuilder::request_mode_spec()` returns `Option<ToolSpec>`,
-   `None` when off or nothing widens.
+   `ToolExecutorBuilder::request_mode_spec()` (and `EngineBuilder`'s, which
+   `Engine::build` itself uses) returns `Option<ServedRequestMode>` — the
+   spec plus its targets, typed — `None` when off or nothing widens.
 6. **The surface takes that value.** `SurfaceSources::request_mode`,
    `build_surface`, `runtime_owned_specs` and the `/tools` index
-   (`index_rows`) take the served `Option<ToolSpec>`, so a custom
+   (`index_rows`) take the served `Option<ServedRequestMode>`, so a custom
    `tool_spec_resolver` that calls `build_surface` advertises the enum the
    executor grades. `None` leaves the tool off, along with a registered
    tool of its name.
 7. **No prompt text points at an unserved tool.** The `propose_plan`
    description keeps its "request it with request_mode" clause only while
-   the served spec offers `plan` as a target (so not on `[plan, build,
+   the served value offers `plan` as a target (its typed targets, never
+   read back out of the schema; so not on `[plan, build,
    auto]`), and unserved `Engine::build` swaps the default `modes_preamble` for one
    that names only `/mode` (an embedder's own preamble is left as given).
    Served, both texts are byte-identical to before, so the default prompt

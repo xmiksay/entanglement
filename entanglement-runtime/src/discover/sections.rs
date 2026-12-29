@@ -3,14 +3,12 @@
 //! and MCP server of the session's scope (its tools when connected), each
 //! with a kind label. Built fresh per call from live state — never cached.
 
-use entanglement_core::ToolSpec;
-
 use crate::mcp::ServerRow;
+use crate::request_mode::ServedRequestMode;
 use crate::skills::SkillRegistry;
-use crate::tool_names::REQUEST_MODE_TOOL;
 use crate::tools::ToolRegistry;
 
-use super::runtime_owned_specs;
+use super::{registry_specs, runtime_owned_specs};
 
 /// One index row. `pub`, not `pub(crate)`: the TUI lives in the `skutter`
 /// crate.
@@ -46,18 +44,10 @@ pub fn index_rows(
     registry: &ToolRegistry,
     mcp: &[ServerRow],
     skills: &SkillRegistry,
-    request_mode: Option<ToolSpec>,
+    request_mode: Option<ServedRequestMode>,
 ) -> Vec<IndexRow> {
     let mut rows = Vec::new();
-    // The executor dispatches `request_mode` ahead of the registry, so a
-    // registered tool of that name never runs — only the served spec is
-    // indexed, as `build_surface` advertises it.
-    for spec in registry
-        .specs()
-        .into_iter()
-        .filter(|s| s.name != REQUEST_MODE_TOOL)
-        .chain(runtime_owned_specs(registry, request_mode))
-    {
+    for spec in registry_specs(registry).chain(runtime_owned_specs(registry, request_mode)) {
         if spec.name.starts_with("mcp__") {
             continue; // listed per server below
         }
@@ -145,7 +135,7 @@ mod tests {
             &registry,
             &[kb, gh],
             &SkillRegistry::default(),
-            Some(crate::request_mode::request_mode_spec()),
+            Some(ServedRequestMode::builtin()),
         );
         let kind = |name: &str| rows.iter().find(|r| r.name == name).map(|r| r.kind);
         assert_eq!(kind("glob"), Some("tool"));
@@ -169,7 +159,7 @@ mod tests {
         let mut registry = ToolRegistry::new();
         let skills = SkillRegistry::default();
         let has = |rows: Vec<IndexRow>| rows.iter().any(|r| r.name == "request_mode");
-        let served = Some(crate::request_mode::request_mode_spec());
+        let served = Some(ServedRequestMode::builtin());
         assert!(has(index_rows(&registry, &[], &skills, served)));
         assert!(!has(index_rows(&registry, &[], &skills, None)));
         registry.register(Fake("request_mode"));
@@ -182,7 +172,7 @@ mod tests {
     fn a_served_request_mode_row_is_the_served_spec() {
         let mut registry = ToolRegistry::new();
         registry.register(Fake("request_mode"));
-        let served = crate::request_mode::request_mode_spec();
+        let served = ServedRequestMode::builtin();
         let rows = index_rows(
             &registry,
             &[],
@@ -191,6 +181,6 @@ mod tests {
         );
         let mode: Vec<_> = rows.iter().filter(|r| r.name == "request_mode").collect();
         assert_eq!(mode.len(), 1, "one request_mode row");
-        assert_eq!(mode[0].description, one_line(&served.description));
+        assert_eq!(mode[0].description, one_line(&served.spec().description));
     }
 }

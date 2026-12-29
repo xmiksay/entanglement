@@ -102,25 +102,34 @@ What site and nexial can delete (audited read-only: site at `master`
 - **New:** `ToolExecutorBuilder::mode_ladder(Vec<String>)` (never set = the
   built-in ladder; an explicitly empty one widens nothing, as in core);
   `Engine::build` forwards `EngineConfig::mode_ladder`.
-- **New:** `ToolExecutorBuilder::request_mode_spec() -> Option<ToolSpec>` —
-  the spec the executor serves: its ladder's, or `None` when off or the
-  ladder has nothing to widen into (`["build", "auto"]`, one mode, empty),
-  which the executor then refuses exactly as off.
-- **New field:** `SurfaceSources::request_mode: Option<ToolSpec>` — every
-  `SurfaceSources { .. }` literal must add it.
+- **New:** `request_mode::ServedRequestMode` — the tool as served along a
+  ladder: its spec (`spec()`/`into_spec()`) plus the targets it offers,
+  typed (`offers(mode)`); `ServedRequestMode::for_ladder(ladder)` (`None`
+  when nothing widens) and `ServedRequestMode::builtin()`.
+- **New:** `EngineBuilder::request_mode_spec()` and
+  `ToolExecutorBuilder::request_mode_spec()`, both `->
+  Option<ServedRequestMode>` — what the engine/executor serves: its
+  ladder's, or `None` when off or the ladder has nothing to widen into
+  (`["build", "auto"]`, one mode, empty), which the executor then refuses
+  exactly as off. `Engine::build` uses the `EngineBuilder` one itself.
+- **New field:** `SurfaceSources::request_mode: Option<ServedRequestMode>`
+  — every `SurfaceSources { .. }` literal must add it.
 - **Changed API:** each of these gains a trailing `request_mode:
-  Option<ToolSpec>` argument: `build_surface(registry, agent_specs)` →
+  Option<ServedRequestMode>` argument: `build_surface(registry, agent_specs)` →
   `build_surface(registry, agent_specs, request_mode)`,
   `discover::runtime_owned_specs(tools)` →
   `discover::runtime_owned_specs(tools, request_mode)`, and
   `discover::index_rows(registry, mcp, skills)` →
-  `discover::index_rows(registry, mcp, skills, request_mode)`. Pass your
-  executor's `request_mode_spec()` (before `spawn`), or
-  `Some(request_mode::request_mode_spec())` for a default executor; `None`
+  `discover::index_rows(registry, mcp, skills, request_mode)`. With
+  `Engine::builder` and your own `tool_spec_resolver`, pass
+  `builder.request_mode_spec()` (read before `build`) — never a hard-coded
+  `Some(ServedRequestMode::builtin())`, which advertises a tool the engine
+  may not serve (knob off) or the wrong targets (custom ladder). A bare
+  executor passes its own `request_mode_spec()` (before `spawn`); `None`
   leaves the tool off:
 
   ```rust
-  let request_mode = executor_builder.request_mode_spec();
+  let request_mode = builder.request_mode_spec(); // EngineBuilder, before build()
   let sources = SurfaceSources { tools, advertising, agent_specs, request_mode };
   ```
 - **Behaviour:** `request_mode` widens along the engine's `mode_ladder`, not

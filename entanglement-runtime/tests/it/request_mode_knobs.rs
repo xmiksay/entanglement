@@ -248,3 +248,31 @@ async fn a_custom_ladder_decides_what_widens() {
     let (out, is_error) = got.output.expect("refused with a result");
     assert!(is_error && out.contains("does not widen"), "{out}");
 }
+
+/// `EngineBuilder::request_mode_spec` is what the built engine advertises —
+/// a custom `tool_spec_resolver` relies on it to match the executor —
+/// whether default, off or along a custom ladder.
+#[tokio::test]
+async fn the_builders_spec_is_what_the_engine_advertises() {
+    let custom = ["research", "build", "plan", "auto"]
+        .map(String::from)
+        .to_vec();
+    for case in ["default", "off", "custom"] {
+        let (b, seen) = builder("build");
+        let b = match case {
+            "off" => b.request_mode(false),
+            "custom" => b.mode_ladder(custom.clone()),
+            _ => b,
+        };
+        let expected = b.request_mode_spec().map(|s| format!("{:?}", s.spec()));
+        let got = run(b, seen, "research").await;
+        assert_eq!(
+            got.spec.map(|s| format!("{s:?}")),
+            expected,
+            "{case}: the accessor and the advertised spec diverge"
+        );
+    }
+    let (b, _) = builder("build");
+    let served = b.mode_ladder(custom).request_mode_spec().expect("served");
+    assert!(served.offers("plan") && !served.offers("research"));
+}

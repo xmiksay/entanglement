@@ -30,7 +30,10 @@ async fn bare_builder_carries_the_documented_defaults() {
     assert!(b.mode_ladder.is_none(), "unset ladder = the built-in one");
     assert_eq!(
         format!("{:?}", b.request_mode_spec()),
-        format!("{:?}", Some(crate::request_mode::request_mode_spec()))
+        format!(
+            "{:?}",
+            Some(crate::request_mode::ServedRequestMode::builtin())
+        )
     );
 }
 
@@ -72,7 +75,7 @@ async fn the_served_spec_follows_the_set_ladder() {
     assert!(spec(&["build", "auto"]).is_none());
     let custom = spec(&["ro", "rw"]).expect("ro -> rw widens");
     assert_eq!(
-        custom.schema["properties"]["mode"]["enum"],
+        custom.spec().schema["properties"]["mode"]["enum"],
         serde_json::json!(["rw"])
     );
 }

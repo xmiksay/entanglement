@@ -359,19 +359,26 @@ impl ToolExecutorBuilder {
         self
     }
 
-    /// The `request_mode` spec this executor serves, for the advertised
-    /// surface ([`crate::tool_advertising::surface::SurfaceSources`]):
-    /// `None` when [`Self::request_mode`] is off or the ladder has nothing
-    /// to widen into — the executor then refuses every call to it
-    /// (ADR-0267).
-    pub fn request_mode_spec(&self) -> Option<entanglement_core::ToolSpec> {
-        if !self.request_mode {
-            return None;
-        }
+    /// The `request_mode` this executor serves, for the advertised surface
+    /// ([`crate::tool_advertising::surface::SurfaceSources`]): `None` when
+    /// [`Self::request_mode`] is off or the ladder has nothing to widen into
+    /// — the executor then refuses every call to it (ADR-0267).
+    pub fn request_mode_spec(&self) -> Option<crate::request_mode::ServedRequestMode> {
         match &self.mode_ladder {
-            Some(ladder) => crate::request_mode::request_mode_spec_for(ladder),
-            None => Some(crate::request_mode::request_mode_spec()),
+            Some(ladder) => self.request_mode_spec_along(ladder),
+            None => self.request_mode_spec_along(&crate::mode::BUILTIN_LADDER),
         }
+    }
+
+    /// [`Self::request_mode_spec`] as if `ladder` were set — what
+    /// [`crate::EngineBuilder`] serves before it forwards its ladder here.
+    pub(crate) fn request_mode_spec_along<S: AsRef<str>>(
+        &self,
+        ladder: &[S],
+    ) -> Option<crate::request_mode::ServedRequestMode> {
+        self.request_mode
+            .then(|| crate::request_mode::ServedRequestMode::for_ladder(ladder))
+            .flatten()
     }
 
     /// Spawn the executor. Subscribes to the engine synchronously, before

@@ -18,7 +18,7 @@ use std::sync::Arc;
 use entanglement_core::{SessionId, SessionModel, ToolSpec, ToolSpecResolver};
 
 use super::SharedAdvertisingState;
-use crate::tool_names::REQUEST_MODE_TOOL;
+use crate::request_mode::ServedRequestMode;
 use crate::{discover, SharedRegistry, ToolRegistry};
 
 /// Everything the resolver reads.
@@ -38,7 +38,7 @@ pub struct SurfaceSources {
     /// ([`ToolExecutorBuilder::request_mode_spec`][crate::ToolExecutorBuilder::request_mode_spec]):
     /// its configured ladder's targets, or `None` — not advertised — when
     /// it is off or nothing widens (ADR-0267).
-    pub request_mode: Option<ToolSpec>,
+    pub request_mode: Option<ServedRequestMode>,
 }
 
 /// Wrap [`resolve_surface`] as the engine's resolver.
@@ -84,13 +84,14 @@ pub fn resolve_surface(src: &SurfaceSources, session: &SessionId) -> Vec<ToolSpe
 pub fn build_surface(
     registry: &ToolRegistry,
     agent_specs: Vec<ToolSpec>,
-    request_mode: Option<ToolSpec>,
+    request_mode: Option<ServedRequestMode>,
 ) -> Vec<ToolSpec> {
     let mut specs: Vec<ToolSpec> = agent_specs
         .into_iter()
-        .chain(registry.specs().into_iter().filter(|s| {
-            s.name != REQUEST_MODE_TOOL && registry.get(&s.name).is_some_and(|t| t.advertised())
-        }))
+        .chain(
+            discover::registry_specs(registry)
+                .filter(|s| registry.get(&s.name).is_some_and(|t| t.advertised())),
+        )
         .chain(discover::runtime_owned_specs(registry, request_mode))
         .collect();
     // Stable, so the dedup below keeps the first of each name.
@@ -123,8 +124,8 @@ mod tests {
         }
     }
 
-    fn on() -> Option<ToolSpec> {
-        Some(crate::request_mode::request_mode_spec())
+    fn on() -> Option<ServedRequestMode> {
+        Some(ServedRequestMode::builtin())
     }
 
     fn names(specs: &[ToolSpec]) -> Vec<&str> {
@@ -224,7 +225,7 @@ mod tests {
     fn request_mode_is_advertised_as_served() {
         let mut registry = ToolRegistry::new();
         registry.register(Flagged("request_mode", true));
-        let custom = crate::request_mode::request_mode_spec_for(&["ro", "rw"]);
+        let custom = ServedRequestMode::for_ladder(&["ro", "rw"]);
         let specs = build_surface(&registry, Vec::new(), custom);
         let served: Vec<_> = specs.iter().filter(|s| s.name == "request_mode").collect();
         assert_eq!(served.len(), 1, "{:?}", names(&specs));

@@ -254,7 +254,8 @@ below realize one model:
   denied by mode `research` — use /mode to switch ``; a resolver's own
   `Deny` reason replaces it, #964 —
   [hooks & seams](../gates/hooks-and-seams.md)), no prompt, no escape
-  hatch except the user's own `/mode`/`request_mode`; `Ask` parks an ordinary
+  hatch except the user's own `/mode`/`request_mode` (when served,
+  [ADR-0267](../../adr/0267-request-mode-knob-and-configured-ladder.md)); `Ask` parks an ordinary
   approval exactly as before. (The skill-alias rewrite that used to precede
   grading is gone with skill `tools:`, [ADR-0228](../../adr/archive/0228-rhai-path-and-args-skill-tools-frontmatter-removed.md).)
   MCP tools grade like any other tool by name

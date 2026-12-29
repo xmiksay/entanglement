@@ -156,10 +156,49 @@ fn a_duplicate_mode_ranks_by_its_first_position() {
 
 #[test]
 fn offers_reads_the_served_targets() {
-    let builtin = request_mode_spec();
-    assert!(offers(&builtin, "plan"));
-    assert!(offers(&builtin, "build"));
-    assert!(!offers(&builtin, "research"));
-    let custom = request_mode_spec_for(&ladder(&["plan", "build", "auto"])).unwrap();
-    assert!(!offers(&custom, "plan"));
+    let builtin = ServedRequestMode::builtin();
+    assert!(builtin.offers("plan"));
+    assert!(builtin.offers("build"));
+    assert!(!builtin.offers("research"));
+    assert_eq!(
+        format!("{:?}", builtin.spec()),
+        format!("{:?}", request_mode_spec())
+    );
+    let custom = ServedRequestMode::for_ladder(&ladder(&["plan", "build", "auto"])).unwrap();
+    assert!(!custom.offers("plan"));
+    assert!(custom.offers("build"));
+    // The typed targets are the advertised enum, never a second source.
+    let dup = ServedRequestMode::for_ladder(&ladder(&["ro", "rw", "ro", "admin"])).unwrap();
+    assert_eq!(
+        dup.spec().schema["properties"]["mode"]["enum"],
+        serde_json::json!(["rw", "admin"])
+    );
+    assert!(dup.offers("rw") && dup.offers("admin") && !dup.offers("ro"));
+}
+
+/// A ladder without `auto` has no `auto` to warn about, so its description
+/// never mentions it; one with `auto` keeps the built-in clause.
+#[test]
+fn the_auto_clause_follows_the_ladder() {
+    let without = request_mode_spec_for(&ladder(&["read", "write", "review"]))
+        .expect("read/write/review widen");
+    assert!(
+        !without.description.contains("auto"),
+        "{}",
+        without.description
+    );
+    assert!(
+        without.description.contains(
+            "Only widens: read -> write, read -> review, write -> review. The user approves"
+        ),
+        "{}",
+        without.description
+    );
+    let with = request_mode_spec_for(&ladder(&["read", "write", "auto"])).unwrap();
+    assert!(
+        with.description
+            .contains("Never targets auto, and is refused outright while already in auto mode"),
+        "{}",
+        with.description
+    );
 }

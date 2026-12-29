@@ -110,3 +110,24 @@ fn matching_mode_knobs_pass() {
         None
     );
 }
+
+/// ADR-0267: the builder's `request_mode` follows its knob and its ladder,
+/// whichever order they were set in.
+#[test]
+fn request_mode_spec_follows_the_knob_and_the_ladder() {
+    let builtin = format!(
+        "{:?}",
+        Some(crate::request_mode::ServedRequestMode::builtin())
+    );
+    assert_eq!(format!("{:?}", bare().request_mode_spec()), builtin);
+    assert!(bare().request_mode(false).request_mode_spec().is_none());
+    assert!(bare().mode_ladder(Vec::new()).request_mode_spec().is_none());
+    let ladder = vec!["ro".to_string(), "rw".into()];
+    let served = bare()
+        .mode_ladder(ladder.clone())
+        .request_mode_spec()
+        .expect("ro -> rw widens");
+    assert!(served.offers("rw") && !served.offers("ro"));
+    let off_first = bare().request_mode(false).mode_ladder(ladder);
+    assert!(off_first.request_mode_spec().is_none());
+}
