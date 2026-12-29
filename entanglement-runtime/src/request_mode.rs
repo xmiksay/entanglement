@@ -60,13 +60,16 @@ const AUTO_MODE: &str = "auto";
 /// (narrowest → widest, ADR-0267): `to` sits wider than `from`, and neither
 /// is [`AUTO_MODE`]. In ladder order, so the built-in ladder yields
 /// `research -> plan, research -> build, plan -> build`. An empty ladder (or
-/// one whose only wider mode is `auto`) yields none — nothing widens.
+/// one whose only wider mode is `auto`) yields none — nothing widens. A mode
+/// listed twice ranks by its first position, as core ranks it, so a
+/// duplicate never yields a `from == to` or a backwards pair.
 fn widening_pairs<S: AsRef<str>>(ladder: &[S]) -> Vec<(&str, &str)> {
-    let modes: Vec<&str> = ladder
-        .iter()
-        .map(AsRef::as_ref)
-        .filter(|m| *m != AUTO_MODE)
-        .collect();
+    let mut modes: Vec<&str> = Vec::new();
+    for mode in ladder.iter().map(AsRef::as_ref) {
+        if mode != AUTO_MODE && !modes.contains(&mode) {
+            modes.push(mode);
+        }
+    }
     modes
         .iter()
         .enumerate()
@@ -140,6 +143,15 @@ pub fn request_mode_spec_for<S: AsRef<str>>(ladder: &[S]) -> Option<entanglement
 pub fn request_mode_spec() -> entanglement_core::ToolSpec {
     request_mode_spec_for(&BUILTIN_LADDER)
         .expect("invariant: the built-in ladder has widening pairs")
+}
+
+/// Whether the served `request_mode` `spec` offers `mode` as a target (its
+/// `mode` enum) — what lets other prompt text point a model at requesting
+/// that mode (ADR-0267).
+pub fn offers(spec: &entanglement_core::ToolSpec, mode: &str) -> bool {
+    spec.schema["properties"]["mode"]["enum"]
+        .as_array()
+        .is_some_and(|targets| targets.iter().any(|t| t == mode))
 }
 
 /// Parse `request_mode`'s `{"mode": ..., "reason": ...}` input. `reason`

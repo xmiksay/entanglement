@@ -48,14 +48,17 @@ pub fn index_rows(
     skills: &SkillRegistry,
     request_mode: Option<ToolSpec>,
 ) -> Vec<IndexRow> {
-    let served = request_mode.is_some();
     let mut rows = Vec::new();
+    // The executor dispatches `request_mode` ahead of the registry, so a
+    // registered tool of that name never runs — only the served spec is
+    // indexed, as `build_surface` advertises it.
     for spec in registry
         .specs()
         .into_iter()
+        .filter(|s| s.name != REQUEST_MODE_TOOL)
         .chain(runtime_owned_specs(registry, request_mode))
     {
-        if spec.name.starts_with("mcp__") || (!served && spec.name == REQUEST_MODE_TOOL) {
+        if spec.name.starts_with("mcp__") {
             continue; // listed per server below
         }
         rows.push(row(
@@ -171,5 +174,23 @@ mod tests {
         assert!(!has(index_rows(&registry, &[], &skills, None)));
         registry.register(Fake("request_mode"));
         assert!(!has(index_rows(&registry, &[], &skills, None)));
+    }
+
+    /// ADR-0267: served, the one `request_mode` row is the served spec's,
+    /// never a registered tool of that name the executor would not run.
+    #[test]
+    fn a_served_request_mode_row_is_the_served_spec() {
+        let mut registry = ToolRegistry::new();
+        registry.register(Fake("request_mode"));
+        let served = crate::request_mode::request_mode_spec();
+        let rows = index_rows(
+            &registry,
+            &[],
+            &SkillRegistry::default(),
+            Some(served.clone()),
+        );
+        let mode: Vec<_> = rows.iter().filter(|r| r.name == "request_mode").collect();
+        assert_eq!(mode.len(), 1, "one request_mode row");
+        assert_eq!(mode[0].description, one_line(&served.description));
     }
 }

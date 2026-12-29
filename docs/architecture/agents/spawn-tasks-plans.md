@@ -69,7 +69,8 @@
   usable only where a mode grades `plan` (or the literal `propose_plan` tool)
   `Allow`/`Ask` — `plan` mode alone in the built-in table (§the four built-in
   modes in [definitions](definitions.md)). A mode's `Deny` on the `plan` class declines the call flat,
-  naming the mode and the way out (`use request_mode`/`/mode`), **before**
+  naming the mode and the way out (`` tool `propose_plan` denied by mode
+  `<mode>` — use /mode to switch ``, or the rule's own reason), **before**
   any file is materialized or an approval is ever parked — a real
   short-circuit ahead of the rest of this tool's logic, unlike the old
   allowlist-membership check it replaces

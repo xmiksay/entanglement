@@ -124,13 +124,17 @@ pub fn mcp_spec() -> ToolSpec {
 /// original `poll`-omission bug was exactly this kind of drift). `tools` is
 /// the registry whose script bindings the `rhai` spec lists (#933);
 /// `request_mode` is the spec the executor serves, `None` when it serves
-/// none — then it is left out and `propose_plan` does not point at it
-/// (ADR-0267).
+/// none — then it is left out; `propose_plan` points at it only when it
+/// offers `plan` as a target (ADR-0267).
 pub fn runtime_owned_specs(
     tools: &crate::tools::ToolRegistry,
     request_mode: Option<ToolSpec>,
 ) -> Vec<ToolSpec> {
-    let propose_plan = crate::propose_plan::propose_plan_spec_for(request_mode.is_some());
+    let propose_plan = crate::propose_plan::propose_plan_spec_for(
+        request_mode
+            .as_ref()
+            .is_some_and(|spec| crate::request_mode::offers(spec, "plan")),
+    );
     let mut specs = vec![
         crate::plan_tasks::update_tasks_spec(),
         crate::ask_user::ask_user_spec(),
@@ -206,6 +210,33 @@ mod tests {
             assert!(names.iter().any(|n| n == expected), "{expected}: {names:?}");
         }
         assert!(names.contains(&"rhai".to_string()));
+    }
+
+    /// ADR-0267: `propose_plan` points at `request_mode` only when the
+    /// served spec offers `plan` — on `[plan, build, auto]` it cannot be
+    /// requested, so the text must not say so; the built-in ladder keeps the
+    /// pinned default text.
+    #[test]
+    fn propose_plan_points_at_request_mode_only_when_plan_is_a_target() {
+        let propose_plan = |ladder: &[&str]| {
+            runtime_owned_specs(
+                &crate::tools::ToolRegistry::new(),
+                crate::request_mode::request_mode_spec_for(ladder),
+            )
+            .into_iter()
+            .find(|s| s.name == "propose_plan")
+            .expect("propose_plan is always runtime-owned")
+        };
+        let custom = propose_plan(&["plan", "build", "auto"]);
+        assert!(
+            !custom.description.contains("request_mode"),
+            "{}",
+            custom.description
+        );
+        assert_eq!(
+            propose_plan(&crate::mode::BUILTIN_LADDER).description,
+            crate::propose_plan::propose_plan_spec().description
+        );
     }
 
     /// ADR-0267: no served `request_mode`, no spec of it and no pointer to

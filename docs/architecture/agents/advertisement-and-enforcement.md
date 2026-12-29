@@ -81,8 +81,8 @@
   `ask_user` and `update_tasks` only collect or report work the mode
   already authorized ([ADR-0190](../../adr/archive/0190-poll-is-always-on-non-maskable-internal-tool.md)'s
   argument — withdrawing one strands work, it never reduces capability);
-  `request_mode` only asks the user for more authority (always an approval
-  card, refused in `auto`); `propose_plan` is gated by its `plan` class
+  `request_mode` only asks the user for more authority (an approval card
+  when served, refused in `auto`; `.request_mode(false)` drops it, ADR-0267); `propose_plan` is gated by its `plan` class
   alone — the rule matcher skips a rule *naming* any non-maskable tool, so
   `deny: [plan]` (the built-in `research`/`build`/`auto` rule) is what keeps
   plan authorship in `plan` mode, and that class rule never warns. `agent`/
@@ -134,7 +134,8 @@
   included). Then it is left off the surface and the `/tools` index, a call
   gets a tool error before any check, never a card, and neither the default
   modes preamble nor `propose_plan`'s description names it (served, both
-  stay byte-identical). It force-parks an approval exactly
+  stay byte-identical; `propose_plan` names it only while `plan` is one of
+  its targets). It force-parks an approval exactly
   like `propose_plan` — widening a session's own authority is a decision
   only the user makes — after four checked-in-order refusal shapes, each
   replying immediately with **no** approval ever parked: malformed input (no
@@ -144,8 +145,8 @@
   *target* is `auto` (refused from any current mode — asking to switch off
   supervision is not a request anyone should be one keystroke from
   granting); or the pair doesn't widen on the engine's configured
-  `mode_ladder` (ADR-0267: `to` wider than `from`, neither `auto`; an
-  unset executor ladder is the built-in one, an empty one widens nothing;
+  `mode_ladder` (ADR-0267: `to` wider than `from` by first position,
+  neither literally named `auto`; an unset executor ladder is the built-in one, an empty one widens nothing;
   on the built-in ladder only `research`→`plan`, `research`→`build`,
   `plan`→`build` widen, and the spec's description and `mode` enum are
   rendered from the ladder's widening pairs — narrowing is `/mode`'s job,

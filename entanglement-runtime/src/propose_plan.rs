@@ -110,11 +110,11 @@ pub fn propose_plan_spec() -> ToolSpec {
     propose_plan_spec_for(true)
 }
 
-/// [`propose_plan_spec`], pointing at `request_mode` only when the executor
-/// serves it (ADR-0267) — `true` renders the default bytes unchanged, so the
-/// default prompt cache is unaffected.
-pub fn propose_plan_spec_for(request_mode: bool) -> ToolSpec {
-    let request = if request_mode {
+/// [`propose_plan_spec`], pointing at `request_mode` only when the served
+/// spec offers `plan` as a target (ADR-0267) — `true` renders the default
+/// bytes unchanged, so the default prompt cache is unaffected.
+pub fn propose_plan_spec_for(plan_requestable: bool) -> ToolSpec {
+    let request = if plan_requestable {
         " — request it with request_mode if you are not there yet"
     } else {
         ""

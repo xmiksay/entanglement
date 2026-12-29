@@ -106,13 +106,18 @@ What site and nexial can delete (audited read-only: site at `master`
   the spec the executor serves: its ladder's, or `None` when off or the
   ladder has nothing to widen into (`["build", "auto"]`, one mode, empty),
   which the executor then refuses exactly as off.
-- **Changed:** `SurfaceSources::request_mode` is now `Option<ToolSpec>`
-  (was `bool`), and `build_surface(registry, agent_specs, request_mode)`,
-  `discover::runtime_owned_specs(tools, request_mode)` and
-  `discover::index_rows(registry, mcp, skills, request_mode)` take that
-  same `Option<ToolSpec>`. Pass your executor's `request_mode_spec()`
-  (before `spawn`), or `Some(request_mode::request_mode_spec())` for a
-  default executor; `None` leaves the tool off:
+- **New field:** `SurfaceSources::request_mode: Option<ToolSpec>` — every
+  `SurfaceSources { .. }` literal must add it.
+- **Changed API:** each of these gains a trailing `request_mode:
+  Option<ToolSpec>` argument: `build_surface(registry, agent_specs)` →
+  `build_surface(registry, agent_specs, request_mode)`,
+  `discover::runtime_owned_specs(tools)` →
+  `discover::runtime_owned_specs(tools, request_mode)`, and
+  `discover::index_rows(registry, mcp, skills)` →
+  `discover::index_rows(registry, mcp, skills, request_mode)`. Pass your
+  executor's `request_mode_spec()` (before `spawn`), or
+  `Some(request_mode::request_mode_spec())` for a default executor; `None`
+  leaves the tool off:
 
   ```rust
   let request_mode = executor_builder.request_mode_spec();

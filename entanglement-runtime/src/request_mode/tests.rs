@@ -136,3 +136,30 @@ fn a_ladder_without_widening_targets_has_no_spec() {
         assert!(request_mode_spec_for(&ladder(modes)).is_none(), "{modes:?}");
     }
 }
+
+/// ADR-0267: a mode listed twice ranks by its first position, as in core —
+/// never a same-mode pair, never a pair that narrows by first position.
+#[test]
+fn a_duplicate_mode_ranks_by_its_first_position() {
+    let dup = ladder(&["research", "plan", "research"]);
+    assert_eq!(widening_pairs(&dup), vec![("research", "plan")]);
+    assert!(widens(&dup, "research", "plan"));
+    assert!(!widens(&dup, "research", "research"));
+    assert!(!widens(&dup, "plan", "research"));
+    let spec = request_mode_spec_for(&dup).expect("research -> plan widens");
+    assert_eq!(
+        spec.schema["properties"]["mode"]["enum"],
+        serde_json::json!(["plan"])
+    );
+    assert!(request_mode_spec_for(&ladder(&["ro", "ro"])).is_none());
+}
+
+#[test]
+fn offers_reads_the_served_targets() {
+    let builtin = request_mode_spec();
+    assert!(offers(&builtin, "plan"));
+    assert!(offers(&builtin, "build"));
+    assert!(!offers(&builtin, "research"));
+    let custom = request_mode_spec_for(&ladder(&["plan", "build", "auto"])).unwrap();
+    assert!(!offers(&custom, "plan"));
+}
