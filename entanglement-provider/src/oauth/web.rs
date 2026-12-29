@@ -172,12 +172,9 @@ impl fmt::Debug for PendingWebAuthorization {
             .field("authorize_url", &self.authorize_url)
             .field("redirect_uri", &self.redirect_uri)
             .field("state", &self.state)
-            .field("pkce_verifier", &"<redacted>")
+            .field("pkce_verifier", &"[REDACTED]")
             .field("client_id", &self.client_id)
-            .field(
-                "client_secret",
-                &self.client_secret.as_ref().map(|_| "<redacted>"),
-            )
+            .field("client_secret", &self.client_secret)
             .field("token_endpoint", &self.token_endpoint)
             .field("revocation_endpoint", &self.revocation_endpoint)
             .field("resource", &self.resource)
@@ -256,7 +253,7 @@ mod tests {
         let rendered = format!("{pending:?}");
         assert!(!rendered.contains("SECRET"));
         assert!(!rendered.contains(&pending.pkce_verifier));
-        assert!(rendered.contains("<redacted>"));
+        assert!(rendered.contains("[REDACTED]"));
         // Non-secret context stays visible for debugging.
         assert!(rendered.contains("pre-issued"));
         assert!(rendered.contains("as.example"));

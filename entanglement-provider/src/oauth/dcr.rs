@@ -24,10 +24,20 @@ pub struct ClientRegistration {
     pub client_secret: Option<SecretString>,
 }
 
+// Hand-written only because `SecretString` has no `PartialEq`. Both sides are
+// destructured without `..` so a new field is a compile error here instead of
+// being silently left out of the comparison.
 impl PartialEq for ClientRegistration {
     fn eq(&self, other: &Self) -> bool {
-        self.client_id == other.client_id
-            && super::secret::same(&self.client_secret, &other.client_secret)
+        let Self {
+            client_id,
+            client_secret,
+        } = self;
+        let Self {
+            client_id: o_client_id,
+            client_secret: o_client_secret,
+        } = other;
+        client_id == o_client_id && super::secret::same(client_secret, o_client_secret)
     }
 }
 

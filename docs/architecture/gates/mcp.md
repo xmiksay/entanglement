@@ -111,7 +111,7 @@ graded by the same permission modes as `read`/`bash`. Their schemas are **never 
     with the resolved endpoints and client id**, so a later (lazy) connect skips
     discovery/registration entirely — those run only during an explicit
     `/mcp connect`. Tokens refresh on expiry and once more on a `401`; every
-    `Debug` impl redacts secrets. A pre-issued `oauth.client_secret` is a
+    `Debug` impl in the provider's `oauth` module redacts secrets. A pre-issued `oauth.client_secret` is a
     `secrecy::SecretString` end to end (`OauthConfig`, `ClientRegistration`,
     `StoredAuth`, `PendingWebAuthorization`, #996): exposed only for HTTP
     client authentication and by one `serialize_with` that persists it

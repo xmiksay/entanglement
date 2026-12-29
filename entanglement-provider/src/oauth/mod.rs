@@ -27,10 +27,11 @@
 //!    expiry or on a forced retry after a `401`.
 //!
 //! **Secrets never reach the log.** No token, refresh token, client secret, or
-//! authorization code is ever `Debug`-printed or traced; the [`Debug`] impls on
-//! [`TokenSet`] and [`StoredAuth`] redact them explicitly, and the client
+//! authorization code is ever `Debug`-printed or traced; the [`Debug`] impl on
+//! [`TokenSet`] redacts the tokens explicitly (so a [`StoredAuth`] holding it
+//! derives a safe `Debug`), and the client
 //! secret is a [`SecretString`] end to end (#996), exposed only for HTTP client
-//! authentication and the persistence paths in [`secret`].
+//! authentication and the persistence paths in the private `secret` module.
 
 use std::fmt;
 
@@ -68,7 +69,7 @@ pub use web::{PendingWebAuthorization, WebFlow};
 ///
 /// `Debug` redacts [`client_secret`](Self::client_secret); `Serialize` writes it
 /// in plaintext on purpose — it exists so skutter can persist the user's own
-/// `config.yml` (see [`secret::serialize_exposed`]).
+/// `config.yml` (see `secret::serialize_exposed`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OauthConfig {
@@ -104,16 +105,39 @@ pub struct OauthConfig {
     pub redirect_port: Option<u16>,
 }
 
+// Hand-written only because `SecretString` has no `PartialEq`. Both sides are
+// destructured without `..` so a new field is a compile error here instead of
+// being silently left out of the comparison.
 impl PartialEq for OauthConfig {
     fn eq(&self, other: &Self) -> bool {
-        self.authorization_url == other.authorization_url
-            && self.token_url == other.token_url
-            && self.registration_url == other.registration_url
-            && self.device_authorization_url == other.device_authorization_url
-            && self.client_id == other.client_id
-            && secret::same(&self.client_secret, &other.client_secret)
-            && self.scopes == other.scopes
-            && self.redirect_port == other.redirect_port
+        let Self {
+            authorization_url,
+            token_url,
+            registration_url,
+            device_authorization_url,
+            client_id,
+            client_secret,
+            scopes,
+            redirect_port,
+        } = self;
+        let Self {
+            authorization_url: o_authorization_url,
+            token_url: o_token_url,
+            registration_url: o_registration_url,
+            device_authorization_url: o_device_authorization_url,
+            client_id: o_client_id,
+            client_secret: o_client_secret,
+            scopes: o_scopes,
+            redirect_port: o_redirect_port,
+        } = other;
+        authorization_url == o_authorization_url
+            && token_url == o_token_url
+            && registration_url == o_registration_url
+            && device_authorization_url == o_device_authorization_url
+            && client_id == o_client_id
+            && secret::same(client_secret, o_client_secret)
+            && scopes == o_scopes
+            && redirect_port == o_redirect_port
     }
 }
 
@@ -154,10 +178,10 @@ impl TokenSet {
 impl fmt::Debug for TokenSet {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("TokenSet")
-            .field("access_token", &"<redacted>")
+            .field("access_token", &"[REDACTED]")
             .field(
                 "refresh_token",
-                &self.refresh_token.as_ref().map(|_| "<redacted>"),
+                &self.refresh_token.as_ref().map(|_| "[REDACTED]"),
             )
             .field("token_type", &self.token_type)
             .field("expires_at", &self.expires_at)
@@ -170,7 +194,10 @@ impl fmt::Debug for TokenSet {
 /// context needed to refresh it. Storing the resolved endpoints and client id
 /// alongside the token is what lets a *startup* connect skip discovery and
 /// registration entirely — those run only during an explicit `/mcp connect`.
-#[derive(Clone, Serialize, Deserialize)]
+///
+/// `Debug` is derived: the client secret is a [`SecretString`] and [`TokenSet`]'s
+/// `Debug` redacts the tokens, so nothing secret is printed.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StoredAuth {
     pub client_id: String,
     #[serde(
@@ -186,22 +213,6 @@ pub struct StoredAuth {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resource: Option<String>,
     pub tokens: TokenSet,
-}
-
-impl fmt::Debug for StoredAuth {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("StoredAuth")
-            .field("client_id", &self.client_id)
-            .field(
-                "client_secret",
-                &self.client_secret.as_ref().map(|_| "<redacted>"),
-            )
-            .field("token_endpoint", &self.token_endpoint)
-            .field("revocation_endpoint", &self.revocation_endpoint)
-            .field("resource", &self.resource)
-            .field("tokens", &self.tokens)
-            .finish()
-    }
 }
 
 /// Persistence for [`StoredAuth`], implemented by the runtime over a managed
@@ -378,7 +389,7 @@ mod tests {
         let rendered = format!("{auth:?}");
         assert!(!rendered.contains("SECRET"));
         assert!(!rendered.contains("\"at\"") && !rendered.contains("\"rt\""));
-        assert!(rendered.contains("<redacted>"));
+        assert!(rendered.contains("[REDACTED]"));
         // Non-secret context stays visible for debugging.
         assert!(rendered.contains("public-id"));
         assert!(rendered.contains("as.example"));
