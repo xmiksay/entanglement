@@ -57,7 +57,7 @@ name:
 
 | Executor knob | Default when not called |
 | --- | --- |
-| `live_skills(Arc<RwLock<Arc<SkillRegistry>>>)` / `skill_resolver(..)` | empty registry / none |
+| `live_skills(Arc<RwLock<Arc<SkillRegistry>>>)` / `skill_resolver(..)` | empty registry / none. With a resolver set, `build` also registers `load_skill` bound to it, replacing any `load_skill` already in the registry (#998); without one the registry is left as is |
 | `base(PermissionProfile)` | allow-all ceiling (no clamp — same as an absent `permissions:`) |
 | `grants(Arc<dyn GrantStore>)` | `InMemoryGrantStore` — `Always` grants last for the executor's lifetime; the library never writes a grants file (#966) |
 | `mode_table(Arc<ModeTable>)` | `ModeTable::builtin()`. With your own table set `mode_ladder` and `modes_preamble` too: `build` logs a warning when the ladder names a mode the table lacks, or the preamble is still the built-in modes' text |

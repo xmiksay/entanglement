@@ -237,7 +237,11 @@ impl EngineBuilder {
         self
     }
 
-    /// Each session's own skills. Default: none.
+    /// Each session's own skills (ADR-0249): `list_skills`, a script's
+    /// `skill::` namespace and `load_skill` all read `resolver(session)`,
+    /// falling back to [`Self::live_skills`]. `build` registers the matching
+    /// `load_skill`, replacing any the registry already holds (#998).
+    /// Default: none.
     pub fn skill_resolver(mut self, resolver: SkillResolver) -> Self {
         self.executor = self.executor.skill_resolver(resolver);
         self

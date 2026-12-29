@@ -149,6 +149,18 @@ impl EngineBuilder {
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
         config.validate()?;
+        // `list_skills` and a script's `skill::` read the executor's
+        // per-session skills; any other `load_skill` (skutter's global
+        // `LoadSkillTool::new`, an embedder's own) would load a different
+        // set for the same session. So a resolver owns `load_skill`: it
+        // replaces whatever the registry holds under that name (#998). Done
+        // before the surface is built so the tool is advertised.
+        if let Some(load_skill) = executor.session_skills().bound_load_skill() {
+            tools
+                .write()
+                .unwrap_or_else(PoisonError::into_inner)
+                .register(load_skill);
+        }
         // The engine-global fallback for a session no resolver shapes; the
         // default resolver below snapshots the same surface per session.
         config.tool_specs = build_surface(

@@ -90,3 +90,23 @@ What site and nexial can delete (audited read-only: site at `master`
   `.idle_ttl`, `.unknown_session`, `.mode_table`, `.perm_modes`, `.grants`,
   `.mcp_scopes`, `.attendance`). The `executor` field and the tap's handle
   go into one `Engine`; the DB writer task stays its own.
+
+## `skill_resolver` binds `load_skill` (#998)
+
+`EngineBuilder::skill_resolver(r)` used to reach only the executor
+(`list_skills`, the `skill::` namespaces); `load_skill` read whatever tool
+the registry held — usually `LoadSkillTool::new(live)`, the global registry —
+so a session could list a skill it could not load.
+
+- **Behaviour:** with a resolver set, `build` registers
+  `LoadSkillTool::with_resolver(live, r)` over the same live registry and
+  resolver, **replacing** any `load_skill` already in the registry (the
+  registry is keyed by name; the last registration wins). Without a resolver
+  the registry is left untouched — `skutter`, which sets none, keeps its own
+  `LoadSkillTool::new`.
+- **Delete:** an embedder that registered `LoadSkillTool::with_resolver(live,
+  r)` next to `.skill_resolver(r)` can drop that registration. A custom tool
+  named `load_skill` no longer survives a resolver; serve its skills through
+  the resolver instead.
+- **Unchanged:** a bare `ToolExecutor::builder(..).skill_resolver(r)` binds
+  nothing in the registry — register the matching `LoadSkillTool` yourself.

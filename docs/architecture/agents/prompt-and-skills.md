@@ -141,7 +141,9 @@
   (`skills::SessionSkills`: the live registry plus the resolver) for
   `list_skills`, `load_skill` (`LoadSkillTool::with_resolver`, resolved in
   `run_for_session`), a script's `skill::` namespaces and the `SkillActive`
-  bookkeeping; `None` is the live registry. `SkillMeta::new`/`with_lib` build
+  bookkeeping; `None` is the live registry. `Engine::build` registers that
+  `load_skill` whenever a resolver is set, replacing any other one in the
+  registry — one source of truth per session (#998). `SkillMeta::new`/`with_lib` build
   a skill in code, its lib compiled under the discovery rules.
 - **Skills are additive-only — the `allowed_tools` mask is removed (✅ ADR-0194,
   [0194](../../adr/archive/0194-skills-are-additive-only.md), superseding

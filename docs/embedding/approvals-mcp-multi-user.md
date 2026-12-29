@@ -208,11 +208,14 @@ seam implementations over it. Per seam:
 - **Per-session skills** — build skills in code with
   `SkillMeta::new(name, description, body)` (and `.with_lib(source)` for a
   `lib.rhai`), collect them in a `SkillRegistry`, and serve each session its
-  own through a `SkillResolver` set twice: on
-  `Engine::builder(..).skill_resolver(r.clone())` (`list_skills`, the
-  `skill::` namespaces) and on the registered
-  `LoadSkillTool::with_resolver(live, r)`. `None` falls back to the live
-  registry. Keep it an in-memory lookup.
+  own through one `SkillResolver`:
+  `Engine::builder(..).skill_resolver(r)` serves `list_skills`, the
+  `skill::` namespaces and `load_skill` — `build` registers
+  `LoadSkillTool::with_resolver(live, r)` itself, replacing any `load_skill`
+  already in the registry, so the two never disagree (#998). `None` falls
+  back to the live registry. Keep it an in-memory lookup. (A bare
+  `ToolExecutor::builder` still needs the matching `LoadSkillTool` registered
+  by hand.)
 
 ---
 

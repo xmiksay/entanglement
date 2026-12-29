@@ -77,6 +77,10 @@ impl ToolExecutorBuilder {
         }
     }
 
+    pub(crate) fn session_skills(&self) -> &SessionSkills {
+        &self.skills
+    }
+
     /// Spawn on `holly` — the [`Self::unbound`] counterpart of [`Self::spawn`].
     pub(crate) fn spawn_on(mut self, holly: &Holly) -> tokio::task::JoinHandle<()> {
         self.holly = Some(holly.clone());
@@ -172,9 +176,9 @@ impl ToolExecutorBuilder {
     /// Serve each session its own skills (ADR-0249): `list_skills`, the
     /// executor's `load_skill` bookkeeping and a script's `skill::` namespace
     /// read `resolver(session)`, falling back to the live registry on `None`.
-    /// Register the matching [`LoadSkillTool::with_resolver`]
-    /// (crate::skills::LoadSkillTool::with_resolver) so the tool itself
-    /// resolves the same way. Default: none.
+    /// Register the matching [`LoadSkillTool::with_resolver`](crate::skills::LoadSkillTool::with_resolver)
+    /// so the tool itself agrees ([`crate::Engine::builder`] does it for you,
+    /// #998). Default: none.
     pub fn skill_resolver(mut self, resolver: SkillResolver) -> Self {
         self.skills = self.skills.with_resolver(resolver);
         self
