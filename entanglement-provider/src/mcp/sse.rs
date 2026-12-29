@@ -54,7 +54,9 @@ where
     let mut data = String::new();
     loop {
         let chunk = match tokio::time::timeout(SSE_IDLE_TIMEOUT, stream.next()).await {
-            Ok(Some(item)) => item.context("reading MCP SSE stream")?,
+            Ok(Some(item)) => item
+                .map_err(reqwest::Error::without_url)
+                .context("reading MCP SSE stream")?,
             Ok(None) => bail!("MCP server `{server}` closed the SSE stream before answering"),
             Err(_) => bail!("MCP server `{server}` SSE stream stalled"),
         };

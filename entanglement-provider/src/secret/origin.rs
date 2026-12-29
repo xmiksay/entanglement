@@ -1,5 +1,7 @@
-//! The one origin-only URL redactor (#1004): every server URL that reaches an
-//! error, a log line or a `Debug` impl goes through [`redact_url`].
+//! The one origin-only URL redactor (#1004): the OAuth module's errors and
+//! `Debug` impls, the MCP HTTP transport's errors and skutter's MCP server
+//! `Debug` show a server URL only through [`redact_url`], and [`send_redacted`]
+//! keeps reqwest's own copy of the URL out of a transport error.
 //!
 //! Userinfo, path, query and fragment can each carry a credential
 //! (`https://user:tok@host`, `https://host/mcp/<token>`, `?key=…`), so only
@@ -31,9 +33,10 @@ pub(crate) fn shown_origin(raw: &str, origin: &str) -> String {
 /// password. That only matters for display: the transport connects to the
 /// same parsed host either way, so discovery uses the parsed origin as is.
 /// An `@` right after a `/` or `\` (`https://host/@owner/mcp`, common in MCP
-/// URLs) is taken as a path segment; any other `@` past the authority —
-/// including one in a query value (`?u=a@b`) — is ambiguous and the URL is
-/// shown as the placeholder. A real `@` there should be `%40`.
+/// URLs) with no `?` or `#` before it is taken as a path segment; any other
+/// `@` past the authority — one in a query value (`?u=a@b`), or after a `?`/`#`
+/// that a password may hold (`https://u:4711#/@host`) — is ambiguous and the
+/// URL is shown as the placeholder. A real `@` there should be `%40`.
 ///
 /// The authority starts after the scheme's `:` and any run of `/` and `\`:
 /// the WHATWG parser accepts `https:host`, `https:/host` and `https:\\host`
@@ -48,8 +51,10 @@ fn has_ambiguous_at(url: &str) -> bool {
         return false;
     };
     let tail = &rest[end..];
-    tail.match_indices('@')
-        .any(|(at, _)| !tail[..at].ends_with(['/', '\\']))
+    tail.match_indices('@').any(|(at, _)| {
+        let before = &tail[..at];
+        before.contains(['?', '#']) || !before.ends_with(['/', '\\'])
+    })
 }
 
 /// The display form of `url`: its origin, or a fixed placeholder when it is
@@ -63,6 +68,26 @@ pub fn redact_url(url: &str) -> String {
 }
 
 const UNPARSEABLE_URL: &str = "<unparseable url>";
+
+/// Send `req` with reqwest's copy of the URL dropped from any error — it is
+/// the full URL, credentials and all — naming the endpoint by `shown` (already
+/// redacted) in the context instead.
+pub(crate) async fn send_redacted(
+    req: reqwest::RequestBuilder,
+    shown: &str,
+) -> anyhow::Result<reqwest::Response> {
+    use anyhow::Context as _;
+    let (client, req) = req.build_split();
+    let req = req
+        .map_err(reqwest::Error::without_url)
+        .with_context(|| format!("building a request to {shown}"))?;
+    let method = req.method().clone();
+    client
+        .execute(req)
+        .await
+        .map_err(reqwest::Error::without_url)
+        .with_context(|| format!("{method} {shown}"))
+}
 
 #[cfg(test)]
 mod tests {
@@ -98,6 +123,9 @@ mod tests {
             ("https:\\\\admin:4711/s3cr3t@host", UNPARSEABLE_URL),
             ("https:admin:4711/s3cr3t@host?r=http://y", UNPARSEABLE_URL),
             ("https://host/@owner/s3cr3t@x", UNPARSEABLE_URL),
+            ("https://u:4711#/@host", UNPARSEABLE_URL),
+            ("https://u:4711?/@host", UNPARSEABLE_URL),
+            ("https://u:4711#x/@host", UNPARSEABLE_URL),
             ("file:///s3cr3t", UNPARSEABLE_URL),
             ("not a url?k=v", UNPARSEABLE_URL),
         ] {
@@ -118,6 +146,8 @@ mod tests {
             ("https://host/users/%40me", "https://host"),
             ("https://host/mcp?u=a@b", UNPARSEABLE_URL),
             ("https://host/mcp?user=a@b.com", UNPARSEABLE_URL),
+            ("https://host/mcp?next=/@me", UNPARSEABLE_URL),
+            ("https://host/mcp#/@me", UNPARSEABLE_URL),
         ] {
             assert_eq!(redact_url(url), want, "{url}");
         }

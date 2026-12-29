@@ -218,7 +218,10 @@ fn render_config(resolved: &Resolved, hooks: &Hooks) -> String {
                         .trim_end()
                         .to_string()
                 }
-                Ok(entanglement_runtime::mcp::Transport::Http { url, .. }) => format!("http {url}"),
+                // The URL may embed a credential (#1004): origin only.
+                Ok(entanglement_runtime::mcp::Transport::Http { url, .. }) => {
+                    format!("http {}", entanglement_core::secret::redact_url(&url))
+                }
                 Err(e) => format!("(invalid: {e})"),
             };
             let _ = writeln!(out, "  {name}{state}: {transport}");

@@ -152,3 +152,24 @@ fn rhai_trusted_folders_render_with_their_listing_layer() {
     );
     assert!(empty.contains("listing layer):\n  (none)\n"), "{empty}");
 }
+
+/// #1004: an MCP server URL may embed a credential, so it shows by origin.
+#[test]
+fn mcp_server_urls_show_only_their_origin() {
+    let dir = tempfile::tempdir().unwrap();
+    let user_file = dir.path().join("user-config.yml");
+    std::fs::write(
+        &user_file,
+        "mcp: {kb: {url: 'https://u:s3cr3t@srv.example/mcp/tok3n?k=s3cr3t'}}\n",
+    )
+    .unwrap();
+    let resolved = Config::resolve_with(dir.path(), Some(&user_file)).unwrap();
+    let rendered = render_config(&resolved, &Hooks::default());
+    assert!(
+        rendered.contains("  kb: http https://srv.example\n"),
+        "{rendered}"
+    );
+    for leak in ["s3cr3t", "tok3n", "/mcp"] {
+        assert!(!rendered.contains(leak), "{leak} in {rendered}");
+    }
+}

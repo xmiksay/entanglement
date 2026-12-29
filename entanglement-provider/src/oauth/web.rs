@@ -163,21 +163,23 @@ impl PendingWebAuthorization {
     }
 }
 
-/// Redacts the PKCE verifier and client secret: the pending struct is exactly
-/// the kind of value an embedder logs while debugging its callback handler.
+/// Redacts the PKCE verifier and client secret, and shows every endpoint only
+/// by origin (#1004): the pending struct is exactly the kind of value an
+/// embedder logs while debugging its callback handler.
 impl fmt::Debug for PendingWebAuthorization {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let shown = |u: &Option<String>| u.as_deref().map(secret::redact_url);
         f.debug_struct("PendingWebAuthorization")
             .field("server", &self.server)
-            .field("authorize_url", &self.authorize_url)
-            .field("redirect_uri", &self.redirect_uri)
+            .field("authorize_url", &secret::redact_url(&self.authorize_url))
+            .field("redirect_uri", &secret::redact_url(&self.redirect_uri))
             .field("state", &self.state)
             .field("pkce_verifier", &"[REDACTED]")
             .field("client_id", &self.client_id)
             .field("client_secret", &self.client_secret)
-            .field("token_endpoint", &self.token_endpoint)
-            .field("revocation_endpoint", &self.revocation_endpoint)
-            .field("resource", &self.resource)
+            .field("token_endpoint", &secret::redact_url(&self.token_endpoint))
+            .field("revocation_endpoint", &shown(&self.revocation_endpoint))
+            .field("resource", &shown(&self.resource))
             .finish()
     }
 }
@@ -258,6 +260,10 @@ mod tests {
         assert!(rendered.contains("pre-issued"));
         assert!(rendered.contains("as.example"));
         assert!(rendered.contains(pending.state()));
+        // #1004: endpoints by origin only — no path, query or userinfo.
+        for leak in ["/authorize", "/token", "/oauth/mcp/callback", "?"] {
+            assert!(!rendered.contains(leak), "{leak} in {rendered}");
+        }
     }
 
     /// Pins the documented contract that the pending entry round-trips through

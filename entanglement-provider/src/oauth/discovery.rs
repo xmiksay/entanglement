@@ -18,11 +18,12 @@
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 
-use crate::secret::{redact_url, shown_origin, url_origin};
+use crate::secret::{redact_url, send_redacted, shown_origin, url_origin};
 
 /// Endpoints resolved for one server — the union of what discovery found and
-/// what the user's `oauth:` block overrode.
-#[derive(Debug, Clone, PartialEq)]
+/// what the user's `oauth:` block overrode. `Debug` shows every URL only by
+/// origin (#1004).
+#[derive(Clone, PartialEq)]
 pub struct Endpoints {
     pub authorization_endpoint: String,
     pub token_endpoint: String,
@@ -35,6 +36,27 @@ pub struct Endpoints {
     /// authorization and token requests, when the resource metadata named one.
     pub resource: Option<String>,
     pub scopes_supported: Vec<String>,
+}
+
+impl std::fmt::Debug for Endpoints {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let shown = |u: &Option<String>| u.as_deref().map(redact_url);
+        f.debug_struct("Endpoints")
+            .field(
+                "authorization_endpoint",
+                &redact_url(&self.authorization_endpoint),
+            )
+            .field("token_endpoint", &redact_url(&self.token_endpoint))
+            .field("registration_endpoint", &shown(&self.registration_endpoint))
+            .field("revocation_endpoint", &shown(&self.revocation_endpoint))
+            .field(
+                "device_authorization_endpoint",
+                &shown(&self.device_authorization_endpoint),
+            )
+            .field("resource", &shown(&self.resource))
+            .field("scopes_supported", &self.scopes_supported)
+            .finish()
+    }
 }
 
 /// RFC 9728 protected-resource metadata (only the fields we act on).
@@ -124,12 +146,14 @@ pub async fn discover(
         }
     };
 
-    let mut last_err = None;
+    // A fetch error says more than an unparseable entry, so a parse error
+    // never overwrites one (nor an earlier parse error).
+    let mut last_err: Option<anyhow::Error> = None;
     for issuer in issuers {
         let issuer = match issuer {
             Ok(issuer) => issuer,
             Err(e) => {
-                last_err = Some(e);
+                last_err.get_or_insert(e);
                 continue;
             }
         };
@@ -213,7 +237,7 @@ async fn fetch_as_metadata(http: &reqwest::Client, issuer: &Base) -> Result<Auth
     candidates.extend(issuer.well_known("openid-configuration"));
     let mut last = None;
     for (url, shown) in &candidates {
-        let err = match http.get(url).send().await {
+        let err = match send_redacted(http.get(url), shown).await {
             Ok(resp) if resp.status().is_success() => match resp.json::<AuthServerMetadata>().await
             {
                 Ok(meta) => return Ok(meta),
@@ -221,8 +245,7 @@ async fn fetch_as_metadata(http: &reqwest::Client, issuer: &Base) -> Result<Auth
                     .context(format!("parsing metadata from {shown}")),
             },
             Ok(resp) => anyhow::anyhow!("metadata at {shown} returned HTTP {}", resp.status()),
-            Err(e) => anyhow::Error::new(e.without_url())
-                .context(format!("fetching metadata from {shown}")),
+            Err(e) => e,
         };
         last = Some(err);
     }
@@ -236,14 +259,21 @@ async fn fetch_as_metadata(http: &reqwest::Client, issuer: &Base) -> Result<Auth
 /// OAuth metadata endpoint (RFC 8414/9728) authenticates with URL credentials,
 /// and reqwest would turn `user:tok@` into a `Basic` header sent to every
 /// well-known URL — and, as the issuer fallback, on to whatever authorization
-/// server that names. `shown` is the display form ([`redact_url`]'s rule).
-#[derive(Debug, Clone)]
+/// server that names. `shown` is the display form ([`redact_url`]'s rule), and
+/// all `Debug` prints.
+#[derive(Clone)]
 struct Base {
     origin: String,
     /// The URL path without its trailing `/`; may embed a token, so it is
     /// requested but never shown.
     path: String,
     shown: String,
+}
+
+impl std::fmt::Debug for Base {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Base").field(&self.shown).finish()
+    }
 }
 
 impl Base {
@@ -438,7 +468,7 @@ mod tests {
     /// only: its path (the MCP URL's) may embed a token.
     #[tokio::test]
     async fn as_metadata_errors_name_only_the_origin_and_suffix() {
-        let http = crate::client::client_builder().build().unwrap();
+        let http = super::super::http_client().unwrap();
         // A just-released loopback port refuses at once, so every candidate
         // fails fast with a transport error.
         let port = std::net::TcpListener::bind("127.0.0.1:0")
@@ -460,6 +490,28 @@ mod tests {
             )),
             "{shown}"
         );
+    }
+
+    /// #1004: neither `Debug` shows a path, query or userinfo.
+    #[test]
+    fn debug_shows_endpoints_only_by_origin() {
+        let url = |p: &str| format!("https://u:s3cr3t@as.example/{p}/tok3n?k=s3cr3t");
+        let endpoints = Endpoints {
+            authorization_endpoint: url("authorize"),
+            token_endpoint: url("token"),
+            registration_endpoint: Some(url("register")),
+            revocation_endpoint: Some(url("revoke")),
+            device_authorization_endpoint: Some(url("device")),
+            resource: Some(url("mcp")),
+            scopes_supported: vec!["read".into()],
+        };
+        let base = Base::parse(&url("mcp")).unwrap();
+        for shown in [format!("{endpoints:?}"), format!("{base:?}")] {
+            for leak in ["s3cr3t", "tok3n", "u:", "/mcp", "/token"] {
+                assert!(!shown.contains(leak), "{leak} in {shown}");
+            }
+            assert!(shown.contains("https://as.example"), "{shown}");
+        }
     }
 
     #[tokio::test]

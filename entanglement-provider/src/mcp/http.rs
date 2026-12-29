@@ -198,6 +198,7 @@ impl McpHttpClient {
             let body: Value = response
                 .json()
                 .await
+                .map_err(reqwest::Error::without_url)
                 .context("decoding MCP JSON response")?;
             jsonrpc_payload(&body).map_err(|e| anyhow::anyhow!(e))?
         };
@@ -249,12 +250,16 @@ impl McpHttpClient {
                 None,
                 &[],
                 || {
-                    self.http
+                    let sent = self
+                        .http
                         .client()
                         .post(&self.url)
                         .headers(headers.clone())
                         .json(frame)
-                        .send()
+                        .send();
+                    // The URL may embed a credential (#1004): drop reqwest's
+                    // copy before the retry ladder logs or returns the error.
+                    async { sent.await.map_err(reqwest::Error::without_url) }
                 },
             )
             .await

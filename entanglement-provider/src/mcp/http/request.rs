@@ -12,6 +12,7 @@ use serde_json::Value;
 
 use super::{McpHttpClient, PROTOCOL_HEADER, SESSION_HEADER};
 use crate::oauth::AuthRequired;
+use crate::secret::{redact_url, send_redacted};
 
 /// How long a reply to a server-initiated request (`ping`, #727) may take
 /// before it is abandoned — the drain it interrupts is waiting on it.
@@ -32,7 +33,8 @@ impl McpHttpClient {
                 .post(&self.url)
                 .headers(headers)
                 .json(&frame);
-            let status = tokio::time::timeout(REPLY_TIMEOUT, req.send())
+            let shown = redact_url(&self.url);
+            let status = tokio::time::timeout(REPLY_TIMEOUT, send_redacted(req, &shown))
                 .await
                 .context("timed out")??
                 .status();

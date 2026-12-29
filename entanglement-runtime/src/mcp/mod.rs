@@ -67,8 +67,9 @@ pub(crate) use tool::McpTool;
 /// `env` and `headers` values are credentials (API keys, auth headers), held as
 /// [`SecretString`] (#997): `Debug` shows only their names, and the plaintext
 /// is exposed only when spawning the process / building the request — and by
-/// `Serialize`, which exists to persist the user's own `config.yml`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// `Serialize`, which exists to persist the user's own `config.yml`. `url`
+/// may embed one too, so `Debug` shows it only by origin (#1004).
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct McpServerConfig {
     /// stdio transport: executable to spawn (looked up on `PATH`).
@@ -167,6 +168,22 @@ impl PartialEq for McpServerConfig {
             && disabled == o_disabled
             && description == o_description
             && capabilities == o_capabilities
+    }
+}
+
+impl std::fmt::Debug for McpServerConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("McpServerConfig")
+            .field("command", &self.command)
+            .field("args", &self.args)
+            .field("env", &self.env)
+            .field("url", &self.url.as_deref().map(secret::redact_url))
+            .field("headers", &self.headers)
+            .field("oauth", &self.oauth)
+            .field("disabled", &self.disabled)
+            .field("description", &self.description)
+            .field("capabilities", &self.capabilities)
+            .finish()
     }
 }
 
@@ -270,6 +287,20 @@ headers:
             }
             _ => panic!("expected HTTP transport"),
         }
+    }
+
+    /// #1004: `Debug` shows the URL by origin and no header value.
+    #[test]
+    fn debug_redacts_the_url_and_header_values() {
+        let yaml = "url: https://u:s3cr3t@srv.example/mcp/tok3n?k=s3cr3t\n\
+                    headers: {Authorization: Bearer xyz}\n";
+        let cfg: McpServerConfig = serde_yaml::from_str(yaml).unwrap();
+        let shown = format!("{cfg:?}");
+        for leak in ["s3cr3t", "tok3n", "/mcp", "xyz"] {
+            assert!(!shown.contains(leak), "{leak} in {shown}");
+        }
+        assert!(shown.contains("https://srv.example"), "{shown}");
+        assert!(shown.contains("Authorization"), "{shown}");
     }
 
     #[test]

@@ -65,10 +65,11 @@ pub use web::{PendingWebAuthorization, WebFlow};
 /// registration resolve everything. Declared here (not in the runtime): it is
 /// data the mechanism defines and the runtime merely parses.
 ///
-/// `Debug` redacts [`client_secret`](Self::client_secret); `Serialize` writes it
-/// in plaintext on purpose — it exists so skutter can persist the user's own
-/// `config.yml` (see `secret::serialize_exposed`).
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+/// `Debug` redacts [`client_secret`](Self::client_secret) and shows every URL
+/// only by origin (#1004); `Serialize` writes the secret in plaintext on
+/// purpose — it exists so skutter can persist the user's own `config.yml` (see
+/// `secret::serialize_exposed`).
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OauthConfig {
     /// Skip discovery for the authorization endpoint.
@@ -139,6 +140,29 @@ impl PartialEq for OauthConfig {
     }
 }
 
+/// An optional URL shown only by origin (#1004).
+fn shown(url: &Option<String>) -> Option<String> {
+    url.as_deref().map(secret::redact_url)
+}
+
+impl std::fmt::Debug for OauthConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OauthConfig")
+            .field("authorization_url", &shown(&self.authorization_url))
+            .field("token_url", &shown(&self.token_url))
+            .field("registration_url", &shown(&self.registration_url))
+            .field(
+                "device_authorization_url",
+                &shown(&self.device_authorization_url),
+            )
+            .field("client_id", &self.client_id)
+            .field("client_secret", &self.client_secret)
+            .field("scopes", &self.scopes)
+            .field("redirect_port", &self.redirect_port)
+            .finish()
+    }
+}
+
 /// An OAuth credential set for one server.
 ///
 /// Both tokens are [`SecretString`]s (#997), so the derived `Debug` redacts
@@ -186,9 +210,9 @@ impl TokenSet {
 /// alongside the token is what lets a *startup* connect skip discovery and
 /// registration entirely — those run only during an explicit `/mcp connect`.
 ///
-/// `Debug` is derived: the client secret and both tokens are [`SecretString`]s,
-/// so nothing secret is printed.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// `Debug` prints no secret: the client secret and both tokens are
+/// [`SecretString`]s, and the endpoints show only by origin (#1004).
+#[derive(Clone, Serialize, Deserialize)]
 pub struct StoredAuth {
     pub client_id: String,
     #[serde(
@@ -204,6 +228,19 @@ pub struct StoredAuth {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resource: Option<String>,
     pub tokens: TokenSet,
+}
+
+impl std::fmt::Debug for StoredAuth {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StoredAuth")
+            .field("client_id", &self.client_id)
+            .field("client_secret", &self.client_secret)
+            .field("token_endpoint", &secret::redact_url(&self.token_endpoint))
+            .field("revocation_endpoint", &shown(&self.revocation_endpoint))
+            .field("resource", &shown(&self.resource))
+            .field("tokens", &self.tokens)
+            .finish()
+    }
 }
 
 /// Persistence for [`StoredAuth`], implemented by the runtime over a managed
@@ -268,17 +305,13 @@ pub(crate) fn http_client() -> Result<reqwest::Client> {
         .context("failed to build the OAuth HTTP client")
 }
 
-/// Send a `POST` to an OAuth `endpoint`. The endpoint may embed a credential
-/// (#1004), so a transport error drops reqwest's copy of the URL and names
-/// the endpoint only by origin.
+/// Send a request to an OAuth `endpoint`, which may embed a credential
+/// (#1004): an error names it only by origin.
 pub(crate) async fn send_post(
     req: reqwest::RequestBuilder,
     endpoint: &str,
 ) -> Result<reqwest::Response> {
-    req.send()
-        .await
-        .map_err(reqwest::Error::without_url)
-        .with_context(|| format!("POST {}", secret::redact_url(endpoint)))
+    secret::send_redacted(req, &secret::redact_url(endpoint)).await
 }
 
 /// Report on a server's stored authorization, refreshing an expired token when
@@ -385,13 +418,17 @@ mod tests {
         let auth = StoredAuth {
             client_id: "public-id".into(),
             client_secret: Some("SECRET".into()),
-            token_endpoint: "https://as.example/token".into(),
-            revocation_endpoint: None,
-            resource: None,
+            token_endpoint: "https://u:pw@as.example/token?k=tok3n".into(),
+            revocation_endpoint: Some("https://as.example/revoke/tok3n".into()),
+            resource: Some("https://mcp.example/srv/tok3n".into()),
             tokens: token(Some(1)),
         };
         let rendered = format!("{auth:?}");
         assert!(!rendered.contains("SECRET"));
+        // #1004: endpoints by origin only.
+        for leak in ["tok3n", "u:pw", "/token", "/revoke", "/srv"] {
+            assert!(!rendered.contains(leak), "{leak} in {rendered}");
+        }
         assert!(!rendered.contains("\"at\"") && !rendered.contains("\"rt\""));
         assert!(rendered.contains("[REDACTED]"));
         // Non-secret context stays visible for debugging.
@@ -445,10 +482,17 @@ mod tests {
         let cfg = OauthConfig {
             client_id: Some("public-id".into()),
             client_secret: Some("SECRET-996".into()),
+            authorization_url: Some("https://u:pw@as.example/authorize/tok3n".into()),
+            token_url: Some("https://as.example/token?k=tok3n".into()),
             ..OauthConfig::default()
         };
         let rendered = format!("{cfg:?}");
         assert!(!rendered.contains("SECRET-996"), "{rendered}");
+        // #1004: URLs by origin only.
+        for leak in ["tok3n", "u:pw", "/authorize", "/token"] {
+            assert!(!rendered.contains(leak), "{leak} in {rendered}");
+        }
+        assert!(rendered.contains("https://as.example"), "{rendered}");
         assert!(rendered.contains("REDACTED"), "{rendered}");
         assert!(rendered.contains("public-id"), "{rendered}");
         // Pretty `{:#?}` takes a different formatter path — pin it too.

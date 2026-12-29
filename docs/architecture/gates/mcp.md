@@ -115,16 +115,22 @@ graded by the same permission modes as `read`/`bash`. Their schemas are **never 
     with the resolved endpoints and client id**, so a later (lazy) connect skips
     discovery/registration entirely — those run only during an explicit
     `/mcp connect`. Tokens refresh on expiry and once more on a `401`; every
-    `Debug` impl in the provider's `oauth` module redacts secrets. Every OAuth
-    error naming an issuer or endpoint shows it only by origin
-    (`scheme://host[:port]`) through the one redactor
-    `entanglement_provider::secret::redact_url` (#1004), as do skutter's
-    `McpServerSpec`/`/mcp add` `Debug`; other `Debug` impls and
-    `skutter inspect config` still print full URLs. A password with an
-    unescaped `/`, `?` or `#` ends the authority early, so an `@` past the
-    authority that does not directly follow a `/` or `\` (`https://admin:pw/x@host`,
-    but also `?user=a@b`) makes the shown URL fall back to
-    `<unparseable url>`; `https://host/@owner/mcp` still shows `https://host`.
+    `Debug` impl in the provider's `oauth` module redacts secrets. A server
+    or endpoint URL shows only by origin (`scheme://host[:port]`) through the
+    one redactor `entanglement_provider::secret::redact_url` (#1004) in: every
+    OAuth error naming an issuer or endpoint; the `Debug` of `OauthConfig`,
+    `StoredAuth`, `Endpoints`, `PendingWebAuthorization`, the runtime's
+    `McpServerConfig` and skutter's `McpServerSpec`/`/mcp add`; and
+    `skutter inspect config`'s MCP server lines. reqwest's own error text
+    carries the full URL, so the OAuth requests and the MCP HTTP transport
+    (its requests, the retry ladder's log, body/SSE read errors and `ping`
+    replies) drop it (`without_url`) and name the server instead. A password
+    with an unescaped `/`, `\`, `?` or `#` ends the authority early, so an `@`
+    past the authority that does not directly follow a `/` or `\`, or that
+    follows a `?` or `#` anywhere before it (`https://admin:pw/x@host`,
+    `https://u:pw#/@host`, but also `?user=a@b`), makes the shown URL fall
+    back to `<unparseable url>`; `https://host/@owner/mcp` still shows
+    `https://host`.
     Discovery is unaffected: it builds on the host `url::Url` parses, the
     one the transport reaches anyway, and its fetch errors name the
     well-known candidate (`<origin>/.well-known/<suffix>`, the path-aware

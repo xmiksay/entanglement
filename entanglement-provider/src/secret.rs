@@ -18,7 +18,7 @@ use serde::{Serialize, Serializer};
 mod origin;
 
 pub use origin::redact_url;
-pub(crate) use origin::{shown_origin, url_origin};
+pub(crate) use origin::{send_redacted, shown_origin, url_origin};
 
 /// A field shape holding secrets: a bare [`SecretString`], an `Option` of one,
 /// or a `HashMap`/`BTreeMap` whose *values* are secrets (the keys — header or
