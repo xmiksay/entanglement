@@ -122,14 +122,14 @@ What site and nexial can delete (audited read-only: site at `master`
   `discover::index_rows(registry, mcp, skills)` →
   `discover::index_rows(registry, mcp, skills, request_mode)`. With
   `Engine::builder` and your own `tool_spec_resolver`, pass
-  `builder.request_mode_spec()` (read before `build`) — never a hard-coded
+  `builder.request_mode_spec()` (read after the last `request_mode`/`mode_ladder` setter, before `build` — it is a snapshot) — never a hard-coded
   `Some(ServedRequestMode::builtin())`, which advertises a tool the engine
   may not serve (knob off) or the wrong targets (custom ladder). A bare
   executor passes its own `request_mode_spec()` (before `spawn`); `None`
   leaves the tool off:
 
   ```rust
-  let request_mode = builder.request_mode_spec(); // EngineBuilder, before build()
+  let request_mode = builder.request_mode_spec(); // after the last request_mode/mode_ladder setter
   let sources = SurfaceSources { tools, advertising, agent_specs, request_mode };
   ```
 - **Behaviour:** `request_mode` widens along the engine's `mode_ladder`, not
