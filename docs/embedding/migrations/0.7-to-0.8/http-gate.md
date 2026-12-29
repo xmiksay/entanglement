@@ -12,7 +12,8 @@ before (256 KiB body cap, no extra check).
   + Send + Sync + 'static) -> Self`, `HttpGate::with_max_bytes(self, usize)
   -> Self`, `HttpGate::max_bytes(&self) -> usize`,
   `HttpGate::longest_result(&self) -> usize` (the cap plus room for the cut
-  note), the `#[non_exhaustive]` `HttpHop<'a> { method, url, index,
+  note and a failed call's error wrapping), the `#[non_exhaustive]`
+  (`Clone`, `Debug`) `HttpHop<'a> { method, url, index,
   session }` with `HttpHop::new(method, url, index, session)` (to unit-test
   a closure) and `DEFAULT_HTTP_MAX_BYTES` (256 KiB).
 - **Changed behaviour (runtime):** a `rhai` run that can call `http()` sets

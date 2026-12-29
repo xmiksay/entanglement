@@ -39,6 +39,11 @@ before following the hop (`WebFetcher::fetch_checked`):
 - `Ask` stops the fetch with a hint to call `web_fetch` on the target
   directly, which goes through ordinary approval. Nothing parks mid-fetch.
 
+Per redirect the order is redirect limit → SSRF guard → grading: a sixth
+redirect fails before its target is guarded or graded, and a target the
+guard refuses gets the SSRF error, never a grading one
+([ADR-0268](../../adr/0268-http-gate-hop-check-and-body-cap.md)).
+
 `tool_runner::grade_in_scope` is the public seam for any tool that reaches
 targets beyond its own argument. Outside an executor no grader is in scope,
 and hops are followed under the SSRF guard alone.

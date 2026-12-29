@@ -149,12 +149,13 @@ The script `http()` binding always runs the built-in checks on every hop
 (the script's request and each of at most 5 redirects): the SSRF guard
 (public addresses only, re-validated per hop, enforced again by the DNS
 resolver at connect time) and the session's grading of the hop as a fresh
-`http` call. Two `HttpGate` setters let an embedder with its own outbound
+`http` call — on a redirect the guard first, on hop 0 the dispatcher's
+grading first. Two `HttpGate` setters let an embedder with its own outbound
 policy tighten that ([ADR-0268](../adr/0268-http-gate-hop-check-and-body-cap.md)):
 
 ```rust,ignore
 let gate = HttpGate::new(auth, secrets)
-    // Runs per hop, after the SSRF guard and the grading passed it.
+    // Runs per hop, always last: after the SSRF guard and the grading.
     .with_hop_check(|hop: &HttpHop<'_>| {
         if hop.url.starts_with("https://api.example.com/") {
             Ok(())
@@ -184,7 +185,9 @@ let gate = HttpGate::new(auth, secrets)
   `1..=web_fetch::HARD_MAX_BYTES` (10 MiB): 0 becomes 1, anything above
   10 MiB becomes 10 MiB. `max_bytes()` reads the effective value. A run
   that can call `http()` sets its engine's string cap to the gate's
-  `longest_result()` (the cap plus 64 bytes of room for the cut note), never
+  `longest_result()` (the cap plus 64 bytes of room for the cut note, plus
+  room for the ``tool `http` failed:`` prefix and loop-breaker note a caught
+  error carries), never
   below the sandbox's 256 KiB — so with any `http` tool registered it is at
   least 256 KiB plus room for the cut note, and the 5 MiB above reaches the
   script whole. The raised cap is per run and per value, but

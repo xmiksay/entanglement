@@ -23,13 +23,14 @@ use entanglement_core::web_fetch::{
     has_userinfo, parse_method, scheme_and_host, validate_target, FetchBody, FetchOutcome,
     HttpRequest, WebFetcher,
 };
-use entanglement_core::SessionId;
+use entanglement_core::{ContentPart, SessionId};
 
+use crate::arg_validate::LOOP_BREAKER_NOTE;
 use crate::capability::Capability;
 use crate::http_gate::{HttpGate, HttpHop};
 use crate::policy::Grade;
 use crate::tool_names::HTTP_TOOL;
-use crate::tools::{ArgKind, PermissionScope, Tool};
+use crate::tools::{text_parts, ArgKind, PermissionScope, Tool};
 
 /// Headers a script may not set: the credential carriers only `http_auth`
 /// may fill, and the host overrides that would let a request matched (and
@@ -117,7 +118,24 @@ impl Tool for HttpTool {
         })
     }
 
+    /// Outside an executor (a direct call) there is no session to report.
     async fn run(&self, input: &str) -> Result<String> {
+        self.send(None, input).await
+    }
+
+    async fn run_for_session(
+        &self,
+        session: &SessionId,
+        _request_id: &str,
+        input: &str,
+    ) -> Result<Vec<ContentPart>> {
+        Ok(text_parts(self.send(Some(session), input).await?))
+    }
+}
+
+impl HttpTool {
+    /// One `http` call; `session` is what the embedder's hop check sees.
+    async fn send(&self, session: Option<&SessionId>, input: &str) -> Result<String> {
         let input: Input = serde_json::from_str(input).context("invalid http arguments")?;
         if let Some(name) = input
             .headers
@@ -133,15 +151,11 @@ impl Tool for HttpTool {
         if has_userinfo(&input.url) {
             bail!("http: a URL with embedded credentials (user@host) is refused");
         }
-        let session = crate::tool_runner::call_grader::session_in_scope();
         // Hop 0 meets the embedder's check only once the SSRF guard passed
         // it (the dispatcher already graded it), as every redirect hop does.
         let method = parse_method(&input.method).map_err(|e| anyhow::anyhow!("http: {e}"))?;
         let url = validate_target(&input.url).map_err(|e| anyhow::anyhow!("http: {e:#}"))?;
-        embedder_check(
-            &self.gate,
-            &HttpHop::new(&method, &url, 0, session.as_ref()),
-        )?;
+        embedder_check(&self.gate, &HttpHop::new(&method, &url, 0, session))?;
         // Everything past the guard keys on the URL it vetted, not the raw one.
         let auth = self
             .gate
@@ -158,7 +172,7 @@ impl Tool for HttpTool {
                 req,
                 |method, url| {
                     index += 1;
-                    redirect_hop(&self.gate, session.as_ref(), index, method, url)
+                    redirect_hop(&self.gate, session, index, method, url)
                 },
                 |url| hop_credentials(&credentials, origin.as_deref(), url),
             )
@@ -166,9 +180,7 @@ impl Tool for HttpTool {
             .map_err(|e| anyhow::anyhow!(scrub(&format!("{e:#}"), &secrets)))?;
         render(outcome, &secrets, max_bytes)
     }
-}
 
-impl HttpTool {
     /// The provider request for `input`, sent as `method` to the vetted `url`
     /// and capped at the
     /// gate's `max_bytes`.
@@ -210,9 +222,20 @@ fn embedder_check(gate: &HttpGate, hop: &HttpHop<'_>) -> Result<()> {
 }
 
 /// Room [`render`] keeps above `max_bytes` for the cut note (the longest,
-/// at a 10 MiB cap, is 33 bytes) — what the script engine's string cap
-/// adds on top of the body cap (`HttpGate::longest_result`).
+/// at a 10 MiB cap, is 33 bytes) or the error cut marker.
 pub(crate) const CUT_NOTE_ROOM: usize = 64;
+
+/// Ends a non-2xx error that was cut to fit, so it does not read as whole.
+const ERROR_CUT_MARKER: &str = "\n[error cut]";
+
+/// The longest string a script sees from `http` under a `max_bytes` cap
+/// (`HttpGate::longest_result`): the result or error plus [`CUT_NOTE_ROOM`],
+/// plus what the dispatch path wraps a failed run in — the
+/// `ToolRegistry::execute` prefix and the loop breaker's appended note.
+pub(crate) fn longest_result(max_bytes: usize) -> usize {
+    let prefix = format!("tool `{HTTP_TOOL}` failed: ").len();
+    max_bytes + CUT_NOTE_ROOM + prefix + "\n\n".len() + LOOP_BREAKER_NOTE.len()
+}
 
 /// The longest mime type a binary placeholder shows: the header is the
 /// server's, and the placeholder must stay far below any string cap.
@@ -221,8 +244,11 @@ const MAX_SHOWN_MIME: usize = 64;
 /// The script-visible result: the body, never longer than `max_bytes` +
 /// [`CUT_NOTE_ROOM`], or a short binary placeholder; a non-2xx status is an
 /// error — under the same bound — whose text, body included, is scrubbed of
-/// every secret value.
+/// every secret value before any cut, so no cut leaves a secret's prefix.
 fn render(outcome: FetchOutcome, secrets: &[String], max_bytes: usize) -> Result<String> {
+    let failed = !(200..300).contains(&outcome.status);
+    // Only an error's body is scrubbed: a 2xx body is the server's data.
+    let body_secrets = if failed { secrets } else { &[] };
     let body = match outcome.body {
         FetchBody::Binary { size } => format!(
             "[binary omitted: {}, {} bytes]",
@@ -236,29 +262,54 @@ fn render(outcome: FetchOutcome, secrets: &[String], max_bytes: usize) -> Result
             size.map_or_else(|| "unknown".to_string(), |n| n.to_string())
         ),
         FetchBody::Text {
-            mut text,
+            text,
             mut truncated,
         } => {
+            let mut text = scrub(&text, body_secrets);
             // Lossy UTF-8 decoding can grow the cut bytes (each invalid byte
             // becomes a 3-byte U+FFFD), so the cap is re-applied to the text.
             truncated |= cut_at(&mut text, max_bytes);
             if truncated {
+                // The provider's cut or this one may have split a secret.
+                drop_secret_prefix(&mut text, body_secrets);
                 text.push_str(&format!("\n[response cut at {max_bytes} bytes]"));
             }
             text
         }
     };
-    if !(200..300).contains(&outcome.status) {
+    if failed {
         // The URL and the `[redacted]` swaps can push the error past the
         // body's bound; the script string cap must still fit it.
         let mut err = scrub(
-            &format!("HTTP {} from {}: {body}", outcome.status, outcome.final_url),
+            &format!("HTTP {} from {}: ", outcome.status, outcome.final_url),
             secrets,
         );
-        cut_at(&mut err, max_bytes + CUT_NOTE_ROOM);
+        err.push_str(&body);
+        let room = max_bytes + CUT_NOTE_ROOM;
+        if err.len() > room {
+            cut_at(&mut err, room - ERROR_CUT_MARKER.len());
+            drop_secret_prefix(&mut err, secrets);
+            err.push_str(ERROR_CUT_MARKER);
+        }
         bail!(err);
     }
     Ok(body)
+}
+
+/// Drop the longest tail of `text` that begins a secret — what is left of
+/// one a cut split.
+fn drop_secret_prefix(text: &mut String, secrets: &[String]) {
+    let tail = secrets
+        .iter()
+        .filter_map(|s| {
+            (1..=s.len())
+                .rev()
+                .find(|&n| s.is_char_boundary(n) && text.ends_with(&s[..n]))
+        })
+        .max();
+    if let Some(n) = tail {
+        text.truncate(text.len() - n);
+    }
 }
 
 /// Cut `text` to at most `max` bytes on a char boundary; whether it cut.

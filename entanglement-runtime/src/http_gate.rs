@@ -33,7 +33,7 @@ pub const DEFAULT_HTTP_MAX_BYTES: usize = crate::script::MAX_STRING_SIZE;
 /// One request target the `http` tool is about to send, as an embedder's
 /// [`HttpGate::with_hop_check`] sees it.
 #[non_exhaustive]
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct HttpHop<'a> {
     /// The method this hop goes out with (a 303 turns it into `GET`).
     pub method: &'a str,
@@ -142,10 +142,11 @@ impl HttpGate {
         self.max_bytes
     }
 
-    /// The longest string the `http` tool returns over this gate: the body
-    /// cap plus room for the cut note.
+    /// The longest string a script sees from the `http` tool over this
+    /// gate: the body cap plus room for the cut note and for the dispatch
+    /// path's wrapping of a failed call.
     pub fn longest_result(&self) -> usize {
-        self.max_bytes + crate::http_tool::CUT_NOTE_ROOM
+        crate::http_tool::longest_result(self.max_bytes)
     }
 
     /// Run the embedder's hop check, if one is set.

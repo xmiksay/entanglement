@@ -82,11 +82,6 @@ pub async fn grade_in_scope(tool: &str, input: &str) -> Option<(Grade, String)> 
     Some((grade, grader.mode().to_string()))
 }
 
-/// The session of the running call, `None` outside an executor.
-pub(crate) fn session_in_scope() -> Option<SessionId> {
-    CALL_GRADER.try_with(|g| g.session.clone()).ok()
-}
-
 #[cfg(test)]
 pub(crate) mod test_support {
     use entanglement_core::{Permission, PermissionProfile};

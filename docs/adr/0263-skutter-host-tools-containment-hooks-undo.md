@@ -1,5 +1,5 @@
 # 0263. Host tools, filesystem containment, hooks and undo are `skutter`'s
-- Status: Proposed
+- Status: Proposed — Amended by ADR-0268
 - Date: 2026-12-01
 
 ## Context

@@ -310,23 +310,59 @@ fn the_request_carries_the_gates_cap() {
     assert_eq!(req.max_bytes, 1234);
 }
 
-/// A non-2xx error stays under `longest_result` too, however long its URL
-/// or however much the `[redacted]` swaps grew it — cut on a char boundary.
-#[test]
-fn a_non_2xx_error_fits_the_longest_result() {
+/// A non-2xx error is cut (char boundary, marked) to the bound however long
+/// its URL or its 1→10-byte `[redacted]` swaps; wrapped, it still fits.
+#[tokio::test]
+async fn a_cut_non_2xx_error_is_marked_and_fits_once_wrapped() {
+    struct Failing(String);
+    #[async_trait]
+    impl Tool for Failing {
+        fn name(&self) -> Cow<'static, str> {
+            Cow::Borrowed(HTTP_TOOL)
+        }
+        async fn run(&self, _: &str) -> Result<String> {
+            bail!("{}", self.0)
+        }
+    }
     let cap = 1024;
     let outcome = FetchOutcome {
         final_url: format!("https://example.com/{}", "é".repeat(2000)),
         status: 500,
-        // Every 1-byte `k` becomes 10-byte `[redacted]`.
         ..text("k".repeat(cap), false)
     };
     let err = render(outcome, &["k".into()], cap).unwrap_err().to_string();
     assert!(err.len() <= cap + CUT_NOTE_ROOM, "{}", err.len());
-    assert!(
-        err.starts_with("HTTP 500 from https://example.com/é"),
-        "{err}"
-    );
+    assert!(err.starts_with("HTTP 500 from https://example.com/é"));
+    assert!(err.ends_with(ERROR_CUT_MARKER), "{err}");
+    let mut reg = crate::tools::ToolRegistry::new();
+    reg.register(Failing(err));
+    let call = entanglement_core::ToolCall {
+        id: "1".into(),
+        name: HTTP_TOOL.into(),
+        input: String::new(),
+        provider_meta: None,
+    };
+    let run = reg.execute(&call, &SessionId::new("s")).await;
+    let caught = entanglement_core::content_text(&run.content) + "\n\n" + LOOP_BREAKER_NOTE;
+    assert!(caught.len() <= longest_result(cap), "{}", caught.len());
+}
+
+/// An error body is scrubbed before a cut; a split secret leaves no prefix.
+#[test]
+fn a_cut_never_leaves_a_secrets_prefix() {
+    let secrets = ["s3cret".to_string()];
+    let failed = |body: String, truncated, cap| {
+        let outcome = FetchOutcome {
+            status: 500,
+            ..text(body, truncated)
+        };
+        render(outcome, &secrets, cap).unwrap_err().to_string()
+    };
+    let err = failed(format!("{}s3cr", "a".repeat(10)), true, 1024);
+    assert!(!err.contains("s3c"), "{err}");
+    assert!(err.contains("[response cut"), "{err}");
+    let err = failed(format!("{}s3cret", "a".repeat(1020)), false, 1024);
+    assert!(!err.contains("s3") && err.contains("[red"), "{err}");
 }
 
 fn text(text: String, truncated: bool) -> FetchOutcome {

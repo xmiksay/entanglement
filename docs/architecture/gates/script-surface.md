@@ -105,11 +105,11 @@ Returns the body (cut at `HttpGate::max_bytes`, default 256 KiB, at most
 10 MiB; a run that can call `http()` sets its engine string cap to the
 gate's cap plus room for the cut note — 256 KiB plus that room by default,
 [ADR-0268](../../adr/0268-http-gate-hop-check-and-body-cap.md));
-a non-2xx status is an error (thrown in the script). Per hop the order is
-fixed: SSRF URL check → grading (redirects; hop 0 was graded by the
-dispatcher) → the embedder's optional
-`HttpGate::with_hop_check` ([ADR-0268](../../adr/0268-http-gate-hop-check-and-body-cap.md)), which only ever sees a hop the first two
-passed, so it can refuse but never allow — its refusal is a plain tool error
+a non-2xx status is an error (thrown in the script). The embedder's optional
+`HttpGate::with_hop_check` ([ADR-0268](../../adr/0268-http-gate-hop-check-and-body-cap.md))
+always comes last — redirects: SSRF URL check → grading → embedder check;
+hop 0: grading (by the dispatcher) → SSRF URL check → embedder check — so it
+only ever sees a hop the other two passed and can refuse but never allow — its refusal is a plain tool error
 naming the embedder's policy, never a card
 ([embedding §4](../../embedding/tool-execution.md#tightening-http--hop-check-and-body-cap)).
 

@@ -2,9 +2,11 @@
 - Status: Proposed
 - Date: 2026-12-29
 
-Amends [ADR-0260](0260-native-sandboxed-rhai-scripting.md) (decision 4:
-`http()` with user-layer-only `http_auth` credentials) and the redirect
-order of [ADR-0225](archive/0225-web-fetch-grades-redirect-hops.md).
+Amends [ADR-0260](0260-native-sandboxed-rhai-scripting.md) §4 (`http()`
+with user-layer-only `http_auth` credentials) and the redirect order of
+[ADR-0263](0263-skutter-host-tools-containment-hooks-undo.md) §6 (`web_fetch`
+grades every redirect hop), first set by the archived
+[ADR-0225](archive/0225-web-fetch-grades-redirect-hops.md).
 
 ## Context
 
@@ -29,12 +31,12 @@ checked only after a sixth target had been graded.
    `HttpHop::new` so an embedder can unit-test its closure) carries the
    hop's `method`, normalized `url`, `index` (0 = the script's request,
    `n` = the n-th redirect) and the calling `session` when there is one.
-2. **One order per hop:** SSRF URL check → grading → embedder check. Hop 0
-   is graded by the dispatcher before the tool runs; the tool then runs
-   `web_fetch::validate_target` (the guard's URL check, returning the
-   normalized URL) before the embedder check. A redirect hop is guarded by
-   the provider, graded as a fresh `http` call, then checked. The embedder
-   check only ever sees a hop the first two passed, so it can refuse but
+2. **The embedder check always comes last.** Redirects: SSRF URL check →
+   grading → embedder check. Hop 0: grading (by the dispatcher, before the
+   tool runs) → SSRF URL check (`web_fetch::validate_target`, returning the
+   normalized URL) → embedder check. A redirect hop is guarded by the
+   provider, graded as a fresh `http` call, then checked. The embedder
+   check only ever sees a hop the other two passed, so it can refuse but
    never allow. Its `Err(reason)` is a plain tool error naming the
    embedder's http policy — the script can `catch` it; it is never a card.
 3. **The vetted URL is the one used.** Credentials lookup, the origin
@@ -44,8 +46,12 @@ checked only after a sixth target had been graded.
    `1..=web_fetch::HARD_MAX_BYTES` (10 MiB); `max_bytes()` reads the
    effective value. `DEFAULT_HTTP_MAX_BYTES` (256 KiB) is the script
    string cap, one constant. Every string the tool returns — a cut body
-   with its note, a non-2xx error — stays within
-   `longest_result()` = cap + 64 bytes of note room.
+   with its note, a non-2xx error (cut to fit and marked `[error cut]`,
+   its body scrubbed of `http_auth` secrets before any cut, so a cut never
+   leaves a secret's prefix) — stays within cap + 64 bytes of note room;
+   `longest_result()` adds the dispatch path's wrapping of a failed call
+   (the ``tool `http` failed:`` prefix and the loop breaker's note), so
+   the string a script catches fits too.
 5. **The run's string cap follows the gate.** A `rhai` run whose `http`
    tool is registered sets its engine's string cap to
    `max(256 KiB, longest_result())`, so a body under a larger cap reaches
