@@ -263,7 +263,13 @@ impl McpHttpClient {
                 },
             )
             .await
-            .map_err(|e| anyhow::anyhow!("MCP server `{}` `{method}`: {e}", self.server))
+            .map_err(|e| {
+                anyhow::anyhow!(
+                    "MCP server `{}` ({}) `{method}`: {e}",
+                    self.server,
+                    crate::secret::redact_url(&self.url)
+                )
+            })
     }
 
     /// Turn a non-2xx response into an error, tagging a `401` with

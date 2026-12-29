@@ -87,7 +87,10 @@ impl HttpClient {
             // in-flight future — aborting the silent connection — and is
             // classified exactly like a transient transport fault so the
             // retry loop below re-issues it.
-            match timeout(config.response_header_timeout, request_fn()).await {
+            // A base URL may embed a credential (#1004): drop reqwest's copy of
+            // the URL before this ladder logs or returns the error.
+            let sent = async { request_fn().await.map_err(reqwest::Error::without_url) };
+            match timeout(config.response_header_timeout, sent).await {
                 Err(_elapsed) => {
                     drop(guard);
                     attempt += 1;
