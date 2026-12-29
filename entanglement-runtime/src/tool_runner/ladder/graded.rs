@@ -49,11 +49,11 @@ pub(super) fn dispatcher(
         .expect("tool registry lock poisoned")
         .clone();
     // With a skill resolver the executor serves `load_skill` itself, so it
-    // loads the same per-session skills `list_skills` lists (#998). It goes
-    // into this call's snapshot only: the shared registry may serve other
-    // executors with other resolvers, so it is never written.
-    if let Some(load_skill) = ctx.skills.served_load_skill() {
-        tools.register_arc(load_skill);
+    // loads the same per-session skills `list_skills` lists (ADR-0266). It
+    // goes into this call's snapshot only: the shared registry may serve
+    // other executors with other resolvers, so it is never written.
+    if let Some(load_skill) = &ctx.served_load_skill {
+        tools.register_arc(load_skill.clone());
     }
     Dispatcher {
         holly: ctx.holly.clone(),

@@ -233,6 +233,13 @@ pub type SharedRegistry = Arc<RwLock<ToolRegistry>>;
 /// after every other handle (the engine, every session) drops.
 pub type WeakRegistry = std::sync::Weak<RwLock<ToolRegistry>>;
 
+/// `tool`'s advertised spec — the one builder, so a spec advertised outside
+/// the registry (the executor's served `load_skill`) stays byte-identical to
+/// the schema its calls are validated against.
+pub(crate) fn spec_of(tool: &dyn Tool) -> ToolSpec {
+    ToolSpec::with_schema(tool.name(), tool.description(), tool.schema())
+}
+
 impl ToolRegistry {
     pub fn new() -> Self {
         Self::default()
@@ -288,9 +295,7 @@ impl ToolRegistry {
     /// [`specs`][Self::specs] would produce for it — "the exact schema for
     /// this one name" without rebuilding the whole sorted array.
     pub fn spec_for(&self, name: &str) -> Option<ToolSpec> {
-        self.tools
-            .get(name)
-            .map(|t| ToolSpec::with_schema(t.name(), t.description(), t.schema()))
+        self.tools.get(name).map(|t| spec_of(t.as_ref()))
     }
 
     /// Wrap into the shared, mutably-lockable form the tool executor dispatches
@@ -313,11 +318,7 @@ impl ToolRegistry {
     /// cache TTL never re-hits. A stable name order keeps unrelated
     /// registrations from perturbing the tools already advertised.
     pub fn specs(&self) -> Vec<ToolSpec> {
-        let mut specs: Vec<ToolSpec> = self
-            .tools
-            .values()
-            .map(|t| ToolSpec::with_schema(t.name(), t.description(), t.schema()))
-            .collect();
+        let mut specs: Vec<ToolSpec> = self.tools.values().map(|t| spec_of(t.as_ref())).collect();
         specs.sort_by(|a, b| a.name.cmp(&b.name));
         specs
     }

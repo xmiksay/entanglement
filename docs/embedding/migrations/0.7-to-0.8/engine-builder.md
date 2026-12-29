@@ -105,11 +105,22 @@ so a session could list a skill it could not load.
   different resolvers each serve their own. Grading is unchanged (the
   `Control` bypass). Without a resolver the registry's `load_skill` runs as
   before — `skutter`, which sets none, keeps its own `LoadSkillTool::new`.
-- **Surface:** `Engine::build` now advertises `load_skill` whenever a
-  resolver is set, even with none in the registry — an engine that had no
-  `load_skill` before gains one on upgrade, so its tools array (and the
+- **Fallback:** the served `load_skill` (and `list_skills`) fall back to the
+  executor's `.live_skills(live)` when the resolver returns `None` — not to
+  the `live` an embedder passed to its own `LoadSkillTool::with_resolver`.
+  Set `.live_skills(live)` on the builder (or the bare executor); its
+  default is an empty registry.
+- **Surface:** with `Engine::builder`'s default surface (no own
+  `tool_spec_resolver`), `Engine::build` now advertises the served
+  `load_skill` whenever a resolver is set, even with none in the registry,
+  and its schema wins over a registered `load_skill`'s — an engine that had
+  no `load_skill` before gains one on upgrade, so its tools array (and the
   prompt cache keyed on it) changes once.
-- **Delete:** an embedder that registered `LoadSkillTool::with_resolver(live,
-  r)` next to `.skill_resolver(r)` can drop that registration. A custom tool
-  named `load_skill` is bypassed while a resolver is set; serve its skills
-  through the resolver instead.
+- **Delete (default surface only):** an `Engine::builder` embedder with the
+  default surface that registered `LoadSkillTool::with_resolver(live, r)`
+  next to `.skill_resolver(r)` can drop that registration. With its own
+  `tool_spec_resolver` or a bare `ToolExecutor`, keep a `LoadSkillTool` (any
+  variant) registered so `load_skill` is advertised — the executor shadows
+  it at dispatch anyway. A custom tool named `load_skill` is bypassed while
+  a resolver is set; serve its skills through the resolver instead
+  ([ADR-0266](../../../adr/0266-executor-served-load-skill.md)).

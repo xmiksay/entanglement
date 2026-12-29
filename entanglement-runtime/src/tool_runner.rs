@@ -233,6 +233,7 @@ fn spawn_executor(b: ToolExecutorBuilder) -> tokio::task::JoinHandle<()> {
         // The ladder's long-lived shared state (issue #451), built once here
         // by moving the locals above: the lifecycle loop, the background
         // listeners and every ladder handler read them off this one struct.
+        let served_load_skill = skills.served_load_skill();
         let ctx = LadderCtx {
             holly,
             registry,
@@ -250,6 +251,7 @@ fn spawn_executor(b: ToolExecutorBuilder) -> tokio::task::JoinHandle<()> {
             cancels,
             tools,
             skills,
+            served_load_skill,
             mcp_scopes,
             advertising,
             grading_root: root,

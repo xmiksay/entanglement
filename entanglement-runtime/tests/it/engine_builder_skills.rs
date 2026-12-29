@@ -1,11 +1,12 @@
 //! `EngineBuilder::skill_resolver` serves `load_skill` too (#998): with a
 //! per-session resolver, `list_skills` and `load_skill` serve one session
 //! the same skills, a changed selection shows on the next call of both, the
-//! executor's `load_skill` wins over one already in the registry, and two
-//! engines sharing one registry each keep their own resolver — the registry
-//! is never written.
+//! executor's `load_skill` wins over one already in the registry — at
+//! dispatch and on the advertised surface (ADR-0266) — and two engines
+//! sharing one registry each keep their own resolver — the registry is never
+//! written.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::borrow::Cow;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
@@ -18,7 +19,8 @@ use entanglement_runtime::persistence::RecordSink;
 use entanglement_runtime::policy::{Grade, PermissionResolver, ResolveCtx};
 use entanglement_runtime::session_store::LogRecord;
 use entanglement_runtime::skills::{LoadSkillTool, SkillMeta, SkillRegistry, SkillResolver};
-use entanglement_runtime::{Engine, SharedRegistry, ToolRegistry};
+use entanglement_runtime::{Engine, SharedRegistry, Tool, ToolRegistry};
+use serde_json::{json, Value};
 
 /// One scripted call: `(request id, tool, input)`.
 type Step = (&'static str, &'static str, String);
@@ -37,11 +39,29 @@ fn list(id: &'static str) -> Step {
 #[derive(Clone)]
 struct Scripted {
     turns: Arc<Vec<(&'static str, Vec<Step>)>>,
-    /// Set once a request advertised `load_skill`.
-    advertised: Arc<AtomicBool>,
+    /// The `load_skill` schemas the latest request advertised — one engine's
+    /// own, never shared with another's.
+    advertised: Arc<Mutex<Vec<Value>>>,
 }
 
 impl Scripted {
+    fn new(turns: Vec<(&'static str, Vec<Step>)>) -> Self {
+        Self {
+            turns: Arc::new(turns),
+            advertised: Arc::default(),
+        }
+    }
+
+    /// `load_skill` was advertised exactly once, with the served schema.
+    fn assert_served_once(&self) {
+        let served = LoadSkillTool::new(Arc::default()).schema();
+        assert_eq!(
+            *self.advertised.lock().unwrap(),
+            vec![served],
+            "one load_skill, the executor's"
+        );
+    }
+
     fn next(&self, req: &LlmRequest<'_>) -> Option<Step> {
         let at = req.messages.iter().rposition(|m| {
             m.role == MessageRole::User
@@ -63,9 +83,12 @@ impl Scripted {
 #[async_trait]
 impl Llm for Scripted {
     async fn stream(&mut self, req: LlmRequest<'_>) -> anyhow::Result<LlmStream> {
-        if req.tools.iter().any(|t| t.name == "load_skill") {
-            self.advertised.store(true, Ordering::SeqCst);
-        }
+        *self.advertised.lock().unwrap() = req
+            .tools
+            .iter()
+            .filter(|t| t.name == "load_skill")
+            .map(|t| t.schema.clone())
+            .collect();
         let resp = match self.next(&req) {
             Some((id, name, input)) => LlmResponse {
                 tool_calls: vec![ToolCall {
@@ -82,6 +105,26 @@ impl Llm for Scripted {
             },
         };
         Ok(stream_from_response(resp))
+    }
+}
+
+/// An embedder's own `load_skill` with another schema: the served one must
+/// shadow it at dispatch and on the surface alike.
+struct CustomLoadSkill;
+
+#[async_trait]
+impl Tool for CustomLoadSkill {
+    fn name(&self) -> Cow<'static, str> {
+        Cow::Borrowed("load_skill")
+    }
+    fn advertised(&self) -> bool {
+        true
+    }
+    fn schema(&self) -> Value {
+        json!({"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]})
+    }
+    async fn run(&self, _input: &str) -> anyhow::Result<String> {
+        Ok("custom load_skill ran".into())
     }
 }
 
@@ -187,25 +230,22 @@ fn assert_loaded(outs: &Outputs, id: &str, skill: &str) {
 #[tokio::test]
 async fn list_skills_and_load_skill_follow_the_resolver() {
     let live = Arc::new(RwLock::new(registry("global")));
-    // The registry already holds the global `load_skill` (skutter's
-    // `LoadSkillTool::new`): the executor's must win over it.
+    // The registry already holds a `load_skill` with another schema: the
+    // executor's must win over it.
     let mut tools = ToolRegistry::new();
-    tools.register(LoadSkillTool::new(live.clone()));
+    tools.register(CustomLoadSkill);
     let selection = Arc::new(Mutex::new(registry("alpha")));
     let selected = selection.clone();
     let resolver: SkillResolver =
         Arc::new(move |_: &SessionId| Some(selected.lock().unwrap().clone()));
-    let script = Scripted {
-        turns: Arc::new(vec![
-            ("one", vec![list("l1"), load("k1", "alpha")]),
-            (
-                "two",
-                vec![list("l2"), load("k2", "beta"), load("k3", "alpha")],
-            ),
-        ]),
-        advertised: Arc::default(),
-    };
-    let engine = engine(script, tools.shared(), live, resolver);
+    let script = Scripted::new(vec![
+        ("one", vec![list("l1"), load("k1", "alpha")]),
+        (
+            "two",
+            vec![list("l2"), load("k2", "beta"), load("k3", "alpha")],
+        ),
+    ]);
+    let engine = engine(script.clone(), tools.shared(), live, resolver);
     let sid = SessionId::new("t:1");
 
     let first = turn(&engine, &sid, "one").await;
@@ -225,6 +265,7 @@ async fn list_skills_and_load_skill_follow_the_resolver() {
     );
     assert_loaded(&second, "k2", "beta");
     assert_refused(&second, "k3", "alpha");
+    script.assert_served_once();
 
     engine.shutdown().await;
 }
@@ -235,21 +276,21 @@ async fn engines_sharing_a_registry_each_keep_their_own_resolver() {
     // own, and the surface still advertises it.
     let tools = ToolRegistry::new().shared();
     let live = Arc::new(RwLock::new(registry("global")));
-    let script = Scripted {
-        turns: Arc::new(vec![(
-            "go",
-            vec![list("l"), load("a", "alpha"), load("b", "beta")],
-        )]),
-        advertised: Arc::default(),
-    };
+    let turns = || vec![("go", vec![list("l"), load("a", "alpha"), load("b", "beta")])];
+    let (script_a, script_b) = (Scripted::new(turns()), Scripted::new(turns()));
     let tenant = |name: &str| -> SkillResolver {
         let reg = registry(name);
         Arc::new(move |_: &SessionId| Some(reg.clone()))
     };
     // Both built before either runs, so a build that rebinds the shared
     // registry would leave the second resolver serving both.
-    let engine_a = engine(script.clone(), tools.clone(), live.clone(), tenant("alpha"));
-    let engine_b = engine(script.clone(), tools.clone(), live, tenant("beta"));
+    let engine_a = engine(
+        script_a.clone(),
+        tools.clone(),
+        live.clone(),
+        tenant("alpha"),
+    );
+    let engine_b = engine(script_b.clone(), tools.clone(), live, tenant("beta"));
     assert!(
         !tools.read().unwrap().contains("load_skill"),
         "the shared registry is never written"
@@ -265,10 +306,8 @@ async fn engines_sharing_a_registry_each_keep_their_own_resolver() {
         assert_loaded(&outs, if own == "alpha" { "a" } else { "b" }, own);
         assert_refused(&outs, if own == "alpha" { "b" } else { "a" }, other);
     }
-    assert!(
-        script.advertised.load(Ordering::SeqCst),
-        "load_skill is advertised"
-    );
+    script_a.assert_served_once();
+    script_b.assert_served_once();
 
     engine_a.shutdown().await;
     engine_b.shutdown().await;

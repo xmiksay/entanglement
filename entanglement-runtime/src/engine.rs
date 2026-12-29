@@ -14,7 +14,7 @@
 use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
-use entanglement_core::{AgentCatalog, ConfigError, EngineConfig, Holly, LlmFactory, ToolSpec};
+use entanglement_core::{AgentCatalog, ConfigError, EngineConfig, Holly, LlmFactory};
 use tokio::task::JoinHandle;
 
 use crate::mode::ModeTable;
@@ -151,14 +151,15 @@ impl EngineBuilder {
         config.validate()?;
         // The executor's own routes, advertised from here because the
         // registry never holds them: `agent`/`agent_send`, and `load_skill`
-        // when a skill resolver makes the executor serve it (#998) — the
-        // caller's registry is shared and never written.
+        // when a skill resolver makes the executor serve it (ADR-0266) — the
+        // caller's registry is shared and never written. They beat a
+        // registered tool of the same name on the surface, as at dispatch.
         let mut routes = subagent::agent_specs();
         routes.extend(
             executor
                 .session_skills()
                 .served_load_skill()
-                .map(|t| ToolSpec::with_schema(t.name(), t.description(), t.schema())),
+                .map(|t| crate::tools::spec_of(t.as_ref())),
         );
         // The engine-global fallback for a session no resolver shapes; the
         // default resolver below snapshots the same surface per session.

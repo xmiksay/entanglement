@@ -148,6 +148,10 @@ pub(super) struct LadderCtx {
     pub cancels: CancelRegistry,
     pub tools: SharedRegistry,
     pub skills: SessionSkills,
+    /// The executor's own `load_skill` when a skill resolver is set
+    /// (ADR-0266), built once per spawn and laid over every call's registry
+    /// snapshot.
+    pub served_load_skill: Option<Arc<dyn crate::tools::Tool>>,
     pub mcp_scopes: Option<Arc<crate::mcp::McpScopes>>,
     pub advertising: SharedAdvertisingState,
     /// The project root path arguments grade relative to (ADR-0125).

@@ -7,8 +7,9 @@
 //! advertises its output verbatim — so a spec missing here is a spec no model
 //! ever sees (the ADR-0190 Bug-1 shape). The surface is every registered tool
 //! that sets [`Tool::advertised`][crate::Tool::advertised] plus the
-//! executor's own routes (the runtime-owned specs, `agent`/`agent_send`), which
-//! are always advertised; there is no name list (#965).
+//! executor's own routes (the runtime-owned specs, `agent`/`agent_send`, a
+//! served `load_skill`), which are always advertised and beat a registered
+//! tool of the same name; there is no name list (#965).
 
 use std::sync::Arc;
 
@@ -61,14 +62,24 @@ pub fn resolve_surface(src: &SurfaceSources, session: &SessionId) -> Vec<ToolSpe
 /// The advertised registered tools plus the runtime-owned pseudo-tools and
 /// `agent_specs`, deduped and name-sorted so the order never depends on
 /// registration order (#566).
+///
+/// `agent_specs` go first so they win the dedup (ADR-0266): each names a tool
+/// the executor dispatches ahead of the registry — `agent`/`agent_send` by
+/// name, a served `load_skill` laid over the call's snapshot — so a
+/// registered tool of the same name never runs, and advertising its schema
+/// would fail every call's argument validation.
 pub fn build_surface(registry: &ToolRegistry, agent_specs: Vec<ToolSpec>) -> Vec<ToolSpec> {
-    let mut specs: Vec<ToolSpec> = registry
-        .specs()
+    let mut specs: Vec<ToolSpec> = agent_specs
         .into_iter()
-        .filter(|s| registry.get(&s.name).is_some_and(|t| t.advertised()))
+        .chain(
+            registry
+                .specs()
+                .into_iter()
+                .filter(|s| registry.get(&s.name).is_some_and(|t| t.advertised())),
+        )
         .chain(discover::runtime_owned_specs(registry))
-        .chain(agent_specs)
         .collect();
+    // Stable, so the dedup below keeps the first of each name.
     specs.sort_by(|a, b| a.name.cmp(&b.name));
     specs.dedup_by(|a, b| a.name == b.name);
     specs
@@ -150,6 +161,33 @@ mod tests {
         sorted.sort_unstable();
         sorted.dedup();
         assert_eq!(got, sorted, "name-sorted, no duplicates");
+    }
+
+    /// A route spec beats a registered tool of the same name: the executor
+    /// dispatches the route, so the model must see its schema (ADR-0266).
+    #[test]
+    fn a_route_spec_wins_over_a_registered_tool_of_its_name() {
+        let mut registry = ToolRegistry::new();
+        registry.register(Flagged("load_skill", true));
+        registry.register(Flagged("agent", true));
+        let routes = vec![
+            ToolSpec::with_schema(
+                "load_skill",
+                "served",
+                serde_json::json!({"type": "string"}),
+            ),
+            ToolSpec::with_schema("agent", "route", serde_json::json!({"type": "null"})),
+        ];
+        let specs = build_surface(&registry, routes.clone());
+        for route in routes {
+            let same: Vec<_> = specs.iter().filter(|s| s.name == route.name).collect();
+            assert_eq!(same.len(), 1, "{} once: {specs:?}", route.name);
+            assert_eq!(
+                same[0].schema, route.schema,
+                "{} is the route's",
+                route.name
+            );
+        }
     }
 
     /// The flag, not the name, decides: an unflagged `read` stays hidden.

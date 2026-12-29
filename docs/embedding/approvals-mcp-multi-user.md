@@ -214,9 +214,13 @@ seam implementations over it. Per seam:
   `skill::` namespaces and `load_skill`. The executor serves `load_skill`
   itself, ahead of any `load_skill` in the registry, so the two never
   disagree; the registry is never written, so engines sharing one
-  `SharedRegistry` each keep their own resolver (#998). `Engine::build`
-  advertises it; a bare executor's own surface must. `None` falls back to
-  the live registry. Keep it an in-memory lookup.
+  `SharedRegistry` each keep their own resolver
+  ([ADR-0266](../adr/0266-executor-served-load-skill.md), #998). `None`
+  falls back to the executor's `.live_skills(live)` (default empty) — set
+  it. `Engine::builder` with the default surface advertises `load_skill`;
+  with your own `tool_spec_resolver` or a bare `ToolExecutor`, keep a
+  `LoadSkillTool` (any variant) registered so it is advertised — the
+  executor shadows it at dispatch. Keep the resolver an in-memory lookup.
 
 ---
 
