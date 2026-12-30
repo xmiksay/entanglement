@@ -12,7 +12,6 @@ use std::collections::VecDeque;
 
 use tokio::sync::{broadcast, mpsc};
 
-use super::emit::emit_turn_error;
 use super::fork::PendingFork;
 use super::SessionCmd;
 use crate::holly::SeqCell;
@@ -31,13 +30,18 @@ pub(super) fn answer_leftovers(
 ) {
     let successor = fork.successor();
     let answer = |cmd: SessionCmd| {
+        // Error + Done only — no `Status { Error }`: the turn goes on in
+        // the successor, so the source must not read as a failed turn.
         if awaits_done(&cmd) {
-            emit_turn_error(
-                session,
+            seq.emit(events, |seq| OutEvent::Error {
+                session: session.clone(),
                 seq,
-                events,
-                format!("this session was compacted into {successor}; resend there"),
-            );
+                message: format!("this session was compacted into {successor}; resend there"),
+            });
+            seq.emit(events, |seq| OutEvent::Done {
+                session: session.clone(),
+                seq,
+            });
         }
     };
     stash.drain(..).for_each(answer);

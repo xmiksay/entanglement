@@ -273,8 +273,10 @@ queued behind an earlier compaction, or stashed behind a turn that
 overflowed — is answered on the source with an `Error` naming the successor
 plus a `Done`, right after its `Compacted` and before its `SessionEnded`;
 a closed or unknown id refuses one with an `Error` + `Done` too. **After
-`Compacted`, a source's later `Error`/`Done` only answer commands queued
-behind the fork, never the turn a head is following**: the turn goes on in
+`Compacted`, a source's later `Error`/`Done` only close the compaction op
+itself (a manual compaction's own `Done`) or answer commands queued behind
+the fork, never the turn a head is following** — a host waiting for its own
+`Compact` takes the first `Done` after its `Compacted`: the turn goes on in
 the successor, so a head waiting for it ignores them and follows
 `SessionStarted { predecessor }` (`skutter run` and the runtime's sub-agent
 answer collector do). The successor's records come after the source's

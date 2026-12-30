@@ -194,7 +194,9 @@ impl Tracker {
             OutEvent::Done { session, .. } => {
                 // A manual `/compact` closes its op with a `Done` too; that is
                 // the retiring source's bookkeeping, not a model turn ending.
-                if !self.compacted.contains(session) {
+                // Only for a session we track: a refused id's `Done` must not
+                // grow the set.
+                if !self.compacted.contains(session) && self.sessions.contains_key(session) {
                     self.ended_turn.insert(session.clone());
                 }
                 None

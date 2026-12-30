@@ -56,7 +56,8 @@ again, and fell back to the agent's static prompt.
    the turn it waited behind, or an earlier compaction) is never dropped:
    the source answers it with an `Error` naming the successor and a `Done`,
    then ends, before the successor is spawned. After `Compacted`, a
-   source's later `Error`/`Done` therefore only answer such queued commands,
+   source's later `Error`/`Done` therefore only close the compaction op
+   itself (its own `Done`) or answer such queued commands,
    never the turn a head follows: a head waiting for that turn's `Done`
    follows the successor and ignores them. A closed or unknown id refuses a
    compaction request with an `Error` + `Done` as well.
