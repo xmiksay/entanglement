@@ -8,7 +8,8 @@
 //! capability-class `deny` of the mode already shadows could never take
 //! effect, so [`apply`] rejects it loudly instead of loading a silent no-op:
 //! `research: allow: ["write(*)"]` names no class, yet every call it covers
-//! is a `write`-capable one `deny: [write]` refuses first. The caller
+//! is a `write`-capable one `deny: [write]` refuses first (a `script` rule
+//! there is accepted: the launch is read-graded, #1048). The caller
 //! supplies the capability resolver, which keeps this module free of a
 //! `ToolRegistry` dependency.
 
@@ -20,6 +21,7 @@ use serde::Deserialize;
 use super::rules::{capability_class, rule_tool_name};
 use super::{builtin, Mode, ModeTable};
 use crate::capability::Capability;
+use crate::tool_names::SCRIPT_TOOL;
 use entanglement_core::Permission;
 
 /// One mode's tuning entry from `config.yml`'s `modes:` block — the same
@@ -89,7 +91,9 @@ pub fn apply(
 /// (bare `write`), or it's a tool rule whose named tool carries that
 /// capability (`write(*)` names the literal tool `write`, resolved through
 /// `capability_of` — a scoped key never names a class). The deny wins every
-/// such call, so the rule could never take effect.
+/// such call, so the rule could never take effect. A `script` rule is
+/// judged on the capabilities its launch is graded on: `Read` alone in a
+/// mode that read-grades it.
 fn reject_if_weakens_class_deny(
     mode: &Mode,
     key: &str,
@@ -105,7 +109,15 @@ fn reject_if_weakens_class_deny(
         }
         return Ok(());
     }
-    if let Some(capabilities) = capability_of(rule_tool_name(key)) {
+    let tool = rule_tool_name(key);
+    // A read-graded `script` launch (#1048) is graded on `Read` alone, so a
+    // `script` rule takes effect wherever `read` is not class-denied.
+    let capabilities = if tool == SCRIPT_TOOL && mode.read_grades_scripts() {
+        Some([Capability::Read].as_slice())
+    } else {
+        capability_of(tool)
+    };
+    if let Some(capabilities) = capabilities {
         if capabilities.iter().any(|c| mode.rules.class_is_denied(*c)) {
             bail!(
                 "mode '{}': tuning rule '{key}' grants a capability class-denied in this mode — \
@@ -150,7 +162,7 @@ pub fn build_table(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mode::builtin;
+    use crate::mode::{builtin, Rules};
     use crate::tools::ArgKind;
 
     fn research() -> Mode {
@@ -228,30 +240,45 @@ mod tests {
             .expect_err("prompt widening must be guarded exactly like allow widening");
     }
 
-    /// ADR-0228: `research`/`plan` cannot be tuned to run scripts — `script`
-    /// carries the write capability their class deny forbids.
+    /// #1048: `research`/`plan` read-grade a `script` launch, so a
+    /// `script` rule takes effect there — `prompt: [script]` cards every
+    /// launch. A mode that class-denies `read` still rejects it: even a
+    /// read-graded launch is denied there.
     #[test]
-    fn research_and_plan_cannot_be_tuned_to_run_scripts() {
+    fn script_rules_take_effect_in_read_grading_modes() {
         let caps = |name: &str| match name {
             "script" => Some([Capability::Read, Capability::Write, Capability::Exec].as_slice()),
             other => capability_of(other),
         };
-        let bare = HashMap::from([(
-            "research".to_string(),
-            ModeTuning {
-                allow: vec!["script".to_string()],
-                ..Default::default()
-            },
-        )]);
-        assert!(build_table(&bare, &caps).is_err());
-        let scoped = HashMap::from([(
-            "plan".to_string(),
-            ModeTuning {
-                allow: vec!["script(scripts/*)".to_string()],
-                ..Default::default()
-            },
-        )]);
-        assert!(build_table(&scoped, &caps).is_err());
+        let tuned = |mode: &str, tuning: ModeTuning| {
+            build_table(&HashMap::from([(mode.to_string(), tuning)]), &caps)
+        };
+        let prompt = ModeTuning {
+            prompt: vec!["script".to_string()],
+            ..Default::default()
+        };
+        let table = tuned("research", prompt).expect("a script prompt takes effect");
+        let research = table.get("research").expect("research exists");
+        assert_eq!(
+            research.resolve("script", &[Capability::Read], None, ArgKind::None, None),
+            Permission::Ask
+        );
+        let scoped = ModeTuning {
+            allow: vec!["script(scripts/*)".to_string()],
+            ..Default::default()
+        };
+        tuned("plan", scoped).expect("a scoped script allow is accepted");
+
+        let no_read = Mode {
+            rules: Rules::from_lists(&["write".to_string(), "read".to_string()], &[], &[]),
+            ..research.clone()
+        };
+        let allow = ModeTuning {
+            allow: vec!["script".to_string()],
+            ..Default::default()
+        };
+        let err = apply(&no_read, &allow, &caps).expect_err("read is class-denied");
+        assert!(err.to_string().contains("script"), "{err}");
     }
 
     /// A scoped `*` rule names no tool; the class deny still wins every

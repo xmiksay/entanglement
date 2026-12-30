@@ -34,14 +34,20 @@ the module exists only when the `http` tool is registered
 Each `send` is one `http` tool call: permission argument
 `"{METHOD} {url}"` (normalized as sent) — `http(GET https://api.github.com/*)`
 allows reads only, `http(* https://api.github.com/*)` every method. A
-mode's class rules see each call by its method (`HttpTool::call_grading`,
-#1019): `GET`/`HEAD` as a **read**, every other method as a **write** — so
-a read-only mode (`allow: [read]`) lets a script fetch but denies a `POST`
-(`e.code == "denied"`); a rule on `exec` no longer reaches `http`. A
-`GET`/`HEAD` therefore takes **no body**: one set on the builder makes
-`send()` an `Err` with code `invalid`, and the `http` tool itself refuses
-such an input — no body leaves under a read's grade, though a `GET`'s
-URL (its query string) and headers still can carry data out (ADR-0269 §12). The builder keeps
+mode's class rules see each call by its method (`HttpTool::call_grading`):
+`GET`/`HEAD` with the direct `web_fetch` tool's capabilities
+(`http_tool::FETCH_CAPABILITIES`, `exec` — `skutter`'s `WebFetchTool`
+declares the same constant), every other method as a **write**
+([ADR-0273](../../adr/0273-read-graded-script-launch-and-model-only-repeat.md),
+amending ADR-0269 §12, which graded a `GET` as a read). Whatever a mode
+does to `web_fetch` it does to a script's `GET`: `build` and `auto` allow
+both, `research`/`plan` ask for both (a fetch is egress — a `GET`'s URL,
+query string included, and headers can carry data out — so no read-only
+mode lets one out with no card); a `read` allow no longer covers it, and
+a `POST` needs a `write` allow. A `GET`/`HEAD` takes **no body**, as
+`web_fetch` sends none: one set on the builder makes `send()` an `Err`
+with code `invalid`, and the `http` tool itself refuses such an input. An
+embedder's test run (read-only, #1042) refuses every `http` call. The builder keeps
 its url, headers and body as script values (under the run's memory limit)
 and copies them into the tool input only at `send()`. The
 `with_hop_check` and `with_max_bytes` semantics (ADR-0268) are unchanged. It rides

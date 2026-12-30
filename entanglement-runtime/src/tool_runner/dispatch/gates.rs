@@ -264,18 +264,24 @@ impl Dispatcher {
     }
 
     /// The refusal of an unattended `Ask` that does not park: it says that
-    /// the model's repeat asks the user (#1048) — from a script, that its
-    /// own retry does not, and a resolver's reason why the call needs
+    /// the model's repeat in this turn asks the user (#1048) — from a
+    /// script, that its own retry does not, and a direct repeat only when
+    /// the model can make the call itself (a script-only tool such as
+    /// `http` it cannot) — and a resolver's reason why the call needs
     /// asking at all (#968: it reaches outside the project root).
     fn unattended_refusal(&self, graded: &str, reason: Option<&AskReason>, via: Via<'_>) -> String {
         let why = reason.map_or_else(String::new, |w| format!(" ({})", w.text));
         let secs = self.limits.question_timeout;
         let ask = format!("ask the user for a one-time approval (waiting up to {secs}s)");
         let next = match via {
-            Via::Model => format!("repeating this call will {ask}"),
+            Via::Model => format!("repeating this call in this turn will {ask}"),
+            Via::Script(_) if script_only(&self.tools, graded) => format!(
+                "a retry inside this script is refused the same way; relaunching the script \
+                 in this turn will {ask}"
+            ),
             Via::Script(_) => format!(
                 "a retry inside this script is refused the same way; the model repeating the \
-                 call, or relaunching the script, will {ask}"
+                 call, or relaunching the script, in this turn will {ask}"
             ),
         };
         format!(
@@ -286,7 +292,8 @@ impl Dispatcher {
     }
 
     /// What makes a retry of `call` the same call (ADR-0247): the session
-    /// mode's named rule that graded it `Ask`, else its exact argument —
+    /// mode's named rule that graded it `Ask`, else its graded name and
+    /// exact argument —
     /// a default grade, or an `Ask` from elsewhere (an ancestor's clamp),
     /// keys on the argument as before.
     fn repeat_of(&self, call: &Call, arg: Option<&str>) -> run_limits::Repeat {
@@ -299,8 +306,10 @@ impl Dispatcher {
         });
         match rule {
             Some((key, Permission::Ask)) => run_limits::Repeat::Rule(key),
+            // The graded name: a script's `read_raw` refused, the model's
+            // direct `read` of the same path is the repeat.
             _ => run_limits::Repeat::Call {
-                tool: call.tool.clone(),
+                tool: tool.clone(),
                 arg: arg.map(str::to_string),
             },
         }
@@ -321,4 +330,13 @@ impl Dispatcher {
             untrusted,
         ) == Some(Permission::Allow)
     }
+}
+
+/// Whether the model cannot make a call graded as `graded` itself: a
+/// registered tool that is not advertised (`http`, a script-only read
+/// variant graded under its own name). An `mcp__*` tool is the model's
+/// through the `mcp` envelope; an unregistered name is not known to be
+/// script-only.
+fn script_only(tools: &ToolRegistry, graded: &str) -> bool {
+    !graded.starts_with("mcp__") && tools.get(graded).is_some_and(|t| !t.advertised())
 }

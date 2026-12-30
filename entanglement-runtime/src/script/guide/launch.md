@@ -15,9 +15,11 @@ Launching a script is permission-checked like any other tool call, on its
 
 In a read-only mode (one that denies writes, such as `research` or `plan`)
 you can still launch scripts, inline or by `path`: the launch is checked as
-a read, and every call inside is checked exactly as if you made it — a write
-fails with code `denied` (catch it like any error), and a trusted folder or
-"run all" allows nothing extra there.
+a read, and every call inside is checked exactly as if you made it, by that
+mode's rules — a write tool fails with code `denied` (catch it like any
+error), a command the mode allows runs as it would directly, and a trusted
+folder or "run all" allows nothing extra there (switching into such a mode
+mid-run drops "run all" too).
 
 A call inside a running script that needs approval **parks** the script on
 a card naming the call (`<tool> (script)`): nothing of that call has
@@ -29,10 +31,12 @@ mid-run forgets the run's approvals.
 
 In an **unattended** session (nobody watching to answer a card) a call that
 needs approval is not carded the first time: it fails at once with code
-`denied` and a message saying that repeating it will ask the user. Only
-**you** repeat: retrying the call inside the same script run fails the same
-way and asks nobody. Repeating that call yourself in the same turn — calling
-the tool directly, or launching the script again — parks a card that waits
-at most the session's question timeout; no answer by then is `denied` too,
-and the script continues with that `Err`. A call the mode denies outright
+`denied` and a message saying that repeating it in this turn will ask the
+user. Only **you** repeat: retrying the call inside the same script run
+fails the same way and asks nobody. Repeating that call yourself in the
+same turn — calling the tool directly, or launching the script again —
+parks a card that waits at most the session's question timeout; no answer
+by then is `denied` too, and the script continues with that `Err`. In a
+later turn the call starts over as a first refusal. A call you cannot make
+directly (`http`) is repeated only by launching the script again. A call the mode denies outright
 never asks, however often it is repeated.

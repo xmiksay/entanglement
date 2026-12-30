@@ -56,7 +56,7 @@ impl RequestBuilder {
     }
 
     /// The `http` tool's input. `GET`/`HEAD` take no body: they are graded
-    /// as reads, and a body would carry data out under a read's grade.
+    /// as a fetch, like `web_fetch`, which sends none (ADR-0273).
     fn input(self) -> Result<serde_json::Value, Error> {
         let mut headers = serde_json::Map::new();
         for (k, v) in &self.headers {
@@ -260,7 +260,7 @@ mod tests {
         );
     }
 
-    /// #1019: `GET`/`HEAD` grade as reads, so neither may carry a body.
+    /// #1019: `GET`/`HEAD` grade as a fetch, so neither may carry a body.
     #[test]
     fn a_get_or_head_body_is_refused_invalid() {
         for method in ["GET", "HEAD"] {

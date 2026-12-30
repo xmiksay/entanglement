@@ -40,7 +40,7 @@ async fn a_retry_inside_the_run_does_not_escalate() {
     let out = &seen.outputs[0];
     assert!(!out.contains("ran"), "{out}");
     assert_eq!(out.matches("relaunching the script").count(), 2, "{out}");
-    assert!(out.contains("will ask the user"), "{out}");
+    assert!(out.contains("in this turn will ask the user"), "{out}");
     assert!(!root.join("made.txt").exists());
 }
 
@@ -89,7 +89,7 @@ async fn a_direct_repeat_escalates() {
     )
     .await;
     assert!(
-        seen.outputs[0].contains("repeating this call will ask the user"),
+        seen.outputs[0].contains("repeating this call in this turn will ask the user"),
         "{:?}",
         seen.outputs
     );
@@ -109,4 +109,46 @@ async fn an_unanswered_escalation_is_a_refusal_the_script_continues_past() {
         seen.outputs
     );
     assert!(!root.join("made.txt").exists());
+}
+
+/// A script's `read_raw` (`fs::read_to_string`) refused, the model's direct
+/// `read` of the same path is the repeat: both grade as `read`.
+#[tokio::test]
+async fn a_direct_read_repeats_a_scripts_read_raw() {
+    let (_tmp, root) = fixture();
+    let script = inline(
+        r#"match fs::read_to_string("scripts/add.rn").await { Ok(_) => "ran", Err(e) => e.code }"#,
+    );
+    let read = serde_json::json!({"path": "scripts/add.rn"}).to_string();
+    let seen = run_calls(
+        &root,
+        &[("script", &script), ("read", &read)],
+        // Reads ask too.
+        Setup::new(
+            table(Permission::Ask, &["script"], &[], 60),
+            Launch::AskPerCommand,
+        ),
+    )
+    .await;
+    assert!(seen.outputs[0].contains("denied"), "{:?}", seen.outputs);
+    assert_eq!(seen.nested_cards.len(), 1, "{:?}", seen.nested_cards);
+    assert!(
+        seen.nested_cards[0].starts_with("read:"),
+        "{:?}",
+        seen.nested_cards
+    );
+}
+
+/// A script-only tool (`http`) has no direct repeat: its refusal offers
+/// only relaunching the script.
+#[tokio::test]
+async fn a_script_only_refusal_promises_no_direct_repeat() {
+    let (_tmp, root) = fixture();
+    let script = inline(
+        r#"match http::get("http://127.0.0.1:9/").await { Ok(_) => "ran", Err(e) => e.message }"#,
+    );
+    let seen = run(&root, &[&script], unattended(Launch::AskPerCommand, 60)).await;
+    let out = &seen.outputs[0];
+    assert!(out.contains("relaunching the script in this turn"), "{out}");
+    assert!(!out.contains("the model repeating"), "{out}");
 }

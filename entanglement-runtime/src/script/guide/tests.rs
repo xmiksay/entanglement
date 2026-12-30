@@ -342,6 +342,8 @@ fn the_launch_section_says_only_the_model_escalates() {
         "the script continues with that `Err`",
         "such as `research` or `plan`) you can still launch scripts",
         "a trusted folder or \"run all\" allows nothing extra there",
+        "repeating it in this turn will ask the user",
+        "is repeated only by launching the script again",
     ] {
         assert!(launch.contains(needle), "{needle}");
     }

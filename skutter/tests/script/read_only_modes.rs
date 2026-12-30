@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use entanglement_runtime::mode::ModeTable;
 
-use super::launch_harness::{fixture, run, Launch, Setup};
+use super::launch_harness::{fixture, run, run_calls, Launch, Setup};
 
 /// Reads a file, then tries a write and reports the refusal's code.
 const READ_THEN_WRITE: &str = r#"let src = host::read("scripts/add.rn").await?;
@@ -122,4 +122,35 @@ async fn build_still_cards_the_launch() {
     assert_eq!(seen.launch_cards.len(), 1, "{:?}", seen.cards);
     assert!(seen.nested_cards.is_empty(), "{:?}", seen.nested_cards);
     assert!(seen.outputs[0].contains("read:true"), "{:?}", seen.outputs);
+}
+
+/// ADR-0273: a script's `http` `GET` grades like the direct `web_fetch` —
+/// in `research` both park a card (no no-card egress); approved, the GET
+/// goes out (here refused by the SSRF guard, a tool error).
+#[tokio::test]
+async fn a_research_script_get_asks_like_web_fetch() {
+    let (_tmp, root) = fixture();
+    let get = inline(
+        r#"match http::get("http://127.0.0.1:9/").await { Ok(_) => "ran", Err(e) => e.code }"#,
+    );
+    let fetch = serde_json::json!({"url": "http://127.0.0.1:9/"}).to_string();
+    let seen = run_calls(
+        &root,
+        &[("script", &get), ("web_fetch", &fetch)],
+        builtin("research", Launch::AskPerCommand),
+    )
+    .await;
+    assert!(seen.launch_cards.is_empty(), "{:?}", seen.cards);
+    assert_eq!(seen.nested_cards.len(), 2, "{:?}", seen.nested_cards);
+    assert!(
+        seen.nested_cards[0].starts_with("http (script)"),
+        "{:?}",
+        seen.nested_cards
+    );
+    assert!(
+        seen.nested_cards[1].starts_with("web_fetch:"),
+        "{:?}",
+        seen.nested_cards
+    );
+    assert!(seen.outputs[0].contains("tool_error"), "{:?}", seen.outputs);
 }

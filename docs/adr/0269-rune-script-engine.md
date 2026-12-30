@@ -1,5 +1,5 @@
 # 0269. The script tool runs Rune: async bindings, a paused clock, a budget sandbox
-- Status: Proposed
+- Status: Proposed — Amended by ADR-0271, ADR-0272, ADR-0273
 - Date: 2026-12-30
 
 Amends [ADR-0260](0260-native-sandboxed-rhai-scripting.md) (the native

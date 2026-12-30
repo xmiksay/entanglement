@@ -57,7 +57,7 @@ One line per ADR.
 | [0266](0266-executor-served-load-skill.md) | The executor serves `load_skill` when a skill resolver is set | Proposed — Amended by ADR-0270 |
 | [0267](0267-request-mode-knob-and-configured-ladder.md) | `request_mode` is an embedder knob and widens along the configured ladder | Proposed |
 | [0268](0268-http-gate-hop-check-and-body-cap.md) | `HttpGate` takes an embedder hop check and a body cap | Proposed — Amended by ADR-0269 |
-| [0269](0269-rune-script-engine.md) | The script tool runs Rune: async bindings, a paused clock, a budget sandbox | Proposed — Amended by ADR-0271, ADR-0272 |
+| [0269](0269-rune-script-engine.md) | The script tool runs Rune: async bindings, a paused clock, a budget sandbox | Proposed — Amended by ADR-0271, ADR-0272, ADR-0273 |
 | [0270](0270-session-policy-snapshot.md) | One `SessionPolicy` snapshot per session, refreshed only on request | Proposed — Amended by ADR-0271, ADR-0272 |
 | [0271](0271-named-script-libraries.md) | Named script libraries replace the `skill::` namespace | Proposed — Amended by ADR-0272 |
 | [0272](0272-embedder-script-bindings.md) | Embedder script bindings: typed Rust functions graded at the seam | Proposed |

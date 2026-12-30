@@ -114,6 +114,16 @@ impl Mode {
         }
     }
 
+    /// Whether a `script` launch is **read-graded** here (#1048, ADR-0273):
+    /// a rule of this mode denies the `write` or the `exec` class (the
+    /// built-in `research`, `plan`). Only such a class rule decides — not
+    /// a `default: deny`, a bare `script` rule or a ceiling — so the launch
+    /// is then graded on [`Capability::Read`] alone and never force-allowed.
+    pub(crate) fn read_grades_scripts(&self) -> bool {
+        self.rules.class_is_denied(Capability::Write)
+            || self.rules.class_is_denied(Capability::Exec)
+    }
+
     /// Resolve the grade for one call under this mode. `capabilities` is the
     /// tool's own [`Capability`] slice ([`crate::capability::capability_of`]);
     /// `arg`/`workdir` scope a `tool(pattern)`/`tool{pattern}` rule
@@ -322,6 +332,30 @@ mod tests {
             ),
             Permission::Deny
         );
+    }
+
+    /// #1048: only a mode rule denying the `write` or `exec` class
+    /// read-grades a launch — not a `default: deny`, nor a bare `script`
+    /// or scoped write deny.
+    #[test]
+    fn only_a_write_or_exec_class_deny_read_grades_scripts() {
+        let table = ModeTable::builtin().expect("built-ins parse");
+        let grades = |name: &str| table.get(name).expect(name).read_grades_scripts();
+        assert!(grades("research") && grades("plan"));
+        assert!(!grades("build") && !grades("auto"));
+        let mode = |default, deny: &[&str]| Mode {
+            name: "m".to_string(),
+            default,
+            rules: Rules::from_lists(
+                &deny.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+                &[],
+                &[],
+            ),
+            limits: Limits::default(),
+        };
+        assert!(!mode(Permission::Deny, &[]).read_grades_scripts());
+        assert!(!mode(Permission::Allow, &["script", "write(src/*)"]).read_grades_scripts());
+        assert!(mode(Permission::Allow, &["exec"]).read_grades_scripts());
     }
 
     #[test]

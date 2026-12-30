@@ -10,9 +10,10 @@ application/json` unless you set one), and `.body_bytes(bytes)` takes
 takes no body.
 
 Each request is graded as `http` with the argument `"{METHOD} {url}"`;
-`GET`/`HEAD` grade as reads, every other method as a write (so a read-only
-mode refuses a `post`), and a rule can allow reads only:
-`http(GET https://api.github.com/*)`. Every
+`GET`/`HEAD` grade like the `web_fetch` tool (a network fetch: where a
+`web_fetch` asks, so does your `get`, as in a read-only mode), every
+other method as a write (so a read-only mode refuses a `post`), and a rule
+can allow fetches only: `http(GET https://api.github.com/*)`. Every
 redirect hop is graded the same way and stops the request if it would need
 approval. Private and loopback addresses are refused.
 

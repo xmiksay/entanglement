@@ -12,10 +12,10 @@ use super::background_follow::{any, approve, edit_card_on, no_card, until};
 use super::background_follow_mode::{engine, gate, wait_for_file, wait_on};
 use super::TempDir;
 
-type Modes = Arc<Mutex<HashMap<SessionId, String>>>;
+pub(super) type Modes = Arc<Mutex<HashMap<SessionId, String>>>;
 
 /// Move `session` to `mode` and wait until the executor folded it.
-async fn fold_mode(holly: &Holly, modes: &Modes, session: &SessionId, mode: &str) {
+pub(super) async fn fold_mode(holly: &Holly, modes: &Modes, session: &SessionId, mode: &str) {
     holly
         .send(InMsg::SetMode {
             session: session.clone(),

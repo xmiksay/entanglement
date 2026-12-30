@@ -92,7 +92,8 @@ pub(crate) fn default_answers(questions: &[Question]) -> Result<Vec<Vec<String>>
 /// amending ADR-0207 §11's "identical repeat"): the named mode rule that
 /// graded it (`bash(rm -r*)` — so `rm -r x` then `rm -r x 2>&1` is a
 /// repeat), else — a default grade — the grant-store's own exact
-/// `(tool, grading_arg)` key.
+/// `(tool, grading_arg)` key, `tool` being the graded name (#1048: a
+/// script's `read_raw` and a direct `read` are one call).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum Repeat {
     Rule(String),

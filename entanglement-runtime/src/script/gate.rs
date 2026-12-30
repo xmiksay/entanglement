@@ -17,12 +17,13 @@
 //!   for a script outside the project root), which the card shows and which
 //!   silence never approves.
 //!
-//! In a mode whose rules deny the write or exec class a script carries
-//! (`research`, `plan`) the launch is **read-graded** (#1048,
-//! [`read_graded`]): graded on its read capability alone and always run Ask
-//! per command — a trusted folder and **Run all** grant nothing there, so
-//! read-only is kept by grading each nested call, a write ending as a
-//! catchable `Err(denied)`.
+//! In a mode with a rule denying the write or exec class (`research`,
+//! `plan`) the launch is **read-graded** (#1048, [`read_graded`]): graded
+//! on its read capability alone and always run Ask per command — a trusted
+//! folder and **Run all** grant nothing there (a mid-run switch into such a
+//! mode drops them too, `follow_session`). Every nested call is graded by
+//! the mode's rules: a write tool is a catchable `Err(denied)`, and an exec
+//! the mode's own allow list admits runs as it would directly.
 //!
 //! The grade needs only the raw input, so it runs before the file is
 //! touched: a denied launch never opens it. A `path` script is then read
@@ -34,14 +35,13 @@
 
 use std::path::{Path, PathBuf};
 
-use entanglement_core::{AgentState, ApprovalKind, ApprovalScope, CardReason, Permission};
+use entanglement_core::{AgentState, ApprovalKind, ApprovalScope, CardReason};
 
 use crate::capability::Capability;
 use crate::policy::{deny_text, AskReason, Grade};
 use crate::seam::ApprovalDecision;
 use crate::tool_names::SCRIPT_TOOL;
 use crate::tool_runner::{grant_key, Dispatcher, Posture};
-use crate::tools::ArgKind;
 
 use super::input::{read_script, ScriptInput, Source};
 use super::Launch;
@@ -71,7 +71,7 @@ pub(super) async fn gate(
     let d = dispatcher;
     let root = launch_root(d, launch);
     let graded = graded_input(root, input);
-    let read_graded = read_graded(d);
+    let read_graded = read_graded(&d.mode_table, &d.mode);
     let caps: Option<&[Capability]> = read_graded.then_some(&[Capability::Read]);
     let (grade, arg) = d.grade_as(&d.tools, SCRIPT_TOOL, &graded, caps).await;
     let why = match grade {
@@ -116,14 +116,8 @@ pub(super) async fn gate(
     // A script that could not be read never runs, so no grant is recorded
     // for it (`record` below): its card offers `Once` alone.
     let once_only = source.is_err();
-    let choices = if read_graded {
-        format!(
-            "run it or reject — mode `{}` grades every call inside on its own (Run all is not honored)",
-            d.mode
-        )
-    } else {
-        "run all, ask per command, or reject".to_string()
-    };
+    let grantable = matches!(parsed.source, Source::Path(_)) && !once_only;
+    let choices = choices(grantable, read_graded, &d.mode);
     let reason = format!("{reason} — {choices}");
     match ask(d, request_id, &card, reason, card_reason, once_only).await {
         // Nobody answered within the mode's `question_timeout`: silence
@@ -156,19 +150,17 @@ pub(super) async fn gate(
     }
 }
 
-/// Whether the session's mode denies the write or the exec class a script
-/// carries (#1048: the built-in `research` and `plan` deny `write`): its
-/// launch is then graded on its read capability alone, runs Ask per command
-/// and is never force-allowed. The mode's own rules decide, so an agent's
-/// `disallowed_tools` or the ceiling denying `write` still refuses a launch
-/// in a mode that lets scripts write (a script carries write).
-fn read_graded(d: &Dispatcher) -> bool {
-    d.mode_table.get(&d.mode).is_some_and(|mode| {
-        [Capability::Write, Capability::Exec].iter().any(|c| {
-            let caps = std::slice::from_ref(c);
-            mode.resolve(SCRIPT_TOOL, caps, None, ArgKind::None, None) == Permission::Deny
-        })
-    })
+/// Whether the session's mode read-grades the launch
+/// ([`crate::mode::Mode::read_grades_scripts`], #1048: a rule of the mode
+/// denies the write or the exec class — the built-in `research`, `plan`):
+/// it is then graded on its read capability alone, runs Ask per command
+/// and is never force-allowed. The mode's own class rules decide, so an
+/// agent's `disallowed_tools` or the ceiling denying `write` still refuses
+/// a launch in a mode that lets scripts write (a script carries write).
+fn read_graded(mode_table: &crate::mode::ModeTable, mode: &str) -> bool {
+    mode_table
+        .get(mode)
+        .is_some_and(crate::mode::Mode::read_grades_scripts)
 }
 
 /// What a wider approval earns: the launch grant for the exact script path,
@@ -272,6 +264,25 @@ async fn ask(
     decision
 }
 
+/// What the launch card offers, in its reason text. A read-graded card
+/// honors no **Run all** (each call inside is graded by the mode), but its
+/// wider scopes still record a launch grant for a `path` script.
+fn choices(grantable: bool, read_graded: bool, mode: &str) -> String {
+    let grant = if grantable {
+        "a wider scope also grants this path's later launches"
+    } else {
+        "once only — no grant is recorded"
+    };
+    if read_graded {
+        format!(
+            "approve to run it or reject ({grant}) — mode `{mode}` grades every call inside \
+             on its own, so Run all is not honored"
+        )
+    } else {
+        format!("run all, ask per command, or reject ({grant})")
+    }
+}
+
 /// The approval card body: the source as a script, headed by its
 /// `path`/`args` as Rune comments, plus the resolver's reason for asking.
 /// The path is quoted (`{:?}`) — it is model-supplied, and a raw newline
@@ -366,6 +377,19 @@ mod tests {
             &root.join("other.rn"),
             "scripts/a.rn"
         ));
+    }
+
+    /// The card's reason names what an approval does: a read-graded one
+    /// honors no Run all, and only a readable `path` earns a grant.
+    #[test]
+    fn the_choices_say_what_an_approval_records() {
+        let ro = choices(true, true, "research");
+        assert!(ro.contains("Run all is not honored"), "{ro}");
+        assert!(ro.contains("grants this path"), "{ro}");
+        assert!(!ro.starts_with("run all"), "{ro}");
+        let inline = choices(false, false, "build");
+        assert!(inline.starts_with("run all, ask per command, or reject"));
+        assert!(inline.contains("no grant is recorded"), "{inline}");
     }
 
     /// An inline card always opens with the runtime's header, so source

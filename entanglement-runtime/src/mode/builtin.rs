@@ -524,8 +524,9 @@ mod tests {
     }
 
     /// Unenumerated commands, other tools and a `script` launch all run in
-    /// `auto`; `build` asks for a launch, `research`/`plan` deny it (their
-    /// class `write` deny covers a read+write+exec script).
+    /// `auto`; `build` asks for a launch. `research`/`plan` deny the full
+    /// read+write+exec set (their class `write` deny) — which is why the
+    /// launch gate read-grades it there instead (#1048).
     #[test]
     fn unenumerated_calls_run_in_auto_and_script_is_graded_per_mode() {
         let modes = modes().expect("built-ins parse");

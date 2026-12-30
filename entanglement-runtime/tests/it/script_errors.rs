@@ -184,19 +184,12 @@ async fn run_limits_are_not_catchable() {
     );
 }
 
-/// #1019: the `http` module grades by method — in a read-only mode a `GET`
-/// goes out (here refused only by the SSRF guard, a tool error) while a
-/// `POST` is denied as a write.
+/// ADR-0273 (amending #1019): the `http` module grades by method — a
+/// `GET`/`HEAD` as a fetch (`exec`, like `web_fetch`), so a mode allowing
+/// only reads denies it, one allowing `exec` lets it out (here refused only
+/// by the SSRF guard, a tool error); a `POST`/`DELETE` is a write either way.
 #[tokio::test]
-async fn http_get_is_a_read_and_post_a_write() {
-    // The session's mode (`build`), read-only: reads and scripts, nothing else.
-    let mode = Mode {
-        name: "build".to_string(),
-        default: Permission::Deny,
-        rules: Rules::from_lists(&[], &["read".to_string(), "script".to_string()], &[]),
-        limits: Limits::default(),
-    };
-    let table = Arc::new(ModeTable::new(vec![mode]).unwrap());
+async fn http_get_grades_as_a_fetch_and_post_as_a_write() {
     let script = r#"
         fn code(r) { match r { Ok(_) => "ok", Err(e) => e.code } }
         [
@@ -205,17 +198,40 @@ async fn http_get_is_a_read_and_post_a_write() {
             code(http::Client::new().post("http://127.0.0.1:9/").body("x").send().await),
             code(http::Client::new().delete("http://127.0.0.1:9/").send().await),
         ]"#;
-    let holly = crate::script_bindings::spawn_with_http(
-        ToolRegistry::new(),
-        table,
-        vec![
-            script_call("r1", serde_json::json!({ "script": script })),
-            done_text(),
-        ],
-    );
-    let sid = SessionId::new("s1");
-    let sub = holly.subscribe();
-    holly.send(InMsg::prompt(sid.clone(), "go")).await.unwrap();
-    let out = output(&collect(sub, &sid).await).unwrap_or_default();
-    assert_eq!(out, r#"=> ["tool_error","tool_error","denied","denied"]"#);
+    for (allow, want) in [
+        (
+            &["read", "script"][..],
+            r#"=> ["denied","denied","denied","denied"]"#,
+        ),
+        (
+            &["read", "script", "exec"][..],
+            r#"=> ["tool_error","tool_error","denied","denied"]"#,
+        ),
+    ] {
+        // The session's mode (`build`): the allow list, nothing else.
+        let mode = Mode {
+            name: "build".to_string(),
+            default: Permission::Deny,
+            rules: Rules::from_lists(
+                &[],
+                &allow.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+                &[],
+            ),
+            limits: Limits::default(),
+        };
+        let table = Arc::new(ModeTable::new(vec![mode]).unwrap());
+        let holly = crate::script_bindings::spawn_with_http(
+            ToolRegistry::new(),
+            table,
+            vec![
+                script_call("r1", serde_json::json!({ "script": script })),
+                done_text(),
+            ],
+        );
+        let sid = SessionId::new("s1");
+        let sub = holly.subscribe();
+        holly.send(InMsg::prompt(sid.clone(), "go")).await.unwrap();
+        let out = output(&collect(sub, &sid).await).unwrap_or_default();
+        assert_eq!(out, want, "{allow:?}");
+    }
 }

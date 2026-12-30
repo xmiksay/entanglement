@@ -5,7 +5,8 @@
 //! session's mode per call (ADR-0243).
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use entanglement_core::SessionId;
@@ -29,6 +30,9 @@ pub(crate) struct ScriptCall {
     /// A `background: true` run (#637): no session state transitions.
     pub detached: bool,
     posture: Posture,
+    /// The session switched into a mode that read-grades scripts (#1048):
+    /// a Run all / trusted posture no longer force-allows anything.
+    demoted: AtomicBool,
     /// The script's wall clock — paused while a nested call's card parks
     /// (#1019).
     pub(crate) clock: Arc<crate::script::RunClock>,
@@ -62,13 +66,14 @@ impl ScriptCall {
             denied: Mutex::default(),
             detached,
             posture,
+            demoted: AtomicBool::new(false),
             clock,
         }
     }
 
     /// Force-allow this run's nested calls. Explicit denies still win.
     pub(crate) fn run_all(&self) -> bool {
-        matches!(self.posture, Posture::RunAll | Posture::Trusted)
+        matches!(self.posture, Posture::RunAll | Posture::Trusted) && !self.is_demoted()
     }
 
     /// An embedder's test run ([`Posture::Test`]).
@@ -77,7 +82,19 @@ impl ScriptCall {
     }
 
     pub(crate) fn trusted(&self) -> bool {
-        self.posture == Posture::Trusted
+        self.posture == Posture::Trusted && !self.is_demoted()
+    }
+
+    /// Drop a Run all / trusted posture to Ask per command for the rest of
+    /// the run: the session moved into a mode that read-grades a launch,
+    /// where neither is ever granted (#1048). One way — the posture
+    /// answered a card of a mode that no longer applies.
+    pub(crate) fn demote(&self) {
+        self.demoted.store(true, Ordering::Relaxed);
+    }
+
+    fn is_demoted(&self) -> bool {
+        self.demoted.load(Ordering::Relaxed)
     }
 
     pub(super) fn was_approved(&self, tool: &str, input: &str) -> bool {
@@ -112,7 +129,8 @@ impl ScriptCall {
     pub(super) fn first_denial(&self, repeat: &Repeat) -> bool {
         self.denied
             .lock()
-            .is_ok_and(|mut set| set.insert(repeat.clone()))
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(repeat.clone())
     }
 
     pub(super) fn approve(&self, tool: &str, input: &str) {
@@ -130,7 +148,8 @@ impl Dispatcher {
     /// it, so only a detached run switches. Every run then follows its
     /// ancestors' compactions as the executor's chain does, re-reads its
     /// session's mode and limits, and forgets the run's approvals on a mode
-    /// change (ADR-0243). Between calls, never mid-call, so a call
+    /// change (ADR-0243) — and its Run all / trusted posture when the new
+    /// mode read-grades a launch (#1048). Between calls, never mid-call, so a call
     /// already graded or parked as the predecessor finishes as it began
     /// (ADR-0238 moves its card).
     pub(crate) fn follow_session(&mut self, script: &ScriptCall) -> Option<SessionId> {
@@ -169,6 +188,14 @@ impl Dispatcher {
             if mode != self.mode {
                 // Approved under the old mode; the new one grades afresh.
                 script.forget_approvals();
+                // A read-graded mode never force-allows a run (#1048).
+                let table = &self.mode_table;
+                if table
+                    .get(&mode)
+                    .is_some_and(crate::mode::Mode::read_grades_scripts)
+                {
+                    script.demote();
+                }
                 self.limits = self
                     .mode_table
                     .get(&mode)
@@ -302,6 +329,21 @@ mod tests {
         assert!(sc.was_approved("edit", r#"{"path":"a"}"#));
         assert!(!sc.was_approved("edit", r#"{"path":"b"}"#));
         assert!(!sc.was_approved("write", r#"{"path":"a"}"#));
+    }
+
+    /// #1048: a switch into a read-grading mode drops a force-allowing
+    /// posture for good; a test run never had one.
+    #[tokio::test]
+    async fn a_demoted_run_force_allows_nothing() {
+        for posture in [Posture::RunAll, Posture::Trusted] {
+            let sc = ScriptCall::new(false, posture, clock(5));
+            assert!(sc.run_all());
+            sc.demote();
+            assert!(!sc.run_all() && !sc.trusted(), "{posture:?}");
+        }
+        let test = ScriptCall::new(false, Posture::Test, clock(5));
+        test.demote();
+        assert!(test.testing() && !test.run_all());
     }
 
     /// #1048: only a run's first refusal of a call may escalate.

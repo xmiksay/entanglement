@@ -1,6 +1,8 @@
 //! `http` — the tool behind a script's `http` module (ADR-0227, #1019). Registered, never advertised: a script reaches it,
-//! graded as `Exec` on `"{METHOD} {url}"` through the same dispatch seam as
-//! every other binding, and it rides `web_fetch`'s SSRF-guarded client.
+//! graded on `"{METHOD} {url}"` through the same dispatch seam as every
+//! other binding — a `GET`/`HEAD` as a fetch (`exec`, like `web_fetch`),
+//! any other method as a write — and it rides `web_fetch`'s SSRF-guarded
+//! client.
 //!
 //! Hidden credentials: `config.yml` `http_auth:` (user layer only) maps a
 //! host to headers/cookies, injected here at send time — over https, on the
@@ -41,6 +43,11 @@ const RESERVED_HEADERS: &[&str] = &[
     "x-forwarded-host",
 ];
 
+/// The capabilities a `GET`/`HEAD` is graded with: those of a network
+/// fetch — the direct `web_fetch` tool's (`skutter`'s, outbound network
+/// graded like `curl`, #736). A fetch is egress, never a plain read.
+pub const FETCH_CAPABILITIES: &[Capability] = &[Capability::Exec];
+
 pub struct HttpTool {
     fetcher: WebFetcher,
     gate: Arc<HttpGate>,
@@ -79,15 +86,17 @@ impl Tool for HttpTool {
         &[Capability::Exec]
     }
 
-    /// #1019: graded by its method — `GET`/`HEAD` as a read, any other as
-    /// a write — so a read-only mode lets a script fetch but not post. An
-    /// input with no readable method keeps the tool's own `exec`.
+    /// Graded by its method (#1019, ADR-0273): `GET`/`HEAD` as
+    /// [`FETCH_CAPABILITIES`] — what the direct `web_fetch` tool carries, so
+    /// whatever a mode does to a fetch it does to a script's `GET` (no
+    /// no-card egress in `research`/`plan`) — any other method as a write.
+    /// An input with no readable method keeps the tool's own `exec`.
     fn call_grading(&self, input: &str) -> Option<CallGrading> {
         let value: serde_json::Value = serde_json::from_str(input).ok()?;
         let method =
             entanglement_core::web_fetch::parse_method(value.get("method")?.as_str()?).ok()?;
         let capabilities: &'static [Capability] = match method.as_str() {
-            "GET" | "HEAD" => &[Capability::Read],
+            "GET" | "HEAD" => FETCH_CAPABILITIES,
             _ => &[Capability::Write],
         };
         Some(CallGrading {
@@ -169,8 +178,8 @@ impl HttpTool {
         // Hop 0 meets the embedder's check only once the SSRF guard passed
         // it (the dispatcher already graded it), as every redirect hop does.
         let method = parse_method(&input.method).map_err(|e| anyhow::anyhow!("http: {e}"))?;
-        // Graded as a read (`call_grading`), a GET/HEAD must not carry data
-        // out in a body.
+        // A GET/HEAD is graded as a fetch (`call_grading`), like `web_fetch`,
+        // which sends no body: it must not carry data out in one.
         if input.body.is_some() && matches!(method.as_str(), "GET" | "HEAD") {
             bail!("http: a {method} request takes no body — send it with POST/PUT/PATCH");
         }
@@ -387,14 +396,15 @@ mod tests;
 mod grading_tests {
     use super::*;
 
-    /// #1019: `GET`/`HEAD` grade as a read, every other method as a write,
-    /// under the tool's own name; no readable method keeps `exec`.
+    /// ADR-0273: `GET`/`HEAD` grade as a fetch (`exec`, like `web_fetch`),
+    /// every other method as a write, under the tool's own name; no
+    /// readable method keeps `exec`.
     #[test]
     fn the_method_picks_the_graded_capability() {
         let t = tool();
         for (method, cap) in [
-            ("GET", Capability::Read),
-            ("head", Capability::Read),
+            ("GET", Capability::Exec),
+            ("head", Capability::Exec),
             ("POST", Capability::Write),
             ("PUT", Capability::Write),
             ("PATCH", Capability::Write),
@@ -414,7 +424,7 @@ mod grading_tests {
         assert!(t.call_grading("not json").is_none());
     }
 
-    /// #1019: graded as a read, a GET/HEAD may carry no body — the tool
+    /// #1019: a GET/HEAD may carry no body (a fetch sends none) — the tool
     /// refuses it before anything is sent.
     #[tokio::test]
     async fn a_get_or_head_with_a_body_is_refused() {

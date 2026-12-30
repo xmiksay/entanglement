@@ -83,6 +83,9 @@ mod background_follow_live;
 // ADR-0243: every script run re-reads its session's mode per call.
 #[path = "script/script_live_authority.rs"]
 mod script_live_authority;
+// #1048: a switch into a read-grading mode drops a run's Run all.
+#[path = "script/mode_switch_posture.rs"]
+mod mode_switch_posture;
 // #884: a card parked after its session retired still gets a real seq.
 #[path = "script/background_retired.rs"]
 mod background_retired;

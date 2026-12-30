@@ -9,8 +9,9 @@
 //! an outbound request to a model-chosen URL is an outward effect (a query
 //! string can carry data out). `Exec` is what every other outbound-network
 //! tool already declares (`bash`, `http`), so the built-in modes grade
-//! `web_fetch` exactly like `curl` with no new rule entries: `build` allows
-//! it, every other mode prompts. A user who wants unprompted docs lookups
+//! `web_fetch` exactly like `curl` with no new rule entries: `build` and
+//! `auto` allow it, `research`/`plan` prompt. A script's `http` `GET`/`HEAD`
+//! grades with the same capabilities (ADR-0273). A user who wants unprompted docs lookups
 //! adds an argument-scoped rule such as `web_fetch(https://docs.rs/*)`.
 //!
 //! Every redirect hop is graded exactly like the initial URL (#808,
@@ -75,8 +76,10 @@ impl Tool for WebFetchTool {
         Cow::Borrowed(WEB_FETCH_TOOL)
     }
 
+    /// A script's `http` `GET`/`HEAD` grades with these same capabilities
+    /// (ADR-0273), so a mode treats both fetches alike.
     fn capabilities(&self) -> &'static [Capability] {
-        &[Capability::Exec]
+        entanglement_runtime::http_tool::FETCH_CAPABILITIES
     }
 
     fn advertised(&self) -> bool {
