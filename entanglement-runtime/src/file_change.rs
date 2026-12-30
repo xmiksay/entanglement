@@ -81,8 +81,22 @@ pub async fn capture_and_emit<F>(holly: &Holly, session: &SessionId, fut: F) -> 
 where
     F: Future,
 {
+    capture_and_emit_if(true, holly, session, fut).await
+}
+
+/// [`capture_and_emit`], emitting only when `emit`: an embedder's script
+/// test run (#1042) writes no record into the session's log.
+pub(crate) async fn capture_and_emit_if<F>(
+    emit: bool,
+    holly: &Holly,
+    session: &SessionId,
+    fut: F,
+) -> F::Output
+where
+    F: Future,
+{
     let (out, rec) = capture(fut).await;
-    if let Some(rec) = rec {
+    if let Some(rec) = rec.filter(|_| emit) {
         holly.emit_for_session(session, |seq| rec.into_event(session.clone(), seq));
     }
     out

@@ -54,13 +54,45 @@ async fn args_are_bound_and_a_fresh_copy() {
     assert_eq!(ran.result.unwrap(), r#"[4,["a",null]]"#);
 }
 
-/// #1019: `print`/`println` exist and go nowhere — the result is the value.
+/// #1019: `print`/`println`/`dbg` exist and go nowhere — the result is
+/// the value.
 #[tokio::test]
 async fn print_and_println_are_discarded() {
-    let out = bare(r#"print("a"); println("b"); println!("c {}", 1); 0"#)
+    let out = bare(r#"print("a"); println("b"); println!("c {}", 1); dbg!(2); 0"#)
         .await
         .unwrap();
     assert_eq!(out, "0");
+}
+
+/// #1042: a test run captures them, `dbg` as JSON where it can, up to a cap.
+#[tokio::test]
+async fn a_test_run_captures_print_and_dbg() {
+    let printed = crate::script::context::Printed::default();
+    let h = Harness {
+        printed: Some(printed.clone()),
+        ..Harness::default()
+    };
+    let ran = h
+        .run(
+            r#"print("a"); println("b"); println!("c {}", 1); dbg!(#{k: [1]}, "s"); 0"#,
+            |_, _| Ok(String::new()),
+        )
+        .await;
+    assert_eq!(ran.result.unwrap(), "0");
+    assert_eq!(
+        printed.take(),
+        ("ab\nc 1\n{\"k\":[1]}\n\"s\"\n".to_string(), false)
+    );
+    let ran = h
+        .run(
+            r#"let s = String::new(); for _ in 0..40000 { s.push_str("é"); } print(s); print("x"); 1"#,
+            |_, _| Ok(String::new()),
+        )
+        .await;
+    assert_eq!(ran.result.unwrap(), "1");
+    let (out, cut) = printed.take();
+    assert!(cut);
+    assert!(out.len() <= crate::script::context::MAX_PRINTED && out.ends_with('é'));
 }
 
 /// #1019: the instruction budget ends a runaway loop.

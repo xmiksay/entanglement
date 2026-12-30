@@ -25,8 +25,8 @@ pub(super) fn format_output(ended: Ended, tools: &ToolRegistry) -> (String, bool
 /// `truncate_head_tail`.
 pub(super) fn result_line(ended: Ended, tools: &ToolRegistry) -> (String, bool) {
     match ended {
-        Ended::Value(value) => (format!("=> {value}"), false),
-        Ended::Error { text, names } => {
+        Ended::Value(value) => (format!("=> {}", value.text), false),
+        Ended::Error { text, names, .. } => {
             let hint = if names {
                 spec::binding_hint(tools)
             } else {

@@ -25,6 +25,31 @@ pub(super) struct Compiled {
     pub(super) sources: Sources,
 }
 
+/// A refused compile: the rendered diagnostics (with any library notes),
+/// and each fatal one inside the script as its byte range there with its
+/// message — what a check (#1042) reports.
+pub(super) struct Rejected {
+    pub(super) text: String,
+    pub(super) faults: Vec<(Range<usize>, String)>,
+    /// Why each library the diagnostics name was left out.
+    pub(super) notes: Vec<String>,
+}
+
+impl From<String> for Rejected {
+    fn from(text: String) -> Self {
+        Self {
+            text,
+            faults: Vec::new(),
+            notes: Vec::new(),
+        }
+    }
+}
+
+/// The run text's head: the `args` prefix, the script, a newline.
+fn head(script: &str) -> String {
+    format!("let args = {ARGS_FN}(); {script}\n")
+}
+
 /// Compile `script` plus `libs` against `ctx`. The script is parsed alone
 /// first: its own syntax error is reported as is, never blamed on a
 /// library spliced after it. A library whose name the script defines at
@@ -34,14 +59,32 @@ pub(super) struct Compiled {
 /// a broken library costs only the scripts that call it. `Err` is the
 /// rendered diagnostics, with a note for each left-out library the error
 /// names.
-pub(super) fn compile(ctx: &Context, script: &str, libs: &[Library]) -> Result<Compiled, String> {
+pub(super) fn compile(ctx: &Context, script: &str, libs: &[Library]) -> Result<Compiled, Rejected> {
     // No newline after the prefix: line 1 of the error snippets stays the
     // script's line 1 (only its columns shift by the prefix). Rune's script
     // mode takes no `//!` inner docs anywhere in a body, prefix or not.
-    let head = format!("let args = {ARGS_FN}(); {script}\n");
+    let head = head(script);
     super::nesting::check_run(&head)?;
+    // Where the script's own bytes sit in every run text.
+    let at = head.len() - script.len() - 1;
+    let own = |faults: Vec<(Range<usize>, String)>| -> Vec<_> {
+        faults
+            .into_iter()
+            .filter(|(r, _)| r.start >= at && r.start <= at + script.len())
+            .map(|(r, why)| {
+                (
+                    r.start - at..r.end.min(at + script.len()).max(r.start) - at,
+                    why,
+                )
+            })
+            .collect()
+    };
     let Ok(defined) = super::paths::root_items(&head) else {
-        return build(ctx, head).map_err(|failure| failure.text);
+        return build(ctx, head).map_err(|failure| Rejected {
+            text: failure.text,
+            faults: own(failure.at),
+            notes: Vec::new(),
+        });
     };
     let mut dropped: Vec<(String, String)> = Vec::new();
     let mut kept: Vec<&Library> = Vec::new();
@@ -60,7 +103,8 @@ pub(super) fn compile(ctx: &Context, script: &str, libs: &[Library]) -> Result<C
         }
     }
     loop {
-        let (text, ranges) = assemble(&head, &kept);
+        let (text, placed) = assemble(&head, &kept);
+        let ranges: Vec<_> = placed.into_iter().map(|(whole, _)| whole).collect();
         // Every part was checked as it came in; this bounds the whole, so no
         // path reaches Rune's recursive parser with a source it overflows on.
         super::nesting::check_run(&text)?;
@@ -69,23 +113,31 @@ pub(super) fn compile(ctx: &Context, script: &str, libs: &[Library]) -> Result<C
             Err(failure) => failure,
         };
         let bad: Vec<usize> = (0..kept.len())
-            .filter(|&i| failure.at.iter().any(|(at, _)| ranges[i].contains(at)))
+            .filter(|&i| failure.at.iter().any(|(r, _)| ranges[i].contains(&r.start)))
             .collect();
         if bad.is_empty() {
             let mut text = failure.text;
-            let named: Vec<_> = dropped.iter().filter(|(n, _)| mentions(&text, n)).collect();
-            for (_, note) in named {
+            let notes: Vec<String> = dropped
+                .into_iter()
+                .filter(|(n, _)| mentions(&text, n))
+                .map(|(_, note)| note)
+                .collect();
+            for note in &notes {
                 text.push('\n');
                 text.push_str(note);
             }
-            return Err(text);
+            return Err(Rejected {
+                text,
+                faults: own(failure.at),
+                notes,
+            });
         }
         for &i in bad.iter().rev() {
             let lib = kept.remove(i);
             let reasons: Vec<&str> = failure
                 .at
                 .iter()
-                .filter(|(at, _)| ranges[i].contains(at))
+                .filter(|(r, _)| ranges[i].contains(&r.start))
                 .map(|(_, why)| why.as_str())
                 .collect();
             if crate::log_once::first(&format!("library-compile\0{}\0{reasons:?}", lib.name)) {
@@ -107,8 +159,9 @@ pub(super) fn compile(ctx: &Context, script: &str, libs: &[Library]) -> Result<C
 }
 
 /// The run's text — `head`, the prefixed script, then each library as its
-/// `mod` — and each library's byte range in it.
-fn assemble(head: &str, libs: &[&Library]) -> (String, Vec<Range<usize>>) {
+/// `mod` — and each library's byte range in it, with where its own source
+/// starts.
+fn assemble(head: &str, libs: &[&Library]) -> (String, Vec<(Range<usize>, usize)>) {
     let mut text = head.to_string();
     let mut ranges = Vec::with_capacity(libs.len());
     for lib in libs {
@@ -124,22 +177,20 @@ fn assemble(head: &str, libs: &[&Library]) -> (String, Vec<Range<usize>>) {
             .map(|other| format!("use crate::{};\n", other.name))
             .collect();
         let start = text.len() + 1;
-        text.push_str(&format!(
-            "\nmod {} {{\n{uses}{}\n}}",
-            lib.name,
-            lib.source()
-        ));
-        ranges.push(start..text.len());
+        text.push_str(&format!("\nmod {} {{\n{uses}", lib.name));
+        let source = text.len();
+        text.push_str(&format!("{}\n}}", lib.source()));
+        ranges.push((start..text.len(), source));
         text.push('\n');
     }
     (text, ranges)
 }
 
 /// A failed compile: the rendered diagnostics, and where each fatal one
-/// points (a byte offset into the run's text) with its message.
+/// points (a byte range of the run's text) with its message.
 struct Failure {
     text: String,
-    at: Vec<(usize, String)>,
+    at: Vec<(Range<usize>, String)>,
 }
 
 fn build(ctx: &Context, text: String) -> Result<Compiled, Failure> {
@@ -173,7 +224,7 @@ fn build(ctx: &Context, text: String) -> Result<Compiled, Failure> {
 }
 
 /// Where each fatal diagnostic points, with its message.
-fn error_offsets(diagnostics: &Diagnostics) -> Vec<(usize, String)> {
+fn error_offsets(diagnostics: &Diagnostics) -> Vec<(Range<usize>, String)> {
     use rune::ast::Spanned;
     let mut at = Vec::new();
     for diagnostic in diagnostics.diagnostics() {
@@ -181,23 +232,72 @@ fn error_offsets(diagnostics: &Diagnostics) -> Vec<(usize, String)> {
             continue;
         };
         match fatal.kind() {
-            FatalDiagnosticKind::CompileError(e) => {
-                at.push((e.span().range().start, e.to_string()))
-            }
+            FatalDiagnosticKind::CompileError(e) => at.push((e.span().range(), e.to_string())),
             FatalDiagnosticKind::LinkError(LinkerError::MissingFunction {
                 hash, spans, ..
             }) => {
                 let why = format!("missing function {hash}");
-                at.extend(
-                    spans
-                        .iter()
-                        .map(|(span, _)| (span.range().start, why.clone())),
-                );
+                at.extend(spans.iter().map(|(span, _)| (span.range(), why.clone())));
             }
             _ => {}
         }
     }
     at
+}
+
+/// A library check (#1042): `lib`, then the libraries it reaches
+/// (`others`), compiled as a run that calls it would. `Err` holds each
+/// fatal diagnostic inside `lib` as its byte range in `lib`'s source with
+/// its message, and each other library one points into, by name, with the
+/// rendered diagnostics.
+pub(super) fn compile_library(
+    ctx: &Context,
+    lib: &Library,
+    others: &[Library],
+) -> Result<(), LibraryRejected> {
+    let libs: Vec<&Library> = std::iter::once(lib).chain(others).collect();
+    let (text, placed) = assemble(&head(""), &libs);
+    super::nesting::check_run(&text).map_err(|text| LibraryRejected {
+        text,
+        own: Vec::new(),
+        others: Vec::new(),
+    })?;
+    let Err(failure) = build(ctx, text) else {
+        return Ok(());
+    };
+    let (whole, source) = placed[0].clone();
+    let len = lib.source().len();
+    let own = failure
+        .at
+        .iter()
+        .filter(|(r, _)| whole.contains(&r.start) && r.start >= source)
+        .map(|(r, why)| {
+            let start = (r.start - source).min(len);
+            (
+                start..(r.end.saturating_sub(source)).clamp(start, len),
+                why.clone(),
+            )
+        })
+        .collect();
+    let others = libs
+        .iter()
+        .zip(&placed)
+        .skip(1)
+        .filter(|(_, (w, _))| failure.at.iter().any(|(r, _)| w.contains(&r.start)))
+        .map(|(l, _)| l.name.clone())
+        .collect();
+    Err(LibraryRejected {
+        text: failure.text,
+        own,
+        others,
+    })
+}
+
+/// [`compile_library`]'s refusal.
+pub(super) struct LibraryRejected {
+    pub(super) text: String,
+    pub(super) own: Vec<(Range<usize>, String)>,
+    pub(super) others: Vec<String>,
 }
 
 /// A script is one file (ADR-0228): `mod name;` loads nothing, whatever

@@ -70,6 +70,11 @@ impl Error {
         &self.message
     }
 
+    /// `e.code`, one of [`Code`]'s names.
+    pub(crate) fn code_str(&self) -> &str {
+        &self.code
+    }
+
     #[cfg(test)]
     pub(crate) fn code(&self) -> Code {
         [

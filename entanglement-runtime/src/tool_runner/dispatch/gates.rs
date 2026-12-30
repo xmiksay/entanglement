@@ -98,6 +98,21 @@ impl Dispatcher {
                 return Some(Cleared::Run);
             }
         }
+        // A test run (#1042) parks nothing and touches no approval state:
+        // what would ask is refused; an explicit `http(...)` allow runs, as
+        // unattended.
+        if matches!(via, Via::Script(sc) if sc.testing()) {
+            let runs =
+                perm == Permission::Allow && (host.is_none() || self.explicit_http_allow(&arg));
+            return Some(if runs {
+                Cleared::Run
+            } else {
+                Cleared::Refused(
+                    Declined::Denied,
+                    format!("tool `{graded}` needs approval — a test run never asks"),
+                )
+            });
+        }
         let unattended = run_limits::unattended(&self.limits, &self.attendance, &self.chain);
         if let Some(host) = &host {
             if unattended {

@@ -17,6 +17,7 @@ This module is split into the pages below, one per seam; each stays under the 40
 | [script-http](gates/script-http.md) | §8 — Script `http` module & credentials |
 | [script-launch](gates/script-launch.md) | §8 — Script launch, trust & background runs |
 | [script-guide](gates/script-guide.md) | §8 — The scripting guide skill as data (`script::guide_skill`), the skill tools' descriptions |
+| [script-check](gates/script-check.md) | §8 — Script check & test run: an embedder compiles a script or library without running it, or runs one against a session and reads its prints |
 | [hooks-and-seams](gates/hooks-and-seams.md) | §9 — Lifecycle hooks & pluggable policy seams |
 | [session-policy](gates/session-policy.md) | §9 — The per-session policy snapshot: skills, MCP scope, libraries, binding sets, limits; refresh |
 | [mcp](gates/mcp.md) | §10 — MCP client: transports, OAuth, scopes & proxy |

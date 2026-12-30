@@ -57,8 +57,11 @@ pub use call_grader::grade_in_scope;
 mod builder;
 mod inputs;
 mod lifecycle;
+// The engine handle's script checks and test runs (#1042).
+mod probe;
 pub use builder::{ToolExecutor, ToolExecutorBuilder};
 pub use inputs::DiscoverySurface;
+pub(crate) use probe::Probe;
 
 use crate::cancel::{CancelAllOnDrop, CancelRegistry};
 use crate::run_limits;
@@ -140,7 +143,10 @@ fn spawn_executor(b: ToolExecutorBuilder) -> tokio::task::JoinHandle<()> {
         request_mode: _,
         script,
         mode_ladder,
+        probes,
     } = b;
+    // A bare executor serves no probe: a closed channel ends its arm.
+    let probes = probes.unwrap_or_else(|| tokio::sync::mpsc::unbounded_channel().1);
     // Unset is the built-in ladder; an explicit empty one stays empty, so
     // nothing widens — core's own reading of an empty ladder.
     let mode_ladder =
@@ -346,6 +352,6 @@ fn spawn_executor(b: ToolExecutorBuilder) -> tokio::task::JoinHandle<()> {
         };
         background::spawn_file_change_listener(&mut background, &ctx);
         background::spawn_decision_router(&mut background, inbound, &ctx);
-        lifecycle::run(sub, resumes, &ctx, &active).await;
+        lifecycle::run(sub, resumes, probes, &ctx, &active).await;
     })
 }

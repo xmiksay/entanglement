@@ -85,6 +85,7 @@ impl ToolExecutorBuilder {
             request_mode: true,
             script: true,
             mode_ladder: None,
+            probes: None,
         }
     }
 
@@ -92,9 +93,16 @@ impl ToolExecutorBuilder {
         &self.skills
     }
 
-    /// Spawn on `holly` — the [`Self::unbound`] counterpart of [`Self::spawn`].
-    pub(crate) fn spawn_on(mut self, holly: &Holly) -> tokio::task::JoinHandle<()> {
+    /// Spawn on `holly` — the [`Self::unbound`] counterpart of [`Self::spawn`]
+    /// — serving the engine handle's script checks and test runs from
+    /// `probes` (#1042).
+    pub(crate) fn spawn_on(
+        mut self,
+        holly: &Holly,
+        probes: tokio::sync::mpsc::UnboundedReceiver<super::Probe>,
+    ) -> tokio::task::JoinHandle<()> {
         self.holly = Some(holly.clone());
+        self.probes = Some(probes);
         super::spawn_executor(self)
     }
 }
@@ -145,6 +153,8 @@ pub struct ToolExecutorBuilder {
     pub(super) request_mode: bool,
     pub(super) script: bool,
     pub(super) mode_ladder: Option<Vec<String>>,
+    /// The engine handle's script checks and test runs (#1042).
+    pub(super) probes: Option<tokio::sync::mpsc::UnboundedReceiver<super::Probe>>,
 }
 
 impl ToolExecutorBuilder {

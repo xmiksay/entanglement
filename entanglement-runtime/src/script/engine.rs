@@ -19,7 +19,7 @@ use crate::tool_runner::{Dispatcher, Posture, ScriptCall};
 
 use super::activity::NestedCalls;
 use super::bridge::Bridge;
-use super::context::{self, Capabilities};
+use super::context::{self, Capabilities, Printed};
 use super::namespaces::McpView;
 use super::service::Service;
 use super::source::Compiled;
@@ -35,19 +35,28 @@ pub(super) struct RunSpec {
     pub stop: StopSignal,
     /// A background run (#637): no session state transitions.
     pub detached: bool,
-    /// How nested calls are cleared (ADR-0228).
+    /// How nested calls are cleared (ADR-0228); [`Posture::Test`] for an
+    /// embedder's test run, which also reports no nested call.
     pub posture: Posture,
+    /// A test run's print capture (#1042).
+    pub printed: Option<Printed>,
 }
 
 /// How a run ended.
 #[derive(Debug)]
 pub(super) enum Ended {
     /// The script's value, rendered.
-    Value(String),
+    Value(value::Rendered),
     /// It failed: a compile error, a runtime error, a budget/memory trip,
     /// or a top-level `Err`. `names` says whether the error is about an
-    /// unknown name — the binding reference helps then.
-    Error { text: String, names: bool },
+    /// unknown name — the binding reference helps then. `code` is what a
+    /// test run reports (#1042): `compile`, `runtime`, `limit`, or a
+    /// top-level `Err`'s ([`value::render_return`]).
+    Error {
+        text: String,
+        names: bool,
+        code: String,
+    },
     /// Its wall clock ran out.
     TimedOut(String),
     /// A `Stop` unwound a nested approval, or the stop signal tripped.
@@ -68,6 +77,7 @@ pub(super) async fn run_engine(
         stop,
         detached,
         posture,
+        printed,
     } = spec;
     let clock = Arc::new(RunClock::start(timeout));
     // Inside the budget, and only half of it: a server too slow to connect
@@ -77,34 +87,16 @@ pub(super) async fn run_engine(
     let refs = mcp_launch::references(&script, &launch.libraries);
     mcp_launch::connect_referenced(dispatcher, &refs.mcp, timeout / 2).await;
     let mcp = namespaces::mcp_entries(dispatcher);
-    let host: Vec<namespaces::HostEntry> = launch
-        .host_namespaces
-        .iter()
-        .flat_map(|(ns, tool, fns)| {
-            fns.iter().map(move |f| namespaces::HostEntry {
-                ns: ns.clone(),
-                fn_name: f.name.clone(),
-                tool: tool.clone(),
-            })
-        })
-        .collect();
+    let host = host_entries(launch);
     let (bridge, mut rx) = Bridge::new();
     // Shared with the service, which moves it to a followed successor.
     let caller_session = Arc::new(std::sync::Mutex::new(dispatcher.session.clone()));
-    let caps = Capabilities {
-        bridge,
-        tool_bindings: &launch.tool_bindings,
-        http: dispatcher.tools.contains(HTTP_TOOL),
-        command: super::spec::command_tool(&dispatcher.tools),
-        mcp: &mcp,
-        host: &host,
-        embedder: &launch.bindings,
-        caller: super::embedder::Caller {
-            session: caller_session.clone(),
-            follow: dispatcher.successor_probe(detached),
-            request_id: request_id.to_string(),
-        },
+    let caller = super::embedder::Caller {
+        session: caller_session.clone(),
+        follow: dispatcher.successor_probe(detached),
+        request_id: request_id.to_string(),
     };
+    let caps = capabilities(dispatcher, launch, (&mcp, &host), bridge, caller, printed);
     let called = refs.called(&launch.libraries);
     let vm_run = match start(caps, args, &script, &called, launch.limits) {
         Ok(run) => run,
@@ -113,7 +105,7 @@ pub(super) async fn run_engine(
     let script_call = ScriptCall::new(detached, posture, clock.clone());
     let service = Service {
         report: NestedCalls::new(
-            dispatcher.holly.clone(),
+            (posture != Posture::Test).then(|| dispatcher.holly.clone()),
             dispatcher.session.clone(),
             request_id,
         ),
@@ -134,6 +126,30 @@ pub(super) async fn run_engine(
     }
 }
 
+/// What a run (or a check, #1042) in `d`'s session reaches: the launch's
+/// bindings, `mcp`/host namespaces, and the `http`/`process` modules when
+/// a tool backs them.
+pub(super) fn capabilities<'a>(
+    d: &Dispatcher,
+    launch: &'a Launch,
+    (mcp, host): (&'a McpView, &'a [namespaces::HostEntry]),
+    bridge: Bridge,
+    caller: super::embedder::Caller,
+    printed: Option<Printed>,
+) -> Capabilities<'a> {
+    Capabilities {
+        bridge,
+        tool_bindings: &launch.tool_bindings,
+        http: d.tools.contains(HTTP_TOOL),
+        command: super::spec::command_tool(&d.tools),
+        mcp,
+        host,
+        embedder: &launch.bindings,
+        caller,
+        printed,
+    }
+}
+
 /// Build a run's context over `caps`, compile `script` (plus `libs`, each
 /// as its `mod`) and start its VM under `limits`: the future ends with
 /// the run's value or error, rendered. `Err` is how a run that never
@@ -148,16 +164,22 @@ pub(super) fn start(
 ) -> Result<impl Future<Output = Ended> + Send, Ended> {
     let ctx = match context::build(args, &caps) {
         Ok(ctx) => ctx,
-        Err(e) => return Err(error(format!("the script context failed to build: {e}"))),
+        Err(e) => {
+            return Err(error(
+                "runtime",
+                format!("the script context failed to build: {e}"),
+            ))
+        }
     };
     let mcp: &McpView = caps.mcp;
     let compiled = match source::compile(&ctx, script, libs) {
         Ok(c) => c,
         Err(e) => {
-            let names = unknown_name(&e);
+            let names = unknown_name(&e.text);
             return Err(Ended::Error {
-                text: mcp_launch::explain_missing(e, mcp),
+                text: mcp_launch::explain_missing(e.text, mcp),
                 names,
+                code: "compile".to_string(),
             });
         }
     };
@@ -166,12 +188,17 @@ pub(super) fn start(
     drop(caps);
     let runtime = match ctx.runtime() {
         Ok(r) => Arc::new(r),
-        Err(e) => return Err(error(format!("the script runtime failed to build: {e}"))),
+        Err(e) => {
+            return Err(error(
+                "runtime",
+                format!("the script runtime failed to build: {e}"),
+            ))
+        }
     };
     let vm = Vm::new(runtime.clone(), compiled.unit.clone());
     let execution = match vm.send_execute(Hash::EMPTY, ()) {
         Ok(e) => e,
-        Err(e) => return Err(error(e.to_string())),
+        Err(e) => return Err(error("runtime", e.to_string())),
     };
     // Whether the budget ran dry is read inside its own scope: Rune keeps
     // its error kinds crate-private, so this is how the run tells a budget
@@ -212,14 +239,19 @@ fn finish(
     let debug = |v: &Value| Vm::new(runtime.clone(), unit.clone()).with(|| format!("{v:?}"));
     match result {
         Ok(value) => match value::render_return(value, debug) {
-            Ok(text) => Ended::Value(text),
-            Err(text) => error(text),
+            Ok(rendered) => Ended::Value(rendered),
+            Err((code, text)) => Ended::Error {
+                text,
+                names: false,
+                code,
+            },
         },
         Err(e) => {
-            let text = vm_error_text(&e, exhausted, sources, limits);
+            let (code, text) = vm_error_text(&e, exhausted, sources, limits);
             Ended::Error {
                 names: unknown_name(&text),
                 text,
+                code: code.to_string(),
             }
         }
     }
@@ -282,8 +314,27 @@ async fn drive(
     }
 }
 
-fn error(text: String) -> Ended {
-    Ended::Error { text, names: false }
+fn error(code: &str, text: String) -> Ended {
+    Ended::Error {
+        text,
+        names: false,
+        code: code.to_string(),
+    }
+}
+
+/// The run's host-namespace functions, one entry each.
+pub(super) fn host_entries(launch: &Launch) -> Vec<namespaces::HostEntry> {
+    launch
+        .host_namespaces
+        .iter()
+        .flat_map(|(ns, tool, fns)| {
+            fns.iter().map(move |f| namespaces::HostEntry {
+                ns: ns.clone(),
+                fn_name: f.name.clone(),
+                tool: tool.clone(),
+            })
+        })
+        .collect()
 }
 
 /// Whether a compile or runtime error is about a name the context lacks.
@@ -293,7 +344,8 @@ fn unknown_name(text: &str) -> bool {
     text.contains("Missing item") || text.contains("Missing function")
 }
 
-/// A runtime error as the script's author should read it: the sandbox
+/// A runtime error as the script's author should read it, with its code
+/// (`limit` or `runtime`): the sandbox
 /// bounds by name, anything else with its source location. `exhausted`:
 /// the instruction budget ran dry. The memory limit is known only by Rune's
 /// fixed rendering of its allocation error (its error kinds are
@@ -303,16 +355,18 @@ fn vm_error_text(
     exhausted: bool,
     sources: &rune::Sources,
     limits: ScriptLimits,
-) -> String {
+) -> (&'static str, String) {
     let plain = error.to_string();
     if exhausted {
-        format!(
+        let text = format!(
             "script exceeded its instruction budget ({} instructions)",
             limits.instructions
-        )
+        );
+        ("limit", text)
     } else if plain.contains("Failed to allocate") || plain.contains("allocation failed") {
-        format!("script exceeded its memory limit ({} bytes)", limits.memory)
+        let text = format!("script exceeded its memory limit ({} bytes)", limits.memory);
+        ("limit", text)
     } else {
-        source::render_vm_error(error, sources)
+        ("runtime", source::render_vm_error(error, sources))
     }
 }

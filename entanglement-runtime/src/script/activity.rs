@@ -61,7 +61,8 @@ struct InFlight {
 /// closing summary is emitted on **drop**, not by an explicit call: a `Stop`
 /// aborts the service task mid-await, and only `Drop` still runs then.
 pub(super) struct NestedCalls {
-    holly: Holly,
+    /// `None` for an embedder's test run (#1042): nothing is reported.
+    holly: Option<Holly>,
     session: SessionId,
     parent: String,
     tally: Tally,
@@ -69,7 +70,7 @@ pub(super) struct NestedCalls {
 }
 
 impl NestedCalls {
-    pub(super) fn new(holly: Holly, session: SessionId, parent: &str) -> Self {
+    pub(super) fn new(holly: Option<Holly>, session: SessionId, parent: &str) -> Self {
         Self {
             holly,
             session,
@@ -111,7 +112,10 @@ impl NestedCalls {
             }
             return;
         };
-        self.holly.emit_live(OutEvent::NestedCall {
+        let Some(holly) = &self.holly else {
+            return;
+        };
+        holly.emit_live(OutEvent::NestedCall {
             session: self.session.clone(),
             parent_request_id: self.parent.clone(),
             index,
@@ -129,8 +133,8 @@ impl Drop for NestedCalls {
     /// held back past the cap, if any, get their one summary.
     fn drop(&mut self) {
         self.end(true);
-        if let Some((suppressed, errors)) = self.tally.summary() {
-            self.holly.emit_live(OutEvent::NestedCallSummary {
+        if let (Some(holly), Some((suppressed, errors))) = (&self.holly, self.tally.summary()) {
+            holly.emit_live(OutEvent::NestedCallSummary {
                 session: self.session.clone(),
                 parent_request_id: std::mem::take(&mut self.parent),
                 suppressed,

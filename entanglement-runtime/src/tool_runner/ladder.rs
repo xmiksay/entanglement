@@ -20,6 +20,8 @@
 
 mod graded;
 mod orchestration;
+mod probe;
+pub(super) use probe::serve as serve_probe;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, RwLock};

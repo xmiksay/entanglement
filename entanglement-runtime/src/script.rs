@@ -91,14 +91,25 @@ pub(crate) mod nesting;
 mod interrupted;
 // The scripting guide skill as data (#1022).
 mod guide;
+// Compiling a script or library without running it (#1042).
+mod check;
+// What a check reports (#1042).
+mod diagnostic;
+// An embedder's test run (#1042).
+mod test_run;
 
+pub(crate) use check::check_launch;
+pub use check::{check, ScriptCheckConfig};
 pub(crate) use claims::Claims;
 pub(crate) use clock::RunClock;
 pub(crate) use context::LIBRARY_MODULES;
+pub use diagnostic::{Diagnostic, Severity, SourceKind, Span};
 pub(crate) use embedder::{bind, bindable, Bound};
 pub use guide::{guide_skill, ScriptGuide, GUIDE_SKILL};
 pub(crate) use interrupted::{Interrupted, INTERRUPTED};
 pub use spec::script_spec;
+pub(crate) use test_run::test_run;
+pub use test_run::{ScriptFailure, ScriptTest, ScriptTestRun};
 
 use gate::Verdict;
 use output::format_output;
@@ -209,23 +220,7 @@ pub(crate) async fn run_script(
             return;
         }
     };
-    let timeout = Duration::from_secs(if parsed.background {
-        parsed
-            .timeout
-            .unwrap_or(BG_DEFAULT_TIMEOUT_SECS)
-            .clamp(1, BG_MAX_TIMEOUT_SECS)
-    } else {
-        parsed
-            .timeout
-            .unwrap_or(DEFAULT_TIMEOUT_SECS)
-            .clamp(1, MAX_TIMEOUT_SECS)
-    });
-    let timeout = launch
-        .limits
-        .wall_clock
-        // Never under the tool's own 1 s floor: the advertised spec
-        // promises it.
-        .map_or(timeout, |cap| timeout.min(cap.max(Duration::from_secs(1))));
+    let timeout = run_timeout(parsed.timeout, parsed.background, launch.limits);
     // The launch gate runs inside the live turn even for a background
     // script (the turn is parked on this very ToolExec).
     let (script, posture) =
@@ -248,6 +243,7 @@ pub(crate) async fn run_script(
         stop: StopSignal::new(),
         detached: parsed.background,
         posture,
+        printed: None,
     };
     // The launch is the graded decision (ADR-0161 §3): a background script
     // detaches only after Allow/approval.
@@ -256,7 +252,8 @@ pub(crate) async fn run_script(
         return;
     }
     // A run has two outcomes, its value or its error: `print` output never
-    // reaches the result (#1019; a print channel is #1042).
+    // reaches the result (#1019); only an embedder's test run captures it
+    // (#1042).
     let ended = engine::run_engine(&mut dispatcher, &launch, &request_id, run).await;
     // A `Stop` unwound a nested approval: the turn is being cancelled, so no
     // reply is owed. A hibernate unwinds it the same way, but leaves the
@@ -269,6 +266,25 @@ pub(crate) async fn run_script(
     }
     let (output, is_error) = format_output(ended, &dispatcher.tools);
     seam::reply(&holly, session, request_id, output, is_error).await;
+}
+
+/// A run's wall clock: `requested` seconds (else the default) clamped to
+/// the tool's range, under the session's `wall_clock` ceiling.
+fn run_timeout(requested: Option<u64>, background: bool, limits: ScriptLimits) -> Duration {
+    let timeout = Duration::from_secs(if background {
+        requested
+            .unwrap_or(BG_DEFAULT_TIMEOUT_SECS)
+            .clamp(1, BG_MAX_TIMEOUT_SECS)
+    } else {
+        requested
+            .unwrap_or(DEFAULT_TIMEOUT_SECS)
+            .clamp(1, MAX_TIMEOUT_SECS)
+    });
+    limits
+        .wall_clock
+        // Never under the tool's own 1 s floor: the advertised spec
+        // promises it.
+        .map_or(timeout, |cap| timeout.min(cap.max(Duration::from_secs(1))))
 }
 
 /// Evaluate `source` in a bare sandboxed context (std + the safe modules,
@@ -289,7 +305,7 @@ pub(crate) fn eval_with_modules_for_test(
     for module in modules {
         ctx.install(module).map_err(|e| e.to_string())?;
     }
-    let compiled = source::compile(&ctx, source, &[])?;
+    let compiled = source::compile(&ctx, source, &[]).map_err(|e| e.text)?;
     let runtime = std::sync::Arc::new(ctx.runtime().map_err(|e| e.to_string())?);
     let mut vm = rune::Vm::new(runtime, compiled.unit.clone());
     let value = vm

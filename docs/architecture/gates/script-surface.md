@@ -83,9 +83,9 @@ functions:` and the binding reference (`script::spec::binding_hint`).
 `=> <value as JSON>` (unit renders as `()`, a non-JSON value in Rune's
 debug form, or its type name when it holds a native value the host cannot
 inspect), or an error message (an uncaught `Err`, a limit, a compile
-error). `print`/`println` output is **not** part of the result, foreground
-or background (`poll`); Rune's stdio is not installed and `dbg` is not
-provided. A print channel is #1042.
+error). `print`/`println`/`dbg` output is **not** part of the result,
+foreground or background (`poll`) — Rune's stdio is not installed; only an
+embedder's [test run](script-check.md) captures it (#1042).
 
 **Value walks are bounded** (`script::value`). Every host-side walk of a
 script value — the result line, a binding's arguments, an `http` body,

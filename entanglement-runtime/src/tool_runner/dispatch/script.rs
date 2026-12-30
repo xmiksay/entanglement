@@ -40,6 +40,10 @@ pub(crate) enum Posture {
     RunAll,
     /// A `script.trusted` script: like Run all, floored writes included.
     Trusted,
+    /// An embedder's test run (#1042): graded exactly like direct calls,
+    /// but an `Ask` is refused — it parks no card, records no grant and
+    /// no denial — and a tracked write records no `FileChange`.
+    Test,
 }
 
 impl ScriptCall {
@@ -58,7 +62,12 @@ impl ScriptCall {
 
     /// Force-allow this run's nested calls. Explicit denies still win.
     pub(crate) fn run_all(&self) -> bool {
-        self.posture != Posture::AskPerCommand
+        matches!(self.posture, Posture::RunAll | Posture::Trusted)
+    }
+
+    /// An embedder's test run ([`Posture::Test`]).
+    pub(crate) fn testing(&self) -> bool {
+        self.posture == Posture::Test
     }
 
     pub(crate) fn trusted(&self) -> bool {

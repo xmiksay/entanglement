@@ -35,6 +35,8 @@ pub(super) struct Harness {
     /// Every call's exit code and streams apart, as a command tool reports
     /// them; `None`: code 0, no streams.
     pub streams: Option<(Option<i32>, &'static str, &'static str)>,
+    /// A test run's print capture (#1042).
+    pub printed: Option<super::context::Printed>,
 }
 
 impl Default for Harness {
@@ -50,6 +52,7 @@ impl Default for Harness {
             limits: ScriptLimits::default(),
             args: serde_json::Map::new(),
             streams: None,
+            printed: None,
         }
     }
 }
@@ -84,6 +87,7 @@ impl Harness {
                 follow: None,
                 request_id: "call".into(),
             },
+            printed: self.printed.clone(),
         };
         let libs = super::mcp_launch::references(script, &self.libraries).called(&self.libraries);
         let run = match start(caps, self.args.clone(), script, &libs, self.limits) {
@@ -133,7 +137,7 @@ impl Harness {
 /// A run's end as the user reads it: the value, or the error text.
 fn outcome(ended: Ended) -> Result<String, String> {
     match ended {
-        Ended::Value(v) => Ok(v),
+        Ended::Value(v) => Ok(v.text),
         Ended::Error { text, .. } | Ended::TimedOut(text) => Err(text),
         Ended::Stopped => Err("stopped".into()),
     }

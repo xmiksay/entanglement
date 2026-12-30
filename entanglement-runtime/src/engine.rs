@@ -26,6 +26,8 @@ use crate::tool_advertising::{AdvertisingState, SharedAdvertisingState};
 use crate::tool_runner::{DiscoverySurface, ToolExecutorBuilder};
 use crate::{mode, system_prompt_mode, SharedRegistry};
 
+// Script checks and test runs against a session (#1042).
+mod scripts;
 mod setters;
 #[cfg(test)]
 mod tests;
@@ -42,6 +44,8 @@ pub struct Engine {
     holly: Holly,
     advertising: SharedAdvertisingState,
     policies: SessionPolicies,
+    /// The executor's script checks and test runs (#1042).
+    probes: tokio::sync::mpsc::UnboundedSender<crate::tool_runner::Probe>,
     executor: JoinHandle<()>,
     persistence: JoinHandle<()>,
 }
@@ -275,18 +279,20 @@ impl EngineBuilder {
         }
         let holly = Holly::spawn(config);
         let policies = executor.policies();
+        let (probes, probed) = tokio::sync::mpsc::unbounded_channel();
         let executor = executor
             .live_agents(agents)
             .discovery(DiscoverySurface {
                 advertising: advertising.clone(),
                 validation: Default::default(),
             })
-            .spawn_on(&holly);
+            .spawn_on(&holly, probed);
         let persistence = spawn_persistence_subscriber_with_sink(&holly, sink);
         Ok(Engine {
             holly,
             advertising,
             policies,
+            probes,
             executor,
             persistence,
         })

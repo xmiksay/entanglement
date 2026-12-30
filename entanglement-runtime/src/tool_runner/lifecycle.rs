@@ -12,11 +12,15 @@ use tokio::sync::broadcast::{self, error::RecvError};
 
 use super::ladder::{self, Intercept, LadderCtx};
 
+// A closed or hibernated session's executor-side bookkeeping.
+mod release;
+
 /// Run the executor loop until the engine's outbox closes. `active` is the
 /// shared per-session agent map this loop is the sole writer of.
 pub(super) async fn run(
     mut sub: broadcast::Receiver<OutEvent>,
     mut resumes: broadcast::Receiver<InMsg>,
+    mut probes: tokio::sync::mpsc::UnboundedReceiver<super::Probe>,
     ctx: &LadderCtx,
     active: &Mutex<HashMap<SessionId, Agent>>,
 ) {
@@ -48,6 +52,7 @@ pub(super) async fn run(
     // spawn decision below is race-free.
     let mut spawn_guard = crate::subagent::SpawnGuard::new();
     let mut resumes_open = true;
+    let mut probes_open = true;
     loop {
         // A `Resume` is fanned out before the supervisor replays it, so
         // its records are here before any `ToolExec` it re-offers: biased,
@@ -65,6 +70,15 @@ pub(super) async fn run(
                         tracing::warn!(skipped = n, "tool executor lagged on inbound; a resume may re-run an interrupted script");
                     }
                     Err(RecvError::Closed) => resumes_open = false,
+                }
+                continue;
+            }
+            // The engine handle's script checks and test runs (#1042):
+            // served here, where the session's ancestor chain is.
+            probe = probes.recv(), if probes_open => {
+                match probe {
+                    Some(probe) => ladder::serve_probe(ctx, &spawn_guard, probe),
+                    None => probes_open = false,
                 }
                 continue;
             }
@@ -163,57 +177,10 @@ pub(super) async fn run(
                     .session()
                     .cloned()
                     .expect("SessionEnded/SessionHibernated always carry a session");
-                // Fold the lifecycle transition into the agent registry
-                // (#609, ADR-0162 §4) so `agent_send` can refuse a closed
-                // or hibernated child instead of letting the supervisor's
-                // lazy-`Prompt` path silently respawn it blank. A no-op
-                // for a session this registry never tracked.
-                if matches!(ev, OutEvent::SessionHibernated { .. }) {
-                    ctx.registry.mark_hibernated(&session);
-                } else {
-                    ctx.registry.mark_closed(&session);
-                    ctx.attendance.forget_session(&session);
-                    ctx.interrupted.forget_session(&session);
-                }
-                // Drop the closed session's in-memory grants (#174); persisted
-                // "always" grants survive.
-                ctx.grants.forget_session(&session);
-                // Its in-flight tool bookkeeping is moot once the session ends.
-                ctx.cancels.forget_session(&session);
-                // Unwind the cards of its turn (ADR-0232): a parked spawn
-                // would otherwise pin its `max_agents` slot forever, and a
-                // resume re-offers a parked `ToolExec` (the dedupe set is
-                // cleared below), which parks a fresh card. Unlike a `Stop`,
-                // a background script's card stays: the script outlives the
-                // session (a compaction successor inherits it, ADR-0231) and
-                // nothing re-offers it.
-                ctx.pending.stop_attached(&session);
+                ctx.release(&session, matches!(ev, OutEvent::SessionHibernated { .. }));
                 // Drop the re-offer dedupe set (#274): its request ids can
                 // never recur once the session is gone.
                 in_flight.remove(&session);
-                // The active-skill posture tracking is moot once the
-                // session is gone too (#400) — no `Done` will follow to
-                // clear it otherwise.
-                ctx.active_skill
-                    .lock()
-                    .expect("active-skill mutex poisoned")
-                    .remove(&session);
-                // `perm_modes`' entry is left in place like `active`'s — a
-                // resume re-emits `ModeChanged` before anything reads it.
-                // The plan-file staleness binding (#513) is moot too.
-                ctx.plan_files.forget_session(&session);
-                ctx.workdirs.forget(&session);
-                // And its surface snapshot, delivered-schema set and
-                // `<env>` date (ADR-0226, ADR-0202 §5) — a resume
-                // re-snapshots at its first round.
-                ctx.advertising.forget(&session);
-                // The loop-breaker's last-call tracker (#560, ADR-0196
-                // §6) is equally session-scoped — nothing to break a
-                // loop against once the session is gone.
-                ctx.validation.forget(&session);
-                // The repeat-denial tracker (ADR-0207 §11) is per-turn
-                // scoped, so it's moot once the session itself is gone.
-                ctx.denials.clear(&session);
             }
             // A skill's "active" posture scopes one model turn (#400,
             // ADR-0106; posture-only since ADR-0194): clear it here so a

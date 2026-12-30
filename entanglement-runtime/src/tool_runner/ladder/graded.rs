@@ -81,6 +81,53 @@ pub(super) fn dispatcher(
     }
 }
 
+/// Everything a script launched now in `session` runs with: its
+/// dispatcher, its launch, and the module roots its bindings and host
+/// namespaces own (a library of such a name is left out) — shared by a
+/// `script` call and the engine handle's checks and test runs (#1042).
+pub(super) fn launch(
+    ctx: &LadderCtx,
+    spawn_guard: &SpawnGuard,
+    session: &SessionId,
+) -> (
+    Dispatcher,
+    crate::script::Launch,
+    std::collections::BTreeSet<String>,
+) {
+    let mut dispatcher = dispatcher(ctx, spawn_guard, session);
+    // One answer per launch to what the tool bindings and host namespaces
+    // claim: the run installs them, the embedder bindings and the
+    // libraries yield to them.
+    let claims = crate::script::Claims::new(&dispatcher.tools, &ctx.host_namespaces, session);
+    // The graded bindings go into this run's snapshot only: no model call
+    // and no other session reaches them (ADR-0272).
+    let sets = ctx.binding_sets(session);
+    let bindings = crate::script::bind(&mut dispatcher.tools, &sets, &claims);
+    crate::binding_set::warn_inert_rules(&bindings, &ctx.mode_table, &ctx.agents);
+    let taken = ctx.taken_roots(&claims);
+    let libraries = ctx.script_libraries(session, &taken);
+    let crate::script::Claims {
+        tool_bindings,
+        host_namespaces,
+        ..
+    } = claims;
+    let launch = crate::script::Launch {
+        root: ctx.plan_root.clone(),
+        libraries,
+        workdir: ctx
+            .workdirs
+            .get(session)
+            .map(|w| (ctx.plan_root.clone(), w)),
+        scripts: ctx.scripts.clone(),
+        tool_bindings,
+        bindings,
+        host_namespaces,
+        limits: ctx.policies.script_limits(session),
+        interrupted: ctx.interrupted.clone(),
+    };
+    (dispatcher, launch, taken)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn script(
     ctx: &LadderCtx,
@@ -108,36 +155,7 @@ pub(super) async fn script(
         });
         return;
     }
-    let mut dispatcher = dispatcher(ctx, spawn_guard, &session);
-    // One answer per launch to what the tool bindings and host namespaces
-    // claim: the run installs them, the embedder bindings and the
-    // libraries yield to them.
-    let claims = crate::script::Claims::new(&dispatcher.tools, &ctx.host_namespaces, &session);
-    // The graded bindings go into this run's snapshot only: no model call
-    // and no other session reaches them (ADR-0272).
-    let sets = ctx.binding_sets(&session);
-    let bindings = crate::script::bind(&mut dispatcher.tools, &sets, &claims);
-    crate::binding_set::warn_inert_rules(&bindings, &ctx.mode_table, &ctx.agents);
-    let libraries = ctx.script_libraries(&session, &ctx.taken_roots(&claims));
-    let crate::script::Claims {
-        tool_bindings,
-        host_namespaces,
-        ..
-    } = claims;
-    let launch = crate::script::Launch {
-        root: ctx.plan_root.clone(),
-        libraries,
-        workdir: ctx
-            .workdirs
-            .get(&session)
-            .map(|w| (ctx.plan_root.clone(), w)),
-        scripts: ctx.scripts.clone(),
-        tool_bindings,
-        bindings,
-        host_namespaces,
-        limits: ctx.policies.script_limits(&session),
-        interrupted: ctx.interrupted.clone(),
-    };
+    let (dispatcher, launch, _) = launch(ctx, spawn_guard, &session);
     // A `background: true` script (#637, ADR-0185) survives a session `Stop`
     // like a background `bash` job: never registered with the canceller;
     // `poll`'s `kill: true` trips its own stop signal. A foreground one is an

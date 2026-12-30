@@ -21,7 +21,7 @@ These follow `rune-modules`, with these deviations:
 - `yaml` has no `rune-modules` counterpart: only `from_string` and
   `to_string`, through JSON's data model (a non-string key or a tag is an
   `Err`).
-- `print`/`println` exist but print nowhere: there is no stdio.
+- `print`/`println`/`dbg` exist but print nowhere: there is no stdio.
 - `rune-modules`' IO modules (`fs`, `process`, `http`, `signal`) are not
   installed as such. What exists of them is bound by the host, each call
   checked like a tool call — the sections below list what this host binds.

@@ -82,43 +82,73 @@ pub(crate) fn to_json(value: &Value) -> Result<serde_json::Value, NotJson> {
     })
 }
 
-/// A script's final value, as `Ok(rendered)`, or `Err(text)` when the
-/// script ended in an `Err(..)` — what a top-level `?` returns. `debug`
-/// renders a value JSON cannot carry (it needs the run's VM environment).
+/// A script's final value: its `=> …` text, and its JSON — a value with no
+/// JSON form carries its debug text as a string.
+#[derive(Debug)]
+pub(super) struct Rendered {
+    pub text: String,
+    pub json: serde_json::Value,
+}
+
+/// A script's final value, as `Ok(rendered)`, or `Err((code, text))` when
+/// the script ended in an `Err(..)` — what a top-level `?` returns: `code`
+/// is a binding error's own, `error` for any other value, `runtime` when
+/// the value cannot be walked. `debug` renders a value JSON cannot carry
+/// (it needs the run's VM environment).
 pub(super) fn render_return(
     value: Value,
     debug: impl Fn(&Value) -> String,
-) -> Result<String, String> {
+) -> Result<Rendered, (String, String)> {
+    let runtime = |text| ("runtime".to_string(), text);
     if let Ok(result) = rune::from_value::<Result<Value, Value>>(value.clone()) {
         return match result {
-            Ok(inner) => render(&inner, &debug),
-            Err(err) => Err(message(&err, &debug)?),
+            Ok(inner) => render(&inner, &debug).map_err(runtime),
+            Err(err) => Err(message(&err, &debug).map_err(runtime)?),
         };
     }
-    render(&value, &debug)
+    render(&value, &debug).map_err(runtime)
+}
+
+/// A value as `print`/`dbg` shows it: JSON, else its debug form, else why
+/// it cannot be walked.
+pub(super) fn printable(value: &Value) -> String {
+    match render(value, &|v: &Value| format!("{v:?}")) {
+        Ok(r) => r.text,
+        Err(text) => text,
+    }
 }
 
 /// A value as the `=> …` line shows it: `()` for unit, else JSON, else its
 /// debug form. `Err` when it is too big or cyclic to walk.
-fn render(value: &Value, debug: &impl Fn(&Value) -> String) -> Result<String, String> {
+fn render(value: &Value, debug: &impl Fn(&Value) -> String) -> Result<Rendered, String> {
     match to_json(value) {
-        Ok(serde_json::Value::Null) => Ok("()".to_string()),
-        Ok(json) => Ok(json.to_string()),
-        Err(_) => fallback(value, debug),
+        Ok(serde_json::Value::Null) => Ok(Rendered {
+            text: "()".to_string(),
+            json: serde_json::Value::Null,
+        }),
+        Ok(json) => Ok(Rendered {
+            text: json.to_string(),
+            json,
+        }),
+        Err(_) => fallback(value, debug).map(|text| Rendered {
+            json: serde_json::Value::String(text.clone()),
+            text,
+        }),
     }
 }
 
-/// An `Err` payload as error text: a string or a binding's
-/// `script::Error` as its message, anything else rendered.
-fn message(value: &Value, debug: &impl Fn(&Value) -> String) -> Result<String, String> {
+/// An `Err` payload as `(code, text)`: a binding's `script::Error` as its
+/// code and message, a string as itself, anything else rendered.
+fn message(value: &Value, debug: &impl Fn(&Value) -> String) -> Result<(String, String), String> {
     if let Ok(e) = value.borrow_ref::<super::failure::Error>() {
-        return Ok(e.message().to_string());
+        return Ok((e.code_str().to_string(), e.message().to_string()));
     }
-    match to_json(value) {
-        Ok(serde_json::Value::String(s)) => Ok(s),
-        Ok(json) => Ok(json.to_string()),
-        Err(_) => fallback(value, debug),
-    }
+    let text = match to_json(value) {
+        Ok(serde_json::Value::String(s)) => s,
+        Ok(json) => json.to_string(),
+        Err(_) => fallback(value, debug)?,
+    };
+    Ok(("error".to_string(), text))
 }
 
 /// The debug form, once [`check`] proved every value it reaches safe to
@@ -302,7 +332,8 @@ mod tests {
         v.borrow_mut::<Vec>().unwrap().push(v.clone()).unwrap();
         let err = to_json(&v).unwrap_err().to_string();
         assert!(err.contains("cyclic"), "{err}");
-        let err = render_return(v.clone(), |_| unreachable!("never debug-walked")).unwrap_err();
+        let (_, err) =
+            render_return(v.clone(), |_| unreachable!("never debug-walked")).unwrap_err();
         assert!(err.contains("cyclic"), "{err}");
         // Break it, or the test leaks the pair.
         v.borrow_mut::<Vec>().unwrap().clear();
@@ -342,7 +373,7 @@ mod tests {
         }
         let err = to_json(&v).unwrap_err();
         assert!(err.too_large, "{err}");
-        let err = render_return(v, |_| unreachable!("never debug-walked")).unwrap_err();
+        let (_, err) = render_return(v, |_| unreachable!("never debug-walked")).unwrap_err();
         assert!(err.contains("too large"), "{err}");
         // Under the cap it copies.
         let mut v = rune::to_value(big).unwrap();

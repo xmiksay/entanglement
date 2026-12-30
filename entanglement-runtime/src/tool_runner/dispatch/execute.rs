@@ -103,11 +103,14 @@ impl Dispatcher {
         };
         let started = std::time::Instant::now();
         let unbounded = tools.get(&tool).is_some_and(|t| t.script_unbounded());
+        // A test run's write is real, but no record of the session's (#1042).
+        let record = !matches!(via, Via::Script(sc) if sc.testing());
         if matches!(via, Via::Script(_)) && shielded(tools, &tool) {
-            let execution = self.run_shielded(tools, grader, tool_call).await;
+            let execution = self.run_shielded(tools, grader, tool_call, record).await;
             return self.ran(via, &tool, &input, started, execution);
         }
-        let run = crate::file_change::capture_and_emit(
+        let run = crate::file_change::capture_and_emit_if(
+            record,
             &self.holly,
             session,
             call_grader::scope(grader, tools.execute(&tool_call, session)),
@@ -137,12 +140,14 @@ impl Dispatcher {
         tools: &ToolRegistry,
         grader: CallGrader,
         tool_call: ToolCall,
+        record: bool,
     ) -> ToolExecution {
         let tool = tool_call.name.clone();
         let (holly, session, tools) = (self.holly.clone(), self.session.clone(), tools.clone());
         let scope = crate::exec_scope::current_exec_scope();
         let run = async move {
-            let run = crate::file_change::capture_and_emit(
+            let run = crate::file_change::capture_and_emit_if(
+                record,
                 &holly,
                 &session,
                 call_grader::scope(grader, tools.execute(&tool_call, &session)),

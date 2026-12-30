@@ -50,18 +50,25 @@ impl Parsed {
 
 /// Check `source`. `Err` names why it was refused.
 pub(crate) fn parse(source: &str) -> Result<Parsed, String> {
+    parse_at(source).map_err(|(why, _)| why)
+}
+
+/// [`parse`], its refusal with the byte range it points at, when it points
+/// at one — what a check reports (#1042).
+pub(crate) fn parse_at(source: &str) -> Result<Parsed, (String, Option<std::ops::Range<usize>>)> {
     // Before the parser: a source Rune cannot parse safely never reaches it.
-    crate::script::nesting::check(source)?;
+    crate::script::nesting::check(source).map_err(|why| (why, None))?;
     let file = rune::parse::parse_all::<ast::File>(source, SourceId::empty(), false)
-        .map_err(|e| format!("does not parse: {e}"))?;
+        .map_err(|e| (format!("does not parse: {e}"), Some(e.span().range())))?;
     let docs = super::docs::fn_docs(source);
     let mut functions = Vec::new();
     for (item, _) in &file.items {
         let ast::Item::Fn(f) = item else {
-            return Err(
+            return Err((
                 "only `fn` definitions are allowed — any other item rejects the whole library"
                     .to_string(),
-            );
+                Some(item.span().range()),
+            ));
         };
         if !matches!(f.visibility, ast::Visibility::Public(_)) {
             continue;

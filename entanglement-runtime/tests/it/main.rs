@@ -85,6 +85,7 @@ mod script_binding_grading;
 mod script_binding_sets;
 mod script_bindings;
 mod script_budget_cache;
+mod script_check;
 mod script_errors;
 mod script_interrupted;
 mod script_kill;
