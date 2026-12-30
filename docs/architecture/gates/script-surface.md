@@ -192,7 +192,8 @@ may already have happened`), so the log ends the call like any other and
 replay matches. It knows a call was started two ways: a foreground run
 dropped while its session is not live (a hibernate) is marked in process;
 and on every `InMsg::Resume` (read off the inbound fan-out, biased ahead of
-the outbox, before core re-offers anything) it scans the replayed records
+the outbox; core fans it out once the resume is admitted, before it
+re-offers anything) it scans the replayed records
 for a pending `script` call with a nested card (`{id}:script:{tool}`)
 logged after it — a restart — and ends any such card the log left without
 an `ApprovalResolved` (`Stopped`). A call cut before any nested card (on

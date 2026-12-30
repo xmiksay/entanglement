@@ -58,7 +58,9 @@ impl ResumablePrefix {
 /// land after the old tombstone, so the next load would cut at that same
 /// first gap and silently drop everything done since. Either delete the
 /// stored rows from [`Truncation::index`] onward before resuming under the
-/// same id, or resume the prefix into a fresh session id.
+/// same id, or resume the prefix into a fresh session id with
+/// `Holly::resume_copy` (a copy of the log's root, its sub-agents left out;
+/// a plain `Holly::resume` refuses a log that never starts the id, #1025).
 pub fn resumable_prefix<E>(
     rows: impl IntoIterator<Item = Result<LogRecord, E>>,
 ) -> ResumablePrefix {

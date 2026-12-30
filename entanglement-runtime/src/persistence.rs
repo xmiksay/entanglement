@@ -1,11 +1,13 @@
-use crate::session_store::{LogPayload, LogRecord};
-use entanglement_core::{Holly, InMsg, OutEvent, SessionId};
+use crate::session_store::LogRecord;
+use entanglement_core::{Holly, SessionId};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use tokio::sync::broadcast::error::RecvError;
 
 mod gap_writer;
+mod held;
 mod roots;
+mod tap;
 use gap_writer::GapWriter;
 
 /// A pluggable append target for the persistence tap.
@@ -26,7 +28,7 @@ use gap_writer::GapWriter;
 ///
 /// **Gap ownership** (#723): an `Err` from `append` means "this record is
 /// lost", and the tap — not the sink — marks it: it appends a
-/// [`LogPayload::Gap`] tombstone to the same root, and if that fails too it
+/// [`LogPayload::Gap`][crate::session_store::LogPayload::Gap] tombstone to the same root, and if that fails too it
 /// retries the tombstone before the root's next record (holding that root's
 /// records back as further loss until it lands). A broadcast lag is
 /// tombstoned the same way. So a sink must either persist a record or
@@ -78,7 +80,7 @@ fn public_error_summary(error: &anyhow::Error) -> String {
     cut
 }
 
-/// Records a [`LogPayload::Gap`] tombstone into every known root session
+/// Records a [`LogPayload::Gap`][crate::session_store::LogPayload::Gap] tombstone into every known root session
 /// (via the [`GapWriter`], so a tombstone the sink refuses stays pending).
 ///
 /// The persistence tap reads Holly's lossy broadcast; a fast turn (long
@@ -121,9 +123,11 @@ fn record_gap(
 /// user messages and a resumed session appears to forget the conversation.
 ///
 /// `InMsg::Resume` is not appended (it carries the whole prior log →
-/// recursion/bloat); the tap only seeds `roots` from the log it replays, so a
-/// sub-agent resumed by its own id while its ancestors stay down keeps
-/// logging to the root it started under (#1025).
+/// recursion/bloat); the tap only seeds `roots` from the log it replays (not
+/// a copy's, `Holly::resume_copy`), so a sub-agent resumed by its own id
+/// while its ancestors stay down keeps logging to the root it started under
+/// (#1025). A session's root once known — seen start, or seeded — is kept
+/// when it re-announces its start under a parent it was moved to.
 /// `InMsg::Spawn` itself is never appended verbatim — persisting it the moment it
 /// arrives would start a stray one-record child log (`roots` can't resolve the
 /// child to its parent's root until the child's `SessionStarted` shows up).
@@ -141,9 +145,15 @@ fn record_gap(
 /// A `roots` map, folded from `SessionStarted { root, parent }`, routes every
 /// record (root + spawned children) to the **root's** log. An inbound record
 /// of a session whose root is not known yet (a lazy root's first prompt, a
-/// message that queued behind a `SessionLoader`) is held back and written
-/// just ahead of that session's first `Out` record, under the root it
-/// resolves — or, if none ever follows, under its own id.
+/// message that queued behind a `SessionLoader`) is held back — and every
+/// later one of that session behind it, in order — until its root resolves:
+/// a `Resume` seeding it, or that session's first `Out` record; if neither
+/// ever comes, it is written under its own id at shutdown. At most
+/// `HELD_CAP` records are held, the oldest dropped past it with a warning.
+/// A refusal (`Error`, or the `Done` closing a refused op) of a session
+/// nothing ever started — a refused or failed load, an unknown id — is not
+/// logged, and the records held for it are dropped: written, they would
+/// start a stray root log under the refused id.
 ///
 /// A session keeps logging to the root it started under even after core
 /// re-links it under a compaction successor (`OutEvent::ParentChanged`,
@@ -164,20 +174,7 @@ pub fn spawn_persistence_subscriber_with_sink(
 
     tokio::spawn(async move {
         let mut writer = GapWriter::new(sink, signal);
-        // session id → its root session id.
-        let mut roots = roots::Roots::new();
-        // Inbound records of a session whose root is not known yet (a
-        // message that queued behind a `SessionLoader`, a lazy root's first
-        // prompt), written ahead of its first `Out` once that resolves it.
-        let mut unrooted: HashMap<SessionId, Vec<LogRecord>> = HashMap::new();
-        // child session id → its spawn-initiating prompt text, cached from
-        // `InMsg::Spawn` until the child's `SessionStarted` resolves its root
-        // (#421); consumed (removed) the moment it's synthesized into a record.
-        let mut pending_spawn_prompts: HashMap<SessionId, String> = HashMap::new();
-        // new parent → (moved session, its history's root) adoption pointers
-        // waiting for that parent's `SessionStarted` to resolve the root they
-        // go into: core announces the move before the successor's own start.
-        let mut pending_adoptions: HashMap<SessionId, Vec<(SessionId, SessionId)>> = HashMap::new();
+        let mut tap = tap::Tap::default();
         // Each side closes independently on shutdown (the supervisor drops the
         // inbound sender when it exits, then sessions drop the outbound senders).
         // Keep draining the still-open side so buffered events aren't lost — a
@@ -194,147 +191,27 @@ pub fn spawn_persistence_subscriber_with_sink(
                 biased;
 
                 in_msg = inbound.recv(), if in_open => match in_msg {
-                    Ok(msg) => {
-                        // A `Spawn`'s prompt is cached, not appended directly —
-                        // `roots` can't resolve the child until its
-                        // `SessionStarted` arrives (see the doc comment above).
-                        if let InMsg::Spawn { session: child, prompt, .. } = &msg {
-                            // An empty prompt queues no turn (a fork #786,
-                            // `heads::start_fresh` #752): logging it would
-                            // replay a blank user message the live session
-                            // never had, and shift `/rewind`'s numbering.
-                            if !prompt.is_empty() {
-                                pending_spawn_prompts.insert(child.clone(), prompt.clone());
-                            }
-                            continue;
-                        }
-                        // Resume is not logged (recursion/bloat), only
-                        // learned from: the roots of the sessions it revives
-                        // (#1025). The supervisor-global ListSessions carries
-                        // no durable state (#160).
-                        if let InMsg::Resume { records, .. } = &msg {
-                            roots::seed(&mut roots, records);
-                            continue;
-                        }
-                        if matches!(msg, InMsg::ListSessions { .. }) {
-                            continue;
-                        }
-                        let Some(session_id) = msg.session().cloned() else {
-                            continue;
-                        };
-                        let record = LogRecord::new(session_id.clone(), LogPayload::In(msg));
-                        match roots.get(&session_id) {
-                            Some(root) => writer.append(root, &record, "inbound message"),
-                            None => unrooted.entry(session_id).or_default().push(record),
-                        }
-                    }
+                    Ok(msg) => tap.on_in(&mut writer, msg),
                     Err(RecvError::Lagged(n)) => {
                         tracing::warn!("Persistence lagged, skipped {n} inbound messages");
-                        record_gap(&mut writer, &roots, n, "inbound");
+                        record_gap(&mut writer, &tap.roots, n, "inbound");
                     }
                     Err(RecvError::Closed) => in_open = false,
                 },
 
                 out = events.recv(), if out_open => match out {
-                    Ok(ev) => {
-                        // A session-less event — a query reply (SessionList,
-                        // #160) or an engine-global transition — is transient,
-                        // never persisted. That includes this tap's own
-                        // `PersistenceDegraded`/`Recovered` (#767), so an outage
-                        // signal never feeds back into the failing sink.
-                        let Some(session_id) = ev.session().cloned() else {
-                            continue;
-                        };
-                        // Live-only display data (a script's nested calls,
-                        // ADR-0233) is derived, not history: logging it would
-                        // only grow the file with records replay ignores.
-                        if ev.is_live_only() {
-                            continue;
-                        }
-                        // Pointers that waited for this session's root
-                        // (below), written once its own start is logged.
-                        let mut adopted_here = Vec::new();
-                        if let OutEvent::SessionStarted { session, parent, root, .. } = &ev {
-                            adopted_here = pending_adoptions.remove(session).unwrap_or_default();
-                            // A parent this tap never learned keeps the root
-                            // a `Resume` seeded for the session, if any.
-                            let root_id = if *root {
-                                session.clone()
-                            } else {
-                                parent
-                                    .as_ref()
-                                    .and_then(|p| roots.get(p))
-                                    .or_else(|| roots.get(session))
-                                    .cloned()
-                                    .unwrap_or_else(|| session.clone())
-                            };
-                            roots.insert(session.clone(), root_id);
-                        }
-                        let root = roots
-                            .get(&session_id)
-                            .cloned()
-                            .unwrap_or_else(|| session_id.clone());
-                        for record in unrooted.remove(&session_id).unwrap_or_default() {
-                            writer.append(&root, &record, "inbound message");
-                        }
-                        let moved_to = match &ev {
-                            OutEvent::ParentChanged { parent, .. } => Some(parent.clone()),
-                            _ => None,
-                        };
-                        let record = LogRecord::new(session_id.clone(), LogPayload::Out(ev));
-                        writer.append(&root, &record, "outbound event");
-                        // The move stays logged with the session's history
-                        // (above); the adopting root gets a pointer to it.
-                        if let Some(parent) = moved_to {
-                            match roots.get(&parent).cloned() {
-                                Some(dst) => adopt(&mut writer, &dst, session_id.clone(), root.clone()),
-                                None => pending_adoptions
-                                    .entry(parent)
-                                    .or_default()
-                                    .push((session_id.clone(), root.clone())),
-                            }
-                        }
-                        // The child's root is now resolvable — synthesize its
-                        // spawn-initiating prompt right after `SessionStarted` so
-                        // it pairs (via `pair_records`) with the child's own next
-                        // event, not `SessionStarted` itself (#421).
-                        if let Some(prompt) = pending_spawn_prompts.remove(&session_id) {
-                            let synthesized = InMsg::prompt(session_id.clone(), prompt);
-                            let record = LogRecord::new(session_id, LogPayload::In(synthesized));
-                            writer.append(&root, &record, "synthesized spawn prompt");
-                        }
-                        for (moved, from) in adopted_here {
-                            adopt(&mut writer, &root, moved, from);
-                        }
-                    }
+                    Ok(ev) => tap.on_out(&mut writer, ev),
                     Err(RecvError::Lagged(n)) => {
                         tracing::warn!("Persistence lagged, skipped {n} outbound events");
-                        record_gap(&mut writer, &roots, n, "outbound");
+                        record_gap(&mut writer, &tap.roots, n, "outbound");
                     }
                     Err(RecvError::Closed) => out_open = false,
                 },
             }
         }
-        // Never resolved (no event of theirs followed): their own log, as
-        // a record before its session's start always went.
-        for (session, records) in unrooted {
-            for record in records {
-                writer.append(&session, &record, "inbound message");
-            }
-        }
+        tap.finish(&mut writer);
         writer.flush_all();
     })
-}
-
-/// Write an adoption pointer for `moved` (whose history is in root `from`)
-/// into root `dst` (ADR-0234) — nothing when both are the same file, where the
-/// move is already beside the history.
-fn adopt(writer: &mut GapWriter, dst: &SessionId, moved: SessionId, from: SessionId) {
-    if dst != &from {
-        writer.touch(&from);
-        let record = LogRecord::new(moved, LogPayload::Adopted { from });
-        writer.append(dst, &record, "adoption pointer");
-    }
 }
 
 #[cfg(test)]

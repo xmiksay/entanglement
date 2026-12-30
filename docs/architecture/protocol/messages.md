@@ -39,7 +39,7 @@ InMsg    = Prompt{session,content:[ContentPart]} | Approve{session,request_id,sc
          | ListPending{correlation_id,root?}   // supervisor-global query; every tool call parked awaiting Approve/Reject, or only root's live spawn sub-tree when root is set → PendingList reply (#726, ADR-0217); wire-allowed — read-only
          | CloseSession{session}   // explicit destroy → SessionEnded, tombstones the id (#21)
          | HibernateSession{session}   // trusted-only: evict memory, NO tombstone → SessionHibernated, resumable (#318, ADR-0077)
-         | Resume{session,records}   // internal, not serialized (#[serde(skip)]); replay log → session (§6b); refused with a supervisor Error for a closed, live, or compacted-away id (the last names the end of its chain to resume instead, ADR-0243)
+         | Resume{session,records,copy} // internal, not serialized (#[serde(skip)]); replay log (shared `Arc<[..]>`) → session (§6b); refused with a supervisor Error for a closed, live, or compacted-away id (the last names the end of its chain to resume instead, ADR-0243), an ended sub-agent, or a log not its own; `copy` (`Holly::resume_copy`) resumes the log's root into a fresh id
 
 OutEvent = SessionStarted{session,parent?,predecessor?,agent,model?,root,ts,user?}   // lifecycle, no seq; predecessor = /compact source this session succeeds (ADR-0110); user = owning user in multi-user deployment (#522); no sponsored flag — see Spawn's note
          | SessionEnded{session,ts}           // lifecycle, no seq

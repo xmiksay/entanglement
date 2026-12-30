@@ -15,6 +15,7 @@ use crate::protocol::{InMsg, OutEvent, SessionId};
 use crate::session::{Ending, ExitSignal, ForkFrame, Inherited, SessionCmd};
 
 mod ancestry;
+mod log_facts;
 mod relink;
 mod resume;
 mod spawn;
@@ -98,7 +99,8 @@ struct Supervisor {
     // Load completions flow back here rather than through the inbox, for the
     // same keep-the-actor-alive reason as `fork_tx`.
     load_tx: mpsc::Sender<unknown::LoadDone>,
-    // The inbound fan-out, also fed a loaded session's `Resume` (ADR-0210).
+    // The inbound fan-out; a `Resume` (explicit or loaded, ADR-0210) is fed
+    // to it only once admitted and replayed.
     inbound: broadcast::Sender<InMsg>,
 }
 
@@ -181,8 +183,12 @@ pub(super) async fn supervisor(
         };
         let Some(msg) = msg else { break };
         // Fan the message out to inbound subscribers (runtime services) before
-        // routing it. A closed/lagging subscriber is not fatal to routing.
-        let _ = sup.inbound.send(msg.clone());
+        // routing it. A closed/lagging subscriber is not fatal to routing. A
+        // `Resume` is fanned out only once admitted and replayed (`revive`),
+        // so a refused one teaches no service anything.
+        if !matches!(msg, InMsg::Resume { .. }) {
+            let _ = sup.inbound.send(msg.clone());
+        }
         sup.handle(msg).await;
     }
     // Inbox closed or shutdown: stop every session and drop its channel;
@@ -263,8 +269,8 @@ impl Supervisor {
             return;
         }
 
-        if let InMsg::Resume { records, .. } = &msg {
-            self.resume(&session_id, records).await;
+        if let InMsg::Resume { records, copy, .. } = &msg {
+            self.resume(&session_id, records, *copy).await;
             return;
         }
 

@@ -69,9 +69,8 @@ async fn hibernated_tree(
     .await;
 }
 
-/// Resumed explicitly, a log that never names the id is a copy into a fresh
-/// id — unless the engine knows the id is a sub-agent: its history is only
-/// ever in its own root's log.
+/// Resumed explicitly, another root's log is refused for a known sub-agent
+/// too: its history is only ever in its own root's log.
 #[tokio::test]
 async fn an_explicit_resume_of_another_roots_log_is_refused_for_a_known_sub_agent() {
     let (root, kid) = (SessionId::new("root"), SessionId::new("kid"));

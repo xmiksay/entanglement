@@ -1,8 +1,9 @@
 //! Tests for the persistence tap (split out under the 400-line cap).
 
 use super::*;
-use crate::session_store::integrity_gap;
-use entanglement_core::PersistenceSignal;
+use crate::session_store::{integrity_gap, LogPayload};
+use entanglement_core::{InMsg, OutEvent, PersistenceSignal};
+use std::collections::HashMap;
 use std::sync::Mutex;
 use tokio::sync::broadcast;
 

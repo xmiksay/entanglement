@@ -1,7 +1,7 @@
 //! The documented truncate policy (`resumable_prefix`): a root log cut at its
-//! first hole is resumed into a **fresh** session id, which comes back as a
-//! copy of the log's root — its sub-agents' turns stay out — rather than
-//! being refused as a log that never starts the id (#1025).
+//! first hole is resumed into a **fresh** session id with
+//! `Holly::resume_copy`, which brings back a copy of the log's root — its
+//! sub-agents' turns stay out (#1025).
 
 use std::sync::Arc;
 
@@ -32,7 +32,7 @@ async fn a_truncated_prefix_resumes_into_a_fresh_id() {
     let holly = engine(&requests, &gate, UnknownSession::SpawnBlank);
     let fresh = SessionId::new("cut-copy");
     holly
-        .resume(fresh.clone(), pair_records(&prefix.records))
+        .resume_copy(fresh.clone(), pair_records(&prefix.records))
         .await
         .unwrap();
     holly

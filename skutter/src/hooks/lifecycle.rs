@@ -108,8 +108,9 @@ pub(crate) struct Tracker {
 
 impl Tracker {
     /// Note an inbound frame: a `Prompt` fires `user_prompt_submit`; a
-    /// `Resume` is fanned out before the supervisor handles it, so it is
-    /// always seen ahead of the `SessionStarted`s it causes (see [`spawn`]).
+    /// `Resume` is fanned out once admitted and replayed, before its
+    /// sessions start, so it is always seen ahead of the `SessionStarted`s
+    /// it causes (see [`spawn`]); a refused one is never seen.
     pub(crate) fn observe_in(&mut self, msg: &InMsg) -> Option<Firing> {
         if let InMsg::Prompt { session, content } = msg {
             let prompt = entanglement_core::content_text(content);

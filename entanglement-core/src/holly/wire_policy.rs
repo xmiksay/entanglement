@@ -155,7 +155,8 @@ mod tests {
         let s = SessionId::new("s1");
         let resume = InMsg::Resume {
             session: s,
-            records: Vec::new(),
+            records: Vec::new().into(),
+            copy: false,
         };
         let mut policy = WirePolicy::default();
         for kind in OPT_IN {

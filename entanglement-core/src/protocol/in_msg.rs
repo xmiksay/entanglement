@@ -284,10 +284,16 @@ pub enum InMsg {
         workdir: Option<String>,
     },
     /// Resume a session from replayed log records (internal, not serialized).
+    /// Shared (`Arc`), since the supervisor fans the same log out on the
+    /// inbound bus to every runtime service that learns from it.
     #[serde(skip)]
     Resume {
         session: SessionId,
-        records: Vec<(Option<InMsg>, OutEvent)>,
+        records: std::sync::Arc<[(Option<InMsg>, OutEvent)]>,
+        /// `session` is a fresh id the log never names, resumed as a copy of
+        /// the log's root ([`Holly::resume_copy`][crate::Holly::resume_copy]),
+        /// not that session's own log.
+        copy: bool,
     },
 }
 

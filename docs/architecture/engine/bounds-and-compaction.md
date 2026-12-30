@@ -72,17 +72,19 @@ the single-user convenience, still refusing a closed id and a known
 hibernated sub-agent child (#639); `Resume(Arc<dyn SessionLoader>)` asks the
 embedder's async loader for the records `Holly::resume` consumes — for a
 sub-agent's id, the whole log of the root it started under (#1025) — and runs the
-ordinary resume path (sub-tree cascade included) before delivering, the
-loaded log fanned out as an `InMsg::Resume` on the inbound bus first, as an
-explicit one is; the resume checks run in one order on both paths (closed,
-live, then the log's compaction lineages are learned and a compacted-away id
-names its successor, ADR-0243, then a sub-agent the log shows ended is
-refused, ADR-0028, then a log that is not the id's own: a loaded one that
-starts others but never it, or an empty one for a sub-agent the supervisor
-knows), each refused per queued message, never cached as a blank session.
-An explicit `Resume` of records that never name the id resumes a copy of
-the log's root (the fresh-id prefix resume), unless the supervisor knows the
-id as a sub-agent; `None`
+ordinary resume path (sub-tree cascade included) before delivering. The
+resume checks run in one order on both paths, over one pass of the log
+(`supervisor/log_facts.rs`): closed, live, then the log's compaction
+lineages are learned and a compacted-away id names its successor
+(ADR-0243), then a sub-agent the log shows ended is refused (ADR-0028), then
+a log that is not the id's own — one that starts others but never it, or an
+empty one for a sub-agent the supervisor knows — each refused per queued
+message, never cached as a blank session. Only an admitted resume whose
+target replayed is fanned out as an `InMsg::Resume` on the inbound bus,
+before any resumed session starts, so a refused one teaches no runtime
+service anything. `Holly::resume_copy` (`Resume { copy: true }`) resumes a
+copy of the log's root into a fresh id the log never names (the fresh-id
+prefix resume), refused for a named id or a known sub-agent; `None`
 emitting an `Error` naming the session (seq `0` for an id that never started;
 a retired id's continues its retired counter, ADR-0239) and spawning nothing,
 `Err` erroring. There is no refuse-only policy (#927): refusing ids it does

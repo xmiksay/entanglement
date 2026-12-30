@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+use entanglement_core::session::log_root;
 use entanglement_core::{InMsg, OutEvent, SessionId};
 
 /// session id → the root whose log holds its records.
@@ -17,10 +18,9 @@ pub(super) type Roots = HashMap<SessionId, SessionId>;
 /// A session's root is the end of its spawn-time parent chain (the first
 /// `SessionStarted` of each id: the tap keeps a moved session's records in
 /// the root it started under, ADR-0234). A chain leaving the log ends at the
-/// log's own root, the first parentless session it starts.
+/// log's own root ([`log_root`], the same one core's replay reads).
 pub(super) fn seed(roots: &mut Roots, records: &[(Option<InMsg>, OutEvent)]) {
     let mut parents: HashMap<&SessionId, Option<&SessionId>> = HashMap::new();
-    let mut log_root: Option<&SessionId> = None;
     for (_, ev) in records {
         if let OutEvent::SessionStarted {
             session,
@@ -30,12 +30,10 @@ pub(super) fn seed(roots: &mut Roots, records: &[(Option<InMsg>, OutEvent)]) {
         } = ev
         {
             let parent = if *root { None } else { parent.as_ref() };
-            if parent.is_none() && log_root.is_none() {
-                log_root = Some(session);
-            }
             parents.entry(session).or_insert(parent);
         }
     }
+    let log_root = log_root(records);
     let learned: Vec<(SessionId, SessionId)> = parents
         .keys()
         .filter(|s| !roots.contains_key(**s))

@@ -46,7 +46,8 @@ fn session_start_names_fresh_compact_and_resume() {
     assert_eq!(source_of(&mut t, &started("b", None, Some("a"))), "compact");
     t.observe_in(&InMsg::Resume {
         session: sid("a"),
-        records: vec![(None, started("a", None, None))],
+        records: vec![(None, started("a", None, None))].into(),
+        copy: false,
     });
     let f = t.observe(&started("a", None, None)).unwrap();
     assert_eq!(f.payload["source"], "resume");
@@ -62,7 +63,8 @@ fn a_resumed_compaction_successor_reports_resume() {
     let mut t = Tracker::default();
     t.observe_in(&InMsg::Resume {
         session: sid("b"),
-        records: vec![(None, started("b", None, Some("a")))],
+        records: vec![(None, started("b", None, Some("a")))].into(),
+        copy: false,
     });
     assert_eq!(source_of(&mut t, &started("b", None, Some("a"))), "resume");
 }
@@ -293,14 +295,17 @@ fn resume_marks_only_reannounced_ids_and_a_refusal_clears_its_mark() {
             (None, started("gone", Some("root"), None)),
             (None, started("live", Some("root"), None)),
             (None, ended("gone")),
-        ],
+        ]
+        .into(),
+        copy: false,
     });
     assert_eq!(t.resuming.marked(), HashSet::from(["root", "live"]));
 
     // A refused resume: the supervisor's `Error` arrives, no start follows.
     t.observe_in(&InMsg::Resume {
         session: sid("closed"),
-        records: vec![],
+        records: vec![].into(),
+        copy: false,
     });
     assert!(t.observe(&refusal("closed")).is_none());
     assert!(!t.resuming.marked().contains("closed"));
@@ -324,7 +329,8 @@ fn already_live(s: &str) -> OutEvent {
 fn a_refused_duplicate_resume_keeps_the_originals_mark() {
     let resume = || InMsg::Resume {
         session: sid("a"),
-        records: vec![(None, started("a", None, None))],
+        records: vec![(None, started("a", None, None))].into(),
+        copy: false,
     };
     let mut t = Tracker::default();
     t.observe_in(&resume());
@@ -357,7 +363,9 @@ fn a_non_root_resume_marks_only_the_targets_subtree() {
             (None, started("grand", Some("child"), None)),
             (None, started("sibling", Some("root"), None)),
             (None, started("nephew", Some("sibling"), None)),
-        ],
+        ]
+        .into(),
+        copy: false,
     });
     assert_eq!(t.resuming.marked(), HashSet::from(["child", "grand"]));
 }
@@ -384,7 +392,8 @@ fn a_lag_forgets_pending_resume_marks() {
     let mut t = Tracker::default();
     t.observe_in(&InMsg::Resume {
         session: sid("a"),
-        records: vec![(None, started("a", None, None))],
+        records: vec![(None, started("a", None, None))].into(),
+        copy: false,
     });
     t.forget_after_lag();
     assert!(t.resuming.marked().is_empty());
@@ -401,7 +410,9 @@ fn an_already_live_cascade_child_is_not_marked() {
         records: vec![
             (None, started("root", None, None)),
             (None, started("kid", Some("root"), None)),
-        ],
+        ]
+        .into(),
+        copy: false,
     });
     assert_eq!(t.resuming.marked(), HashSet::from(["root"]));
 }
@@ -413,7 +424,8 @@ fn pending_resumes_are_capped() {
     for i in 0..100 {
         t.observe_in(&InMsg::Resume {
             session: sid(&format!("s{i}")),
-            records: vec![],
+            records: vec![].into(),
+            copy: false,
         });
     }
     let marked = t.resuming.marked();

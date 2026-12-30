@@ -77,6 +77,7 @@ mod plan_tasks;
 mod policy_seam;
 mod poll_subtree;
 mod record_sink;
+mod refused_load_leaves_no_log;
 mod reoffer_dedupe;
 mod reparent_subagents;
 mod request_mode;

@@ -38,11 +38,17 @@ assistant/tool messages and the model appears to forget the conversation.
   `InMsg::Resume` is not logged (it carries the whole prior log →
   recursion/bloat); the tap only learns from it the root of every session
   the replayed log starts (`persistence/roots.rs`, never overriding one it
-  knows), so a sub-agent resumed by its own id — its ancestors still down —
-  keeps logging to the root it started under (#1025). An inbound record of a
-  session whose root the tap does not know yet (a lazy root's first prompt,
-  a message queued behind a `SessionLoader`) is held back and written just
-  ahead of that session's first `Out`, under the root it resolves.
+  knows; not from a `copy`), so a sub-agent resumed by its own id — its
+  ancestors still down — keeps logging to the root it started under, even
+  when its re-announced `SessionStarted` names a parent it was moved to
+  (#1025). An inbound record of a session whose root the tap does not know
+  yet (a lazy root's first prompt, a message queued behind a
+  `SessionLoader`) is held back (`persistence/held.rs`, at most 1024, oldest
+  dropped with a warning), every later record of that session queued behind
+  it, until a `Resume` seeds the root or the session's first `Out` resolves
+  it. A refusal (`Error`, a refused op's `Done`) of a session nothing
+  started is not logged and drops what was held for it, so a refused load
+  leaves no stray root log; a crash mid-load loses held records (#1094).
   `InMsg::Spawn` is still never persisted verbatim (`roots` can't resolve the
   child to its parent's root file until the child's own `SessionStarted`
   arrives — logging it earlier would create a stray child root). Its `prompt`
@@ -275,8 +281,8 @@ assistant/tool messages and the model appears to forget the conversation.
   (`Retired` is not a hole); it and `integrity_gap` share
   `LogPayload::gap_dropped` as the one definition of a hole. Before a session
   resumed from a truncated prefix writes again, the embedder deletes the rows
-  from `Truncation::index()` onward (or resumes into a fresh id, which
-  comes back as a copy of the log's root, #1025) — else the
+  from `Truncation::index()` onward (or resumes into a fresh id with
+  `Holly::resume_copy`, a copy of the log's root, #1025) — else the
   old tombstone stays the first gap and the next load drops the new work.
   `session_store::read_path` (behind `SessionStore::read`) likewise distinguishes a
   crash-truncated *tail* line (tolerated with a warning) from *interior*

@@ -104,9 +104,10 @@ so the next load would cut at that same first gap and silently discard
 everything done since this resume. Either delete the rows from
 `truncation.index()` onward before resuming under the same id (shown below),
 or resume the prefix into a **fresh** session id and retire the old one:
-`Holly::resume(fresh, records)` with records that never name `fresh`
-resumes a copy of the log's root (its sub-agents stay out), unless the
-engine knows `fresh` as a sub-agent.
+`Holly::resume_copy(fresh, records)` resumes a copy of the log's root (its
+conversation, agent and user; its sub-agents stay out), refused for an id
+the records name or the engine knows as a sub-agent. A plain
+`Holly::resume` refuses a log that never starts the id (#1025).
 
 ```rust
 use entanglement_runtime::session_store::{pair_records, resumable_prefix};
@@ -150,8 +151,8 @@ impl SessionLoader for DbLoader {
         // Bound your I/O: every message for `id` queues behind this call.
         // `db.root_of` / `db.log_of_root`: your store, each an `anyhow::Result`.
         let rows = tokio::time::timeout(Duration::from_secs(5), async {
-            // `id` may be a sub-agent: its rows went to its root's log, so
-            // find that root by the row's own `session`, then read it whole.
+            // `id` may be a sub-agent: find the root holding the id's
+            // `SessionStarted` row, then read that root's log whole.
             let Some(root) = self.db.root_of(id).await? else {
                 return Ok::<_, anyhow::Error>(None);
             };
@@ -187,8 +188,16 @@ order. Core rebuilds just the requested id and its live sub-tree; its
 ancestors stay down until something addresses them, yet the persistence
 tap keeps writing the sub-tree's new rows under the same root: core fans
 the loaded log out as an `InMsg::Resume` on `subscribe_inbound` (as an
-explicit `Holly::resume`'s is), and the tap learns every session's root
-from it. A log that starts others but never the id (another root's) is
+explicit `Holly::resume`'s is, once admitted and replayed), and the tap
+learns every session's root from it. Until a root resolves, the tap holds a
+message for the id back (in order, at most 1024 records); if the load is
+refused or fails, the held messages and the refusal are never appended, so
+no stray root log appears under the refused id. Held records are in memory
+only: a crash mid-load loses them (#1094). A sub-agent is resumable by its
+id only while its log shows it live or hibernated: `Holly::shutdown` ends
+every live session (`SessionEnded`), so **hibernate a tree before shutting
+down** (`Holly::hibernate(root)`) if its sub-agents must be resumable by id
+after a restart (#1093). A log that starts others but never the id (another root's) is
 refused with an `Error` per queued message rather than folded under it, as
 is one showing the id a sub-agent that ended (ADR-0028) or was compacted
 away (ADR-0243, the error names the successor). An **empty** log is refused

@@ -185,7 +185,7 @@ pub fn spawn_session_title_generator(
                                 SessionId,
                                 Option<String>,
                             > = std::collections::HashMap::new();
-                            for (_, ev) in &records {
+                            for (_, ev) in records.iter() {
                                 if let OutEvent::SessionMetaChanged { session, name, .. } = ev {
                                     last_name.insert(session.clone(), name.clone());
                                 }

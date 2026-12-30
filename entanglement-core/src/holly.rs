@@ -311,24 +311,50 @@ impl Holly {
     /// later root's `SessionStarted.predecessor` names, and resume that
     /// successor instead.
     ///
-    /// `records` that never name `root_id` resume it as a **copy** of the
-    /// log's root (its sub-agents stay out): the way to resume a truncated
-    /// prefix into a fresh id (`resumable_prefix`). Refused for an id this
-    /// engine knows is a sub-agent, whose history lives only in its root's
-    /// log (#1025).
+    /// `records` must be `root_id`'s own log: one that starts it (a
+    /// sub-agent's is its root's whole log, #1025), or a bare log that
+    /// starts nobody. A log that starts others but never `root_id` is
+    /// refused with an `Error`; to resume a log into a fresh id, use
+    /// [`resume_copy`][Self::resume_copy].
     #[allow(clippy::result_large_err)] // see `send` — the raw SendError is deliberate
     pub async fn resume(
         &self,
         root_id: SessionId,
         records: Vec<(Option<InMsg>, OutEvent)>,
     ) -> Result<SessionId, mpsc::error::SendError<InMsg>> {
+        self.send_resume(root_id, records, false).await
+    }
+
+    /// Resume a **copy** of the log's root into `new_id`, an id the log
+    /// never names: the way to resume a truncated prefix into a fresh id
+    /// (`resumable_prefix`). The copy is a root with the log root's
+    /// conversation, agent and user, no `predecessor`, and none of its
+    /// sub-agents. Refused with an `Error` when `records` name `new_id`, or
+    /// for an id this engine knows as a sub-agent. Returns `new_id`.
+    #[allow(clippy::result_large_err)] // see `send` — the raw SendError is deliberate
+    pub async fn resume_copy(
+        &self,
+        new_id: SessionId,
+        records: Vec<(Option<InMsg>, OutEvent)>,
+    ) -> Result<SessionId, mpsc::error::SendError<InMsg>> {
+        self.send_resume(new_id, records, true).await
+    }
+
+    #[allow(clippy::result_large_err)] // see `send` — the raw SendError is deliberate
+    async fn send_resume(
+        &self,
+        session: SessionId,
+        records: Vec<(Option<InMsg>, OutEvent)>,
+        copy: bool,
+    ) -> Result<SessionId, mpsc::error::SendError<InMsg>> {
         self.inbox
             .send(InMsg::Resume {
-                session: root_id.clone(),
-                records,
+                session: session.clone(),
+                records: records.into(),
+                copy,
             })
             .await?;
-        Ok(root_id)
+        Ok(session)
     }
 
     /// Hibernate a session: evict its in-memory state without tombstoning the id

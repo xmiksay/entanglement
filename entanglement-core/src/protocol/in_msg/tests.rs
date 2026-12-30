@@ -21,7 +21,8 @@ fn wire_allowlist_refuses_the_privileged_frames() {
     .wire_allowed());
     assert!(!InMsg::Resume {
         session: s.clone(),
-        records: Vec::new(),
+        records: Vec::new().into(),
+        copy: false,
     }
     .wire_allowed());
     // Memory eviction is an embedder control, trusted-only (#318): a wire head

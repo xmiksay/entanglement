@@ -329,12 +329,27 @@ pub(crate) fn starts(records: &[(Option<InMsg>, OutEvent)], id: &SessionId) -> b
         .any(|(_, ev)| matches!(ev, OutEvent::SessionStarted { session, .. } if session == id))
 }
 
+/// A log's root: the session its first parentless `SessionStarted` starts
+/// (`root`, or no parent). A root's log holds its whole spawn tree, so this
+/// is the root every session of the log logs to unless it was started under
+/// another log's root; `None` for a bare log that starts nobody.
+pub fn log_root(records: &[(Option<InMsg>, OutEvent)]) -> Option<&SessionId> {
+    records.iter().find_map(|(_, ev)| match ev {
+        OutEvent::SessionStarted {
+            session,
+            parent,
+            root,
+            ..
+        } if *root || parent.is_none() => Some(session),
+        _ => None,
+    })
+}
+
 /// The session whose records a resume as `target` folds: `target` when the
-/// log starts it; else the log's root (its first parentless
-/// `SessionStarted`), which a log resumed into a fresh id is a copy of
-/// (`resumable_prefix`'s "resume the prefix into a fresh session id");
-/// `None` for a bare log that starts nobody (a standalone session captured
-/// before `SessionStarted` existed), folded whole.
+/// log starts it; else the log's root, which a copy into a fresh id
+/// (`Holly::resume_copy`) is; `None` for a bare log that starts nobody (a
+/// standalone session captured before `SessionStarted` existed), folded
+/// whole.
 fn replay_subject<'a>(
     records: &'a [(Option<InMsg>, OutEvent)],
     target: &'a SessionId,
@@ -342,14 +357,7 @@ fn replay_subject<'a>(
     if starts(records, target) {
         return Some(target);
     }
-    records.iter().find_map(|(_, ev)| match ev {
-        OutEvent::SessionStarted {
-            session,
-            parent: None,
-            ..
-        } => Some(session),
-        _ => None,
-    })
+    log_root(records)
 }
 
 #[cfg(test)]

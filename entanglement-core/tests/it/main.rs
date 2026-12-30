@@ -37,6 +37,7 @@ mod reparent;
 mod replay;
 mod replay_equality;
 mod resume_children;
+mod resume_copy;
 mod resume_foreign_log;
 mod resume_handover;
 mod resume_mode;

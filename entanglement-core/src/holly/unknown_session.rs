@@ -21,15 +21,15 @@ pub trait SessionLoader: Send + Sync {
     /// its root's, ADR-0020), paired `(inbound, outbound)` the way the
     /// runtime's `pair_records` does.
     ///
-    /// `session` may be a sub-agent's id (#1025): look up the root its
-    /// records were appended under (the runtime's `RecordSink::append` gets
+    /// `session` may be a sub-agent's id (#1025): look up the root holding
+    /// its `SessionStarted` record (the runtime's `RecordSink::append` gets
     /// that root beside each record, whose own `session` is the sub-agent)
     /// and return that root's log. Core rebuilds just `session` and its
     /// live sub-tree from it, its mode clamped by the ancestors the log
-    /// names (ADR-0246); the ancestors themselves stay down. The loaded log
-    /// is fanned out as an [`InMsg::Resume`] on
-    /// [`Holly::subscribe_inbound`][crate::Holly::subscribe_inbound] before
-    /// the session starts, as an explicit resume's is. A log that starts
+    /// names (ADR-0246); the ancestors themselves stay down. Once admitted
+    /// and replayed, the loaded log is fanned out as an [`InMsg::Resume`]
+    /// on [`Holly::subscribe_inbound`][crate::Holly::subscribe_inbound]
+    /// before the session starts, as an explicit resume's is. A log that starts
     /// others but never `session` (another root's file) is refused with an
     /// [`OutEvent::Error`] per queued message instead of folding a foreign
     /// session under the id, as is one showing `session` a sub-agent that

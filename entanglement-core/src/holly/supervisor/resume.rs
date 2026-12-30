@@ -3,45 +3,34 @@
 
 use tokio::sync::mpsc;
 
-use super::ancestry::logged_parent;
+use super::log_facts::LogFacts;
 use super::{unknown, Supervisor};
 use crate::holly::routing::{emit_supervisor_error, resume_meta};
 use crate::holly::SESSION_CMD_CAPACITY;
 use crate::protocol::{InMsg, OutEvent, SessionId};
-use crate::session::{log_starts, session_loop, Records, Session, SessionCmd, SessionStart};
-
-/// How a `Resume` reached the supervisor: the embedder's explicit
-/// `Holly::resume`, or its `SessionLoader` answering a message for the id.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Origin {
-    Explicit,
-    Loaded,
-}
+use crate::session::{session_loop, Records, Session, SessionCmd, SessionStart};
 
 impl Supervisor {
     /// `Resume`: refuse a closed, live, compacted-away or ended id, or a log
-    /// that is not its own, else replay `session_id` and cascade over its
-    /// sub-tree.
-    pub(super) async fn resume(
-        &mut self,
-        session_id: &SessionId,
-        records: &[(Option<InMsg>, OutEvent)],
-    ) {
-        if let Some(reason) = self.resume_refusal(session_id, records, Origin::Explicit) {
+    /// that is not its own (for a `copy`, one that names it), else replay
+    /// `session_id` and cascade over its sub-tree.
+    pub(super) async fn resume(&mut self, session_id: &SessionId, records: &Records, copy: bool) {
+        if let Some(reason) = self.resume_refusal(session_id, records, copy) {
             emit_supervisor_error(&self.events, &self.seqs, session_id, &reason);
             return;
         }
-        self.revive(session_id, records);
+        self.revive(session_id, records, copy);
     }
 
-    /// Why `records` must not resume as `session_id`, if they must not.
-    /// Learns the log's compaction lineages first, so a fresh process knows
-    /// a compacted-away id from its log alone (ADR-0243).
+    /// Why `records` must not resume as `session_id` (as a copy of the
+    /// log's root when `copy`), if they must not. Learns the log's
+    /// compaction lineages first, so a fresh process knows a compacted-away
+    /// id from its log alone (ADR-0243).
     pub(super) fn resume_refusal(
         &self,
         session_id: &SessionId,
         records: &[(Option<InMsg>, OutEvent)],
-        origin: Origin,
+        copy: bool,
     ) -> Option<String> {
         // A retired id is single-use; refuse rather than resurrect (ADR-0028).
         if self.closed.contains(session_id) {
@@ -52,7 +41,9 @@ impl Supervisor {
         if self.sessions.contains_key(session_id) {
             return Some("cannot resume an already-live session id".into());
         }
-        self.learn_lineages(records);
+        let facts = LogFacts::scan(records, session_id, |source, successor| {
+            self.session_meta.record_successor(source, successor)
+        });
         // A compacted-away session is not resumable (ADR-0243): its lineage
         // goes on in its successor, and a second line would branch it.
         // `ForkSession` is the way to branch.
@@ -66,26 +57,48 @@ impl Supervisor {
         // A sub-agent its log shows ended was closed — or ended with the
         // process — and a root's resume would not revive it either: ids are
         // single-use (ADR-0028). A root is left alone, as it always was.
-        if ended_child(records, session_id) {
+        if facts.ended_child() {
             return Some(unknown::ENDED_CHILD.into());
+        }
+        // A sub-agent's history only ever lives in its root's log, so a
+        // copy never takes a known sub-agent's id (#1025).
+        let sub_agent = self
+            .parent_links
+            .get(session_id)
+            .is_some_and(Option::is_some);
+        if copy {
+            if facts.names_target || sub_agent {
+                return Some(unknown::COPY_NOT_FRESH.into());
+            }
+            return None;
         }
         // A log that is not `session`'s own (#1025): a loader that keyed a
         // sub-agent's id to its own (empty) rows, or handed another root's
         // file. Replaying it would cache a blank session — or fold a foreign
-        // one into this id — under a live id.
-        if !self.is_its_log(session_id, records, origin) {
-            return Some(unknown::NOT_ITS_LOG.into());
-        }
-        None
+        // one into this id — under a live id. A bare log that starts nobody
+        // is a single session's, folded whole, unless the id is a sub-agent.
+        let its_own = facts.starts_target || (!facts.starts_any && !sub_agent);
+        (!its_own).then(|| unknown::NOT_ITS_LOG.into())
     }
 
-    /// Replay an admitted `session_id` and cascade over its sub-tree.
-    pub(super) fn revive(&mut self, session_id: &SessionId, records: &[(Option<InMsg>, OutEvent)]) {
-        let Some(children) = self.spawn_resumed(session_id, records) else {
+    /// Replay an admitted `session_id` and cascade over its sub-tree. Only
+    /// once its replay succeeded is the log fanned out on the inbound bus —
+    /// ahead of any event of the sessions it starts — so inbound services
+    /// (the persistence tap's roots, the executor's interrupted scripts and
+    /// policy, a head's resume marks) never learn from a refused or failed
+    /// resume.
+    pub(super) fn revive(&mut self, session_id: &SessionId, records: &Records, copy: bool) {
+        let Some(initial) = self.replay(session_id, records) else {
             // A failure already emitted an `Error`; leave the id unclaimed
             // rather than half-registering it (issue #105).
             return;
         };
+        let _ = self.inbound.send(InMsg::Resume {
+            session: session_id.clone(),
+            records: records.clone(),
+            copy,
+        });
+        let children = self.start_resumed(session_id, records, initial);
         // Cascade (#415): a root's log carries its whole spawn sub-tree
         // (persistence folds every spawned child into the root file), so a
         // sub-agent still "live" as of where recording stopped — a
@@ -114,79 +127,27 @@ impl Supervisor {
             if self.retiring.contains_key(&child) {
                 continue;
             }
-            if let Some(grandchildren) = self.spawn_resumed(&child, records) {
-                queue.extend(grandchildren);
+            if let Some(session) = self.replay(&child, records) {
+                queue.extend(self.start_resumed(&child, records, session));
             }
         }
     }
 
-    /// Whether `records` can be `session`'s log: it starts `session`; or
-    /// `session` is no sub-agent this engine knows (a sub-agent's history
-    /// only ever lives in its root's log, beside its `SessionStarted`) and
-    /// the log starts nobody (a bare single-session log, which replay folds
-    /// whole) — or, resumed explicitly, never names `session` at all: the
-    /// documented copy of a log into a fresh id (`resumable_prefix`), which
-    /// resumes as a copy of the log's root. A loader is asked for the id's
-    /// own log, so one that starts only others is foreign.
-    fn is_its_log(
-        &self,
-        session: &SessionId,
-        records: &[(Option<InMsg>, OutEvent)],
-        origin: Origin,
-    ) -> bool {
-        if log_starts(records, session) {
-            return true;
-        }
-        if self.parent_links.get(session).is_some_and(Option::is_some) {
-            return false;
-        }
-        let starts_any = records
-            .iter()
-            .any(|(_, ev)| matches!(ev, OutEvent::SessionStarted { .. }));
-        !starts_any || (origin == Origin::Explicit && !names(records, session))
-    }
-
-    /// Re-learn the compaction lineages `records` hold, so a fresh process
-    /// can still resolve a retired id to its successor and a successor back
-    /// to the handle its parent knew (ADR-0234), and an ancestor walk maps a
-    /// compacted ancestor to its successor (ADR-0246).
-    pub(super) fn learn_lineages(&self, records: &[(Option<InMsg>, OutEvent)]) {
-        for (_, ev) in records {
-            if let OutEvent::SessionStarted {
-                session,
-                predecessor: Some(source),
-                ..
-            } = ev
-            {
-                self.session_meta.record_successor(source, session);
-            }
-        }
-    }
-
-    /// Replay `target` from a shared log and register it exactly like a live
-    /// `Spawn`/`Resume` would — `session_meta`, `parent_links` (when it has a
-    /// parent), a spawned `session_loop` task, and the `sessions` map entry.
-    /// Returns `target`'s live `children` (reconstructed by
-    /// [`Session::replay`]) so a caller can keep cascading over the sub-tree
-    /// (#415, see [`resume`][Self::resume]); `None` on a replay failure, after
+    /// Replay `target` from a shared log, `None` on a failure, after
     /// emitting a supervisor `Error` for `target`.
     ///
     /// `records` is the whole root log (children fold into their root's file,
     /// [ADR-0020](../../docs/adr/archive/0020-event-sourced-session-persistence.md)), and
     /// [`Session::replay`] scopes its fold to `target`'s own records regardless of
     /// which session in the tree `target` names (#275).
-    fn spawn_resumed(
-        &mut self,
-        target: &SessionId,
-        records: &[(Option<InMsg>, OutEvent)],
-    ) -> Option<Vec<SessionId>> {
+    fn replay(&self, target: &SessionId, records: &Records) -> Option<Session> {
         // Replay *before* registering the session. A failed replay used to still
         // insert the sender while its task returned early, leaving a dead id that
         // showed in `ListSessions` and silently swallowed every routed `Prompt`
         // (issue #105). Register only on success; on failure surface an `Error`
         // and leave the id unclaimed.
-        let mut initial_session = match Session::replay(records, &self.cfg, target) {
-            Ok(s) => s,
+        match Session::replay(records, &self.cfg, target) {
+            Ok(s) => Some(s),
             Err(e) => {
                 tracing::error!("Failed to replay session {}: {}", target, e);
                 emit_supervisor_error(
@@ -195,9 +156,23 @@ impl Supervisor {
                     target,
                     &format!("failed to resume session: {e}"),
                 );
-                return None;
+                None
             }
-        };
+        }
+    }
+
+    /// Register a replayed `target` exactly like a live `Spawn`/`Resume`
+    /// would — `session_meta`, `parent_links` (when it has a parent), a
+    /// spawned `session_loop` task, and the `sessions` map entry. Returns
+    /// `target`'s live `children` (reconstructed by [`Session::replay`]) so a
+    /// caller can keep cascading over the sub-tree (#415, see
+    /// [`revive`][Self::revive]).
+    fn start_resumed(
+        &mut self,
+        target: &SessionId,
+        records: &Records,
+        mut initial_session: Session,
+    ) -> Vec<SessionId> {
         let parent = initial_session.parent.clone();
         let mut meta = resume_meta(target, records);
         // The replayed parent folds `ParentChanged` (ADR-0234); the
@@ -237,7 +212,7 @@ impl Supervisor {
         // then re-folds these records with that task's teardown tail
         // (ADR-0246).
         let prior = self.retiring.remove(target);
-        let kept: Option<Records> = prior.as_ref().map(|_| records.into());
+        let kept: Option<Records> = prior.as_ref().map(|_| records.clone());
         let task = tokio::spawn(async move {
             session_loop(
                 sid,
@@ -269,43 +244,6 @@ impl Supervisor {
         });
         self.sessions.insert(target.clone(), stx);
         self.tasks.insert(target.clone(), task);
-        Some(children)
+        children
     }
-}
-
-/// Whether `records` name `session` anywhere: an event or message of its
-/// own, or a start, adoption or succession naming it.
-fn names(records: &[(Option<InMsg>, OutEvent)], session: &SessionId) -> bool {
-    records.iter().any(|(msg, ev)| {
-        msg.as_ref().and_then(InMsg::session) == Some(session)
-            || ev.session() == Some(session)
-            || match ev {
-                OutEvent::SessionStarted {
-                    parent,
-                    predecessor,
-                    ..
-                } => parent.as_ref() == Some(session) || predecessor.as_ref() == Some(session),
-                OutEvent::ParentChanged { parent, .. } => parent == session,
-                _ => false,
-            }
-    })
-}
-
-/// Whether `records` show `session` as a sub-agent whose last lifecycle
-/// event is its `SessionEnded`.
-fn ended_child(records: &[(Option<InMsg>, OutEvent)], session: &SessionId) -> bool {
-    let mut ended = false;
-    for (_, ev) in records {
-        match ev {
-            OutEvent::SessionStarted { session: s, .. }
-            | OutEvent::SessionHibernated { session: s, .. }
-                if s == session =>
-            {
-                ended = false
-            }
-            OutEvent::SessionEnded { session: s, .. } if s == session => ended = true,
-            _ => {}
-        }
-    }
-    ended && logged_parent(records, session).is_some()
 }

@@ -44,12 +44,15 @@ impl ResumeMarks {
     /// pushes it out. Accepted: bounded, and a stale mark only labels a later
     /// start of that id `source: resume`.
     pub(super) fn observe(&mut self, msg: &InMsg, is_live: impl Fn(&SessionId) -> bool) {
-        let InMsg::Resume { session, records } = msg else {
+        let InMsg::Resume {
+            session, records, ..
+        } = msg
+        else {
             return;
         };
         let mut live: Vec<&SessionId> = Vec::new();
         let mut parents: HashMap<&SessionId, &SessionId> = HashMap::new();
-        for (_, ev) in records {
+        for (_, ev) in records.iter() {
             match ev {
                 OutEvent::SessionStarted {
                     session, parent, ..

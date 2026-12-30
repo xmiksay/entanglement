@@ -57,15 +57,16 @@ pub(super) async fn run(
     // with this loop, which aborts every one still running.
     let mut probe_tasks = ladder::ProbeTasks::default();
     loop {
-        // A `Resume` is fanned out before the supervisor replays it, so
-        // its records are here before any `ToolExec` it re-offers: biased,
+        // A `Resume` is fanned out once admitted and replayed but before
+        // its sessions start, so its records are here before any `ToolExec`
+        // it re-offers: biased,
         // they are always read first (#1019). Queued events come before a
         // probe, so a `SetMode` folded ahead of a test run applies to it.
         let event = tokio::select! {
             biased;
             msg = resumes.recv(), if resumes_open => {
                 match msg {
-                    Ok(InMsg::Resume { session, records }) => {
+                    Ok(InMsg::Resume { session, records, .. }) => {
                         ctx.interrupted.learn(&records);
                         ctx.policies.learn_resume(&session, &records);
                     }

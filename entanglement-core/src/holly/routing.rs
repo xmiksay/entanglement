@@ -6,7 +6,7 @@
 use tokio::sync::{broadcast, mpsc};
 
 use crate::protocol::{InMsg, OutEvent, SessionId, SessionInfo};
-use crate::session::SessionCmd;
+use crate::session::{log_root, SessionCmd};
 
 use super::{SeqRegistry, DEFAULT_AGENT, ROUTE_ATTEMPTS};
 
@@ -77,15 +77,41 @@ pub(super) fn emit_supervisor_error(
 /// `SessionStarted` record in the (possibly whole-sub-tree) replay log — never
 /// another session's, since a root's log interleaves every spawned child's
 /// records too (#415, mirroring the `is_target` scoping in
-/// [`Session::replay`][crate::session::Session::replay]). Absent (an older log,
-/// or `session` never appears in it), it's treated as a root under the base
-/// `build` agent.
+/// [`Session::replay`][crate::session::Session::replay]). A log that never
+/// starts `session` is resumed as a copy of the log's root
+/// ([`log_root`]), so the copy takes that root's agent and user, as a
+/// parentless root succeeding nobody. A bare log (an older one, which starts
+/// nobody) is treated as a root under the base `build` agent.
 pub(super) fn resume_meta(
     session: &SessionId,
     records: &[(Option<InMsg>, OutEvent)],
 ) -> SessionInfo {
-    for (_, ev) in records {
-        if let OutEvent::SessionStarted {
+    let own = started_info(records, session);
+    let copied = || {
+        let subject = log_root(records)?;
+        let info = started_info(records, subject)?;
+        Some(SessionInfo {
+            session: session.clone(),
+            parent: None,
+            predecessor: None,
+            root: true,
+            ..info
+        })
+    };
+    own.or_else(copied).unwrap_or_else(|| SessionInfo {
+        session: session.clone(),
+        parent: None,
+        predecessor: None,
+        agent: DEFAULT_AGENT.to_string(),
+        root: true,
+        user: None,
+    })
+}
+
+/// `session`'s info from its first `SessionStarted` in `records`.
+fn started_info(records: &[(Option<InMsg>, OutEvent)], session: &SessionId) -> Option<SessionInfo> {
+    records.iter().find_map(|(_, ev)| match ev {
+        OutEvent::SessionStarted {
             session: started,
             parent,
             predecessor,
@@ -93,29 +119,16 @@ pub(super) fn resume_meta(
             root,
             user,
             ..
-        } = ev
-        {
-            if started != session {
-                continue;
-            }
-            return SessionInfo {
-                session: session.clone(),
-                parent: parent.clone(),
-                predecessor: predecessor.clone(),
-                agent: agent.clone(),
-                root: *root,
-                user: user.clone(),
-            };
-        }
-    }
-    SessionInfo {
-        session: session.clone(),
-        parent: None,
-        predecessor: None,
-        agent: DEFAULT_AGENT.to_string(),
-        root: true,
-        user: None,
-    }
+        } if started == session => Some(SessionInfo {
+            session: session.clone(),
+            parent: parent.clone(),
+            predecessor: predecessor.clone(),
+            agent: agent.clone(),
+            root: *root,
+            user: user.clone(),
+        }),
+        _ => None,
+    })
 }
 
 /// Map a session-scoped [`InMsg`] to the [`SessionCmd`] routed to its session
@@ -184,4 +197,57 @@ pub(super) fn msg_to_cmd(msg: InMsg) -> Option<SessionCmd> {
         | InMsg::Resume { .. }
         | InMsg::Spawn { .. } => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use entanglement_provider::UserId;
+
+    fn started(session: &str, parent: Option<&str>, agent: &str) -> (Option<InMsg>, OutEvent) {
+        let ev = OutEvent::SessionStarted {
+            session: SessionId::new(session),
+            parent: parent.map(SessionId::new),
+            predecessor: Some(SessionId::new("older")),
+            agent: agent.into(),
+            model: None,
+            root: parent.is_none(),
+            ts: 0,
+            user: Some(UserId::new("alice")),
+        };
+        (None, ev)
+    }
+
+    #[test]
+    fn a_copy_takes_the_log_roots_agent_and_user_as_a_parentless_root() {
+        let log = [
+            started("r", None, "plan"),
+            started("kid", Some("r"), "explore"),
+        ];
+        let info = resume_meta(&SessionId::new("copy"), &log);
+        assert_eq!(info.session, SessionId::new("copy"));
+        assert_eq!(info.agent, "plan");
+        assert_eq!(info.user, Some(UserId::new("alice")));
+        assert!(info.root);
+        assert_eq!((info.parent, info.predecessor), (None, None));
+    }
+
+    #[test]
+    fn a_started_session_reads_its_own_start() {
+        let log = [
+            started("r", None, "plan"),
+            started("kid", Some("r"), "explore"),
+        ];
+        let info = resume_meta(&SessionId::new("kid"), &log);
+        assert_eq!(info.agent, "explore");
+        assert_eq!(info.parent, Some(SessionId::new("r")));
+        assert!(!info.root);
+    }
+
+    #[test]
+    fn a_bare_log_is_a_default_root() {
+        let info = resume_meta(&SessionId::new("s"), &[]);
+        assert_eq!(info.agent, DEFAULT_AGENT);
+        assert_eq!(info.user, None);
+    }
 }
