@@ -40,6 +40,11 @@ pub(super) struct Printed(Arc<Mutex<(String, bool)>>);
 impl Printed {
     fn push(&self, text: &str) {
         let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        // Once cut, nothing more: a later short print must not read as if it
+        // followed the kept prefix.
+        if held.1 {
+            return;
+        }
         let room = MAX_PRINTED.saturating_sub(held.0.len());
         if text.len() <= room {
             held.0.push_str(text);

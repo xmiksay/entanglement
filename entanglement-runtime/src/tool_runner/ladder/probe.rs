@@ -37,7 +37,7 @@ impl ProbeTasks {
 
     /// Run `work` on its own task, answering `reply` — unless the caller
     /// stops waiting first, which drops the run (a script's VM with it).
-    /// `stoppable`: `session`'s `Stop` and release cancel it too.
+    /// With a live `session`, its `Stop` and release cancel it too.
     fn spawn<T: Send + 'static>(
         &mut self,
         ctx: &LadderCtx,

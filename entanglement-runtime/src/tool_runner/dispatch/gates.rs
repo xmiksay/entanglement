@@ -229,11 +229,10 @@ impl Dispatcher {
             Some(cg) => Some(cg.capabilities),
             None => capability::capability_of(&call.tool, tools),
         };
+        // Every capability must be a read: an unknown or future class is
+        // not one, so it is refused rather than run.
         let reads = capabilities.is_some_and(|caps| {
-            !caps.is_empty()
-                && !caps
-                    .iter()
-                    .any(|c| matches!(c, Capability::Write | Capability::Exec))
+            !caps.is_empty() && caps.iter().all(|c| matches!(c, Capability::Read))
         });
         (!reads).then(|| {
             let graded = call_grade.map_or_else(|| call.tool.clone(), |cg| cg.name);
