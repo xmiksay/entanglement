@@ -184,15 +184,14 @@ impl Dispatcher {
             mode: &self.mode,
             root: self.grading_root.as_deref(),
             floor: Some((&*self.trust, self.files_root.as_path())),
-            // A scope's MCP tools live only in this call's overlaid registry,
-            // never in the shared one a resolver reads (#941): hand their
-            // capabilities over so a `read`/`write` class rule still grades them.
-            capability_override: call_grade.as_ref().map(|cg| cg.capabilities).or_else(|| {
-                graded
-                    .starts_with("mcp__")
-                    .then(|| capability::capability_of(graded, tools))
-                    .flatten()
-            }),
+            // What the call grades as, for every resolver alike: a per-call
+            // override, else the declared capabilities of the tool in this
+            // call's snapshot — which alone holds a scope's MCP tools (#941)
+            // and a script run's embedder bindings (ADR-0272).
+            capability_override: call_grade
+                .as_ref()
+                .map(|cg| cg.capabilities)
+                .or_else(|| capability::capability_of(graded, tools)),
         };
         grade_call(&inputs, graded, input).await
     }

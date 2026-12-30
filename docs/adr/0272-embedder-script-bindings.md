@@ -36,7 +36,7 @@ entanglement's semver to Rune's.
    arity); optional ones go in a trailing `map`. `BindingSets::new`
    validates everything up front (`Err` on a bad or duplicate name, an
    unknown scope parameter, a non-`read/write/exec` capability set, a set
-   path that is another set's function path). No Rune type, and `rune` is
+   path at or under another set's function). No Rune type, and `rune` is
    not re-exported — a test scans the crate's unrestricted `pub` items.
 2. **Graded at the same seam as a direct call.** For each script run the
    session's non-pure bindings are laid over that run's registry snapshot
@@ -46,12 +46,21 @@ entanglement's semver to Rune's.
    validated against the schema its typed parameters make, parked on a card,
    reported as a `NestedCall`, clamped to the run's budget. They are in no
    shared registry, so neither a model call nor another session reaches
-   them. The handler gets the calling session (`BindingCall::session`,
-   whose prefix is the tenant, and the successor after a compaction) and the
+   them — so every grade reads the call's own snapshot: the dispatch hands
+   every resolver the call's capabilities and that registry
+   (`ResolveCtx::capabilities`/`tools`), and `ModeResolver` and the agent
+   narrowing read a tool's capabilities, scope argument and workdir there,
+   not in the shared registry. The handler gets the calling session
+   (`BindingCall::session`, whose prefix is the tenant, and — for a
+   background run — the successor it followed after a compaction) and the
    nested call's id.
 3. **Pure helpers are not tool calls.** A `pure` binding runs its handler in
    the script itself: listed like the others, never graded, never parked,
-   no `NestedCall`. Declaring I/O pure is the embedder's error to avoid.
+   no `NestedCall`. Declaring I/O pure is the embedder's error to avoid. Its
+   `BindingCall::session` is read at call time, following a background
+   run's compaction exactly as the next graded call would. A mode rule or
+   agent `disallowed_tools` key naming a pure binding never applies; the
+   launch logs it once (#843's rule: never a silent no-op).
 4. **Errors are values with codes.** A wrong argument type is an `invalid`
    `Err` before anything leaves the script; a handler's `BindingError` keeps
    its code (`invalid`, `denied`, `tool_error`); a value of another type
@@ -63,8 +72,8 @@ entanglement's semver to Rune's.
    (`with_defaults`, else all); `SessionPolicy::binding_sets:
    Option<Vec<String>>` — renamed from the unread `skill_sets` — picks a
    session's own (`None`: the defaults; an unknown name is skipped,
-   logged). It is in the fingerprint and re-read with the snapshot, from
-   the next launch.
+   logged). It is in the fingerprint — hashed as the sorted set it
+   selects — and re-read with the snapshot, from the next launch.
 6. **Listed, not advertised.** `list_skills` lists the session's sets —
    each function's signature (`kb::page_read(path: string).await -> map`),
    doc, parameter notes and examples — beside the script libraries. The
@@ -73,9 +82,12 @@ entanglement's semver to Rune's.
    `BindingSets::describe()` give the same as serializable data and
    `BindingFnDoc::signature()` renders the line, for a generated guide
    skill (#1022).
-7. **Paths and roots.** A path a tool's `ScriptBinding` already claims is
-   skipped for the run (logged once); a host namespace function on a
-   binding's path is skipped. Every set's root is a taken library name, in
+7. **Paths and roots.** A path that clashes with one a tool's
+   `ScriptBinding` or a host namespace function claims — equal, or one a
+   module prefix of the other — is skipped for the run (logged once), so a
+   clash never fails every launch; a graded binding a registered tool's
+   name already takes is skipped, never replacing it. `list_skills` lists
+   what a launch binds. Every set's root is a taken library name, in
    every session alike, so `kb::` never means a library in one session and
    a binding in another. A library composes bindings like any script.
 

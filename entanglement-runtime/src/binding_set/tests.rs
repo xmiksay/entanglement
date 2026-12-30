@@ -19,6 +19,10 @@ fn refused(sets: Vec<BindingSet>) -> String {
 #[test]
 fn types_accept_their_json_values() {
     assert!(BindingType::Int.accepts(&json!(3)));
+    assert!(BindingType::Int.accepts(&json!(i64::MAX)));
+    // A script int is an i64: a larger u64 is no `int`.
+    assert!(!BindingType::Int.accepts(&json!(u64::MAX)));
+    assert!(!BindingType::Int.accepts(&json!(i64::MAX as u64 + 1)));
     assert!(!BindingType::Int.accepts(&json!(3.5)));
     assert!(BindingType::Float.accepts(&json!(3)));
     assert!(BindingType::Map.accepts(&json!({})));
@@ -52,7 +56,18 @@ fn bad_names_and_signatures_are_refused() {
     assert!(refused(vec![set("kb", vec![control])]).contains("capabilities"));
     assert!(refused(vec![set("kb", vec![]), set("kb", vec![])]).contains("twice"));
     let clash = vec![set("kb", vec![f("admin")]), set("kb::admin", vec![f("x")])];
-    assert!(refused(clash).contains("also a function's path"));
+    assert!(refused(clash).contains("at or under the function `kb::admin`"));
+    let under = vec![
+        set("kb", vec![f("admin")]),
+        set("kb::admin::deep", vec![f("x")]),
+    ];
+    assert!(refused(under).contains("at or under the function `kb::admin`"));
+    // A sibling module whose name merely starts the same is no clash.
+    let sibling = vec![
+        set("kb", vec![f("admin")]),
+        set("kb::administer", vec![f("x")]),
+    ];
+    assert!(BindingSets::new(sibling).is_ok());
 }
 
 #[test]

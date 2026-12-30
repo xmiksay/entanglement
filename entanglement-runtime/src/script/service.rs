@@ -7,6 +7,9 @@
 //! session's mode (ADR-0243).
 
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use entanglement_core::SessionId;
 
 use crate::tool_runner::{Call, Declined, Dispatcher, Outcome, ScriptCall, Via};
 
@@ -22,6 +25,8 @@ pub(super) struct Service<'a> {
     pub request_id: &'a str,
     pub report: NestedCalls,
     pub adopted: bool,
+    /// The session a pure embedder binding's handler is told is calling.
+    pub caller_session: Arc<Mutex<SessionId>>,
 }
 
 impl Service<'_> {
@@ -45,6 +50,10 @@ impl Service<'_> {
         // Between calls, never mid-call: one already graded as the
         // predecessor finishes as it began (ADR-0238 moves its card).
         if let Some(successor) = d.follow_session(self.script) {
+            *self
+                .caller_session
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = successor.clone();
             self.report.rehome(successor);
             self.adopted = true;
         }

@@ -74,12 +74,21 @@ let engine = Engine::builder(llm, tools, resolver, sink)
   `deny: [kb::page_edit]` refuses it (`Err(denied)`), `prompt:
   [kb::page_edit]` parks a card whose tool is the path. The handler's
   `call.session` is the calling session; `call.tenant()` its `{tenant}:`
-  prefix. A `pure` binding runs in the script — never graded or parked;
-  declare only I/O-free helpers pure.
+  prefix. The dispatch hands your resolver the run's registry snapshot in
+  `ResolveCtx::tools` and the binding's capabilities in
+  `ResolveCtx::capabilities` — the binding is in no shared registry. A
+  `pure` binding runs in the script — never graded or parked, so a rule
+  naming it is logged once and ignored; declare only I/O-free helpers pure.
+- **Cancellation**: a `Stop` drops a foreground run's future, and with it
+  your handler's future mid-`.await` — write handlers cancel-safe (no
+  half-applied write that only a later line would complete).
 - **Names**: the set name is the module path (`kb`, `kb::admin`) — lowercase
   identifiers, not a built-in module (`http`, `mcp`, `json`, `fs`, `host`,
   `process`, …). `BindingSets::new` returns `Err` for anything a script
   could not call. Every set's root becomes a name no script library may take.
+  A binding clashing with a tool's `ScriptBinding` or a host namespace
+  function (same path or a module prefix), or a graded one named like a
+  registered tool, is skipped per run with a one-time warning.
 
 ## Per-session selection
 

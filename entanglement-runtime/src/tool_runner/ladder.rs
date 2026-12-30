@@ -192,14 +192,14 @@ pub(super) struct LadderCtx {
 }
 
 impl LadderCtx {
-    /// The module roots `tools`' bindings, the binding sets and the host
-    /// namespaces own: a script library of one of these names is left out
-    /// (ADR-0271).
+    /// The module roots the claimed bindings ([`crate::script::Claims`]),
+    /// the binding sets and the host namespaces own: a script library of
+    /// one of these names is left out (ADR-0271).
     pub(super) fn taken_roots(
         &self,
-        tools: &crate::tools::ToolRegistry,
+        claims: &crate::script::Claims,
     ) -> std::collections::BTreeSet<String> {
-        let mut roots = crate::script::taken_roots(tools, &self.host_namespaces);
+        let mut roots = claims.roots().clone();
         roots.extend(self.binding_sets.roots());
         roots
     }

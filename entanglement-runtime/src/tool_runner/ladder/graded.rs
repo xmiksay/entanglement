@@ -90,27 +90,31 @@ pub(super) async fn script(
     input: String,
 ) {
     let mut dispatcher = dispatcher(ctx, spawn_guard, &session);
+    // One answer per launch to what the tool bindings and host namespaces
+    // claim: the run installs them, the embedder bindings and the
+    // libraries yield to them.
+    let claims = crate::script::Claims::new(&dispatcher.tools, &ctx.host_namespaces, &session);
     // The graded bindings go into this run's snapshot only: no model call
     // and no other session reaches them (ADR-0272).
-    let bindings = crate::script::bind(&mut dispatcher.tools, &ctx.binding_sets(&session));
-    let host_ns: Vec<_> = ctx
-        .host_namespaces
-        .iter()
-        .filter_map(|ns| {
-            let fns = (ns.resolver)(&session)?;
-            Some((ns.name.clone(), ns.tool.clone(), fns))
-        })
-        .collect();
+    let sets = ctx.binding_sets(&session);
+    let bindings = crate::script::bind(&mut dispatcher.tools, &sets, &claims);
+    crate::binding_set::warn_inert_rules(&bindings, &ctx.mode_table, &ctx.agents);
+    let crate::script::Claims {
+        tool_bindings,
+        host_namespaces,
+        ..
+    } = &claims;
     let launch = crate::script::Launch {
         root: ctx.plan_root.clone(),
-        libraries: ctx.script_libraries(&session, &ctx.taken_roots(&dispatcher.tools)),
+        libraries: ctx.script_libraries(&session, &ctx.taken_roots(&claims)),
         workdir: ctx
             .workdirs
             .get(&session)
             .map(|w| (ctx.plan_root.clone(), w)),
         scripts: ctx.scripts.clone(),
+        tool_bindings: tool_bindings.clone(),
         bindings,
-        host_namespaces: host_ns,
+        host_namespaces: host_namespaces.clone(),
         limits: ctx.policies.script_limits(&session),
         interrupted: ctx.interrupted.clone(),
     };

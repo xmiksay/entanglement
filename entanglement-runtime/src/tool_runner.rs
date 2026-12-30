@@ -70,7 +70,7 @@ use crate::run_limits;
 mod dispatch;
 pub(crate) use dispatch::grade::resolve_effective;
 pub(crate) use dispatch::{
-    grade::grant_key, Call, Declined, Dispatcher, Outcome, Posture, ScriptCall, Via,
+    grade::grant_key, Call, Declined, Dispatcher, Outcome, Posture, ScriptCall, SuccessorProbe, Via,
 };
 
 /// Lock the executor's per-session mode map. It holds plain values, valid

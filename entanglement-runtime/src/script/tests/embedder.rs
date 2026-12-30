@@ -134,3 +134,77 @@ async fn a_library_composes_a_binding_and_a_tool_binding_shares_its_root() {
         .await;
     assert_eq!(ran.result.unwrap(), r#"["X","fetched"]"#);
 }
+
+/// A path a host function or a registered tool already holds is skipped
+/// — same path or module prefix, per run — instead of failing the launch;
+/// the rest bind, and only the graded ones join the registry.
+#[test]
+fn a_claimed_or_registered_path_is_skipped_not_fatal() {
+    use crate::host_ns::{HostFn, HostNamespace};
+    use crate::script::Claims;
+    use crate::tools::ToolRegistry;
+    use entanglement_core::SessionId;
+
+    struct Named;
+    #[async_trait::async_trait]
+    impl crate::tools::Tool for Named {
+        fn name(&self) -> std::borrow::Cow<'static, str> {
+            "kb::page_read".into()
+        }
+        fn description(&self) -> &str {
+            "the registered tool"
+        }
+        async fn run(&self, _: &str) -> anyhow::Result<String> {
+            Ok("the registered tool".into())
+        }
+    }
+    let host = HostNamespace {
+        name: "kb".into(),
+        tool: "invoke".into(),
+        resolver: Arc::new(|_: &SessionId| {
+            Some(vec![HostFn {
+                name: "tenant".into(),
+                description: String::new(),
+            }])
+        }),
+    };
+    let set = kb().function(BindingFn::new("edit", |_| async { Ok(Value::Null) }));
+    let mut tools = ToolRegistry::new();
+    tools.register(Named);
+    let claims = Claims::new(&tools, &[host], &SessionId::new("s"));
+    let bound = crate::script::bind(&mut tools, &[Arc::new(set)], &claims);
+    let paths: Vec<&str> = bound.iter().map(|b| b.path.as_str()).collect();
+    assert_eq!(paths, ["kb::edit"]);
+    // The registered tool is kept, not replaced; the graded binding joined.
+    assert_eq!(
+        tools
+            .get("kb::page_read")
+            .map(|t| t.description().to_string()),
+        Some("the registered tool".into())
+    );
+    assert!(tools.contains("kb::edit"));
+}
+
+/// A pure call names the run's session at call time: a detached run's
+/// successor once its session compacted, and from then on.
+#[test]
+fn a_pure_caller_follows_a_successor_at_call_time() {
+    use entanglement_core::SessionId;
+    use std::sync::Mutex;
+
+    let caller = super::super::embedder::Caller {
+        session: Arc::new(Mutex::new(SessionId::new("acme:1"))),
+        follow: Some(Arc::new(|s: &SessionId| {
+            (*s == SessionId::new("acme:1")).then(|| SessionId::new("acme:2"))
+        })),
+        request_id: "r".into(),
+    };
+    assert_eq!(caller.session(), SessionId::new("acme:2"));
+    assert_eq!(caller.session(), SessionId::new("acme:2"));
+    let blocking = super::super::embedder::Caller {
+        follow: None,
+        ..caller
+    };
+    *blocking.session.lock().unwrap() = SessionId::new("acme:1");
+    assert_eq!(blocking.session(), SessionId::new("acme:1"));
+}

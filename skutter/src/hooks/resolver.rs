@@ -111,6 +111,7 @@ mod tests {
             session: &parent,
             origin: &child,
             capabilities: None,
+            tools: None,
         };
         assert_eq!(r.resolve(&ancestor, "bash", "{}").await, Grade::Ask(None));
         let own = ResolveCtx::new(&child);

@@ -38,47 +38,16 @@ use crate::permission::{clamp_to_base, permission_scope, permission_workdir};
 use crate::permission_path::grading_arg;
 use crate::tools::SharedRegistry;
 
+mod ctx;
 mod grade;
 mod memory;
 mod narrow;
+pub(crate) use ctx::with_registry;
+pub use ctx::ResolveCtx;
 pub(crate) use grade::deny_text;
 pub use grade::{AskGrant, AskReason, Grade};
 pub use memory::InMemoryGrantStore;
 pub(crate) use narrow::{AgentNarrowing, AgentSources};
-
-/// Which session of a call's ancestor chain a resolver grades, and who made
-/// the call (#936). The executor asks once per session in the chain — the
-/// calling session first, then each ancestor — and folds the answers
-/// least-privilege, so a resolver need only decide `session`'s own grade.
-#[derive(Debug, Clone, Copy)]
-pub struct ResolveCtx<'a> {
-    /// The session being graded: the caller, then each of its ancestors.
-    pub session: &'a SessionId,
-    /// The session that made the call. A resolver with a side effect per call
-    /// (`skutter`'s `pre_tool_use` hook) runs it once, on the origin's ask.
-    pub origin: &'a SessionId,
-    /// The capabilities the call grades as when its tool names them per call
-    /// (ADR-0249, [`Tool::call_grading`][crate::tools::Tool::call_grading]);
-    /// `None`: the registered tool's own.
-    pub capabilities: Option<&'a [crate::capability::Capability]>,
-}
-
-impl<'a> ResolveCtx<'a> {
-    /// The context for a call `session` makes itself — no ancestor, no
-    /// per-call capabilities.
-    pub fn new(session: &'a SessionId) -> Self {
-        Self {
-            session,
-            origin: session,
-            capabilities: None,
-        }
-    }
-
-    /// Whether `session` is the caller (not an ancestor being clamped).
-    pub fn is_origin(&self) -> bool {
-        self.session == self.origin
-    }
-}
 
 /// Decide the `Allow | Ask | Deny` grade for one concrete tool call, for one
 /// session of its ancestor chain ([`ResolveCtx`]). `input` (the raw JSON
@@ -127,7 +96,8 @@ pub trait GrantStore: Send + Sync {
 /// carries any permission fact. Looks up the mode name in the folded `modes`
 /// map (mirrors `OutEvent::ModeChanged` the way `active` mirrors
 /// `AgentChanged`), resolves it against `table`, reads the tool's declared
-/// [`capability::Capability`] set from the live registry, and calls
+/// [`capability::Capability`] set from the call's registry snapshot
+/// ([`ResolveCtx::tools`], else the live registry), and calls
 /// [`Mode::resolve`][crate::mode::Mode::resolve] with the call's
 /// argument/workdir — then clamps to the config permission ceiling (#172),
 /// unchanged from before this stage. `table` is always
@@ -167,21 +137,21 @@ impl ModeResolver {
 }
 
 impl ModeResolver {
-    fn grade(
-        &self,
-        session: &SessionId,
-        tool: &str,
-        input: &str,
-        caps: &[capability::Capability],
-    ) -> Permission {
-        let (arg, kind, workdir) = {
-            let registry = self.registry.read().expect("tool registry lock poisoned");
+    fn grade(&self, ctx: &ResolveCtx<'_>, tool: &str, input: &str) -> Permission {
+        // The call's own registry snapshot when the executor hands it over:
+        // a tool only it holds (a run's embedder binding, a scope's MCP
+        // tool) still grades by its capabilities and scope argument.
+        let (caps, arg, kind, workdir) = with_registry(ctx, &self.registry, |registry| {
             (
-                grading_arg(&registry, tool, input, self.root.as_deref()),
-                permission_scope(&registry, tool).arg,
-                permission_workdir(&registry, tool, input),
+                ctx.capabilities
+                    .or_else(|| capability::capability_of(tool, registry))
+                    .unwrap_or(&[]),
+                grading_arg(registry, tool, input, self.root.as_deref()),
+                permission_scope(registry, tool).arg,
+                permission_workdir(registry, tool, input),
             )
-        };
+        });
+        let session = ctx.session;
         // Fail-closed (#156, carried into ADR-0207): a session whose
         // `ModeChanged` broadcast was dropped is unseen here, and an unseen
         // session must never resolve to allow-all.
@@ -215,14 +185,7 @@ impl ModeResolver {
 #[async_trait]
 impl PermissionResolver for ModeResolver {
     async fn resolve(&self, ctx: &ResolveCtx<'_>, tool: &str, input: &str) -> Grade {
-        let caps = match ctx.capabilities {
-            Some(caps) => caps,
-            None => {
-                let registry = self.registry.read().expect("tool registry lock poisoned");
-                capability::capability_of(tool, &registry).unwrap_or(&[])
-            }
-        };
-        self.grade(ctx.session, tool, input, caps).into()
+        self.grade(ctx, tool, input).into()
     }
 }
 

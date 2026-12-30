@@ -192,7 +192,7 @@ pub async fn run_propose_plan(
     // ADR-0207 §7: graded by capability before anything else runs — a mode
     // that denies `Plan` never even gets a materialized file or a parked
     // approval out of a call it was always going to refuse.
-    let grade = resolve_effective(&*resolver, &chain, PROPOSE_PLAN_TOOL, &input, None).await;
+    let grade = resolve_effective(&*resolver, &chain, PROPOSE_PLAN_TOOL, &input, None, None).await;
     if let Grade::Deny(reason) = grade {
         let output = deny_text(PROPOSE_PLAN_TOOL, &mode, reason);
         seam::reply(&holly, session, request_id, output, true).await;

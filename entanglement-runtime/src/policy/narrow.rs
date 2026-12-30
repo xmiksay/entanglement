@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use async_trait::async_trait;
 use entanglement_core::{Agent, AgentCatalog, Permission, SessionId};
 
-use super::{Grade, PermissionResolver, ResolveCtx};
+use super::{with_registry, Grade, PermissionResolver, ResolveCtx};
 use crate::agent_registry::AgentRegistry;
 use crate::capability::capability_of;
 use crate::mode::{rules, Rules};
@@ -97,14 +97,18 @@ impl AgentNarrowing {
     fn disallowed_by(&self, ctx: &ResolveCtx<'_>, tool: &str, input: &str) -> Option<String> {
         let (name, keys) = self.disallowed_of(ctx.session)?;
         let rules = Rules::from_lists(&keys, &[], &[]);
-        let registry = self.registry.read().unwrap_or_else(PoisonError::into_inner);
-        let caps = match ctx.capabilities {
-            Some(caps) => caps,
-            None => capability_of(tool, &registry).unwrap_or(&[]),
-        };
-        let arg = grading_arg(&registry, tool, input, self.root.as_deref());
-        let kind = permission_scope(&registry, tool).arg;
-        let workdir = permission_workdir(&registry, tool, input);
+        // The call's own registry snapshot, as the mode grades it: a tool
+        // only it holds (a run's embedder binding) is narrowed too.
+        let (caps, arg, kind, workdir) = with_registry(ctx, &self.registry, |registry| {
+            (
+                ctx.capabilities
+                    .or_else(|| capability_of(tool, registry))
+                    .unwrap_or(&[]),
+                grading_arg(registry, tool, input, self.root.as_deref()),
+                permission_scope(registry, tool).arg,
+                permission_workdir(registry, tool, input),
+            )
+        });
         let grade = rules::resolve(
             &rules,
             Permission::Allow,

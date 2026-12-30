@@ -89,17 +89,19 @@ pub(super) async fn run_engine(
         })
         .collect();
     let (bridge, mut rx) = Bridge::new();
-    let tool_bindings = super::spec::tool_bindings(&dispatcher.tools);
+    // Shared with the service, which moves it to a followed successor.
+    let caller_session = Arc::new(std::sync::Mutex::new(dispatcher.session.clone()));
     let caps = Capabilities {
         bridge,
-        tool_bindings: &tool_bindings,
+        tool_bindings: &launch.tool_bindings,
         http: dispatcher.tools.contains(HTTP_TOOL),
         command: super::spec::command_tool(&dispatcher.tools),
         mcp: &mcp,
         host: &host,
         embedder: &launch.bindings,
         caller: super::embedder::Caller {
-            session: dispatcher.session.clone(),
+            session: caller_session.clone(),
+            follow: dispatcher.successor_probe(detached),
             request_id: request_id.to_string(),
         },
     };
@@ -120,6 +122,7 @@ pub(super) async fn run_engine(
         script: &script_call,
         request_id,
         adopted: false,
+        caller_session,
     };
     match drive(vm_run, &mut rx, service, &clock, &stop).await {
         Driven::Done(ended) => ended,

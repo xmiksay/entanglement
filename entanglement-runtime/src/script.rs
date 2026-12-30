@@ -47,6 +47,8 @@ mod background;
 mod bindings;
 // The session's embedder binding sets as async module functions (#1021).
 mod embedder;
+// What a launch's tool bindings and host namespaces already claim.
+mod claims;
 // Binding calls from the VM to the dispatch seam.
 mod bridge;
 // The run's pausable wall clock.
@@ -88,9 +90,10 @@ pub(crate) mod nesting;
 // Foreground runs a hibernate or restart cut off.
 mod interrupted;
 
+pub(crate) use claims::Claims;
 pub(crate) use clock::RunClock;
 pub(crate) use context::LIBRARY_MODULES;
-pub(crate) use embedder::{bind, Bound};
+pub(crate) use embedder::{bind, bindable, Bound};
 pub(crate) use interrupted::Interrupted;
 pub use spec::script_spec;
 
@@ -164,6 +167,8 @@ pub(crate) struct Launch {
     /// is graded, exactly as a direct call's is.
     pub workdir: Option<(PathBuf, PathBuf)>,
     pub scripts: crate::script_ops::ScriptRegistry,
+    /// The registered tools' script bindings ([`Claims::tool_bindings`]).
+    pub tool_bindings: Vec<(String, crate::host_ns::ScriptBinding)>,
     /// The session's embedder bindings (#1021, ADR-0272); the graded ones
     /// are laid over the dispatcher's registry ([`bind`]).
     pub bindings: Vec<Bound>,
@@ -173,23 +178,6 @@ pub(crate) struct Launch {
     pub limits: ScriptLimits,
     /// Calls a hibernate or restart cut off, answered instead of run.
     pub interrupted: Interrupted,
-}
-
-/// The module roots a session's bindings and host namespaces own: a
-/// script library of one of these names is left out (ADR-0271), so
-/// `<root>::` always means the binding.
-pub(crate) fn taken_roots(
-    tools: &crate::tools::ToolRegistry,
-    host_namespaces: &[crate::host_ns::HostNamespace],
-) -> std::collections::BTreeSet<String> {
-    let bindings = spec::tool_bindings(tools);
-    let roots = bindings
-        .iter()
-        .filter_map(|(_, b)| b.path.split("::").next().map(str::to_string));
-    let hosts = host_namespaces
-        .iter()
-        .map(|ns| crate::script_ident::script_ident(&ns.name));
-    roots.chain(hosts).collect()
 }
 
 /// Orchestrate one `script` call: validate the input, gate the launch

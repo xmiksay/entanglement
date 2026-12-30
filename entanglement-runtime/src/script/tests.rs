@@ -78,7 +78,10 @@ impl Harness {
             host: &self.host,
             embedder: &self.embedder,
             caller: super::embedder::Caller {
-                session: entanglement_core::SessionId::new("acme:test"),
+                session: std::sync::Arc::new(std::sync::Mutex::new(
+                    entanglement_core::SessionId::new("acme:test"),
+                )),
+                follow: None,
                 request_id: "call".into(),
             },
         };

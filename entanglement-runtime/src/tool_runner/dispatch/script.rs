@@ -4,7 +4,7 @@
 //! session's compaction (ADR-0241), and how every script run re-reads its
 //! session's mode per call (ADR-0243).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -187,14 +187,38 @@ impl Dispatcher {
     /// [`followable`](Self::followable)'s condition for any `session`: the
     /// live end a detached card is homed on too (ADR-0242).
     fn live_successor(&self, session: &SessionId) -> Option<SessionId> {
-        Some(crate::pending::live_end(&self.holly, session))
-            .filter(|s| s != session && self.mode_of(s).is_some())
+        live_successor(&self.holly, &self.perm_modes, session)
+    }
+
+    /// What a run's pure embedder binding asks at call time for the session
+    /// it acts as (ADR-0272): a detached run's successor the way
+    /// [`follow_session`](Self::follow_session) finds it, `None` for a
+    /// blocking run, which never switches.
+    pub(crate) fn successor_probe(&self, detached: bool) -> Option<SuccessorProbe> {
+        let (holly, modes) = (self.holly.clone(), self.perm_modes.clone());
+        detached.then(|| -> SuccessorProbe {
+            Arc::new(move |session: &SessionId| live_successor(&holly, &modes, session))
+        })
     }
 
     /// `session`'s mode as the executor last folded it.
     fn mode_of(&self, session: &SessionId) -> Option<String> {
         lock_modes(&self.perm_modes).get(session).cloned()
     }
+}
+
+/// A session's live compaction successor, for a run that follows it.
+pub(crate) type SuccessorProbe = Arc<dyn Fn(&SessionId) -> Option<SessionId> + Send + Sync>;
+
+/// `session`'s live end when it is another session the executor has folded
+/// a mode for — the successor a detached run follows.
+fn live_successor(
+    holly: &entanglement_core::Holly,
+    modes: &Mutex<HashMap<SessionId, String>>,
+    session: &SessionId,
+) -> Option<SessionId> {
+    Some(crate::pending::live_end(holly, session))
+        .filter(|s| s != session && lock_modes(modes).contains_key(s))
 }
 
 /// Re-key `from` to its compaction successor `to`: its slot in the

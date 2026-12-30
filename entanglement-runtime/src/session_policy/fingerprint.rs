@@ -133,6 +133,9 @@ pub(super) fn of(policy: &SessionPolicy, key: &[u8]) -> String {
     match &policy.binding_sets {
         None => h.put("binding-sets:default"),
         Some(sets) => {
+            // The selection is a set (`BindingSets::select` sorts and
+            // dedups), so order and repeats must not move the digest.
+            let sets: std::collections::BTreeSet<&String> = sets.iter().collect();
             h.put("binding-sets");
             h.count(sets.len());
             for set in sets {
@@ -174,5 +177,32 @@ fn canonical(value: &serde_json::Value) -> String {
             format!("[{}]", items.join(","))
         }
         other => other.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const KEY: &[u8] = b"test-key";
+
+    fn with_sets(sets: Option<&[&str]>) -> String {
+        let policy = SessionPolicy {
+            binding_sets: sets.map(|s| s.iter().map(|n| n.to_string()).collect()),
+            ..SessionPolicy::default()
+        };
+        of(&policy, KEY)
+    }
+
+    /// The binding-set selection hashes as the set it selects: order and
+    /// repeats leave the digest alone; none (the defaults) and an empty
+    /// selection still differ.
+    #[test]
+    fn binding_sets_hash_as_a_sorted_set() {
+        let ab = with_sets(Some(&["a", "b"]));
+        assert_eq!(ab, with_sets(Some(&["b", "a"])));
+        assert_eq!(ab, with_sets(Some(&["b", "a", "b"])));
+        assert_ne!(ab, with_sets(Some(&["a"])));
+        assert_ne!(with_sets(None), with_sets(Some(&[])));
     }
 }

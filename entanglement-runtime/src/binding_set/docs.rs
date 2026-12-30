@@ -65,18 +65,27 @@ pub(super) fn describe(set: &BindingSet) -> BindingSetDoc {
 }
 
 /// The binding part of `list_skills`: each set the session's scripts may
-/// call, its description, then every function's signature with its doc,
-/// parameter notes and examples indented below. Empty when there is none.
-pub(crate) fn listing(sets: &[std::sync::Arc<BindingSet>]) -> String {
-    if sets.is_empty() {
+/// call, its description, then every function `bound` keeps (the ones a
+/// launch binds) with its signature, doc, parameter notes and examples
+/// indented below. Empty when there is none.
+pub(crate) fn listing(sets: &[std::sync::Arc<BindingSet>], bound: impl Fn(&str) -> bool) -> String {
+    let docs: Vec<BindingSetDoc> = sets
+        .iter()
+        .map(|s| {
+            let mut doc = s.describe();
+            doc.functions.retain(|f| bound(&f.path));
+            doc
+        })
+        .filter(|d| !d.functions.is_empty())
+        .collect();
+    if docs.is_empty() {
         return String::new();
     }
     let mut out = String::from(
         "\n\nScript bindings (call <module>::<fn>(...).await from a script run; each call is \
          graded like a tool call unless marked pure; a failure is Err(e) with e.code):",
     );
-    for set in sets {
-        let doc = set.describe();
+    for doc in docs {
         if doc.description.is_empty() {
             out.push_str(&format!("\n  {}", doc.name));
         } else {
@@ -152,8 +161,8 @@ mod tests {
     #[test]
     fn the_listing_shows_signatures_docs_params_and_examples() {
         let sets = BindingSets::new(vec![kb()]).unwrap();
-        assert_eq!(listing(&[]), "");
-        let text = listing(&sets.select(None));
+        assert_eq!(listing(&[], |_| true), "");
+        let text = listing(&sets.select(None), |_| true);
         assert!(text.contains("\n  kb — Knowledge-base pages"), "{text}");
         assert!(
             text.contains(
@@ -167,5 +176,16 @@ mod tests {
             text.contains("kb::slug(title: string).await -> string (pure)"),
             "{text}"
         );
+    }
+
+    /// A function a launch would skip is not listed; a set left with none
+    /// is not either.
+    #[test]
+    fn the_listing_keeps_only_what_a_launch_binds() {
+        let sets = BindingSets::new(vec![kb()]).unwrap();
+        let text = listing(&sets.select(None), |p| p != "kb::slug");
+        assert!(text.contains("kb::page_read"), "{text}");
+        assert!(!text.contains("kb::slug"), "{text}");
+        assert_eq!(listing(&sets.select(None), |_| false), "");
     }
 }

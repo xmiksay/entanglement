@@ -121,8 +121,12 @@ embedder that stores rules per user in its own DB swaps both without forking the
   ladder already runs in a detached task). `ResolveCtx` (#936) carries the
   `session` being graded, the `origin` session that made the call (a
   resolver with a per-call side effect runs it when `ctx.is_origin()`), and
-  the call's per-call `capabilities` (ADR-0249 `Tool::call_grading`; `None`
-  means the registered tool's own). A `Grade::Deny(Some(reason))`
+  the call's `capabilities` (ADR-0249 `Tool::call_grading`'s per-call ones,
+  else the declared ones of the tool in the registry the call dispatches
+  against; `None`: no tool there declares any) and that registry itself,
+  `tools` — the call's snapshot, which alone holds a session scope's MCP
+  tools and a script run's embedder bindings, so a resolver reads a tool's
+  permission argument there (ADR-0272). A `Grade::Deny(Some(reason))`
   reaches the model verbatim as the call's result — from the dispatch gate,
   the `script` launch and `propose_plan`; a redirect hop's refusal quotes it —
   in place of the `denied by mode … use /mode to switch` text a `Deny(None)`

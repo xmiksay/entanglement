@@ -46,6 +46,7 @@ pub async fn eventually(mut cond: impl FnMut() -> bool) -> bool {
 mod mode_support;
 
 mod advertising_pin;
+mod advertising_pin_bindings;
 mod agent_invariant_tools;
 mod agent_model;
 mod agent_narrowing;
@@ -80,6 +81,7 @@ mod reparent_subagents;
 mod request_mode;
 mod request_mode_knobs;
 mod resumable_prefix;
+mod script_binding_grading;
 mod script_binding_sets;
 mod script_bindings;
 mod script_budget_cache;

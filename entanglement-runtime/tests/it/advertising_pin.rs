@@ -18,7 +18,7 @@ use entanglement_runtime::policy::{
 };
 use entanglement_runtime::tool_advertising::surface::{tool_spec_resolver, SurfaceSources};
 use entanglement_runtime::tool_advertising::AdvertisingState;
-use entanglement_runtime::tool_runner::{DiscoverySurface, ToolExecutor};
+use entanglement_runtime::tool_runner::{DiscoverySurface, ToolExecutor, ToolExecutorBuilder};
 use entanglement_runtime::{system_prompt_mode, SharedRegistry, Tool, ToolRegistry};
 
 /// One LLM request as the provider would see it.
@@ -97,6 +97,19 @@ pub fn harness_with(
     base: Permission,
     resolver: Option<Arc<dyn PermissionResolver>>,
 ) -> Harness {
+    harness_built(provider, model, script, base, resolver, |b| b)
+}
+
+/// [`harness_with`], the executor builder finished by `finish` (binding
+/// sets, a session policy) before it spawns.
+pub fn harness_built(
+    provider: &str,
+    model: &str,
+    script: Vec<LlmResponse>,
+    base: Permission,
+    resolver: Option<Arc<dyn PermissionResolver>>,
+    finish: impl FnOnce(ToolExecutorBuilder) -> ToolExecutorBuilder,
+) -> Harness {
     let rec: Recorded = Arc::default();
     let script = Arc::new(Mutex::new(script));
     let factory: LlmFactory = {
@@ -158,7 +171,7 @@ pub fn harness_with(
         ))
     });
     let grants: Arc<dyn GrantStore> = Arc::new(InMemoryGrantStore::new());
-    let executor = ToolExecutor::builder(&holly, tools.clone())
+    let builder = ToolExecutor::builder(&holly, tools.clone())
         .agents(profiles)
         .base(base)
         .active(active)
@@ -172,8 +185,8 @@ pub fn harness_with(
         .discovery(DiscoverySurface {
             advertising,
             ..Default::default()
-        })
-        .spawn();
+        });
+    let executor = finish(builder).spawn();
     Harness {
         holly,
         rec,

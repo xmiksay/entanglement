@@ -339,11 +339,20 @@ pub(super) async fn discover(
         LIST_MODELS_TOOL => Some(discover::models_list(ctx.catalog.as_deref())),
         LIST_MCP_TOOL | MCP_TOOLS_TOOL => None,
         _ => {
-            // Under the read guard only for the roots: a library check
-            // (a cache miss) must not hold the registry.
-            let taken = ctx.taken_roots(&ctx.tools.read().expect("tool registry lock poisoned"));
+            // Under the read guard only for the claims and the bindable
+            // set: a library check (a cache miss) must not hold the registry.
+            let sets = ctx.binding_sets(&session);
+            let (taken, bound) = {
+                let tools = ctx.tools.read().expect("tool registry lock poisoned");
+                let claims = crate::script::Claims::new(&tools, &ctx.host_namespaces, &session);
+                let bound = crate::script::bindable(&tools, &sets, &claims);
+                (ctx.taken_roots(&claims), bound)
+            };
+            // Listed exactly as a launch binds them.
+            let bound: std::collections::BTreeSet<String> =
+                bound.into_iter().map(|b| b.path).collect();
             let skills = discover::skills_list(&ctx.skills.for_session(&session).disclosures());
-            let bindings = crate::binding_set::listing(&ctx.binding_sets(&session));
+            let bindings = crate::binding_set::listing(&sets, |path| bound.contains(path));
             let libraries = discover::libraries_list(&ctx.script_libraries(&session, &taken));
             Some(skills + &bindings + &libraries)
         }

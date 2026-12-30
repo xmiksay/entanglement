@@ -194,7 +194,8 @@ seam implementations over it. Per seam:
   string shape to prompt the user through the `WebFlow` handlers above.
   Capability hints (`capabilities:` on a scope's server entries) set each
   MCP tool's capability, and the dispatch hands it to your resolver in
-  `ResolveCtx::capabilities` (#941), so a mode's `read`/`write` class rules
+  `ResolveCtx::capabilities` (#941; the call's registry snapshot rides in
+  `ResolveCtx::tools`, ADR-0272), so a mode's `read`/`write` class rules
   grade a scope's tools like any other; fold
   `mcp::capability_index(&scope.servers)` into your own per-user
   `PermissionResolver` only if it expands capability-named rules itself.

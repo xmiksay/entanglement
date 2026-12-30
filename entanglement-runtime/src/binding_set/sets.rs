@@ -14,8 +14,9 @@ pub struct BindingSets {
 
 impl BindingSets {
     /// Every set is in the default selection. `Err` on a bad name or
-    /// signature, a set given twice, or a set path one set's function
-    /// already is (`kb` with `admin` beside a `kb::admin` set).
+    /// signature, a set given twice, or a set path at or under one set's
+    /// function (`kb` with `admin` beside a `kb::admin` or `kb::admin::x`
+    /// set).
     pub fn new(sets: Vec<BindingSet>) -> anyhow::Result<Self> {
         let mut names = BTreeSet::new();
         for set in &sets {
@@ -24,12 +25,22 @@ impl BindingSets {
                 anyhow::bail!("binding set `{}` is given twice", set.name);
             }
         }
-        let paths: BTreeSet<String> = sets
+        // A set's module may not sit at or under another set's function
+        // (`kb::admin` or `kb::admin::x` beside `kb` with `admin`): Rune
+        // cannot hold a function and a module at one path.
+        let paths: Vec<String> = sets
             .iter()
             .flat_map(|s| s.functions.iter().map(|f| s.path_of(f)))
             .collect();
-        if let Some(set) = sets.iter().find(|s| paths.contains(&s.name)) {
-            anyhow::bail!("binding set `{}` is also a function's path", set.name);
+        for set in &sets {
+            let at_or_under =
+                |p: &&String| set.name == **p || set.name.starts_with(&format!("{p}::"));
+            if let Some(path) = paths.iter().find(at_or_under) {
+                anyhow::bail!(
+                    "binding set `{}` sits at or under the function `{path}`",
+                    set.name
+                );
+            }
         }
         let defaults = sets.iter().map(|s| s.name.clone()).collect();
         Ok(Self {

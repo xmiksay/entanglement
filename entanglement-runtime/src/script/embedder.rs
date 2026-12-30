@@ -8,20 +8,22 @@
 //! Either way the handler's value comes back as a script value, its
 //! [`BindingError`] as an `Err` with the handler's code.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::future::Future;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use entanglement_core::SessionId;
 use rune::runtime::Value;
 use rune::{ContextError, Module};
 
 use super::bridge::{Bridge, Queued};
+use super::claims::Claims;
 use super::failure::{Code, Error};
 use super::value::{from_json, to_json};
 use crate::binding_set::tool::{decode_error, BindingTool};
 use crate::binding_set::{BindingCall, BindingError, BindingErrorCode, BindingFn, BindingSet};
 use crate::binding_set::{BindingType, MAX_PARAMS};
+use crate::tool_runner::SuccessorProbe;
 use crate::tools::ToolRegistry;
 
 /// One binding a run binds: its path and its function.
@@ -31,33 +33,52 @@ pub(crate) struct Bound {
     pub function: Arc<BindingFn>,
 }
 
-/// Who a pure binding's handler is told is calling.
+/// Who a pure binding's handler is told is calling: the run's session at
+/// call time — a background run first follows its session's compaction
+/// (ADR-0241), as its next graded call would, so both name the successor.
 #[derive(Clone)]
 pub(crate) struct Caller {
-    pub session: SessionId,
+    pub session: Arc<Mutex<SessionId>>,
+    /// A detached run's successor lookup; `None` for a blocking run.
+    pub follow: Option<SuccessorProbe>,
     pub request_id: String,
 }
 
-/// The functions of `sets` a run over `tools` binds — less a path a
-/// tool's own binding already claims (logged once) — with every graded one
-/// laid over `tools` as its [`BindingTool`].
-pub(crate) fn bind(tools: &mut ToolRegistry, sets: &[Arc<BindingSet>]) -> Vec<Bound> {
-    let claimed: BTreeSet<String> = super::spec::tool_bindings(tools)
-        .iter()
-        .map(|(_, b)| b.path.to_string())
-        .collect();
+impl Caller {
+    pub(super) fn session(&self) -> SessionId {
+        let mut current = self.session.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(next) = self.follow.as_ref().and_then(|follow| follow(&current)) {
+            *current = next;
+        }
+        current.clone()
+    }
+}
+
+/// The functions of `sets` a run over `tools` binds (logged once per
+/// path it skips): less a path that clashes with one `claims` holds
+/// ([`Claims::clash`]), and a graded one whose path a registered tool
+/// already names — replacing that tool would reroute its calls.
+pub(crate) fn bindable(
+    tools: &ToolRegistry,
+    sets: &[Arc<BindingSet>],
+    claims: &Claims,
+) -> Vec<Bound> {
     let mut out = Vec::new();
     for set in sets {
         for function in set.functions() {
             let path = set.path_of(function);
-            if claimed.contains(&path) {
-                if crate::log_once::first(&format!("binding-path\0{path}")) {
-                    tracing::warn!(%path, "embedder binding skipped: a tool binding claims it");
+            let why = match claims.clash(&path) {
+                Some(other) => Some(format!("it clashes with the script binding `{other}`")),
+                None if !function.is_pure() && tools.contains(&path) => {
+                    Some("a registered tool has its name".to_string())
+                }
+                None => None,
+            };
+            if let Some(why) = why {
+                if crate::log_once::first(&format!("binding-path\0{path}\0{why}")) {
+                    tracing::warn!(%path, "embedder binding skipped: {why}");
                 }
                 continue;
-            }
-            if !function.is_pure() {
-                tools.register_arc(Arc::new(BindingTool::new(path.clone(), function.clone())));
             }
             out.push(Bound {
                 path,
@@ -66,6 +87,23 @@ pub(crate) fn bind(tools: &mut ToolRegistry, sets: &[Arc<BindingSet>]) -> Vec<Bo
         }
     }
     out
+}
+
+/// [`bindable`], with every graded binding laid over `tools` as its
+/// [`BindingTool`].
+pub(crate) fn bind(
+    tools: &mut ToolRegistry,
+    sets: &[Arc<BindingSet>],
+    claims: &Claims,
+) -> Vec<Bound> {
+    let bound = bindable(tools, sets, claims);
+    for b in bound.iter().filter(|b| !b.function.is_pure()) {
+        tools.register_arc(Arc::new(BindingTool::new(
+            b.path.clone(),
+            b.function.clone(),
+        )));
+    }
+    bound
 }
 
 /// One module per distinct module path, holding its bindings.
@@ -167,7 +205,7 @@ fn call(
         let value = match prepared? {
             Prepared::Pure(args) => {
                 let call = BindingCall {
-                    session: caller.session,
+                    session: caller.session(),
                     request_id: format!("{}:script:{path}", caller.request_id),
                     args,
                 };
@@ -237,7 +275,8 @@ fn kind(json: &serde_json::Value) -> &'static str {
     match json {
         serde_json::Value::Null => "null",
         serde_json::Value::Bool(_) => "bool",
-        serde_json::Value::Number(n) if n.is_i64() || n.is_u64() => "int",
+        serde_json::Value::Number(n) if n.is_i64() => "int",
+        serde_json::Value::Number(n) if n.is_u64() => "an int beyond the i64 range",
         serde_json::Value::Number(_) => "float",
         serde_json::Value::String(_) => "string",
         serde_json::Value::Array(_) => "list",

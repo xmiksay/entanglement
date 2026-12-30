@@ -58,13 +58,21 @@ pub(crate) async fn grade_call(
     input: &str,
 ) -> (Grade, Option<String>) {
     let arg = grading_arg(g.tools, tool, input, g.root);
-    let grade =
-        match resolve_effective(g.resolver, g.chain, tool, input, g.capability_override).await {
-            Grade::Ask(why) if granted(g, grant_key(why.as_ref(), tool, arg.as_deref())) => {
-                Grade::Allow
-            }
-            graded => graded,
-        };
+    let grade = match resolve_effective(
+        g.resolver,
+        g.chain,
+        tool,
+        input,
+        g.capability_override,
+        Some(g.tools),
+    )
+    .await
+    {
+        Grade::Ask(why) if granted(g, grant_key(why.as_ref(), tool, arg.as_deref())) => {
+            Grade::Allow
+        }
+        graded => graded,
+    };
     let floored = || {
         g.floor.is_some_and(|(trust, root)| {
             crate::script_trust::floored_write(g.tools, tool, input, root, trust)
@@ -109,8 +117,8 @@ pub(crate) fn graded_name(tools: &ToolRegistry, tool: &str, input: &str) -> Stri
 /// privilege ceiling (ADR-0024) applied *on top of* whatever the pluggable
 /// [`PermissionResolver`] returns, so a tenant rule can never widen a child
 /// beyond its parent. Each session is asked with a [`ResolveCtx`] naming it
-/// and the caller (`chain[0]`, #936), plus the call's per-call capabilities
-/// (ADR-0249). An empty chain is impossible — the leaf session is always
+/// and the caller (`chain[0]`, #936), plus the call's capabilities
+/// (ADR-0249) and the registry it dispatches against (ADR-0272). An empty chain is impossible — the leaf session is always
 /// present — but defaults to `Deny` if one ever arrives. A `Deny` keeps the
 /// reason of the first session in the chain (leaf first) that denied (#964).
 ///
@@ -121,6 +129,7 @@ pub(crate) async fn resolve_effective(
     tool: &str,
     input: &str,
     capability_override: Option<&[Capability]>,
+    tools: Option<&ToolRegistry>,
 ) -> Grade {
     let Some(origin) = chain.first() else {
         return Grade::Deny(None);
@@ -131,6 +140,7 @@ pub(crate) async fn resolve_effective(
             session,
             origin,
             capabilities: capability_override,
+            tools,
         };
         let grade = resolver.resolve(&ctx, tool, input).await;
         // Only a strictly lower grade replaces the fold, so a later `Deny`
@@ -180,19 +190,27 @@ mod tests {
         let resolver = per_session(&[(&child, Grade::Allow), (&parent, Grade::Ask(None))]);
         let chain = vec![child.clone(), parent.clone()];
         assert_eq!(
-            resolve_effective(&resolver, &chain, "bash", "{}", None).await,
+            resolve_effective(&resolver, &chain, "bash", "{}", None, None).await,
             Grade::Ask(None)
         );
         // A root (single-element chain) resolves to its own grade unchanged.
         assert_eq!(
-            resolve_effective(&resolver, std::slice::from_ref(&child), "bash", "{}", None).await,
+            resolve_effective(
+                &resolver,
+                std::slice::from_ref(&child),
+                "bash",
+                "{}",
+                None,
+                None
+            )
+            .await,
             Grade::Allow
         );
         // A parent `Deny` floors the child regardless of the tenant's Allow,
         // and its reason comes along.
         let deny_parent = per_session(&[(&parent, Grade::deny("parent says no"))]);
         assert_eq!(
-            resolve_effective(&deny_parent, &chain, "bash", "{}", None).await,
+            resolve_effective(&deny_parent, &chain, "bash", "{}", None, None).await,
             Grade::deny("parent says no")
         );
     }
@@ -213,7 +231,7 @@ mod tests {
         let (child, parent) = (SessionId::new("child"), SessionId::new("parent"));
         let seen = Origins(Default::default());
         let chain = [child.clone(), parent.clone()];
-        resolve_effective(&seen, &chain, "bash", "{}", None).await;
+        resolve_effective(&seen, &chain, "bash", "{}", None, None).await;
         let seen = seen.0.into_inner().expect("test mutex");
         assert_eq!(seen, vec![(child.clone(), child.clone()), (parent, child)]);
     }
@@ -230,7 +248,7 @@ mod tests {
             (&parent, Grade::deny("parent")),
         ]);
         assert_eq!(
-            resolve_effective(&both, &chain, "bash", "{}", None).await,
+            resolve_effective(&both, &chain, "bash", "{}", None, None).await,
             Grade::deny("child")
         );
         let plain = per_session(&[
@@ -238,7 +256,7 @@ mod tests {
             (&parent, Grade::deny("parent")),
         ]);
         assert_eq!(
-            resolve_effective(&plain, &chain, "bash", "{}", None).await,
+            resolve_effective(&plain, &chain, "bash", "{}", None, None).await,
             Grade::Deny(None)
         );
     }

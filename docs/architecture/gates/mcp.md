@@ -290,9 +290,9 @@ graded by the same permission modes as `read`/`bash`. Their schemas are **never 
   `Read`/`Write`/`Exec`, [config & live](mcp-config-and-live.md)); an
   unannotated tool is `Write` — a deliberate fail-safe, since an external
   server is opaque. A scope's tools live only in the call's overlaid
-  registry, never in the shared one a resolver reads, so the dispatch hands an
-  `mcp__*` tool's capabilities to the resolver itself (`ResolveCtx::capabilities`,
-  #941): a `read` class allow reaches a `read`-annotated MCP tool and a mode
+  registry, never in the shared one, so the dispatch hands every call's
+  capabilities and that registry to the resolver itself
+  (`ResolveCtx::capabilities`/`tools`, #941, ADR-0272): a `read` class allow reaches a `read`-annotated MCP tool and a mode
   class-denying `write` (`research`) refuses an unannotated one.
 
 ---

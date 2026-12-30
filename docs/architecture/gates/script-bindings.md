@@ -33,8 +33,9 @@ is not re-exported: `tests/it/no_rune_api.rs` scans every unrestricted
 `pub` item of the runtime for a Rune name.
 
 `BindingSets::new(sets)` validates every set up front — a bad name or
-signature, a set given twice, a set path that is another set's function
-path (`kb` with `admin` beside `kb::admin`) is an `Err` — and puts every set
+signature, a set given twice, a set path at or under another set's
+function (`kb` with `admin` beside `kb::admin` or `kb::admin::x`) is an
+`Err` — and puts every set
 in the default selection; `with_defaults(&[..])` narrows it.
 `binding_sets(..)` on `EngineBuilder` and `ToolExecutorBuilder` installs
 them. The sets are fixed for the engine's lifetime; which of them a session
@@ -54,9 +55,9 @@ never a running one; it is part of the fingerprint.
 | --- | --- | --- |
 | arguments | checked against the declared types in the script — a mismatch is `Err(invalid)` and nothing leaves the run | the same |
 | where it runs | the launch lays a `BindingTool` named by the path over the run's registry snapshot (never the shared registry: no model call and no other session reaches it); the call goes over the bridge to the dispatch seam like any binding | the handler is awaited in the script |
-| grading | under the path and the declared capabilities: mode rules, the `PermissionResolver` (every ancestor), grants, `Always`, the unattended collapse; the schema the typed parameters make is validated too | none — never parked, no `NestedCall` |
+| grading | under the path and the declared capabilities: mode rules, the agent's `disallowed_tools`, the `PermissionResolver` (every ancestor), grants, `Always`, the unattended collapse; the schema the typed parameters make is validated too. The resolver gets the run's snapshot in `ResolveCtx::tools` and the capabilities in `ResolveCtx::capabilities`, so `ModeResolver` and the agent narrowing find the binding's class and its `scope_param` argument | none — never parked, no `NestedCall`; a mode rule or agent key naming it never applies and is logged once at launch |
 | reported | a live `NestedCall` with the path as its tool; a card's tool is the path | nothing |
-| caller | `BindingCall::session` — the session the run grades as (its successor after a compaction); `tenant()` is its prefix up to the first `:` | the launch's session |
+| caller | `BindingCall::session` — the session the run grades as (a background run's successor after a compaction); `tenant()` is its prefix up to the first `:` | the same, read at call time: a background run follows its session's compaction first, as its next graded call would |
 | budget | clamped to the run's remaining time, like any nested call | runs on the run's clock |
 
 The handler's value comes back as a script value (`json` → Rune via serde);
@@ -66,9 +67,14 @@ script's `e.code`. A refusal at the seam has the seam's code (`denied`,
 
 ### Paths and collisions
 
-A binding path a tool's own `ScriptBinding` already claims is skipped for
-the run (logged once, the tool binding wins); a host namespace function on
-a binding's path is skipped. A set's root may share a module with a tool
+One `script::Claims` per launch (and per `list_skills`) holds what the
+registered tools' `ScriptBinding`s and the session's host namespace
+functions install. A binding whose path clashes with a claimed one — the
+same path, or one a module prefix of the other (`kb::admin` beside
+`kb::admin::x`) — is skipped for the run, logged once: the claim wins and
+the launch still starts. A graded binding whose path a registered tool
+already names is skipped too, never replacing that tool. `list_skills`
+lists exactly what a launch binds. A set's root may share a module with a tool
 binding (`kb::fetch` from a tool beside `kb::page_read`). Every set's root
 — in every session alike — is a taken script-library name, so `kb::` is
 never a library in one session and a binding in another. A library calls a

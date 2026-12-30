@@ -31,12 +31,14 @@ use std::sync::Arc;
 use crate::capability::Capability;
 
 mod docs;
+mod inert;
 mod sets;
 pub(crate) mod tool;
 mod types;
 
 pub(crate) use docs::listing;
 pub use docs::{BindingFnDoc, BindingSetDoc};
+pub(crate) use inert::warn_inert_rules;
 pub use sets::BindingSets;
 pub use types::{
     BindingCall, BindingError, BindingErrorCode, BindingFuture, BindingParam, BindingResult,

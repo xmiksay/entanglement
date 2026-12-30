@@ -37,7 +37,7 @@ use crate::tool_names::REQUEST_MODE_TOOL;
 use crate::tools::ToolRegistry;
 
 pub(crate) use script::Posture;
-pub(crate) use script::ScriptCall;
+pub(crate) use script::{ScriptCall, SuccessorProbe};
 
 /// Everything one session's calls are graded and executed against, owned so
 /// it moves into the detached task (and, for a script, lives for the run).

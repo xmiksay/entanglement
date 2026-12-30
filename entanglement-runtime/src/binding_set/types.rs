@@ -47,7 +47,7 @@ impl BindingType {
     pub fn accepts(self, value: &Value) -> bool {
         match self {
             BindingType::String => value.is_string(),
-            BindingType::Int => value.is_i64() || value.is_u64(),
+            BindingType::Int => value.is_i64(),
             BindingType::Float => value.is_number(),
             BindingType::Bool => value.is_boolean(),
             BindingType::List => value.is_array(),
@@ -71,8 +71,10 @@ pub struct BindingParam {
 /// One call as the handler receives it.
 #[derive(Debug, Clone)]
 pub struct BindingCall {
-    /// The calling session — after a compaction, the successor the run
-    /// follows. Its prefix up to the first `:` is the tenant (ADR-0211).
+    /// The calling session, as of this call: a background run that
+    /// followed its session's compaction (ADR-0241) names the successor —
+    /// pure and graded calls alike; a blocking run never switches. Its
+    /// prefix up to the first `:` is the tenant (ADR-0211).
     pub session: SessionId,
     /// The nested call's id (`<script call id>:script:<path>`).
     pub request_id: String,
