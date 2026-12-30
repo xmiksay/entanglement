@@ -15,8 +15,8 @@
 //! A call cut before any nested card (still on its launch card, or in an
 //! allowed call when the process died) leaves no such mark in the log and
 //! is re-offered as any parked `ToolExec` is (at-least-once). A session an
-//! embedder resumes through a lazy `SessionLoader` replays no `Resume` the
-//! executor sees, so only the in-process mark covers it.
+//! embedder resumes through a lazy `SessionLoader` is covered too: core fans
+//! the loaded log out as a `Resume` before the session starts (#1025).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};

@@ -103,7 +103,10 @@ again.** The resumed session appends its new rows *after* the old tombstone,
 so the next load would cut at that same first gap and silently discard
 everything done since this resume. Either delete the rows from
 `truncation.index()` onward before resuming under the same id (shown below),
-or resume the prefix into a **fresh** session id and retire the old one.
+or resume the prefix into a **fresh** session id and retire the old one:
+`Holly::resume(fresh, records)` with records that never name `fresh`
+resumes a copy of the log's root (its sub-agents stay out), unless the
+engine knows `fresh` as a sub-agent.
 
 ```rust
 use entanglement_runtime::session_store::{pair_records, resumable_prefix};
@@ -136,7 +139,7 @@ use async_trait::async_trait;
 use entanglement_core::{InMsg, OutEvent, SessionId, SessionLoader, UnknownSession};
 // `pair_records` lives in entanglement-runtime; a core-only embedder pairs its
 // own rows into the same `(Option<InMsg>, OutEvent)` shape.
-use entanglement_runtime::session_store::pair_records;
+use entanglement_runtime::session_store::{pair_records, LogRecord};
 
 struct DbLoader { db: Db }
 
@@ -145,14 +148,18 @@ impl SessionLoader for DbLoader {
     async fn load(&self, id: &SessionId)
         -> anyhow::Result<Option<Vec<(Option<InMsg>, OutEvent)>>> {
         // Bound your I/O: every message for `id` queues behind this call.
+        // `db.root_of` / `db.log_of_root`: your store, each an `anyhow::Result`.
         let rows = tokio::time::timeout(Duration::from_secs(5), async {
             // `id` may be a sub-agent: its rows went to its root's log, so
             // find that root by the row's own `session`, then read it whole.
-            let Some(root) = self.db.root_of(id).await? else { return Ok(None) };
-            self.db.log_of_root(&root).await.map(Some)
+            let Some(root) = self.db.root_of(id).await? else {
+                return Ok::<_, anyhow::Error>(None);
+            };
+            Ok(Some(self.db.log_of_root(&root).await?))
         })
         .await??;
-        Ok(rows.map(|rows| pair_records(&rows)))  // None = no such session
+        // None = no such session: never `Some(vec![])` for an unknown id.
+        Ok(rows.map(|rows: Vec<LogRecord>| pair_records(&rows)))
     }
 }
 
@@ -166,16 +173,28 @@ let engine = Engine::builder(llm, tools, resolver, sink)
 gets the root a record belongs to; `record.session` is the session that
 emitted it (the root itself or one of its sub-agents). A message can name a
 sub-agent's id directly (a head that lets a user talk to a sub-agent, or
-one whose tree was hibernated), so `load` must map that id to its root
-(`SELECT root … WHERE session = $id LIMIT 1`) and return the **root's whole
-log**: the sub-agent's own rows lack the ancestors its mode is clamped by
-(ADR-0246). `pair_records` pairs each `In` with the next `Out` of its own
+one whose tree was hibernated), so `load` must map that id to the root
+holding its **`SessionStarted`** row and return that **root's whole log**:
+the sub-agent's own rows lack the ancestors its mode is clamped by
+(ADR-0246). Not any row's root (`… WHERE session = $id LIMIT 1`): a
+sub-agent moved under a compaction successor in another root
+(`LogPayload::Adopted`, ADR-0234) has an adoption pointer there too. Such a
+moved sub-agent's new ancestors live in that other root's log, so a resume
+by its id clamps its mode only by the ancestors its own root's log holds
+(#1092). `pair_records` pairs each `In` with the next `Out` of its own
 session (#1025), so the interleaved tree replays every session in its own
 order. Core rebuilds just the requested id and its live sub-tree; its
-ancestors stay down until something addresses them. A log that never
-starts the id (another root's, or an empty one for a sub-agent the engine
-knows) is refused with an `Error` per queued message rather than cached as a
-blank session — see the
+ancestors stay down until something addresses them, yet the persistence
+tap keeps writing the sub-tree's new rows under the same root: core fans
+the loaded log out as an `InMsg::Resume` on `subscribe_inbound` (as an
+explicit `Holly::resume`'s is), and the tap learns every session's root
+from it. A log that starts others but never the id (another root's) is
+refused with an `Error` per queued message rather than folded under it, as
+is one showing the id a sub-agent that ended (ADR-0028) or was compacted
+away (ADR-0243, the error names the successor). An **empty** log is refused
+only for a sub-agent the engine knows (ran or resumed, then hibernated): in
+a fresh process it starts a blank session, so answer `None`, never
+`Some(vec![])`, for an id you hold no rows for. See the
 [0.8 → 0.9 notes](migrations/0.8-to-0.9.md).
 
 `Some(records)` resumes the session (its spawn sub-tree too, ADR-0112, with

@@ -26,10 +26,21 @@ pub trait SessionLoader: Send + Sync {
     /// that root beside each record, whose own `session` is the sub-agent)
     /// and return that root's log. Core rebuilds just `session` and its
     /// live sub-tree from it, its mode clamped by the ancestors the log
-    /// names (ADR-0246); the ancestors themselves stay down. A log that
-    /// never starts `session` — its own (empty) rows, another root's file —
-    /// is refused with an [`OutEvent::Error`] per queued message instead of
-    /// caching a blank session under the id.
+    /// names (ADR-0246); the ancestors themselves stay down. The loaded log
+    /// is fanned out as an [`InMsg::Resume`] on
+    /// [`Holly::subscribe_inbound`][crate::Holly::subscribe_inbound] before
+    /// the session starts, as an explicit resume's is. A log that starts
+    /// others but never `session` (another root's file) is refused with an
+    /// [`OutEvent::Error`] per queued message instead of folding a foreign
+    /// session under the id, as is one showing `session` a sub-agent that
+    /// ended (ids are single-use, ADR-0028) or was compacted away
+    /// (ADR-0243, named with its successor).
+    ///
+    /// **Return `Ok(None)` for an id you have no rows for** — never
+    /// `Ok(Some(vec![]))`. An empty log is refused only for a sub-agent this
+    /// engine knows (one it ran or resumed, then hibernated); in a fresh
+    /// process nothing tells it a sub-agent's id from a root's, and an empty
+    /// log starts a blank session under it.
     ///
     /// `Ok(None)` means "no such session": spawn nothing, answer each queued
     /// message with an [`OutEvent::Error`] naming the session and drop it. Its
@@ -38,9 +49,12 @@ pub trait SessionLoader: Send + Sync {
     /// retired id's error continues its sequence (ADR-0239). `Err` surfaces as
     /// an [`OutEvent::Error`] and spawns nothing.
     ///
-    /// Return `Err` for a compacted-away session, one a later root's
-    /// `SessionStarted.predecessor` names (ADR-0243): core refuses it only
-    /// when this process has seen that successor.
+    /// Return `Err` for a compacted-away root, one a later root's
+    /// `SessionStarted.predecessor` names (ADR-0243): its successor's start
+    /// lives in that root's own log, not this one, so core refuses it only
+    /// when this process has seen that successor. A compacted-away
+    /// sub-agent's successor starts in the same root log, and core refuses
+    /// it from the log alone.
     ///
     /// WHY bound your own I/O: every message for `session` queues behind this
     /// call until it returns, so a load that never completes strands them.

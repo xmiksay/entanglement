@@ -98,6 +98,8 @@ struct Supervisor {
     // Load completions flow back here rather than through the inbox, for the
     // same keep-the-actor-alive reason as `fork_tx`.
     load_tx: mpsc::Sender<unknown::LoadDone>,
+    // The inbound fan-out, also fed a loaded session's `Resume` (ADR-0210).
+    inbound: broadcast::Sender<InMsg>,
 }
 
 /// Route inbound messages to per-session tasks, lazily spawning one per new
@@ -142,6 +144,7 @@ pub(super) async fn supervisor(
         inherited: HashMap::new(),
         pending_loads: HashMap::new(),
         load_tx,
+        inbound,
     };
 
     loop {
@@ -179,7 +182,7 @@ pub(super) async fn supervisor(
         let Some(msg) = msg else { break };
         // Fan the message out to inbound subscribers (runtime services) before
         // routing it. A closed/lagging subscriber is not fatal to routing.
-        let _ = inbound.send(msg.clone());
+        let _ = sup.inbound.send(msg.clone());
         sup.handle(msg).await;
     }
     // Inbox closed or shutdown: stop every session and drop its channel;

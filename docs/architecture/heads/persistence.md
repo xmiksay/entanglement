@@ -35,7 +35,14 @@ assistant/tool messages and the model appears to forget the conversation.
   prompt logged just before a `ToolResult` is not lost, and in a root log
   interleaving its spawn tree no session's prompt is claimed by another's
   event or replayed behind the reply it caused, #1025).
-  `InMsg::Resume` is skipped (it carries the whole prior log → recursion/bloat).
+  `InMsg::Resume` is not logged (it carries the whole prior log →
+  recursion/bloat); the tap only learns from it the root of every session
+  the replayed log starts (`persistence/roots.rs`, never overriding one it
+  knows), so a sub-agent resumed by its own id — its ancestors still down —
+  keeps logging to the root it started under (#1025). An inbound record of a
+  session whose root the tap does not know yet (a lazy root's first prompt,
+  a message queued behind a `SessionLoader`) is held back and written just
+  ahead of that session's first `Out`, under the root it resolves.
   `InMsg::Spawn` is still never persisted verbatim (`roots` can't resolve the
   child to its parent's root file until the child's own `SessionStarted`
   arrives — logging it earlier would create a stray child root). Its `prompt`
@@ -268,7 +275,8 @@ assistant/tool messages and the model appears to forget the conversation.
   (`Retired` is not a hole); it and `integrity_gap` share
   `LogPayload::gap_dropped` as the one definition of a hole. Before a session
   resumed from a truncated prefix writes again, the embedder deletes the rows
-  from `Truncation::index()` onward (or resumes into a fresh id) — else the
+  from `Truncation::index()` onward (or resumes into a fresh id, which
+  comes back as a copy of the log's root, #1025) — else the
   old tombstone stays the first gap and the next load drops the new work.
   `session_store::read_path` (behind `SessionStore::read`) likewise distinguishes a
   crash-truncated *tail* line (tolerated with a warning) from *interior*

@@ -41,14 +41,11 @@ impl Session {
             .cloned()
             .ok_or_else(|| anyhow::anyhow!("default `{DEFAULT_AGENT}` agent not found"))?;
 
-        // Fold only `target`'s own records — otherwise a sibling/child session's
-        // text/tool events are misattributed to `target`'s `Context` (#275). A log
-        // that never mentions `target` at all (a standalone session captured on
-        // its own, predating `SessionStarted`) falls back to folding everything.
-        let target_started = records.iter().any(
-            |(_, ev)| matches!(ev, OutEvent::SessionStarted { session, .. } if session == target),
-        );
-        let is_target = |sid: &SessionId| !target_started || sid == target;
+        // Fold only the subject's own records — otherwise a sibling/child
+        // session's text/tool events are misattributed to `target`'s `Context`
+        // (#275). See [`replay_subject`] for a log that never starts `target`.
+        let subject = replay_subject(records, target);
+        let is_target = |sid: &SessionId| subject.is_none_or(|s| sid == s);
 
         // Reconstruct `target`'s live `children` by inverting the parent edges
         // recorded across the shared root log (#child-lineage): a child's
@@ -306,6 +303,12 @@ impl Session {
             }
         }
 
+        // A copy into a fresh id succeeds nobody: the source root's own
+        // `predecessor` would claim the copy as that session's successor.
+        if subject.is_some_and(|s| s != target) {
+            session.predecessor = None;
+        }
+
         // A log ending mid-turn parks as `TurnState` so resume can re-offer
         // the unanswered calls (#271, ADR-0061). The fold above already
         // dropped every child record, so this tail is the resumed root's own.
@@ -317,6 +320,36 @@ impl Session {
         session.seq.raise(max_seq);
         Ok(session)
     }
+}
+
+/// Whether `records` start `id`: log a `SessionStarted` for it.
+pub(crate) fn starts(records: &[(Option<InMsg>, OutEvent)], id: &SessionId) -> bool {
+    records
+        .iter()
+        .any(|(_, ev)| matches!(ev, OutEvent::SessionStarted { session, .. } if session == id))
+}
+
+/// The session whose records a resume as `target` folds: `target` when the
+/// log starts it; else the log's root (its first parentless
+/// `SessionStarted`), which a log resumed into a fresh id is a copy of
+/// (`resumable_prefix`'s "resume the prefix into a fresh session id");
+/// `None` for a bare log that starts nobody (a standalone session captured
+/// before `SessionStarted` existed), folded whole.
+fn replay_subject<'a>(
+    records: &'a [(Option<InMsg>, OutEvent)],
+    target: &'a SessionId,
+) -> Option<&'a SessionId> {
+    if starts(records, target) {
+        return Some(target);
+    }
+    records.iter().find_map(|(_, ev)| match ev {
+        OutEvent::SessionStarted {
+            session,
+            parent: None,
+            ..
+        } => Some(session),
+        _ => None,
+    })
 }
 
 #[cfg(test)]
@@ -545,6 +578,40 @@ mod tests {
         let s = Session::replay(&records, &cfg, &SessionId::new("child")).unwrap();
         assert_eq!(s.parent, Some(SessionId::new("root")));
         assert_eq!(s.children, vec![SessionId::new("grand")]);
+    }
+
+    /// A log resumed into a fresh id (`resumable_prefix`'s copy) is a copy
+    /// of the log's root: its sub-agents' records and the root's own
+    /// `predecessor` stay out.
+    #[test]
+    fn replay_into_a_fresh_id_copies_the_logs_root() {
+        let cfg = EngineConfig::default();
+        let text = |sid: &str, t: &str| OutEvent::TextDelta {
+            session: SessionId::new(sid),
+            seq: 1,
+            text: t.into(),
+        };
+        let done = |sid: &str| OutEvent::Done {
+            session: SessionId::new(sid),
+            seq: 2,
+        };
+        let records: Vec<(Option<InMsg>, OutEvent)> = vec![
+            (None, started("root", None, Some("older"))),
+            (None, text("root", "mine")),
+            (None, done("root")),
+            (None, started("child", Some("root"), None)),
+            (None, text("child", "theirs")),
+            (None, done("child")),
+        ];
+        let s = Session::replay(&records, &cfg, &SessionId::new("fresh")).unwrap();
+        assert_eq!(s.parent, None);
+        assert_eq!(s.predecessor, None);
+        assert!(s.children.is_empty());
+        let folded = format!("{:?}", s.ctx);
+        assert!(
+            folded.contains("mine") && !folded.contains("theirs"),
+            "{folded}"
+        );
     }
 
     /// #638: a resumed sub-agent's profile must come back from its own

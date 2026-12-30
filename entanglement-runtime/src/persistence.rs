@@ -5,6 +5,7 @@ use std::sync::Arc;
 use tokio::sync::broadcast::error::RecvError;
 
 mod gap_writer;
+mod roots;
 use gap_writer::GapWriter;
 
 /// A pluggable append target for the persistence tap.
@@ -119,7 +120,10 @@ fn record_gap(
 /// logged `InMsg::Prompt` records — without them `Session::replay` folds zero
 /// user messages and a resumed session appears to forget the conversation.
 ///
-/// `InMsg::Resume` is skipped (it carries the whole prior log → recursion/bloat).
+/// `InMsg::Resume` is not appended (it carries the whole prior log →
+/// recursion/bloat); the tap only seeds `roots` from the log it replays, so a
+/// sub-agent resumed by its own id while its ancestors stay down keeps
+/// logging to the root it started under (#1025).
 /// `InMsg::Spawn` itself is never appended verbatim — persisting it the moment it
 /// arrives would start a stray one-record child log (`roots` can't resolve the
 /// child to its parent's root until the child's `SessionStarted` shows up).
@@ -135,10 +139,11 @@ fn record_gap(
 /// carry no durable state, so they are skipped too (#160).
 ///
 /// A `roots` map, folded from `SessionStarted { root, parent }`, routes every
-/// record (root + spawned children) to the **root's** log. Before
-/// `SessionStarted` is seen the message's own session id is used as a fallback —
-/// the first prompt arrives before its `SessionStarted`, but for a root session
-/// the id is identical so the record lands in the same log either way.
+/// record (root + spawned children) to the **root's** log. An inbound record
+/// of a session whose root is not known yet (a lazy root's first prompt, a
+/// message that queued behind a `SessionLoader`) is held back and written
+/// just ahead of that session's first `Out` record, under the root it
+/// resolves — or, if none ever follows, under its own id.
 ///
 /// A session keeps logging to the root it started under even after core
 /// re-links it under a compaction successor (`OutEvent::ParentChanged`,
@@ -160,7 +165,11 @@ pub fn spawn_persistence_subscriber_with_sink(
     tokio::spawn(async move {
         let mut writer = GapWriter::new(sink, signal);
         // session id → its root session id.
-        let mut roots: HashMap<SessionId, SessionId> = HashMap::new();
+        let mut roots = roots::Roots::new();
+        // Inbound records of a session whose root is not known yet (a
+        // message that queued behind a `SessionLoader`, a lazy root's first
+        // prompt), written ahead of its first `Out` once that resolves it.
+        let mut unrooted: HashMap<SessionId, Vec<LogRecord>> = HashMap::new();
         // child session id → its spawn-initiating prompt text, cached from
         // `InMsg::Spawn` until the child's `SessionStarted` resolves its root
         // (#421); consumed (removed) the moment it's synthesized into a record.
@@ -199,21 +208,25 @@ pub fn spawn_persistence_subscriber_with_sink(
                             }
                             continue;
                         }
-                        // Resume is skipped (recursion/bloat); the
-                        // supervisor-global ListSessions carries no durable
-                        // state (#160).
-                        if matches!(msg, InMsg::Resume { .. } | InMsg::ListSessions { .. }) {
+                        // Resume is not logged (recursion/bloat), only
+                        // learned from: the roots of the sessions it revives
+                        // (#1025). The supervisor-global ListSessions carries
+                        // no durable state (#160).
+                        if let InMsg::Resume { records, .. } = &msg {
+                            roots::seed(&mut roots, records);
+                            continue;
+                        }
+                        if matches!(msg, InMsg::ListSessions { .. }) {
                             continue;
                         }
                         let Some(session_id) = msg.session().cloned() else {
                             continue;
                         };
-                        let root = roots
-                            .get(&session_id)
-                            .cloned()
-                            .unwrap_or_else(|| session_id.clone());
-                        let record = LogRecord::new(session_id, LogPayload::In(msg));
-                        writer.append(&root, &record, "inbound message");
+                        let record = LogRecord::new(session_id.clone(), LogPayload::In(msg));
+                        match roots.get(&session_id) {
+                            Some(root) => writer.append(root, &record, "inbound message"),
+                            None => unrooted.entry(session_id).or_default().push(record),
+                        }
                     }
                     Err(RecvError::Lagged(n)) => {
                         tracing::warn!("Persistence lagged, skipped {n} inbound messages");
@@ -243,12 +256,16 @@ pub fn spawn_persistence_subscriber_with_sink(
                         let mut adopted_here = Vec::new();
                         if let OutEvent::SessionStarted { session, parent, root, .. } = &ev {
                             adopted_here = pending_adoptions.remove(session).unwrap_or_default();
+                            // A parent this tap never learned keeps the root
+                            // a `Resume` seeded for the session, if any.
                             let root_id = if *root {
                                 session.clone()
                             } else {
                                 parent
                                     .as_ref()
-                                    .and_then(|p| roots.get(p).cloned())
+                                    .and_then(|p| roots.get(p))
+                                    .or_else(|| roots.get(session))
+                                    .cloned()
                                     .unwrap_or_else(|| session.clone())
                             };
                             roots.insert(session.clone(), root_id);
@@ -257,6 +274,9 @@ pub fn spawn_persistence_subscriber_with_sink(
                             .get(&session_id)
                             .cloned()
                             .unwrap_or_else(|| session_id.clone());
+                        for record in unrooted.remove(&session_id).unwrap_or_default() {
+                            writer.append(&root, &record, "inbound message");
+                        }
                         let moved_to = match &ev {
                             OutEvent::ParentChanged { parent, .. } => Some(parent.clone()),
                             _ => None,
@@ -293,6 +313,13 @@ pub fn spawn_persistence_subscriber_with_sink(
                     }
                     Err(RecvError::Closed) => out_open = false,
                 },
+            }
+        }
+        // Never resolved (no event of theirs followed): their own log, as
+        // a record before its session's start always went.
+        for (session, records) in unrooted {
+            for record in records {
+                writer.append(&session, &record, "inbound message");
             }
         }
         writer.flush_all();

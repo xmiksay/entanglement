@@ -198,10 +198,9 @@ logged after it — a restart — and ends any such card the log left without
 an `ApprovalResolved` (`Stopped`). A call cut before any nested card (on
 its launch card, or in an allowed call when the process died) leaves no
 mark and is re-offered as any parked `ToolExec` is. A session an embedder
-revives through a lazy `SessionLoader` (`UnknownSession::Resume`) replays
-no `Resume` the executor sees: after a hibernate in the same process the
-in-process mark still answers it, but after a restart nothing does and the
-call re-runs (the restart gap; `skutter` always resumes explicitly).
+revives through a lazy `SessionLoader` (`UnknownSession::Resume`) is read
+the same way: core fans the loaded log out as an `InMsg::Resume` before
+the session starts (#1025).
 One exception keeps undo whole (ADR-0212): a `script_unbounded` tool that
 is no `Exec` command — a file write — runs on a task of its own once
 graded (`Dispatcher::run_shielded`, the call's `ToolExec` scope carried

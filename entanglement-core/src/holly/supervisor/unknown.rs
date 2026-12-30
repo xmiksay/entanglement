@@ -13,6 +13,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use super::ancestry::logged_parent;
+use super::resume::Origin;
 use super::Supervisor;
 use crate::holly::routing::emit_supervisor_error;
 use crate::holly::{SessionLoader, UnknownSession};
@@ -38,6 +39,10 @@ pub(super) const PARENT_CLOSED: &str =
 /// A log that never starts the session it is resumed as (#1025).
 pub(super) const NOT_ITS_LOG: &str = "cannot resume: the log never starts this session; resume a \
      sub-agent from the whole log of the root it started under";
+
+/// A sub-agent its log shows ended (ADR-0028).
+pub(super) const ENDED_CHILD: &str = "cannot resume: the log shows this sub-agent ended (ids are \
+     single-use); mint a fresh session id";
 
 /// One in-flight load: the messages queued behind it, and every id an
 /// ancestor hibernate evicted meanwhile.
@@ -107,15 +112,25 @@ impl Supervisor {
         if !self.sessions.contains_key(&session_id) {
             match result {
                 Ok(Some(records)) => {
-                    if !self.is_its_log(&session_id, &records) {
-                        self.refuse_queued(&session_id, &queued, NOT_ITS_LOG);
+                    let refusal = self
+                        .resume_refusal(&session_id, &records, Origin::Loaded)
+                        .or_else(|| {
+                            self.down_ancestor(&session_id, &records, &hibernated)
+                                .map(str::to_string)
+                        });
+                    if let Some(reason) = refusal {
+                        self.refuse_queued(&session_id, &queued, &reason);
                         return;
                     }
-                    if let Some(reason) = self.down_ancestor(&session_id, &records, &hibernated) {
-                        self.refuse_queued(&session_id, &queued, reason);
-                        return;
-                    }
-                    self.resume(&session_id, &records).await
+                    // Fanned out like an explicit `Resume`, ahead of the
+                    // session's own events: inbound services read the log
+                    // it replays (the persistence tap learns its root, the
+                    // executor its interrupted scripts and policy).
+                    let _ = self.inbound.send(InMsg::Resume {
+                        session: session_id.clone(),
+                        records: records.clone(),
+                    });
+                    self.revive(&session_id, &records)
                 }
                 Ok(None) => {
                     self.refuse_unknown(&session_id, &queued);

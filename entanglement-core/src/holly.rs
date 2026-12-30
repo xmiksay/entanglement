@@ -305,10 +305,17 @@ impl Holly {
     /// seeded from it. Returns `root_id`.
     ///
     /// A compacted-away session is not resumable (ADR-0243). The supervisor
-    /// refuses one only when this process has seen its successor, so an
-    /// embedder resuming from its own store must refuse an id that a later
-    /// root's `SessionStarted.predecessor` names, and resume that successor
-    /// instead.
+    /// refuses one when this process has seen its successor or `records`
+    /// start it (a sub-agent's successor shares its root log), so an
+    /// embedder resuming a root from its own store must refuse an id that a
+    /// later root's `SessionStarted.predecessor` names, and resume that
+    /// successor instead.
+    ///
+    /// `records` that never name `root_id` resume it as a **copy** of the
+    /// log's root (its sub-agents stay out): the way to resume a truncated
+    /// prefix into a fresh id (`resumable_prefix`). Refused for an id this
+    /// engine knows is a sub-agent, whose history lives only in its root's
+    /// log (#1025).
     #[allow(clippy::result_large_err)] // see `send` — the raw SendError is deliberate
     pub async fn resume(
         &self,

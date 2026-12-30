@@ -20,8 +20,9 @@
 //! [`InMsg::SetMode`][crate::protocol::InMsg::SetMode], which — like every
 //! non-`Prompt`/`Stop` command — is dropped by the log's pairing step
 //! (`entanglement-runtime`'s `pair_records`, which only ever queues `Prompt`/
-//! `Stop` for the *next* persisted `Out` record). A session's very first
-//! `Prompt` is *always* paired with the earliest `Out` record on disk —
+//! `Stop` for the *next* persisted `Out` record of the same session, #1025).
+//! A session's very first `Prompt` is *always* paired with its earliest `Out`
+//! record on disk —
 //! `SessionStarted` for a lazily-created root, the child's own next event for
 //! a spawned one (#421) — so `Session::replay` folds that prompt into `ctx`
 //! at the very first iteration, before any later record (including a
