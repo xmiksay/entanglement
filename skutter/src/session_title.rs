@@ -35,7 +35,7 @@
 //! a lean-library build (no providers) compiles the generator out — there is no
 //! client to call.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use entanglement_core::{
@@ -180,23 +180,11 @@ pub fn spawn_session_title_generator(
                         // may interleave a whole spawned sub-tree, so this
                         // folds per session id, last-write-wins, exactly like
                         // core's own `Session::replay`.
-                        Ok(InMsg::Resume { records, .. }) => {
-                            let mut last_name: std::collections::HashMap<
-                                SessionId,
-                                Option<String>,
-                            > = std::collections::HashMap::new();
-                            for (_, ev) in records.iter() {
-                                if let OutEvent::SessionMetaChanged { session, name, .. } = ev {
-                                    last_name.insert(session.clone(), name.clone());
-                                }
-                            }
-                            titled.extend(
-                                last_name
-                                    .into_iter()
-                                    .filter(|(_, name)| name.is_some())
-                                    .map(|(session, _)| session),
-                            );
-                        }
+                        Ok(InMsg::Resume {
+                            session,
+                            records,
+                            copy,
+                        }) => titled.extend(named_by_resume(&session, &records, copy)),
                         Ok(_) => {}
                         Err(RecvError::Lagged(_)) => continue,
                         Err(RecvError::Closed) => break,
@@ -205,6 +193,35 @@ pub fn spawn_session_title_generator(
             }
         }
     })
+}
+
+/// The sessions a `Resume` revives already named: each session's last
+/// `SessionMetaChanged` in `records` sets one. A copy (`Holly::resume_copy`)
+/// replays the log root's history — any session's, for a bare log — as its
+/// own, so it is named when that root is (#1025).
+fn named_by_resume(
+    session: &SessionId,
+    records: &[(Option<InMsg>, OutEvent)],
+    copy: bool,
+) -> Vec<SessionId> {
+    let mut last_name: HashMap<&SessionId, bool> = HashMap::new();
+    for (_, ev) in records {
+        if let OutEvent::SessionMetaChanged { session, name, .. } = ev {
+            last_name.insert(session, name.is_some());
+        }
+    }
+    let named = last_name
+        .into_iter()
+        .filter(|(_, named)| *named)
+        .map(|(s, _)| s);
+    if !copy {
+        return named.cloned().collect();
+    }
+    let source = entanglement_core::session::log_root(records);
+    let copied = named
+        .into_iter()
+        .any(|s| source.is_none_or(|root| root == s));
+    copied.then(|| session.clone()).into_iter().collect()
 }
 
 /// Waits until `session`'s current turn settles (`Done` or `Error`) on
@@ -370,5 +387,47 @@ mod tests {
         assert!(!cleaned.ends_with(' '), "no trailing space after cap");
         // The cap lands on a word boundary, not mid-word.
         assert!(long.starts_with(&cleaned));
+    }
+
+    fn started(s: &str) -> OutEvent {
+        OutEvent::SessionStarted {
+            session: SessionId::new(s),
+            parent: None,
+            predecessor: None,
+            agent: "general".into(),
+            model: None,
+            root: true,
+            ts: 0,
+            user: None,
+        }
+    }
+
+    fn named(s: &str, name: Option<&str>) -> OutEvent {
+        OutEvent::SessionMetaChanged {
+            session: SessionId::new(s),
+            name: name.map(str::to_string),
+            action: None,
+        }
+    }
+
+    /// #1025: a resume marks each session its log leaves named; a copy marks
+    /// its own id when the log's root is named.
+    #[test]
+    fn a_resume_marks_named_sessions_and_a_copy_its_own_id() {
+        let log = vec![
+            (None, started("root")),
+            (None, named("root", Some("Fix it"))),
+            (None, named("kid", Some("x"))),
+            (None, named("kid", None)),
+        ];
+        let root = SessionId::new("root");
+        assert_eq!(named_by_resume(&root, &log, false), [root]);
+        let copy = SessionId::new("copy");
+        assert_eq!(
+            named_by_resume(&copy, &log, true),
+            std::slice::from_ref(&copy)
+        );
+        let unnamed = vec![(None, started("root")), (None, named("kid", Some("x")))];
+        assert!(named_by_resume(&copy, &unnamed, true).is_empty());
     }
 }

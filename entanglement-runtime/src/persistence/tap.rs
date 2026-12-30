@@ -15,7 +15,7 @@ use crate::session_store::{LogPayload, LogRecord};
 pub(super) struct Tap {
     /// session id → its root session id.
     pub(super) roots: Roots,
-    /// Inbound records of a session whose root is not known yet.
+    /// Records of a session whose root is not known yet.
     held: Held,
     /// child session id → its spawn-initiating prompt text, cached from
     /// `InMsg::Spawn` until the child's `SessionStarted` resolves its root
@@ -79,10 +79,21 @@ impl Tap {
     fn flush_rooted(&mut self, writer: &mut GapWriter) {
         for session in self.held.sessions() {
             if let Some(root) = self.roots.get(&session).cloned() {
-                for record in self.held.take(&session) {
-                    writer.append(&root, &record, "inbound message");
-                }
+                self.write_held(writer, &root, &session);
             }
+        }
+    }
+
+    /// Write what was held for `session` into `root`: a `Gap` for any record
+    /// dropped past the cap first — they were all older — then the rest in
+    /// arrival order (#723: no loss goes unmarked).
+    fn write_held(&mut self, writer: &mut GapWriter, root: &SessionId, session: &SessionId) {
+        let queue = self.held.take(session);
+        if queue.dropped > 0 {
+            writer.gap(root, queue.dropped);
+        }
+        for record in queue.records {
+            writer.append(root, &record, "held record");
         }
     }
 
@@ -100,15 +111,18 @@ impl Tap {
         if ev.is_live_only() {
             return;
         }
-        // A refusal (`Error`, and the `Done` closing a refused op) for a
-        // session nothing ever started — a load that was refused or failed,
-        // an unknown id — is no history: logged, it and the messages held
-        // for it would start a stray root log under the refused id.
+        // An `Error`/`Done` of a session with no known root is held with its
+        // messages, in order: it may be a refusal of an id nothing will ever
+        // start (a refused or failed load, an unknown id) — logged, it would
+        // start a stray root log — or a live lazy root's, whose
+        // `SessionStarted` just has not come yet (a `SetWorkdir` refused
+        // ahead of it). The start flushes it; `finish` drops what never
+        // started.
         if matches!(ev, OutEvent::Error { .. } | OutEvent::Done { .. })
             && !self.roots.contains_key(&session_id)
         {
-            let dropped = self.held.take(&session_id).len();
-            tracing::debug!(%session_id, dropped, "persistence: not logging a refusal of a session that never started");
+            let record = LogRecord::new(session_id.clone(), LogPayload::Out(ev));
+            self.held.push(session_id, record);
             return;
         }
         // Pointers that waited for this session's root (below), written once
@@ -142,9 +156,7 @@ impl Tap {
             .get(&session_id)
             .cloned()
             .unwrap_or_else(|| session_id.clone());
-        for record in self.held.take(&session_id) {
-            writer.append(&root, &record, "inbound message");
-        }
+        self.write_held(writer, &root, &session_id);
         let moved_to = match &ev {
             OutEvent::ParentChanged { parent, .. } => Some(parent.clone()),
             _ => None,
@@ -177,13 +189,18 @@ impl Tap {
         }
     }
 
-    /// Never resolved (no event of theirs followed): their own log, as a
-    /// record before its session's start always went.
-    pub(super) fn finish(self, writer: &mut GapWriter) {
-        for (session, records) in self.held.drain() {
-            for record in records {
-                writer.append(&session, &record, "inbound message");
-            }
+    /// Never resolved: no session of theirs started, so they have no root —
+    /// written under their own id they would start a stray log a later
+    /// loader may hand back as some session's. Dropped with a warning
+    /// (#1094: a crash mid-load loses them just the same).
+    pub(super) fn finish(self) {
+        for (session, queue) in self.held.drain() {
+            tracing::warn!(
+                %session,
+                held = queue.records.len(),
+                dropped = queue.dropped,
+                "persistence: dropping records of a session that never started"
+            );
         }
     }
 }

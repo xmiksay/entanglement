@@ -41,9 +41,9 @@ pub(super) const NOT_ITS_LOG: &str = "cannot resume: the log never starts this s
      sub-agent from the whole log of the root it started under";
 
 /// A copy (`Holly::resume_copy`) into an id the log names or the engine
-/// knows as a sub-agent (#1025).
-pub(super) const COPY_NOT_FRESH: &str = "cannot resume a copy: the log names this id or it is a \
-     known sub-agent; resume a copy into a fresh id";
+/// has already seen (#1025).
+pub(super) const COPY_NOT_FRESH: &str = "cannot resume a copy: the log names this id or the \
+     engine has already seen it; resume a copy into a fresh id";
 
 /// A sub-agent its log shows ended (ADR-0028).
 pub(super) const ENDED_CHILD: &str = "cannot resume: the log shows this sub-agent ended (ids are \

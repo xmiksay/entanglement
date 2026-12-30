@@ -84,7 +84,8 @@ target replayed is fanned out as an `InMsg::Resume` on the inbound bus,
 before any resumed session starts, so a refused one teaches no runtime
 service anything. `Holly::resume_copy` (`Resume { copy: true }`) resumes a
 copy of the log's root into a fresh id the log never names (the fresh-id
-prefix resume), refused for a named id or a known sub-agent; `None`
+prefix resume), refused for a named id or one the engine has seen
+(live, hibernated, ended, a sub-agent: `COPY_NOT_FRESH`); `None`
 emitting an `Error` naming the session (seq `0` for an id that never started;
 a retired id's continues its retired counter, ADR-0239) and spawning nothing,
 `Err` erroring. There is no refuse-only policy (#927): refusing ids it does

@@ -158,8 +158,66 @@ fn a_refused_session_that_never_started_leaves_no_log() {
             seq: 0,
         },
     );
-    tap.finish(&mut w);
+    tap.finish();
     assert!(written(&sink).is_empty(), "{:?}", written(&sink));
+}
+
+/// A live lazy root's `SetWorkdir` refused before its `SessionStarted`
+/// reached the tap: the `Error` waits with the held prompt, in order, and
+/// both land once the start resolves the root.
+#[test]
+fn an_error_before_a_lazy_roots_start_keeps_its_held_prompt() {
+    let (mut tap, mut w, sink) = tap();
+    tap.on_in(&mut w, InMsg::prompt(id("s"), "hi"));
+    tap.on_in(
+        &mut w,
+        InMsg::SetWorkdir {
+            session: id("s"),
+            dir: "/nope".into(),
+            approve: None,
+        },
+    );
+    let refused = OutEvent::Error {
+        session: id("s"),
+        seq: 0,
+        message: "workdir `/nope` refused".into(),
+    };
+    tap.on_out(&mut w, refused.clone());
+    assert!(written(&sink).is_empty(), "held until the root resolves");
+    tap.on_out(&mut w, started("s", None));
+    let rows = written(&sink);
+    assert_eq!(rows.len(), 4, "{rows:?}");
+    assert_eq!(rows[0], row("s", "hi"));
+    assert!(rows[1].1.starts_with("In(SetWorkdir"), "{rows:?}");
+    assert_eq!(
+        rows[2],
+        row("s", &format!("{:?}", LogPayload::Out(refused)))
+    );
+    assert_eq!(rows[3], row("s", "session_started:s"));
+}
+
+/// Records dropped past `HELD_CAP` are tombstoned in the root they would
+/// have gone to, ahead of what was still held (#723).
+#[test]
+fn held_records_dropped_past_the_cap_leave_a_gap() {
+    let (mut tap, mut w, sink) = tap();
+    tap.on_in(&mut w, InMsg::prompt(id("kid"), "lost"));
+    for i in 0..crate::persistence::held::HELD_CAP {
+        tap.on_in(&mut w, InMsg::prompt(id(&format!("n{i}")), "noise"));
+    }
+    tap.on_in(&mut w, InMsg::prompt(id("kid"), "kept"));
+    tap.on_out(&mut w, started("r", None));
+    tap.on_out(&mut w, started("kid", Some("r")));
+    let rows = written(&sink);
+    assert_eq!(
+        rows,
+        [
+            row("r", "session_started:r"),
+            row("r", &format!("{:?}", LogPayload::Gap { dropped: 1 })),
+            row("r", "kept"),
+            row("r", "session_started:kid")
+        ]
+    );
 }
 
 #[test]

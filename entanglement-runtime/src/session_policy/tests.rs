@@ -584,7 +584,7 @@ async fn a_resume_reports_a_policy_that_changed_while_it_slept() {
         ]
     };
     let mut events = holly.subscribe();
-    policies.learn_resume(&sid, &logged("an older one"));
+    policies.learn_resume(&sid, &logged("an older one"), false);
     started(&holly, &policies, "t:1").await;
     let current = policies_fingerprint(&policies, &sid);
     let seen = changes(&mut events).await;
@@ -599,7 +599,7 @@ async fn a_resume_reports_a_policy_that_changed_while_it_slept() {
         session: sid.clone(),
         ts: 0,
     });
-    policies.learn_resume(&sid, &logged(&current));
+    policies.learn_resume(&sid, &logged(&current), false);
     policies.fold(&start_event(&sid));
     policies.snapshot(&sid);
     assert!(changes(&mut events).await.is_empty());
@@ -620,7 +620,7 @@ async fn a_resume_hint_never_outlives_its_session() {
             fingerprint: "stale".into(),
         },
     )];
-    policies.learn_resume(&sid, &hint);
+    policies.learn_resume(&sid, &hint, false);
     policies.fold(&OutEvent::SessionEnded {
         session: sid.clone(),
         ts: 0,
@@ -643,4 +643,32 @@ async fn an_unbound_store_reads_the_empty_policy() {
     assert!(policies.snapshot(&sid).policy.mcp.is_none());
     assert_eq!(policies.script_limits(&sid), ScriptLimits::default());
     assert!(!policies.refresh(&sid));
+}
+
+/// #1025: a copy replays the log root's history as its own, so the root's
+/// logged model binding is the copy's starting hint.
+#[tokio::test]
+async fn a_copy_learns_the_log_roots_hint() {
+    let probe = Probe::default();
+    let (holly, policies) = bound(&probe);
+    let source = SessionId::new("t:src");
+    let log = vec![
+        (None, start_event(&source)),
+        (
+            None,
+            OutEvent::ModelChanged {
+                session: source.clone(),
+                provider: "acme".into(),
+                model: "m1".into(),
+                context_window: None,
+            },
+        ),
+    ];
+    let copy = SessionId::new("t:copy");
+    policies.learn_resume(&copy, &log, true);
+    started(&holly, &policies, "t:copy").await;
+    policies.snapshot(&copy);
+    let seen = probe.seen.lock().unwrap()[0].clone();
+    assert_eq!(seen.provider.as_deref(), Some("acme"));
+    assert_eq!(seen.model.as_deref(), Some("m1"));
 }

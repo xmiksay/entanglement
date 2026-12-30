@@ -98,3 +98,31 @@ async fn a_copy_into_an_id_the_log_names_is_refused() {
     assert!(text.contains("resume a copy into a fresh id"), "{text}");
     assert_nothing_spawned(&holly, &mut sub, &source).await;
 }
+
+/// A copy never takes an id the engine has seen (#1025): a hibernated one
+/// has its own log and a retired seq cell, so the copy's rows and seqs would
+/// fold into that history.
+#[tokio::test]
+async fn a_copy_into_a_hibernated_id_is_refused() {
+    let log = one_turn_log(&SessionId::new("source")).await;
+    let (holly, _) = engine(UnknownSession::SpawnBlank);
+    let mut sub = holly.subscribe();
+    let used = SessionId::new("used");
+    holly.send(InMsg::prompt(used.clone(), "hi")).await.unwrap();
+    recv_until(&mut sub, is_done(&used)).await;
+    holly.hibernate(used.clone()).await.unwrap();
+    recv_until(
+        &mut sub,
+        |e| matches!(e, OutEvent::SessionHibernated { session, .. } if session == &used),
+    )
+    .await;
+
+    holly.resume_copy(used.clone(), log).await.unwrap();
+    let ev = recv_until(&mut sub, |e| matches!(e, OutEvent::Error { .. })).await;
+    assert_eq!(ev.session(), Some(&used));
+    let OutEvent::Error { message, .. } = ev else {
+        unreachable!("matched an Error")
+    };
+    assert!(message.contains("already seen"), "{message}");
+    assert_nothing_spawned(&holly, &mut sub, &used).await;
+}

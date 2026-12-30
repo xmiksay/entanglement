@@ -1,25 +1,27 @@
 //! Which `SessionStarted`s a pending `InMsg::Resume` will cause, so the
 //! lifecycle tracker can report `source: resume` for exactly those (#734).
 //!
-//! Tracked per `Resume`, not per id (#791): a duplicate `Resume` refused as
-//! already-live must not spend the mark of the original one whose start is
-//! still in flight.
+//! Core fans a `Resume` out only once it is admitted and its target replayed
+//! (#1025), so every marked target starts; an `Error` is never a refusal
+//! signal here — a refused duplicate's "already-live" `Error` or a resumed
+//! session's stale-workdir `Error` names an id whose start is still coming
+//! (#791). Tracked per `Resume`, not per id, so each start spends the oldest.
 
 use std::collections::{HashMap, HashSet};
 
 use entanglement_core::{InMsg, OutEvent, SessionId};
 
-/// One `Resume` still waiting on its starts: the target and every id it will
-/// re-announce (the target included) that has not started yet.
+/// One `Resume` still waiting on its starts: every id it will re-announce
+/// (the target included) that has not started yet.
 #[derive(Debug)]
 struct Pending {
-    target: SessionId,
     ids: HashSet<SessionId>,
 }
 
-/// Backstop on pending resumes: a mark only clears on its start, a refusal,
-/// the session ending, or a lag, so a start core never emits (a cascade child
-/// core skips silently) could otherwise pin an entry forever.
+/// Backstop on pending resumes: a mark only clears on its start, the session
+/// ending, or a lag, so a start core never emits (a cascade child core skips
+/// silently, or whose replay failed — its `Error` reads like a stale-workdir
+/// one, so it is not told apart) could otherwise pin an entry forever.
 const MAX_PENDING: usize = 64;
 
 /// Pending resumes in arrival order.
@@ -77,10 +79,7 @@ impl ResumeMarks {
             tracing::warn!("lifecycle hook tracker: too many pending resumes, dropping the oldest");
             self.0.remove(0);
         }
-        self.0.push(Pending {
-            target: session.clone(),
-            ids,
-        });
+        self.0.push(Pending { ids });
     }
 
     /// `session` started: was it a resume? Spends the *oldest* pending mark —
@@ -91,22 +90,6 @@ impl ResumeMarks {
         };
         self.remove_id(i, session);
         true
-    }
-
-    /// The supervisor refused (or failed to replay) a resume of `session`: no
-    /// start follows. The refusal answers the *latest* `Resume` still waiting
-    /// on that id — an earlier one was already accepted, e.g. the original
-    /// whose start races a refused duplicate — and a refused target
-    /// re-announces nothing, so its whole entry goes.
-    pub(super) fn refuse(&mut self, session: &SessionId) {
-        let Some(i) = self.0.iter().rposition(|r| r.ids.contains(session)) else {
-            return;
-        };
-        if self.0[i].target == *session {
-            self.0.remove(i);
-        } else {
-            self.remove_id(i, session);
-        }
     }
 
     /// `session` left memory: no pending resume can still start it.

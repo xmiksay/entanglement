@@ -397,7 +397,7 @@ async fn a_twice_resumed_successor_keeps_the_inherited_generation() {
     for _ in 0..2 {
         let fresh = Holly::spawn(cfg.clone());
         let mut fresh_sub = fresh.subscribe();
-        let records = log.iter().cloned().map(|e| (None, e)).collect();
+        let records: Vec<_> = log.iter().cloned().map(|e| (None, e)).collect();
         fresh.resume(successor.clone(), records).await.unwrap();
         fresh
             .send(InMsg::prompt(successor.clone(), "again"))

@@ -106,8 +106,13 @@ everything done since this resume. Either delete the rows from
 or resume the prefix into a **fresh** session id and retire the old one:
 `Holly::resume_copy(fresh, records)` resumes a copy of the log's root (its
 conversation, agent and user; its sub-agents stay out), refused for an id
-the records name or the engine knows as a sub-agent. A plain
-`Holly::resume` refuses a log that never starts the id (#1025).
+the records name or the engine has already seen (`COPY_NOT_FRESH`). The
+copy's own log starts at its new `SessionStarted`: the tap writes nothing of
+the source prefix under the fresh id, so **store the prefix rows under the
+fresh id yourself** (or prepend the source's prefix whenever you load the
+copy later) — else a later resume of the copy replays only what it did
+after the copy. A plain `Holly::resume` refuses a log that never starts the
+id (#1025).
 
 ```rust
 use entanglement_runtime::session_store::{pair_records, resumable_prefix};
@@ -190,9 +195,12 @@ tap keeps writing the sub-tree's new rows under the same root: core fans
 the loaded log out as an `InMsg::Resume` on `subscribe_inbound` (as an
 explicit `Holly::resume`'s is, once admitted and replayed), and the tap
 learns every session's root from it. Until a root resolves, the tap holds a
-message for the id back (in order, at most 1024 records); if the load is
-refused or fails, the held messages and the refusal are never appended, so
-no stray root log appears under the refused id. Held records are in memory
+message for the id back (in order, at most 1024 records, the oldest dropped
+past that and marked by a `Gap` once the root resolves) — an `Error`/`Done`
+of the id too, since a live lazy root's may arrive before its
+`SessionStarted`. If the load is refused or fails, nothing of the id is ever
+appended (what is still held at shutdown is dropped with a warning), so no
+stray root log appears under the refused id. Held records are in memory
 only: a crash mid-load loses them (#1094). A sub-agent is resumable by its
 id only while its log shows it live or hibernated: `Holly::shutdown` ends
 every live session (`SessionEnded`), so **hibernate a tree before shutting

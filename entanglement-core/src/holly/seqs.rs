@@ -133,6 +133,13 @@ impl SeqRegistry {
         SeqLease(cell.cloned())
     }
 
+    /// Whether `session` ever registered here: live, or retired and not yet
+    /// evicted. Touches nothing.
+    pub(crate) fn is_known(&self, session: &SessionId) -> bool {
+        let seqs = self.lock();
+        seqs.live.contains_key(session) || seqs.retired.contains_key(session)
+    }
+
     /// Whether `session` has a running task. A retired cell does not count:
     /// it outlives the task only so late emits keep a real seq.
     pub(crate) fn is_live(&self, session: &SessionId) -> bool {

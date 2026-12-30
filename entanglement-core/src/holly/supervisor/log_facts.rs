@@ -1,6 +1,7 @@
 //! What a `Resume`'s refusal checks read from its log, gathered in one pass
-//! (#1025): the supervisor loop is single, so a long root log is walked once
-//! per resume, not once per check.
+//! (#1025): the checks share one walk instead of one each. An admitted resume
+//! still walks the log again — the replay of every revived session, its
+//! metadata and starting mode.
 
 use crate::protocol::{InMsg, OutEvent, SessionId};
 

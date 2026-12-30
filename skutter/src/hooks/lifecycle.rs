@@ -181,10 +181,10 @@ impl Tracker {
             OutEvent::Error {
                 session, message, ..
             } => {
-                // An error before the resumed `SessionStarted` is the
-                // supervisor refusing the resume (closed/already-live id,
-                // failed replay): no start follows, so drop the mark.
-                self.resuming.refuse(session);
+                // Never a resume refusal (#791): a refused `Resume` is never
+                // fanned out, so this may be a duplicate's refusal or the
+                // resumed session's own stale-workdir notice — its start (and
+                // the original's mark) still stand.
                 // Only for a session we track, so an id that never ends
                 // can't grow the map.
                 if self.sessions.contains_key(session) {

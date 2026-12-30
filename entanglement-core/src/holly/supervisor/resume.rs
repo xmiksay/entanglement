@@ -60,14 +60,19 @@ impl Supervisor {
         if facts.ended_child() {
             return Some(unknown::ENDED_CHILD.into());
         }
-        // A sub-agent's history only ever lives in its root's log, so a
-        // copy never takes a known sub-agent's id (#1025).
         let sub_agent = self
             .parent_links
             .get(session_id)
             .is_some_and(Option::is_some);
+        // A copy starts a new history, so it never takes an id this engine
+        // has seen (#1025): a hibernated or ended one has a log of its own
+        // (the copy's rows would fold into it), a sub-agent's history lives
+        // in its root's log, and a retired seq cell would carry seqs over.
         if copy {
-            if facts.names_target || sub_agent {
+            let seen = sub_agent
+                || self.session_meta.get(session_id).is_some()
+                || self.seqs.is_known(session_id);
+            if facts.names_target || seen {
                 return Some(unknown::COPY_NOT_FRESH.into());
             }
             return None;

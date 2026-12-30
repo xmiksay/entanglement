@@ -44,10 +44,13 @@ assistant/tool messages and the model appears to forget the conversation.
   (#1025). An inbound record of a session whose root the tap does not know
   yet (a lazy root's first prompt, a message queued behind a
   `SessionLoader`) is held back (`persistence/held.rs`, at most 1024, oldest
-  dropped with a warning), every later record of that session queued behind
-  it, until a `Resume` seeds the root or the session's first `Out` resolves
-  it. A refusal (`Error`, a refused op's `Done`) of a session nothing
-  started is not logged and drops what was held for it, so a refused load
+  dropped with a warning and tombstoned as a `Gap` in its root once that
+  resolves, #723), every later record of that session queued behind it,
+  until a `Resume` seeds the root or the session's first `Out` resolves it.
+  An `Error`/`Done` of a session with no known root is held too, in order —
+  a live lazy root's may beat its `SessionStarted` (a refused `SetWorkdir`).
+  What never resolves (a refused load, an unknown id) is dropped with a
+  warning at shutdown, never written under its own id, so a refused load
   leaves no stray root log; a crash mid-load loses held records (#1094).
   `InMsg::Spawn` is still never persisted verbatim (`roots` can't resolve the
   child to its parent's root file until the child's own `SessionStarted`

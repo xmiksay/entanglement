@@ -320,7 +320,7 @@ impl Holly {
     pub async fn resume(
         &self,
         root_id: SessionId,
-        records: Vec<(Option<InMsg>, OutEvent)>,
+        records: impl Into<Arc<[(Option<InMsg>, OutEvent)]>>,
     ) -> Result<SessionId, mpsc::error::SendError<InMsg>> {
         self.send_resume(root_id, records, false).await
     }
@@ -330,12 +330,16 @@ impl Holly {
     /// (`resumable_prefix`). The copy is a root with the log root's
     /// conversation, agent and user, no `predecessor`, and none of its
     /// sub-agents. Refused with an `Error` when `records` name `new_id`, or
-    /// for an id this engine knows as a sub-agent. Returns `new_id`.
+    /// for an id this engine has already seen (live, hibernated, ended or
+    /// known as a sub-agent). Returns `new_id`.
+    ///
+    /// `records` is an `Arc` slice (a `Vec` converts), so resuming several
+    /// ids from one log shares it instead of copying it per call.
     #[allow(clippy::result_large_err)] // see `send` — the raw SendError is deliberate
     pub async fn resume_copy(
         &self,
         new_id: SessionId,
-        records: Vec<(Option<InMsg>, OutEvent)>,
+        records: impl Into<Arc<[(Option<InMsg>, OutEvent)]>>,
     ) -> Result<SessionId, mpsc::error::SendError<InMsg>> {
         self.send_resume(new_id, records, true).await
     }
@@ -344,7 +348,7 @@ impl Holly {
     async fn send_resume(
         &self,
         session: SessionId,
-        records: Vec<(Option<InMsg>, OutEvent)>,
+        records: impl Into<Arc<[(Option<InMsg>, OutEvent)]>>,
         copy: bool,
     ) -> Result<SessionId, mpsc::error::SendError<InMsg>> {
         self.inbox

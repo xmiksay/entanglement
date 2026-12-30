@@ -66,9 +66,9 @@ pub(super) async fn run(
             biased;
             msg = resumes.recv(), if resumes_open => {
                 match msg {
-                    Ok(InMsg::Resume { session, records, .. }) => {
-                        ctx.interrupted.learn(&records);
-                        ctx.policies.learn_resume(&session, &records);
+                    Ok(InMsg::Resume { session, records, copy }) => {
+                        ctx.interrupted.learn(&records, copy.then_some(&session));
+                        ctx.policies.learn_resume(&session, &records, copy);
                     }
                     Ok(_) => {}
                     Err(RecvError::Lagged(n)) => {

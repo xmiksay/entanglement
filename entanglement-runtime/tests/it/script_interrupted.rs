@@ -154,3 +154,24 @@ async fn restart_answers(configure: impl FnOnce(ToolExecutorBuilder) -> ToolExec
     assert!(write.0.lock().unwrap().is_empty(), "the write ran");
     assert!(first_write.0.lock().unwrap().is_empty());
 }
+
+/// #1025: a prefix cut mid-`script` resumed as a copy into a fresh id —
+/// the copy re-offers the source's call under its own id, and the executor
+/// answers it interrupted there too rather than running the script again.
+#[tokio::test]
+async fn a_copy_answers_the_sources_interrupted_script() {
+    let sid = SessionId::new("s1");
+    let (first_write, first) = parking(false, ScriptRegistry::new());
+    let mut first_sub = first.subscribe();
+    let (_, log) = park(&first, &mut first_sub, &sid).await;
+
+    let (write, holly) = parking(false, ScriptRegistry::new());
+    let mut sub = holly.subscribe();
+    let copy = SessionId::new("copy");
+    holly.resume_copy(copy.clone(), log).await.unwrap();
+    let (before, answer) = until_answered(&mut sub, &copy).await;
+    assert_interrupted(&before, &answer);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(write.0.lock().unwrap().is_empty(), "the write ran");
+    assert!(first_write.0.lock().unwrap().is_empty());
+}

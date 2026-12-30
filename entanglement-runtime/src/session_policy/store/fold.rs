@@ -3,6 +3,7 @@
 
 use std::sync::PoisonError;
 
+use entanglement_core::session::log_root;
 use entanglement_core::{AgentState, InMsg, OutEvent, SessionId};
 
 use super::{lock, Entry, ResumeHint, SessionPolicies, HINT_TTL};
@@ -10,8 +11,20 @@ use crate::session_policy::PolicyContext;
 
 impl SessionPolicies {
     /// Remember what a `Resume`'s replayed records say about `session`: its
-    /// last `PolicyChanged` fingerprint and its last model binding.
-    pub(crate) fn learn_resume(&self, session: &SessionId, records: &[(Option<InMsg>, OutEvent)]) {
+    /// last `PolicyChanged` fingerprint and its last model binding. A `copy`
+    /// (`Holly::resume_copy`) replays the log root's — any session's, for a
+    /// bare log — as its own (#1025).
+    pub(crate) fn learn_resume(
+        &self,
+        session: &SessionId,
+        records: &[(Option<InMsg>, OutEvent)],
+        copy: bool,
+    ) {
+        let subject = match copy {
+            true => log_root(records),
+            false => Some(session),
+        };
+        let ours = |s: &SessionId| subject.is_none_or(|x| x == s);
         let mut hint = ResumeHint {
             fingerprint: None,
             provider_model: None,
@@ -23,7 +36,7 @@ impl SessionPolicies {
                     session: s,
                     fingerprint,
                     ..
-                } if s == session && hint.fingerprint.is_none() => {
+                } if ours(s) && hint.fingerprint.is_none() => {
                     hint.fingerprint = Some(fingerprint.clone());
                 }
                 OutEvent::ModelChanged {
@@ -31,7 +44,7 @@ impl SessionPolicies {
                     provider,
                     model,
                     ..
-                } if s == session && hint.provider_model.is_none() => {
+                } if ours(s) && hint.provider_model.is_none() => {
                     hint.provider_model = Some((provider.clone(), model.clone()));
                 }
                 _ => {}

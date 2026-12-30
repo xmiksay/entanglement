@@ -281,7 +281,7 @@ async fn hibernate_then_resume_ends_and_restarts_as_resume() {
         "hibernated"
     );
 
-    let records = log.into_iter().map(|e| (None, e)).collect();
+    let records: Vec<_> = log.into_iter().map(|e| (None, e)).collect();
     r.holly.resume(sid.clone(), records).await.unwrap();
     let got = wait_lines(&r.log, |l| count(l, "session_start", "s1") == 2).await;
     let sources: Vec<_> = got

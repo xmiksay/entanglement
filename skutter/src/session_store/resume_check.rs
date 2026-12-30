@@ -3,6 +3,7 @@
 //! with read-only narrowing by ADR-0215.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use anyhow::{bail, Context, Result};
 use entanglement_core::{Holly, InMsg, OutEvent, SessionId, DEFAULT_AGENT};
@@ -367,7 +368,10 @@ pub async fn resume_with_mode(
     explicit_mode: bool,
     mode: Option<String>,
 ) -> Result<()> {
-    let replay = check.paired_for_resume(records, explicit_mode, mode.as_deref());
+    // One shared slice: each child's resume clones the `Arc`, not the log.
+    let replay: Arc<[_]> = check
+        .paired_for_resume(records, explicit_mode, mode.as_deref())
+        .into();
     holly.resume(root.clone(), replay.clone()).await?;
     // Before the `SetMode` below, so its cascade reaches them too.
     for child in super::revived_with(records, root) {

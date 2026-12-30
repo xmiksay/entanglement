@@ -147,13 +147,14 @@ fn record_gap(
 /// of a session whose root is not known yet (a lazy root's first prompt, a
 /// message that queued behind a `SessionLoader`) is held back — and every
 /// later one of that session behind it, in order — until its root resolves:
-/// a `Resume` seeding it, or that session's first `Out` record; if neither
-/// ever comes, it is written under its own id at shutdown. At most
-/// `HELD_CAP` records are held, the oldest dropped past it with a warning.
-/// A refusal (`Error`, or the `Done` closing a refused op) of a session
-/// nothing ever started — a refused or failed load, an unknown id — is not
-/// logged, and the records held for it are dropped: written, they would
-/// start a stray root log under the refused id.
+/// a `Resume` seeding it, or that session's first `Out` record. An `Error`
+/// or `Done` of a session with no known root is held the same way, in order:
+/// it may be a live lazy root's whose `SessionStarted` has not arrived yet,
+/// or a refusal of an id nothing will start (a refused or failed load, an
+/// unknown id). What never resolves is dropped with a warning at shutdown —
+/// written under its own id it would start a stray root log. At most
+/// `HELD_CAP` records are held, the oldest dropped past it with a warning and
+/// tombstoned as a `Gap` in its root once that resolves (#723).
 ///
 /// A session keeps logging to the root it started under even after core
 /// re-links it under a compaction successor (`OutEvent::ParentChanged`,
@@ -209,7 +210,7 @@ pub fn spawn_persistence_subscriber_with_sink(
                 },
             }
         }
-        tap.finish(&mut writer);
+        tap.finish();
         writer.flush_all();
     })
 }

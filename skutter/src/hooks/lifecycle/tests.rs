@@ -283,10 +283,10 @@ fn refusal(s: &str) -> OutEvent {
     }
 }
 
-/// Only what core re-announces is marked: an ended child in the log is not,
-/// and a refused resume leaves nothing behind.
+/// Only what core re-announces is marked, and ending a marked session drops
+/// its mark.
 #[test]
-fn resume_marks_only_reannounced_ids_and_a_refusal_clears_its_mark() {
+fn resume_marks_only_reannounced_ids_and_an_end_clears_its_mark() {
     let mut t = Tracker::default();
     t.observe_in(&InMsg::Resume {
         session: sid("root"),
@@ -301,16 +301,10 @@ fn resume_marks_only_reannounced_ids_and_a_refusal_clears_its_mark() {
     });
     assert_eq!(t.resuming.marked(), HashSet::from(["root", "live"]));
 
-    // A refused resume: the supervisor's `Error` arrives, no start follows.
-    t.observe_in(&InMsg::Resume {
-        session: sid("closed"),
-        records: vec![].into(),
-        copy: false,
-    });
+    // A refused resume is never fanned out: its `Error` alone marks nothing.
     assert!(t.observe(&refusal("closed")).is_none());
     assert!(!t.resuming.marked().contains("closed"));
 
-    // Ending a marked session drops its mark too.
     t.observe(&ended("live"));
     assert!(!t.resuming.marked().contains("live"));
 }
@@ -323,31 +317,45 @@ fn already_live(s: &str) -> OutEvent {
     }
 }
 
-/// #791: a duplicate `Resume` refused as already-live before the original's
-/// start lands must not spend the original's mark — in either order.
-#[test]
-fn a_refused_duplicate_resume_keeps_the_originals_mark() {
-    let resume = || InMsg::Resume {
-        session: sid("a"),
-        records: vec![(None, started("a", None, None))].into(),
+fn admitted(s: &str) -> InMsg {
+    InMsg::Resume {
+        session: sid(s),
+        records: vec![(None, started(s, None, None))].into(),
         copy: false,
-    };
+    }
+}
+
+/// #791: core fans out only the admitted `Resume`; a duplicate refused as
+/// already-live shows up as a bare `Error` for the same id — before or after
+/// the original's start — and must not cost the original its mark.
+#[test]
+fn a_refused_duplicate_resume_keeps_the_originals_resume_source() {
     let mut t = Tracker::default();
-    t.observe_in(&resume());
-    t.observe_in(&resume());
+    t.observe_in(&admitted("a"));
     assert!(t.observe(&already_live("a")).is_none());
     assert_eq!(source_of(&mut t, &started("a", None, None)), "resume");
     assert!(t.resuming.marked().is_empty());
 
     let mut t = Tracker::default();
-    t.observe_in(&resume());
-    t.observe_in(&resume());
+    t.observe_in(&admitted("a"));
     assert_eq!(source_of(&mut t, &started("a", None, None)), "resume");
     t.observe(&already_live("a"));
-    assert!(
-        t.resuming.marked().is_empty(),
-        "the refusal spent the duplicate"
-    );
+    assert!(t.resuming.marked().is_empty());
+}
+
+/// #791: a resumed session's stale workdir is reported after the fan-out and
+/// before its start; it is still a resume.
+#[test]
+fn a_stale_workdir_error_keeps_the_resume_source() {
+    let stale = OutEvent::Error {
+        session: sid("a"),
+        seq: 0,
+        message: "workdir `/gone` is no longer usable (missing); back to the project root".into(),
+    };
+    let mut t = Tracker::default();
+    t.observe_in(&admitted("a"));
+    t.observe(&stale);
+    assert_eq!(source_of(&mut t, &started("a", None, None)), "resume");
 }
 
 /// #791: resuming a non-root target with the root's whole log marks only the

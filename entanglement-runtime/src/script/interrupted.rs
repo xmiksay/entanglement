@@ -22,6 +22,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use entanglement_core::session::log_root;
 use entanglement_core::{ApprovalOutcome, Holly, InMsg, OutEvent, SessionId};
 
 use crate::tool_names::SCRIPT_TOOL;
@@ -48,9 +49,24 @@ impl Interrupted {
             .or_default();
     }
 
-    /// Every started, still-pending `script` call `records` show.
-    pub(crate) fn learn(&self, records: &[(Option<InMsg>, OutEvent)]) {
-        let started = scan(records.iter().map(|(_, ev)| ev));
+    /// Every started, still-pending `script` call `records` show. A copy
+    /// (`copy_into`, `Holly::resume_copy`) replays the log root's calls — the
+    /// whole log's, for a bare one — as its own, so they are keyed under the
+    /// copy's id (#1025).
+    pub(crate) fn learn(
+        &self,
+        records: &[(Option<InMsg>, OutEvent)],
+        copy_into: Option<&SessionId>,
+    ) {
+        let mut started = scan(records.iter().map(|(_, ev)| ev));
+        if let Some(copy) = copy_into {
+            let source = log_root(records);
+            started = started
+                .into_iter()
+                .filter(|((s, _), _)| source.is_none_or(|root| root == s))
+                .map(|((_, rid), cards)| ((copy.clone(), rid), cards))
+                .collect();
+        }
         let mut calls = self.lock();
         for (key, cards) in started {
             let known = calls.entry(key).or_default();
