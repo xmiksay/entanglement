@@ -95,7 +95,13 @@ pub(super) async fn script(
     // grading would still follow the script rules. A fixed text: the
     // registry's closest-match hint could suggest a registered `script`.
     if !ctx.script {
-        let reply = format!("unknown tool: `{}`", crate::tool_names::SCRIPT_TOOL);
+        // A re-offered run a restart cut off still ends its dangling nested
+        // cards (`ApprovalResolved`) and gets the interrupted answer.
+        let reply = if ctx.interrupted.take(&ctx.holly, &session, &request_id) {
+            crate::script::INTERRUPTED.to_string()
+        } else {
+            format!("unknown tool: `{}`", crate::tool_names::SCRIPT_TOOL)
+        };
         let holly = ctx.holly.clone();
         tokio::spawn(async move {
             crate::seam::reply(&holly, session, request_id, reply, true).await;

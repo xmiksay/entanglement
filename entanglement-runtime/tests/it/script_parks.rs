@@ -11,11 +11,14 @@ use entanglement_core::{
 use entanglement_runtime::attendance::Attendance;
 use entanglement_runtime::script::ScriptLimits;
 use entanglement_runtime::script_ops::ScriptRegistry;
+use entanglement_runtime::tool_runner::ToolExecutorBuilder;
 use entanglement_runtime::ToolRegistry;
 use tokio::sync::broadcast::Receiver;
 
 use crate::attended_mode::{approve, card};
-use crate::script_bindings::{output, script_call, spawn_with_scripts, table, FetchDoc, WriteFile};
+use crate::script_bindings::{
+    build, output, script_call, spawn_with_scripts, table, FetchDoc, WriteFile,
+};
 use crate::unattended_mode::{ask_user_call, collect, collect_for, done_text};
 
 const WAIT: Duration = Duration::from_secs(5);
@@ -24,6 +27,15 @@ const WRITE_SCRIPT: &str = r#"fs::write("out.txt", "x").await?; "ok""#;
 /// A watched build-like mode (scripts allowed, a write asks) running
 /// `script`, in the background when `background`.
 pub(crate) fn parking(background: bool, scripts: ScriptRegistry) -> (WriteFile, Holly) {
+    parking_with(background, scripts, |b| b)
+}
+
+/// [`parking`] with `configure` applied to the executor builder.
+pub(crate) fn parking_with(
+    background: bool,
+    scripts: ScriptRegistry,
+    configure: impl FnOnce(ToolExecutorBuilder) -> ToolExecutorBuilder,
+) -> (WriteFile, Holly) {
     let write = WriteFile::default();
     let mut reg = ToolRegistry::new();
     reg.register(FetchDoc);
@@ -32,13 +44,14 @@ pub(crate) fn parking(background: bool, scripts: ScriptRegistry) -> (WriteFile, 
     let attendance = Attendance::new();
     // Watched: the card waits for its approver instead of expiring.
     std::mem::forget(attendance.watch_all());
-    let holly = spawn_with_scripts(
+    let holly = build(
         reg,
         table(Permission::Ask, &["script", "fetch"]),
         vec![script_call("r1", input), done_text()],
         ScriptLimits::default(),
         attendance,
         scripts,
+        configure,
     );
     (write, holly)
 }

@@ -94,7 +94,7 @@ pub(crate) use claims::Claims;
 pub(crate) use clock::RunClock;
 pub(crate) use context::LIBRARY_MODULES;
 pub(crate) use embedder::{bind, bindable, Bound};
-pub(crate) use interrupted::Interrupted;
+pub(crate) use interrupted::{Interrupted, INTERRUPTED};
 pub use spec::script_spec;
 
 use gate::Verdict;

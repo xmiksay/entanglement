@@ -8,10 +8,11 @@ use std::time::Duration;
 
 use entanglement_core::{ApprovalOutcome, Holly, InMsg, OutEvent, SessionId};
 use entanglement_runtime::script_ops::ScriptRegistry;
+use entanglement_runtime::tool_runner::ToolExecutorBuilder;
 use tokio::sync::broadcast::Receiver;
 
 use crate::attended_rejoin::next_of;
-use crate::script_parks::{parking, resolution};
+use crate::script_parks::{parking, parking_with, resolution};
 
 type Log = Vec<(Option<InMsg>, OutEvent)>;
 
@@ -121,12 +122,24 @@ async fn a_hibernated_run_is_marked_in_process() {
 /// the log left open ends `Stopped` on the wire.
 #[tokio::test]
 async fn a_restart_answers_the_script_and_ends_its_dangling_card() {
+    restart_answers(|b| b).await;
+}
+
+/// #1029: the same restart with the `script` tool turned off — the
+/// re-offered call still gets the interrupted error (not "unknown tool")
+/// and the dangling card still ends `Stopped`.
+#[tokio::test]
+async fn a_restart_with_script_off_answers_and_ends_the_dangling_card() {
+    restart_answers(|b| b.script(false)).await;
+}
+
+async fn restart_answers(configure: impl FnOnce(ToolExecutorBuilder) -> ToolExecutorBuilder) {
     let sid = SessionId::new("s1");
     let (first_write, first) = parking(false, ScriptRegistry::new());
     let mut first_sub = first.subscribe();
     let (card, log) = park(&first, &mut first_sub, &sid).await;
 
-    let (write, holly) = parking(false, ScriptRegistry::new());
+    let (write, holly) = parking_with(false, ScriptRegistry::new(), configure);
     let mut sub = holly.subscribe();
     holly.resume(sid.clone(), log).await.unwrap();
     let (before, answer) = until_answered(&mut sub, &sid).await;
@@ -137,6 +150,7 @@ async fn a_restart_answers_the_script_and_ends_its_dangling_card() {
                 if *request_id == card)),
         "the dangling card was not ended: {before:?}"
     );
+    tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(write.0.lock().unwrap().is_empty(), "the write ran");
     assert!(first_write.0.lock().unwrap().is_empty());
 }

@@ -20,7 +20,7 @@ use entanglement_runtime::policy::{InMemoryGrantStore, ModeResolver};
 use entanglement_runtime::script::ScriptLimits;
 use entanglement_runtime::script_ops::ScriptRegistry;
 use entanglement_runtime::tool_names::SCRIPT_TOOL;
-use entanglement_runtime::tool_runner::ToolExecutor;
+use entanglement_runtime::tool_runner::{ToolExecutor, ToolExecutorBuilder};
 use entanglement_runtime::tools::{ArgKind, PermissionScope};
 use entanglement_runtime::{Tool, ToolRegistry};
 
@@ -142,7 +142,7 @@ pub(crate) fn spawn_with_scripts(
     attendance: Attendance,
     scripts: ScriptRegistry,
 ) -> Holly {
-    build(reg, table, calls, limits, attendance, scripts, None)
+    build(reg, table, calls, limits, attendance, scripts, |b| b)
 }
 
 /// [`spawn`] with the `http` tool (and module) over a default gate.
@@ -160,18 +160,20 @@ pub(crate) fn spawn_with_http(
         limits,
         attendance,
         ScriptRegistry::new(),
-        Some(gate),
+        |b| b.http_gate(gate),
     )
 }
 
-fn build(
+/// [`spawn_with_scripts`] with `configure` applied last to the executor
+/// builder — e.g. `|b| b.script(false)`.
+pub(crate) fn build(
     reg: ToolRegistry,
     table: Arc<ModeTable>,
     calls: Vec<LlmResponse>,
     limits: ScriptLimits,
     attendance: Attendance,
     scripts: ScriptRegistry,
-    http: Option<Arc<entanglement_runtime::http_gate::HttpGate>>,
+    configure: impl FnOnce(ToolExecutorBuilder) -> ToolExecutorBuilder,
 ) -> Holly {
     let profiles = crate::agents();
     let calls = Arc::new(calls);
@@ -194,11 +196,7 @@ fn build(
         PermissionProfile::new(Permission::Allow),
         None,
     ));
-    let mut builder = ToolExecutor::builder(&holly, tools);
-    if let Some(gate) = http {
-        builder = builder.http_gate(gate);
-    }
-    let _executor = builder
+    let builder = ToolExecutor::builder(&holly, tools)
         .agents(profiles)
         .base(PermissionProfile::new(Permission::Allow))
         .active(Arc::new(Mutex::new(HashMap::new())))
@@ -208,8 +206,8 @@ fn build(
         .mode_table(table)
         .attendance(attendance)
         .script_limits(limits)
-        .scripts(scripts)
-        .spawn();
+        .scripts(scripts);
+    let _executor = configure(builder).spawn();
     holly
 }
 

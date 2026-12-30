@@ -279,7 +279,7 @@ impl EngineBuilder {
 fn load_skill_names_script(tools: &crate::ToolRegistry) -> bool {
     tools
         .get(crate::tool_names::LOAD_SKILL_TOOL)
-        .is_some_and(|t| t.description().contains("script"))
+        .is_some_and(|t| t.description().contains("`script`"))
 }
 
 /// Why the engine-side mode knobs (`mode_ladder`, `modes_preamble`) disagree

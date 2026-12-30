@@ -73,7 +73,8 @@ const SCRIPT_OFF_EDITS: [(&str, &str); 2] = [
     (
         ", paths outside the root, credentialed http hosts and writes of \
          trusted scripts or skill files still ask:",
-        ", paths outside the root and writes of skill files still ask:",
+        ", paths outside the root and writes into protected folders or \
+         skill files still ask:",
     ),
 ];
 
@@ -170,7 +171,9 @@ mod tests {
             assert!(!off.contains("http"), "{off}");
             assert_eq!(off.contains("request_mode"), request_mode, "{off}");
             assert!(off.contains("- build: implement changes:"), "{off}");
-            assert!(off.contains("paths outside the root and writes of skill files still ask"));
+            assert!(off.contains(
+                "paths outside the root and writes into protected folders or skill files still ask"
+            ));
         }
     }
 }

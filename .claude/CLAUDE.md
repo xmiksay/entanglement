@@ -161,7 +161,9 @@ doc, never here**:
 - **One advertised surface** — the tools that set `Tool::advertised` plus
   the executor's routes (no name list, #965), snapshotted at a
   session's first resolution, identical on every wire, never changed
-  mid-session (any change busts the prompt cache); no mode, no knob
+  mid-session (any change busts the prompt cache); no mode or runtime
+  knob changes it — only the build-time `request_mode(bool)`/`script(bool)`
+  builder switches (#1029) decide whether those tools exist at all
   ([gates §one surface](../docs/architecture/gates/one-surface.md), [ADR-0226](../docs/adr/archive/0226-one-advertised-surface-mcp-envelope-registered-is-available.md)/[ADR-0202](../docs/adr/archive/0202-prompt-cache-discipline-anchors-deferral-replay-compaction-date.md)).
 - **Authority is the session's permission mode; an agent only narrows it** —
   `research`/`plan`/`build`/`auto` (`auto` = allow all but its deny/prompt lists),
