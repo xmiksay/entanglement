@@ -116,7 +116,9 @@ only cares that "a script" is running.
 12. **`http` grades by method.** A `GET`/`HEAD` call is graded as a read,
     any other method as a write (`Tool::call_grading`), so a read-only mode
     lets a script fetch and not post — and a `GET`/`HEAD` carries no body
-    (`invalid`), so no data leaves under a read's grade.
+    (`invalid`). That bounds, not closes, what leaves under a read's grade:
+    a `GET` still sends its URL — query string included — and its headers,
+    so a script allowed to read can carry data out in them.
 13. **0.8 logs naming `rhai` are not resumable.** There is no serde alias
     for the `rhai` tool or `ApprovalKind::Rhai`: a 0.8 session log holding
     either cannot be resumed in 0.9. The migration note says so.
@@ -125,13 +127,28 @@ only cares that "a script" is running.
 
 - A script waiting on a human no longer races the clock; a slow approver
   never kills it.
-- `Stop` is immediate, even mid-call; a tool that must not be cut keeps
-  opting out of the remaining-time clamp (`Tool::script_unbounded`), and a
-  file write among them outlives the dropped run instead of being cut.
-- A CPU-bound loop cannot be interrupted between yields: it runs on the
-  executor's worker until the instruction budget trips (about 2 s for 10M
-  instructions in a debug build, far less in release). The budget, not the
-  wall clock, is what ends it.
+- `Stop` drops a run parked on a nested call or a sleep at once, even
+  mid-call; a tool that must not be cut keeps opting out of the
+  remaining-time clamp (`Tool::script_unbounded`), and a file write among
+  them outlives the dropped run instead of being cut.
+- A CPU-bound loop of VM instructions cannot be interrupted between
+  yields: it runs on the executor's worker until the instruction budget
+  trips (about 2 s for 10M instructions in a debug build, far less in
+  release). For such a loop the budget, not the wall clock, is what ends it.
+- Accepted limitations, each tracked by its own issue:
+  - A loop driven inside a native iterator (`iter().map(…)`, a range's
+    `for_each`, …) runs in host code the budget, `Stop` and the timeout do
+    not see until it returns (#1049).
+  - Closure recursion has no call-depth cap: deep enough, it overflows the
+    host's stack before the budget trips (#1050).
+  - `Debug`, equality, ordering and hashing of a cyclic value recurse in
+    Rune itself and can abort the host process — an upstream fix (#1051).
+  - A run interrupted by a restart before its first card is re-run on
+    resume, as is a lazy MCP loader's launch (#1052).
+  - Memory outside the Rune allocation limit — cyclic values, the host-side
+    result strings of nested calls — is bounded only by the other caps
+    (#1053).
+  - Performance and robustness cleanups left from the swap (#1054).
 - Scripts written for 0.8 must be ported (`.await`, `?`/`match` instead of
   `try`/`catch`, module paths instead of flat functions); there is no
   compatibility layer.

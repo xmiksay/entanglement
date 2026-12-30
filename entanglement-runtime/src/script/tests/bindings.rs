@@ -77,6 +77,33 @@ async fn a_wrong_argument_type_and_a_failed_call_are_errs() {
     assert_eq!(ran.result.unwrap_err(), "it broke");
 }
 
+/// A map argument's key and a positional parameter never overwrite each
+/// other, whichever comes first.
+#[tokio::test]
+async fn a_map_key_colliding_with_a_parameter_is_invalid_either_way() {
+    let map_last = binding(
+        "host::a",
+        &[("command", ScriptArg::Str), ("opts", ScriptArg::Map)],
+    );
+    let map_first = binding(
+        "host::b",
+        &[("opts", ScriptArg::Map), ("command", ScriptArg::Str)],
+    );
+    let ran = with(&[("a", map_last), ("b", map_first)])
+        .run(
+            r#"let a = match host::a("ls", #{command: "rm"}).await { Ok(_) => "ran", Err(e) => e.message };
+               let b = match host::b(#{command: "rm"}, "ls").await { Ok(_) => "ran", Err(e) => e.message };
+               [a, b]"#,
+            |_, _| Ok(String::new()),
+        )
+        .await;
+    assert_eq!(
+        ran.result.unwrap(),
+        r#"["`host::a`: `command` is set twice","`host::b`: `command` is set twice"]"#
+    );
+    assert!(ran.calls.is_empty());
+}
+
 /// A `json` binding resolves to the parsed reply; a non-JSON reply is an Err.
 #[tokio::test]
 async fn a_json_binding_parses_its_reply() {

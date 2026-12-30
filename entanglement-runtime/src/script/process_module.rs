@@ -31,6 +31,9 @@ struct Command {
     program: RuneString,
     args: RuneVec<RuneString>,
     dir: Option<RuneString>,
+    /// An `args` call had a non-string word: its `Err` is the script's to
+    /// ignore, so the command must not run with the words it lacks.
+    poisoned: bool,
 }
 
 impl Command {
@@ -42,6 +45,7 @@ impl Command {
                 Some(d) => Some(vm_try!(d.try_clone())),
                 None => None,
             },
+            poisoned: self.poisoned,
         })
     }
 }
@@ -78,6 +82,8 @@ pub(super) fn leaf_types() -> [rune::Hash; 4] {
     [Command::HASH, Child::HASH, ExitStatus::HASH, Output::HASH]
 }
 
+const NOT_A_STRING: &str = "process: every argument must be a string";
+
 /// The `process` module over `tool`.
 pub(super) fn module(
     bridge: Bridge,
@@ -95,6 +101,7 @@ pub(super) fn module(
                 program: vm_try!(RuneString::try_from(program)),
                 args: RuneVec::new(),
                 dir: None,
+                poisoned: false,
             })
         })
         .build_associated::<Command>()?;
@@ -107,13 +114,13 @@ pub(super) fn module(
         .build_associated::<Command>()?;
     module
         .function("args", |c: &mut Command, args: Vec<Value>| {
-            // All or nothing: a bad word must not leave the earlier ones
-            // pushed onto a command the script may still run.
+            // A bad word poisons the command: run without it, `git clean -n
+            // <dir>` would be a bare `git`.
             let mut words = RuneVec::new();
             for arg in args {
                 let Ok(word) = arg.borrow_ref::<RuneString>() else {
-                    let e = Error::invalid("process: every argument must be a string");
-                    return VmResult::Ok(Err(e));
+                    c.poisoned = true;
+                    return VmResult::Ok(Err(Error::invalid(NOT_A_STRING)));
                 };
                 vm_try!(words.try_push(vm_try!(word.try_clone())));
             }
@@ -180,6 +187,11 @@ struct Runner {
 
 impl Runner {
     fn output(self, command: Command) -> impl std::future::Future<Output = Result<Output, Error>> {
+        if command.poisoned {
+            return futures_ready(Err(Error::invalid(format!(
+                "{NOT_A_STRING} — this command had a bad `args` call and does not run"
+            ))));
+        }
         let mut input = serde_json::Map::new();
         input.insert(self.shape.command_key.into(), command_line(&command).into());
         if let Some(dir) = &command.dir {
@@ -291,6 +303,7 @@ mod tests {
             program: RuneString::try_from(program).unwrap(),
             args: words,
             dir: None,
+            poisoned: false,
         }
     }
 

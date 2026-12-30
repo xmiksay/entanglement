@@ -40,7 +40,8 @@ a read-only mode (`allow: [read]`) lets a script fetch but denies a `POST`
 (`e.code == "denied"`); a rule on `exec` no longer reaches `http`. A
 `GET`/`HEAD` therefore takes **no body**: one set on the builder makes
 `send()` an `Err` with code `invalid`, and the `http` tool itself refuses
-such an input — data never leaves under a read's grade. The builder keeps
+such an input — no body leaves under a read's grade, though a `GET`'s
+URL (its query string) and headers still can carry data out (ADR-0269 §12). The builder keeps
 its url, headers and body as script values (under the run's memory limit)
 and copies them into the tool input only at `send()`. The
 `with_hop_check` and `with_max_bytes` semantics (ADR-0268) are unchanged. It rides

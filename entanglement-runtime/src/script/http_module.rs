@@ -34,8 +34,6 @@ struct RequestBuilder {
     url: RuneString,
     headers: RuneVec<(RuneString, RuneString)>,
     body: Option<Body>,
-    /// A builder misuse surfaced at `send()`, where the script handles it.
-    error: Option<&'static str>,
 }
 
 /// A request body as the script gave it.
@@ -54,16 +52,12 @@ impl RequestBuilder {
             url: vm_try!(RuneString::try_from(url)),
             headers: RuneVec::new(),
             body: None,
-            error: None,
         })
     }
 
     /// The `http` tool's input. `GET`/`HEAD` take no body: they are graded
     /// as reads, and a body would carry data out under a read's grade.
     fn input(self) -> Result<serde_json::Value, Error> {
-        if let Some(e) = self.error {
-            return Err(Error::invalid(e));
-        }
         let mut headers = serde_json::Map::new();
         for (k, v) in &self.headers {
             headers.insert(k.to_string(), v.as_str().into());

@@ -124,15 +124,15 @@ pub(super) fn marshal(binding: ScriptBinding, args: &[Value]) -> Result<serde_js
         match kind {
             ScriptArg::Str => {
                 let s: String = rune::from_value(value.clone()).map_err(|_| wrong("a string"))?;
-                input.insert(key.to_string(), s.into());
+                put(&mut input, binding, key, s.into())?;
             }
             ScriptArg::Int => {
                 let n: i64 = rune::from_value(value.clone()).map_err(|_| wrong("an integer"))?;
-                input.insert(key.to_string(), n.into());
+                put(&mut input, binding, key, n.into())?;
             }
             ScriptArg::Bool => {
                 let b: bool = rune::from_value(value.clone()).map_err(|_| wrong("a bool"))?;
-                input.insert(key.to_string(), b.into());
+                put(&mut input, binding, key, b.into())?;
             }
             ScriptArg::StrList => {
                 let items = match to_json(value) {
@@ -147,7 +147,7 @@ pub(super) fn marshal(binding: ScriptBinding, args: &[Value]) -> Result<serde_js
                         other => other.to_string().into(),
                     })
                     .collect();
-                input.insert(key.to_string(), items.into());
+                put(&mut input, binding, key, items.into())?;
             }
             ScriptArg::Map => {
                 let map = match to_json(value) {
@@ -156,16 +156,28 @@ pub(super) fn marshal(binding: ScriptBinding, args: &[Value]) -> Result<serde_js
                     Err(e) => return Err(e.into_error(&context)),
                 };
                 for (k, v) in map {
-                    if input.contains_key(&k) {
-                        return Err(Error::invalid(format!(
-                            "`{}`: `{k}` is set twice",
-                            binding.path
-                        )));
-                    }
-                    input.insert(k, v);
+                    put(&mut input, binding, &k, v)?;
                 }
             }
         }
     }
     Ok(serde_json::Value::Object(input))
+}
+
+/// Insert `key` once: a map's key and a positional parameter's — in either
+/// order — must not overwrite each other silently.
+fn put(
+    input: &mut serde_json::Map<String, serde_json::Value>,
+    binding: ScriptBinding,
+    key: &str,
+    value: serde_json::Value,
+) -> Result<(), Error> {
+    if input.contains_key(key) {
+        return Err(Error::invalid(format!(
+            "`{}`: `{key}` is set twice",
+            binding.path
+        )));
+    }
+    input.insert(key.to_string(), value);
+    Ok(())
 }

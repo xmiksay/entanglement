@@ -207,9 +207,9 @@ impl ReadRawTool {
 /// no line-number prefix. Never advertised to the model: registered into the
 /// `ToolRegistry` *after* `cfg.tool_specs` is snapshotted (`engine_setup.rs`'s
 /// `build_setup`), so it's present for execution but invisible to the model's
-/// tool list. The sole reason it exists is so a script's `parse_json`/
-/// `parse_yaml` has raw source to parse — `read`'s `"{lineno}: {line}"` format
-/// isn't valid JSON/YAML.
+/// tool list. The sole reason it exists is so a script's
+/// `fs::read_to_string` binding has raw source for `json`/`yaml`/`toml::from_string`
+/// — `read`'s `"{lineno}: {line}"` format isn't valid JSON/YAML.
 #[async_trait]
 impl Tool for ReadRawTool {
     fn join_workdir(

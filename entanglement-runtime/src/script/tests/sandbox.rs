@@ -219,4 +219,8 @@ async fn nesting_is_bounded_before_parsing() {
     let deep = format!("{}1{}", "[".repeat(100_000), "]".repeat(100_000));
     let err = bare(&deep).await.unwrap_err();
     assert!(err.contains("deeper than"), "{err}");
+    // Keyword-led expressions chained in each other's heads, too.
+    let ifs = format!("{}true{}", "if ".repeat(500), " {}".repeat(500));
+    let err = bare(&ifs).await.unwrap_err();
+    assert!(err.contains("deeper than"), "{err}");
 }

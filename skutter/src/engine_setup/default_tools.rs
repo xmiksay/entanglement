@@ -60,9 +60,9 @@ pub(crate) fn register_session_tools(
     // `load_skill` is tier-2 progressive disclosure (#115): a registry tool,
     // `Capability::Control` like the other discovery tools (ADR-0226).
     tools.register(LoadSkillTool::new(skills));
-    // `read_raw` and the script-facing search variants (script-only — see
-    // `script.rs`'s `parse_json`/`parse_yaml` and the `glob_json`/`grep_json`
-    // bindings, ADR-0206): present in `tools` for execution (the script bridge
+    // `read_raw` and the script-facing search variants (script-only — the
+    // `fs::read_to_string` and `host::glob_json`/`host::grep_json` bindings,
+    // ADR-0206): present in `tools` for execution (the script bridge
     // routes through the same `ToolRegistry`), never advertised.
     tools.register(host::ReadRawTool::new(root.clone()));
     tools.register(host::GlobJsonTool::new(root.clone()).with_workdirs(workdirs.clone()));

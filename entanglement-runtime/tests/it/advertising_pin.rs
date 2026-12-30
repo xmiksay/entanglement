@@ -14,7 +14,7 @@ use entanglement_core::{
     LlmStream, OutEvent, Permission, PermissionProfile, ResolvedModel, SessionId, ToolCall,
 };
 use entanglement_runtime::policy::{
-    GrantStore, InMemoryGrantStore, ModeResolver, PermissionResolver,
+    Grade, GrantStore, InMemoryGrantStore, ModeResolver, PermissionResolver, ResolveCtx,
 };
 use entanglement_runtime::tool_advertising::surface::{tool_spec_resolver, SurfaceSources};
 use entanglement_runtime::tool_advertising::AdvertisingState;
@@ -26,6 +26,8 @@ use entanglement_runtime::{system_prompt_mode, SharedRegistry, Tool, ToolRegistr
 pub struct Req {
     pub names: Vec<String>,
     pub tools: String,
+    /// The `script` spec alone — name, description and schema.
+    pub script: String,
     pub system: String,
 }
 
@@ -43,6 +45,7 @@ impl Llm for Recording {
         self.rec.lock().unwrap().push(Req {
             names: req.tools.iter().map(|t| t.name.clone()).collect(),
             tools: format!("{:?}", req.tools),
+            script: format!("{:?}", req.tools.iter().find(|t| t.name == "script")),
             system: req.system.to_string(),
         });
         let resp = self.script.lock().unwrap().pop().unwrap_or(LlmResponse {
@@ -82,6 +85,18 @@ pub struct Harness {
 }
 
 pub fn harness(provider: &str, model: &str, script: Vec<LlmResponse>) -> Harness {
+    harness_with(provider, model, script, Permission::Allow, None)
+}
+
+/// [`harness`] over `base`, graded by `resolver` instead of the mode
+/// resolver when one is given.
+pub fn harness_with(
+    provider: &str,
+    model: &str,
+    script: Vec<LlmResponse>,
+    base: Permission,
+    resolver: Option<Arc<dyn PermissionResolver>>,
+) -> Harness {
     let rec: Recorded = Arc::default();
     let script = Arc::new(Mutex::new(script));
     let factory: LlmFactory = {
@@ -130,16 +145,18 @@ pub fn harness(provider: &str, model: &str, script: Vec<LlmResponse>) -> Harness
         ..EngineConfig::default()
     });
 
-    let base = PermissionProfile::new(Permission::Allow);
+    let base = PermissionProfile::new(base);
     let active = Arc::new(Mutex::new(std::collections::HashMap::new()));
     let perm_modes = crate::mode_support::perm_modes();
-    let resolver: Arc<dyn PermissionResolver> = Arc::new(ModeResolver::new(
-        perm_modes.clone(),
-        crate::mode_support::allow_all_table(),
-        tools.clone(),
-        base.clone(),
-        None,
-    ));
+    let resolver = resolver.unwrap_or_else(|| {
+        Arc::new(ModeResolver::new(
+            perm_modes.clone(),
+            crate::mode_support::allow_all_table(),
+            tools.clone(),
+            base.clone(),
+            None,
+        ))
+    });
     let grants: Arc<dyn GrantStore> = Arc::new(InMemoryGrantStore::new());
     let executor = ToolExecutor::builder(&holly, tools.clone())
         .agents(profiles)
@@ -307,4 +324,34 @@ async fn registry_changes_never_move_the_array() {
         _ => None,
     });
     assert_eq!(is_error, Some(true), "{events:#?}");
+}
+
+struct DenyAll;
+
+#[async_trait]
+impl PermissionResolver for DenyAll {
+    async fn resolve(&self, _ctx: &ResolveCtx<'_>, _tool: &str, _input: &str) -> Grade {
+        Grade::Deny(None)
+    }
+}
+
+/// #1019: the `script` spec — its description and schema — names no
+/// policy: sessions graded by an allow-all mode resolver and by a deny-all
+/// resolver advertise it byte for byte.
+#[tokio::test]
+async fn the_script_spec_is_the_same_under_any_policy() {
+    let allow = harness("zai", "glm-5.3", vec![text()]);
+    allow.turn("one").await;
+    let deny = harness_with(
+        "zai",
+        "glm-5.3",
+        vec![text()],
+        Permission::Deny,
+        Some(Arc::new(DenyAll)),
+    );
+    deny.turn("one").await;
+    let (a, d) = (&allow.requests()[0], &deny.requests()[0]);
+    assert!(a.script.starts_with("Some("), "no script spec: {a:#?}");
+    assert_eq!(a.script, d.script);
+    assert_eq!(a.tools, d.tools);
 }

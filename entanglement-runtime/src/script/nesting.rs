@@ -77,6 +77,11 @@ struct Frame {
 /// The words that chain like operators.
 const OP_WORDS: &[&str] = &["return", "break", "yield", "await", "as", "is", "not"];
 
+/// The keywords that lead an expression whose head is another expression
+/// (`if if if … {} {} {}` recurses once per `if`): each starts an operand —
+/// a new statement after a block — and chains a level.
+const LEAD_WORDS: &[&str] = &["if", "while", "match", "in", "select"];
+
 /// The scan's state: the open frames (the top level first, never popped)
 /// and the level they add up to.
 struct Scan {
@@ -191,7 +196,11 @@ fn depth(source: &str) -> usize {
                         .iter()
                         .position(|c| !(c.is_ascii_alphanumeric() || *c == b'_'))
                         .map_or(bytes.len(), |p| i + p);
-                    if OP_WORDS.contains(&&source[i..end]) {
+                    let word = &source[i..end];
+                    if OP_WORDS.contains(&word) {
+                        scan.chain();
+                    } else if LEAD_WORDS.contains(&word) {
+                        scan.operand();
                         scan.chain();
                     } else {
                         scan.operand();
@@ -279,7 +288,9 @@ mod tests {
         // A call or an index chains like an operator.
         assert_eq!(depth("a[0][0][0]"), 3);
         // A block ends a statement unless an operator follows it.
-        assert_eq!(depth(&"if a == b { x } ".repeat(200)), 3);
+        assert_eq!(depth(&"if a == b { x } ".repeat(200)), 4);
+        assert_eq!(depth("if a { x } else if b { y }"), 2);
+        assert_eq!(depth("match match x { _ => 1 } { _ => 2 }"), 5);
         assert_eq!(depth("1 + {1} + {1} + {1}"), 4);
         assert_eq!(depth("asset + cast"), 1, "a word only counts whole");
     }
@@ -296,6 +307,10 @@ mod tests {
         assert!(check(&"1 + 1;".repeat(1000)).is_ok(), "statements reset");
         let long = "1;".repeat(MAX_SOURCE_BYTES / 2 + 1);
         assert!(check(&long).unwrap_err().contains("-byte cap"));
+        // A chain of keyword-led expressions overflows Rune's parser too.
+        let ifs = |n: usize| format!("{}x{}", "if ".repeat(n), " {}".repeat(n));
+        assert!(check(&ifs(500)).unwrap_err().contains("deeper than 128"));
+        assert!(check(&ifs(MAX_DEPTH / 2)).is_ok());
         // Unbalanced closers never underflow; Rune reports them.
         assert!(check(")))]]]}}}").is_ok());
     }

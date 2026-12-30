@@ -109,19 +109,34 @@ async fn the_command_tools_streams_fill_status_stdout_and_stderr() {
     assert_eq!(ran.result.unwrap(), r#"[7,false,"out\n[stderr]\nx","err"]"#);
 }
 
-/// `args` with one non-string word adds none of them: the command the
-/// script still holds runs with only what it had.
+/// `args` with one non-string word poisons the command: its `output`,
+/// `status` and a spawned child's `wait*` are `Err(invalid)` and the
+/// program never runs — `git clean -n <int>` must not run a bare `git`.
 #[tokio::test]
-async fn a_bad_args_list_adds_nothing() {
+async fn a_bad_args_list_poisons_the_command() {
     let ran = command(None)
         .run(
-            r#"let c = process::Command::new("ls");
-               let bad = c.args(["-l", 3]);
-               c.output().await?;
-               bad.is_err()"#,
+            r#"let a = process::Command::new("git");
+               let bad = a.args(["clean", "-n", 3]);
+               let status = match a.status().await { Ok(_) => "ran", Err(e) => e.code };
+               let b = process::Command::new("git");
+               b.args([1]);
+               let output = match b.output().await { Ok(_) => "ran", Err(e) => e.code };
+               let d = process::Command::new("git");
+               d.args(["clean", 3]);
+               let child = d.spawn()?;
+               let waited = match child.wait_with_output().await {
+                   Ok(_) => "ran",
+                   Err(e) => e.message,
+               };
+               [bad.is_err(), status, output, waited]"#,
             |_, _| Ok(String::new()),
         )
         .await;
-    assert_eq!(ran.result.unwrap(), "true");
-    assert_eq!(ran.calls[0].1, serde_json::json!({"command": "ls"}));
+    let out = ran.result.unwrap();
+    assert!(
+        out.starts_with(r#"[true,"invalid","invalid","#) && out.contains("does not run"),
+        "{out}"
+    );
+    assert!(ran.calls.is_empty(), "the program never runs");
 }
