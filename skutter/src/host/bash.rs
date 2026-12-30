@@ -10,7 +10,7 @@ use crate::capability::Capability;
 use crate::exec::{own_process_group, wait_or_kill_group, with_io_warning, ExecOutcome};
 use crate::jobs::JobRegistry;
 use crate::output::{bounded_result, tail_lines, DEFAULT_TAIL};
-use crate::tools::{ArgKind, PermissionScope, Tool};
+use crate::tools::{ArgKind, PermissionScope, Streams, Tool};
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use entanglement_core::{ContentPart, SessionId};
@@ -245,9 +245,10 @@ impl Tool for BashTool {
         _request_id: &str,
         input: &str,
     ) -> Result<crate::tools::ToolRun> {
-        let (text, exit_code) = self.run_impl(Some(session), input).await?;
+        let (text, exit_code, streams) = self.run_impl(Some(session), input).await?;
         Ok(crate::tools::ToolRun {
             exit_code,
+            streams,
             ..crate::tools::ToolRun::new(crate::tools::text_parts(text))
         })
     }
@@ -264,7 +265,7 @@ impl BashTool {
         &self,
         session: Option<&SessionId>,
         input: &str,
-    ) -> Result<(String, Option<i32>)> {
+    ) -> Result<(String, Option<i32>, Option<Streams>)> {
         let parsed: BashInput = serde_json::from_str(input)
             .context("invalid input to bash: expected {\"command\": string, ...}")?;
         let cwd = super::resolve_workdir(&self.root, parsed.workdir.as_deref())?;
@@ -286,6 +287,7 @@ impl BashTool {
                      still running."
                 ),
                 None,
+                None,
             ));
         }
 
@@ -294,12 +296,14 @@ impl BashTool {
         match wait_or_kill_group(child, dur).await {
             Ok(ExecOutcome::Completed { output, io_error }) => {
                 let code = output.status.code();
+                let streams = streams(&output.stdout, &output.stderr, "", &io_error);
                 Ok((
                     with_io_warning(
                         format_bash_output(code, &output.stdout, &output.stderr, parsed.tail),
                         io_error,
                     ),
                     code,
+                    Some(streams),
                 ))
             }
             // Return the output buffered before the kill alongside the notice —
@@ -308,20 +312,32 @@ impl BashTool {
                 stdout,
                 stderr,
                 io_error,
-            }) => Ok((
-                with_io_warning(
-                    format_bash_streams(
-                        &format!("[killed: timed out after {secs}s]\n"),
-                        &stdout,
-                        &stderr,
-                        parsed.tail,
+            }) => {
+                let killed = format!("[killed: timed out after {secs}s]\n");
+                let streams = streams(&stdout, &stderr, &killed, &io_error);
+                Ok((
+                    with_io_warning(
+                        format_bash_streams(&killed, &stdout, &stderr, parsed.tail),
+                        io_error,
                     ),
-                    io_error,
-                ),
-                None,
-            )),
+                    None,
+                    Some(streams),
+                ))
+            }
             Err(e) => Err(anyhow::anyhow!("bash io error: {e}")),
         }
+    }
+}
+
+/// The streams apart for a script's `process::Command` (#1019): untailed
+/// (the `tail` knob trims only the model's text) and each byte-capped like
+/// the text; a kill notice and a capture warning are diagnostics, so they
+/// lead `stderr`, never `stdout`.
+fn streams(stdout: &[u8], stderr: &[u8], notice: &str, io_error: &Option<String>) -> Streams {
+    let stderr = bounded_result(notice, String::from_utf8_lossy(stderr).into_owned());
+    Streams {
+        stdout: bounded_result("", String::from_utf8_lossy(stdout).into_owned()),
+        stderr: with_io_warning(stderr, io_error.clone()),
     }
 }
 

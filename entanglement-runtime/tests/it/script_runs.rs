@@ -1,6 +1,6 @@
 //! #1019: a `script` run's bounds and its parks — the instruction budget,
 //! the memory limit, serialized nested calls, a compat-module write parking
-//! its card mid-script, `Stop` during that park, and the wall clock paused
+//! its card mid-script, and the wall clock paused
 //! while it waits.
 
 use std::borrow::Cow;
@@ -18,7 +18,7 @@ use entanglement_runtime::{Tool, ToolRegistry};
 
 use crate::attended_mode::{approve, card};
 use crate::script_bindings::{output, run_allowed, script_call, spawn, table, FetchDoc, WriteFile};
-use crate::unattended_mode::{collect, collect_for, done_text};
+use crate::unattended_mode::{collect, done_text};
 
 #[tokio::test]
 async fn the_instruction_budget_ends_a_runaway_loop() {
@@ -258,33 +258,6 @@ async fn a_compat_module_write_parks_a_card_mid_script() {
     assert_eq!(write.0.lock().unwrap().len(), 1);
 }
 
-/// #1019: a `Stop` while the write's card waits drops the whole run — the
-/// write never happens and the script owes no output.
-#[tokio::test]
-async fn stop_during_a_parked_approval_drops_the_run() {
-    let (write, holly) = writer(None);
-    let sid = SessionId::new("s1");
-    let mut sub = holly.subscribe();
-    holly.send(InMsg::prompt(sid.clone(), "go")).await.unwrap();
-    card(&mut sub, &sid).await;
-    let after = holly.subscribe();
-    holly
-        .send(InMsg::Stop {
-            session: sid.clone(),
-        })
-        .await
-        .unwrap();
-    let events = collect_for(after, &sid, Duration::from_millis(500)).await;
-    assert!(
-        output(&events).is_none_or(|o| !o.contains("=> ")),
-        "{events:?}"
-    );
-    assert!(
-        write.0.lock().unwrap().is_empty(),
-        "the write ran after Stop"
-    );
-}
-
 /// #1019: time parked on a card does not count — a park longer than the
 /// whole timeout still lets the script finish, with clock left for a
 /// sleep after it (unpaused, the clock would be spent: the write cut at
@@ -304,4 +277,117 @@ async fn the_clock_is_paused_while_a_card_waits() {
     let out = output(&collect(after, &sid).await).unwrap_or_default();
     assert_eq!(out, r#"=> "ok""#);
     assert_eq!(write.0.lock().unwrap().len(), 1);
+}
+
+/// Bound at `rec::go()` with a `timeout` budget key: records the budget it
+/// was handed.
+#[derive(Default, Clone)]
+struct Rec(Arc<std::sync::Mutex<Vec<u64>>>);
+
+#[async_trait]
+impl Tool for Rec {
+    fn name(&self) -> Cow<'static, str> {
+        Cow::Borrowed("rec")
+    }
+    fn capabilities(&self) -> &'static [Capability] {
+        &[Capability::Exec]
+    }
+    fn script_unbounded(&self) -> bool {
+        true
+    }
+    async fn run(&self, input: &str) -> anyhow::Result<String> {
+        let v: serde_json::Value = serde_json::from_str(input)?;
+        self.0
+            .lock()
+            .unwrap()
+            .push(v["timeout"].as_u64().unwrap_or(0));
+        Ok("ok".into())
+    }
+    fn script_bindings(&self) -> &'static [ScriptBinding] {
+        &[ScriptBinding {
+            path: "rec::go",
+            params: &[],
+            json: false,
+            budget_key: Some("timeout"),
+            doc: "",
+        }]
+    }
+}
+
+/// #1019: a self-bounded call's budget is what is left when it is served,
+/// not when the script made the future — awaited after a sleep, it gets
+/// the rest of the clock, never the whole of it.
+#[tokio::test]
+async fn a_budget_key_is_filled_when_the_call_is_served() {
+    let rec = Rec::default();
+    let mut reg = ToolRegistry::new();
+    reg.register(rec.clone());
+    let input = serde_json::json!({
+        "script": "let f = rec::go(); time::sleep(time::Duration::from_millis(2500)).await; f.await?",
+        "timeout": 4
+    });
+    let holly = spawn(
+        reg,
+        table(Permission::Allow, &[]),
+        vec![script_call("r1", input), done_text()],
+        ScriptLimits::default(),
+        Attendance::new(),
+    );
+    let sid = SessionId::new("s1");
+    let sub = holly.subscribe();
+    holly.send(InMsg::prompt(sid.clone(), "go")).await.unwrap();
+    let out = output(&collect(sub, &sid).await).unwrap_or_default();
+    assert_eq!(out, r#"=> "ok""#);
+    assert_eq!(*rec.0.lock().unwrap(), [1], "budget at serve time");
+}
+
+/// #1019: a run has two outcomes, its value or its error — what it printed
+/// is in neither.
+#[tokio::test]
+async fn prints_never_reach_the_result() {
+    let out = run_allowed(
+        serde_json::json!({"script": r#"println!("noise"); print("more"); 7"#}),
+        ScriptLimits::default(),
+    )
+    .await;
+    assert_eq!(out, "=> 7");
+    let out = run_allowed(
+        serde_json::json!({"script": r#"println!("noise"); Err("boom")?"#}),
+        ScriptLimits::default(),
+    )
+    .await;
+    assert_eq!(out, "script error: boom");
+}
+
+/// #1019: a binding future polled once and then dropped (the losing arm of
+/// a `select`) has queued its call, but nobody waits on it — the call is
+/// never run.
+#[tokio::test]
+async fn a_dropped_binding_future_never_runs_its_call() {
+    let rec = Rec::default();
+    let mut reg = ToolRegistry::new();
+    reg.register(rec.clone());
+    let script = r#"
+        let r = select {
+            _ = rec::go() => "called",
+            _ = async { 1 } => "slept",
+        };
+        time::sleep(time::Duration::from_millis(200)).await;
+        r"#;
+    let holly = spawn(
+        reg,
+        table(Permission::Allow, &[]),
+        vec![
+            script_call("r1", serde_json::json!({ "script": script })),
+            done_text(),
+        ],
+        ScriptLimits::default(),
+        Attendance::new(),
+    );
+    let sid = SessionId::new("s1");
+    let sub = holly.subscribe();
+    holly.send(InMsg::prompt(sid.clone(), "go")).await.unwrap();
+    let out = output(&collect(sub, &sid).await).unwrap_or_default();
+    assert_eq!(out, r#"=> "slept""#);
+    assert!(rec.0.lock().unwrap().is_empty(), "the dropped call ran");
 }

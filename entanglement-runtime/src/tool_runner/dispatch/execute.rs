@@ -15,7 +15,7 @@ use crate::tool_names::LOAD_SKILL_TOOL;
 use crate::tool_runner::call_grader::{self, CallGrader};
 use crate::tools::{ToolExecution, ToolRegistry};
 
-use super::{Call, Dispatcher, Outcome, Via};
+use super::{Call, Declined, Dispatcher, Outcome, Via};
 
 impl Dispatcher {
     pub(super) async fn execute(&self, tools: &ToolRegistry, call: Call, via: Via<'_>) -> Outcome {
@@ -67,6 +67,11 @@ impl Dispatcher {
                 if self.note_failure(via, &tool, &input, true) {
                     output.push_str("\n\n");
                     output.push_str(arg_validate::LOOP_BREAKER_NOTE);
+                }
+                // A script sees a decline as an `invalid` call, not a
+                // failure of a tool that never ran (#1019).
+                if let Via::Script(_) = via {
+                    return Outcome::Refused(Declined::Invalid, output);
                 }
                 return Outcome::text(output, true);
             }
@@ -151,6 +156,7 @@ impl Dispatcher {
                 content: crate::tools::text_parts(format!("tool `{tool}` failed: {e}")),
                 is_error: true,
                 exit_code: None,
+                streams: None,
             },
         }
     }
@@ -169,6 +175,7 @@ impl Dispatcher {
             mut content,
             is_error,
             exit_code,
+            streams,
         } = execution;
         let mut output_text = entanglement_core::content_text(&content);
         // Two identical failing calls in a row mean the schema was never the
@@ -189,6 +196,7 @@ impl Dispatcher {
             is_error,
             duration_ms: Some(duration_ms),
             exit_code,
+            streams,
         }
     }
 

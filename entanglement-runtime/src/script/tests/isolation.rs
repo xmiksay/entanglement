@@ -3,7 +3,7 @@
 //! that touches it.
 
 use super::{binding, Harness};
-use crate::host_ns::{CommandOutput, ScriptArg, ScriptCommand};
+use crate::host_ns::{ScriptArg, ScriptCommand};
 use crate::script::namespaces::{skill_source, HostEntry};
 use crate::skills::{lib_rn, SkillMeta, SkillRegistry};
 
@@ -29,12 +29,13 @@ async fn a_lib_naming_a_missing_server_breaks_only_its_callers() {
     ));
     skills.insert(skill("num", "pub fn dbl(n) { n * 2 }"));
     // The lib really is broken in this run: compiled in, it fails.
-    let both = skill_source(&skills, "skill::jira skill::num");
+    let called = |s: &str| crate::script::mcp_launch::references(s, &skills).skills;
+    let both = skill_source(&skills, &called("skill::jira skill::num"));
     assert!(
         both.contains("mcp::jira") && both.contains("fn dbl"),
         "{both}"
     );
-    assert!(!skill_source(&skills, "1 + 1").contains("mod skill"));
+    assert!(!skill_source(&skills, &called("1 + 1")).contains("mod skill"));
     let h = Harness {
         skills,
         ..Harness::default()
@@ -79,7 +80,7 @@ async fn a_colliding_host_function_is_skipped() {
     assert_eq!(ran.result.unwrap(), r#"["first","write","other"]"#);
 }
 
-fn command(split_output: Option<fn(&str, Option<i32>) -> CommandOutput>) -> Harness {
+fn command(streams: Option<(Option<i32>, &'static str, &'static str)>) -> Harness {
     Harness {
         command: Some((
             "sh".into(),
@@ -87,32 +88,25 @@ fn command(split_output: Option<fn(&str, Option<i32>) -> CommandOutput>) -> Harn
                 command_key: "command",
                 workdir_key: None,
                 budget_key: None,
-                split_output,
             },
         )),
+        streams,
         ..Harness::default()
     }
 }
 
-/// The command tool's split hook gives `Output` its parts.
+/// The command tool's streams give `Output` its parts — never its text,
+/// which a stream could imitate (`[stderr]` printed to stdout).
 #[tokio::test]
-async fn the_command_tools_split_fills_status_stdout_and_stderr() {
-    fn split(text: &str, _: Option<i32>) -> CommandOutput {
-        let (out, err) = text.split_once('|').unwrap_or((text, ""));
-        CommandOutput {
-            code: Some(7),
-            stdout: out.into(),
-            stderr: err.into(),
-        }
-    }
-    let ran = command(Some(split))
+async fn the_command_tools_streams_fill_status_stdout_and_stderr() {
+    let ran = command(Some((Some(7), "out\n[stderr]\nx", "err")))
         .run(
             r#"let o = process::Command::new("x").output().await?;
                [o.status.code(), o.status.success(), o.stdout, o.stderr]"#,
-            |_, _| Ok("out|err".into()),
+            |_, _| Ok("[exit 7]\nout\n[stderr]\nx[stderr]\nerr".into()),
         )
         .await;
-    assert_eq!(ran.result.unwrap(), r#"[7,false,"out","err"]"#);
+    assert_eq!(ran.result.unwrap(), r#"[7,false,"out\n[stderr]\nx","err"]"#);
 }
 
 /// `args` with one non-string word adds none of them: the command the
@@ -130,24 +124,4 @@ async fn a_bad_args_list_adds_nothing() {
         .await;
     assert_eq!(ran.result.unwrap(), "true");
     assert_eq!(ran.calls[0].1, serde_json::json!({"command": "ls"}));
-}
-
-/// A blocking run's prints keep their tail under the background cap, led
-/// by a note of what was dropped.
-#[test]
-fn foreground_prints_are_capped() {
-    let mut prints = crate::script::Prints::default();
-    let line = "x".repeat(1023) + "\n";
-    for _ in 0..300 {
-        prints.push(&line);
-    }
-    prints.push("last\n");
-    let text = prints.text();
-    assert!(
-        text.starts_with("[") && text.contains("bytes of older print output dropped]\n"),
-        "{}",
-        &text[..80]
-    );
-    assert!(text.ends_with("last\n"));
-    assert!(text.len() < 256 * 1024 + 64, "{}", text.len());
 }

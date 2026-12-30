@@ -12,12 +12,12 @@ use crate::{mode, run_limits};
 
 use super::decision::Prompt;
 use super::grade::{grade_call, graded_name, GradeInputs};
-use super::{script, Call, Dispatcher, Outcome, Via};
+use super::{script, Call, Declined, Dispatcher, Outcome, Via};
 
 /// What [`Dispatcher::clear`] decided: run, or refuse with the reason.
 pub(super) enum Cleared {
     Run,
-    Refused(String),
+    Refused(Declined, String),
 }
 
 impl Dispatcher {
@@ -25,7 +25,7 @@ impl Dispatcher {
     pub(crate) async fn run(&self, call: Call, via: Via<'_>) -> Option<Outcome> {
         if let Via::Script(_) = via {
             if let Some(why) = script::unreachable(&call.tool, &self.tools) {
-                return Some(Outcome::Refused(why));
+                return Some(Outcome::Refused(Declined::Invalid, why));
             }
         }
         // A hallucinated name can never execute, so it is refused before the
@@ -34,7 +34,7 @@ impl Dispatcher {
         // usually just means "not connected yet".
         let tools = match self.resolve_tools(&call.tool, via).await {
             Ok(tools) => tools,
-            Err(msg) => return Some(Outcome::Refused(msg)),
+            Err(msg) => return Some(Outcome::Refused(Declined::Invalid, msg)),
         };
         // ADR-0207 §3: a Control-only tool reads/orchestrates session state
         // and is never graded (a script never gets here — `unreachable`);
@@ -44,7 +44,7 @@ impl Dispatcher {
         }
         Some(match self.clear(&tools, &call, via).await? {
             Cleared::Run => self.execute(&tools, call, via).await,
-            Cleared::Refused(why) => Outcome::Refused(why),
+            Cleared::Refused(declined, why) => Outcome::Refused(declined, why),
         })
     }
 
@@ -56,7 +56,7 @@ impl Dispatcher {
     pub(crate) async fn gate(&self, call: &Call) -> Option<Result<(), String>> {
         Some(match self.clear(&self.tools, call, Via::Model).await? {
             Cleared::Run => Ok(()),
-            Cleared::Refused(why) => Err(why),
+            Cleared::Refused(_, why) => Err(why),
         })
     }
 
@@ -71,7 +71,10 @@ impl Dispatcher {
         // the resolver's own reason (#964).
         let (perm, reason) = match grade {
             Grade::Deny(reason) => {
-                return Some(Cleared::Refused(deny_text(&graded, &self.mode, reason)))
+                return Some(Cleared::Refused(
+                    Declined::Denied,
+                    deny_text(&graded, &self.mode, reason),
+                ))
             }
             Grade::Allow => (Permission::Allow, None),
             Grade::Ask(reason) => (Permission::Ask, reason),
@@ -102,12 +105,15 @@ impl Dispatcher {
                     if perm == Permission::Allow && self.explicit_http_allow(&arg) {
                         Cleared::Run
                     } else {
-                        Cleared::Refused(format!(
-                            "tool `{graded}` refused — an authenticated call to {host} needs \
+                        Cleared::Refused(
+                            Declined::Denied,
+                            format!(
+                                "tool `{graded}` refused — an authenticated call to {host} needs \
                              approval and mode `{}` is unattended; an explicit `http(...)` allow \
                              rule permits it",
-                            self.mode
-                        ))
+                                self.mode
+                            ),
+                        )
                     },
                 );
             }
@@ -135,11 +141,14 @@ impl Dispatcher {
                 let why = reason
                     .as_ref()
                     .map_or_else(String::new, |w| format!(" ({})", w.text));
-                return Some(Cleared::Refused(format!(
+                return Some(Cleared::Refused(
+                    Declined::Denied,
+                    format!(
                     "tool `{graded}` denied{why} — mode `{}` is unattended (question_timeout {}s, \
                      no one to prompt); call it again to request a one-time approval",
                     self.mode, self.limits.question_timeout
-                )));
+                ),
+                ));
             }
         }
         let prompt = match host {

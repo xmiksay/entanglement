@@ -334,11 +334,19 @@ impl PendingDecisions {
         rx: oneshot::Receiver<Decision>,
         expiry: Expiry,
     ) -> Option<Decision> {
+        // Dropped mid-wait (a killed background script, an aborted run),
+        // the guard takes the card and reports it `Stopped` (ADR-0240):
+        // nothing else would, the waiter being gone.
+        let mut park = wait::ParkGuard::new(self, session, request_id, rx);
         let decision = tokio::select! {
             biased;
-            decision = rx => Some(decision.unwrap_or(Decision::Stop)),
+            decision = park.rx() => Some(decision.unwrap_or(Decision::Stop)),
             () = expiry.clone().elapsed() => None,
         };
+        // Disarmed and dropped: the receiver closes, so a timed-out entry
+        // is one `forget` takes.
+        park.disarm();
+        drop(park);
         // An answer spends the park's waiver; a `Stop` (a hibernate's
         // unwind among them) keeps it for the re-offer (ADR-0247).
         if decision.as_ref().is_some_and(Decision::settles) {
@@ -348,6 +356,15 @@ impl PendingDecisions {
             self.forget(session, request_id);
         }
         decision
+    }
+
+    /// [`forget`](Self::forget) for a waiter dropped mid-park: its card
+    /// ends `Stopped`, not `Expired`.
+    fn abandon(&self, session: &SessionId, request_id: &str) {
+        let mut guard = self.lock();
+        if let Some(parked) = guard.forget(session, request_id) {
+            self.resolved(&parked, request_id, ApprovalOutcome::Stopped);
+        }
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {

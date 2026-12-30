@@ -3,7 +3,6 @@
 //! calls with a canned responder.
 
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use rune::alloc::limit;
 use rune::runtime::budget;
@@ -11,7 +10,7 @@ use rune::runtime::budget;
 use super::bridge::Bridge;
 use super::context::{self, Capabilities};
 use super::namespaces::{HostEntry, McpView};
-use super::{source, value, RunClock, ScriptLimits};
+use super::{source, value, ScriptLimits};
 use crate::host_ns::{ScriptArg, ScriptBinding};
 use crate::skills::SkillRegistry;
 
@@ -32,6 +31,9 @@ pub(super) struct Harness {
     pub skills: SkillRegistry,
     pub limits: ScriptLimits,
     pub args: serde_json::Map<String, serde_json::Value>,
+    /// Every call's exit code and streams apart, as a command tool reports
+    /// them; `None`: code 0, no streams.
+    pub streams: Option<(Option<i32>, &'static str, &'static str)>,
 }
 
 impl Default for Harness {
@@ -45,6 +47,7 @@ impl Default for Harness {
             skills: SkillRegistry::default(),
             limits: ScriptLimits::default(),
             args: serde_json::Map::new(),
+            streams: None,
         }
     }
 }
@@ -67,8 +70,7 @@ impl Harness {
         let prints = Arc::new(Mutex::new(String::new()));
         let sink = prints.clone();
         let on_print = Arc::new(move |t: &str| sink.lock().unwrap().push_str(t));
-        let clock = Arc::new(RunClock::start(Duration::from_secs(5)));
-        let (bridge, mut rx) = Bridge::new(clock);
+        let (bridge, mut rx) = Bridge::new();
         let caps = Capabilities {
             bridge,
             tool_bindings: &self.tool_bindings,
@@ -79,7 +81,8 @@ impl Harness {
         };
         let ctx = context::build(on_print, self.args.clone(), &caps).unwrap();
         drop(caps);
-        let skills = super::namespaces::skill_source(&self.skills, script);
+        let called = super::mcp_launch::references(script, &self.skills).skills;
+        let skills = super::namespaces::skill_source(&self.skills, &called);
         let compiled = match source::compile(&ctx, script, &skills) {
             Ok(c) => c,
             Err(e) => {
@@ -107,12 +110,22 @@ impl Harness {
                 biased;
                 done = &mut run => break done.into_result(),
                 Some(call) = rx.recv() => {
-                    let input: serde_json::Value = serde_json::from_str(&call.input).unwrap();
-                    let ran = reply(&call.tool, &input).map(|text| super::bridge::Ran {
-                        text,
-                        is_error: false,
-                        exit_code: Some(0),
-                    });
+                    let mut input = call.input;
+                    // What `Service::serve` fills from the run's clock.
+                    if let (Some(key), Some(obj)) = (call.budget_key, input.as_object_mut()) {
+                        obj.insert(key.into(), 5.into());
+                    }
+                    let ran = reply(&call.tool, &input)
+                        .map(|text| super::bridge::Ran {
+                            text,
+                            is_error: false,
+                            exit_code: self.streams.map_or(Some(0), |s| s.0),
+                            streams: self.streams.map(|(_, stdout, stderr)| crate::tools::Streams {
+                                stdout: stdout.into(),
+                                stderr: stderr.into(),
+                            }),
+                        })
+                        .map_err(|e| super::failure::Error::new(super::failure::Code::ToolError, e));
                     let _ = call.reply.send(ran);
                     calls.push((call.tool, input, call.path));
                 }

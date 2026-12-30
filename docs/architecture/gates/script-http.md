@@ -7,7 +7,8 @@
 A script reaches the network only through the runtime's `http` module
 (`script::http_module`), the `rune-modules` `http` shape over the
 registered, never-advertised `http` tool (`http_tool`, beside its
-`http_gate`; `Capability::Exec`):
+`http_gate`; its own capability `Exec`, but each call is graded by method —
+below):
 
 ```rune
 let page = http::get("https://api.github.com/repos/o/r").await?.json().await?;
@@ -32,7 +33,12 @@ the module exists only when the `http` tool is registered
 
 Each `send` is one `http` tool call: permission argument
 `"{METHOD} {url}"` (normalized as sent) — `http(GET https://api.github.com/*)`
-allows reads only, `http(* https://api.github.com/*)` every method. It rides
+allows reads only, `http(* https://api.github.com/*)` every method. A
+mode's class rules see each call by its method (`HttpTool::call_grading`,
+#1019): `GET`/`HEAD` as a **read**, every other method as a **write** — so
+a read-only mode (`allow: [read]`) lets a script fetch but denies a `POST`
+(`e.code == "denied"`); a rule on `exec` no longer reaches `http`. The
+`with_hop_check` and `with_max_bytes` semantics (ADR-0268) are unchanged. It rides
 `web_fetch`'s SSRF-guarded client (`WebFetcher::request`); every redirect
 hop is graded as a fresh `http` call (ADR-0225's `check_hop`), `Ask` stops
 it. The body is cut at `HttpGate::max_bytes` (default

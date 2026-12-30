@@ -21,9 +21,12 @@ files, no `use` of crates, no eval. The value of the last expression is the
 result.
 
 Every binding is **async** — call it with `.await` — and resolves to
-`Ok(value)` or `Err(why)`: handle it with `?` (a top-level `?` on an `Err`
-ends the script with that error) or `match`. There is no try/catch. Calls run
-one at a time.
+`Ok(value)` or `Err(e)`: handle it with `?` (a top-level `?` on an `Err`
+ends the script with that error) or `match`. `e.code` is one of `denied`,
+`rejected` (a human said no), `invalid` (bad arguments), `timeout` (cut at
+the script's budget), `tool_error`; `e.message` (or `${e}`) says why. There
+is no try/catch. Running out of instructions, memory or time ends the
+script — no `match` catches that. Calls run one at a time.
 
 ## `script` or `path`, and `args`
 
@@ -92,8 +95,8 @@ run; any other target asks again.
 - `host::bash(command)`, `host::bash_in(command, workdir)` — `sh -c`.
 - `process::Command::new(program)` with `.arg(a)`, `.args([..])`,
   `.current_dir(dir)`, then `.output().await` → `Output` with `.stdout`,
-  `.stderr` (as `bash` tails them: the last 30 lines each),
-  `.status.code()`, `.status.success()`. It runs once
+  `.stderr` (each whole, byte-capped), `.status.code()`,
+  `.status.success()` (false when killed at its timeout). It runs once
   as a `bash` call on the quoted command line; a non-zero exit is still `Ok`.
 
 `workdir`/`current_dir` is what a workdir-scoped permission rule
@@ -109,6 +112,7 @@ take effect?) is unknown.
 `http::Client::new().post(url).header("Accept", "application/json").json(#{q: 1}).send().await?`
 resolves to a response whose `.text().await` / `.json().await` read the body;
 a non-2xx status is an `Err` (the message carries the status and body).
+`GET`/`HEAD` are graded as reads, other methods as writes.
 Methods: get, head, post, put, patch, delete. Private and loopback addresses
 are refused, like `web_fetch`.
 
@@ -176,20 +180,22 @@ for f in host::glob_json("src/**/*.rs").await?.files {
 No IO, no permission check: Rune's std, `json::from_string`/`to_string`,
 `toml::from_string`/`to_string`, `yaml::from_string`/`to_string`, `time`
 (`Duration`, `sleep`), `rand`, `base64`. `from_string` is an `Err` on invalid
-input (usable as a validator). JSON/YAML `null` becomes `()`.
+input (usable as a validator). JSON/YAML `null` becomes `()`. `to_string`
+refuses a value that contains itself or nests deeper than 128 levels.
 
 ## Output and limits
 
-The last expression's value is returned (as JSON); `print`/`println` output
-is captured above it. Bounded by an instruction budget, a memory limit and a
+The last expression's value is returned (as JSON), or the error. Nothing
+else: `print`/`println` output is not part of the result — return what you
+want to see. Bounded by an instruction budget, a memory limit and a
 wall-clock timeout (`timeout` argument, default 5s, max 30s) — time parked on
 an approval card does not count.
 
 ## Background scripts
 
 `background: true` returns an `x-` handle immediately instead of the result;
-join with `poll`, which drains print output incrementally and, once the
-script finishes, its final `=> value` (or error) line. A background script
+join with `poll`, which, once the script finishes, carries its final
+`=> value` (or error) line. A background script
 gets a longer budget (`timeout` default 120s, max 600s). `poll kill=true`
 stops it at once. Bindings grade exactly as in a blocking run — an
 `Ask`-graded binding still prompts for approval mid-run. Use `background` for

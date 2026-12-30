@@ -63,6 +63,7 @@ pub(super) fn parse_skill(content: &str, root_dir: Option<PathBuf>) -> Result<Sk
     if fm.name.trim().is_empty() {
         bail!("skill frontmatter `name` must not be empty");
     }
+    refuse_rhai_lib(root_dir.as_deref())?;
     let lib = load_lib(&fm.name, root_dir.as_deref());
     Ok(SkillMeta {
         name: fm.name,
@@ -82,6 +83,7 @@ fn parse_foreign_skill(content: &str, root_dir: Option<PathBuf>) -> Result<Skill
     if fm.name.trim().is_empty() {
         bail!("skill frontmatter `name` must not be empty");
     }
+    refuse_rhai_lib(root_dir.as_deref())?;
     let lib = load_lib(&fm.name, root_dir.as_deref());
     Ok(SkillMeta {
         name: fm.name,
@@ -95,14 +97,6 @@ fn parse_foreign_skill(content: &str, root_dir: Option<PathBuf>) -> Result<Skill
 /// Load and compile `<root_dir>/lib.rn`, or `None` when there is none, it
 /// fails to compile, or it carries a top-level statement (each warned).
 fn load_lib(skill: &str, root_dir: Option<&Path>) -> Option<lib_rn::SkillLib> {
-    if let Some(old) = leftover_rhai_lib(root_dir) {
-        tracing::warn!(
-            skill,
-            path = %old.display(),
-            "ignoring a 0.8 `lib.rhai`: skill libraries are Rune `{}` since 0.9",
-            lib_rn::LIB_FILE
-        );
-    }
     let path = root_dir?.join(lib_rn::LIB_FILE);
     let source = match std::fs::read_to_string(&path) {
         Ok(source) => source,
@@ -121,10 +115,18 @@ fn load_lib(skill: &str, root_dir: Option<&Path>) -> Option<lib_rn::SkillLib> {
     }
 }
 
-/// A 0.8 `lib.rhai` left in the skill's directory (#1019): never loaded,
-/// so its functions vanish without a word unless discovery says so.
-fn leftover_rhai_lib(root_dir: Option<&Path>) -> Option<std::path::PathBuf> {
-    Some(root_dir?.join("lib.rhai")).filter(|p| p.is_file())
+/// A 0.8 `lib.rhai` left in the skill's directory (#1019) is an error, like
+/// any old name: loaded anyway, the skill would lose its functions without
+/// a word.
+fn refuse_rhai_lib(root_dir: Option<&Path>) -> Result<()> {
+    let Some(old) = root_dir.map(|d| d.join("lib.rhai")).filter(|p| p.is_file()) else {
+        return Ok(());
+    };
+    bail!(
+        "{} is a 0.8 Rhai skill library: skill libraries are Rune `{}` since 0.9 — port it",
+        old.display(),
+        lib_rn::LIB_FILE
+    )
 }
 
 #[cfg(test)]
@@ -152,16 +154,21 @@ mod tests {
         assert!(load_lib("s", None).is_none(), "a built-in has no directory");
     }
 
+    /// #1019: a leftover `lib.rhai` fails the skill's parse, strict or
+    /// foreign alike, naming the file and the new name.
     #[test]
-    fn a_leftover_lib_rhai_is_found_for_the_warning() {
+    fn a_leftover_lib_rhai_fails_the_skill() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(leftover_rhai_lib(Some(dir.path())).is_none());
+        let md = "---\nname: s\ndescription: d\n---\nbody\n";
+        assert!(parse_skill(md, Some(dir.path().to_path_buf())).is_ok());
         std::fs::write(dir.path().join("lib.rhai"), "fn hi() { 1 }").unwrap();
-        assert_eq!(
-            leftover_rhai_lib(Some(dir.path())),
-            Some(dir.path().join("lib.rhai"))
-        );
-        assert!(load_lib("s", Some(dir.path())).is_none(), "never loaded");
-        assert!(leftover_rhai_lib(None).is_none());
+        for err in [
+            parse_skill(md, Some(dir.path().to_path_buf())).unwrap_err(),
+            parse_foreign_skill(md, Some(dir.path().to_path_buf())).unwrap_err(),
+        ] {
+            let err = err.to_string();
+            assert!(err.contains("lib.rhai") && err.contains("lib.rn"), "{err}");
+        }
+        assert!(parse_skill(md, None).is_ok(), "a built-in has no directory");
     }
 }

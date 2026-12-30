@@ -63,7 +63,7 @@ async fn an_fs_write_parks_a_write_card_mid_script() {
 
     let events = collect(sub, &sid).await;
     let out = script_output(&events).expect("expected script output");
-    assert_eq!(out, "before\n=> \"carded\\n\"", "{out}");
+    assert_eq!(out, "=> \"carded\\n\"", "{out}");
     assert_eq!(
         std::fs::read_to_string(dir.path.join("f.txt")).unwrap(),
         "carded\n"
@@ -71,8 +71,8 @@ async fn an_fs_write_parks_a_write_card_mid_script() {
 }
 
 /// `process::Command` quotes each argument (a quote in one stays data) and
-/// resolves to an `Output` whatever the exit code; `bash`'s text is split
-/// back into the exit code, the clean `stdout` and the `stderr` block.
+/// resolves to an `Output` whatever the exit code, with bash's streams
+/// apart as `stdout`/`stderr`.
 #[tokio::test]
 async fn process_command_runs_through_bash() {
     let dir = TempDir::new("process-command");
@@ -97,6 +97,31 @@ async fn process_command_runs_through_bash() {
         out.contains(r#"true|it's $HOME\n|false|3|out\n|err\n"#),
         "{out}"
     );
+}
+
+/// #1019: `stdout` is the command's whole stdout — not bash's 30-line tail
+/// with its banner — and a stdout line reading `[stderr]` stays in it: the
+/// streams come apart from bash itself, never split back out of its text.
+#[tokio::test]
+async fn process_output_is_untailed_and_never_split_from_text() {
+    let dir = TempDir::new("process-command-streams");
+    let holly = spawn_with_script_exec(
+        r#"let sh = process::Command::new("sh");
+           sh.args(["-c", "seq 1 40; echo '[stderr]'; echo tail; echo e >&2"]);
+           let o = sh.output().await?;
+           [o.stdout.split("
+").collect::<Vec>().len(), o.stdout.ends_with("[stderr]
+tail
+"), o.stderr]"#,
+        &dir.path,
+        one_profile("build", PermissionProfile::new(Permission::Allow)),
+        true,
+    );
+    let sid = SessionId::new("s1");
+    let sub = holly.subscribe();
+    prompt(&holly, &sid, "build").await;
+    let out = script_output(&collect(sub, &sid).await).expect("expected script output");
+    assert!(out.contains(r#"[43,true,"e\n"]"#), "{out}");
 }
 
 /// A `bash(...)` rule grades the command line `process::Command` builds,

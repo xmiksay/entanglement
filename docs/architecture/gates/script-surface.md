@@ -41,24 +41,55 @@ expression is the result. The VM is one future on the executor's task; a
 are serialized by construction — a `std::future::join` in a script still
 runs its calls one after another. Values are `!Send`, so the result is
 rendered to text inside the VM future. A script is **one file**: no
-`mod x;` loading, no `use` of crates, no `eval`.
+`mod x;` loading (`script::source` installs a source loader that refuses
+every load), no `use` of crates, no `eval`. A binding future the script
+drops after its first poll (a `select` arm that lost) has queued its call;
+the server skips a call nobody waits on, so it never runs. A binding's
+`budget_key` is filled when the call is **served**, from the clock's
+remaining time then — a future awaited late cannot carry a budget the
+clock has since spent.
 
 **Errors are values.** Every binding is an `async` function the script
-`.await`s; it resolves to `Ok(value)` or `Err(why)` — a refusal, a denial, a
-tool error or a cut call. Handle it with `?` or `match`; a top-level `?` on
-an `Err` ends the script with `script error: <why>`. There is no
-`try`/`catch`; `panic!` is uncatchable. A compile error carries Rune's
-rendered diagnostics with source snippets; an unknown item or function
-appends `Available script functions:` and the binding reference
-(`script::spec::binding_hint`).
+`.await`s; it resolves to `Ok(value)` or `Err(e)`, where `e` is a
+`script::Error` (`script::failure`): `e.code` and `e.message`, displayed
+(`${e}`) as its message. Handle it with `?` or `match`; a top-level `?` on
+an `Err` ends the script with `script error: <message>`. The codes:
 
-**Output** (`script::output`): `print`/`println` text (captured — Rune's
-stdio is not installed; `dbg` is not provided) above `=> <value as JSON>`;
-unit renders as `()`, a non-JSON value in Rune's debug form. A background
-run streams its prints to `poll` as they happen. Prints live outside the
-memory limit, so both paths keep them in one 256 KiB tail buffer
-(`script_ops::push_capped`); a blocking run's reply then opens with
-`[N bytes of older print output dropped]`.
+| `e.code` | when |
+| --- | --- |
+| `denied` | the mode or a rule denied the call, an unattended mode collapsed its `Ask`, or nobody answered its card in time |
+| `rejected` | a human rejected its card |
+| `invalid` | bad arguments (a wrong type, input the tool's schema declines), a tool this run cannot reach, a request builder misuse, a response that is not the JSON asked for |
+| `timeout` | cut at the script's time budget (300 ms before it) mid-call — it may or may not have taken effect |
+| `tool_error` | the tool ran and reported an error — an `http` non-2xx status among them |
+
+No `busy` or `too_large` code exists: calls are serialized, so none is
+ever busy, and the `http` tool cuts an oversized body with a note
+(ADR-0268 §4) rather than failing. A **run limit** — instruction budget,
+memory, wall clock — or a `Stop`/`kill` is no `Err`: it ends the run and no
+script code runs after it. There is no `try`/`catch`; `panic!` is
+uncatchable. A compile error carries Rune's rendered diagnostics with
+source snippets; an unknown item or function appends `Available script
+functions:` and the binding reference (`script::spec::binding_hint`).
+
+**Output** (`script::output`): a run has exactly two outcomes — success,
+`=> <value as JSON>` (unit renders as `()`, a non-JSON value in Rune's
+debug form, or its type name when it holds a native value the host cannot
+inspect), or an error message (an uncaught `Err`, a limit, a compile
+error). `print`/`println` output is **not** part of the result, foreground
+or background (`poll`); Rune's stdio is not installed and `dbg` is not
+provided. A print channel is #1042.
+
+**Value walks are bounded** (`script::value`). Every host-side walk of a
+script value — the result line, a binding's arguments, an `http` JSON body,
+`json`/`toml`/`yaml` `to_*` — first proves it acyclic, at most 128 levels
+deep and at most 2^20 nodes (a shared value counted each time it appears);
+otherwise it is an `Err` (`is cyclic`, `is nested deeper than 128 levels`,
+`has more than … elements`), never an unguarded recursion. Rune's own
+`{:?}` formatting, `==`, ordering and hashing of a cyclic value still
+recurse without bound inside the VM (upstream Rune 0.14) and abort the
+process; and a cyclic value is reference-counted, so it outlives its run
+(at most the memory limit's worth) unless the script breaks the cycle.
 
 **`args`.** The call's `args` object (`#{}` when none) is bound as `args` —
 a fresh copy per run (assigning to it or a field changes only the run's
@@ -105,6 +136,13 @@ any in-flight nested call included — and the run ends with no reply of its
 own (`Dispatcher::run` returning `None` mid-park ends it as stopped). A
 background run's `kill` trips its `script_ops::StopSignal`, which the
 driver selects on: the same immediate drop. No script code observes it.
+**A dropped park still ends its card on the wire** (ADR-0240): the park's
+wait (`PendingDecisions::await_timed`) holds a drop guard that takes the
+card from the pending registry and emits `ApprovalResolved { Stopped }`
+when the waiting future is dropped — a `kill`, an aborted run — so no card
+is left with no end. A hibernate unwinds the turn's cards the same way
+(`Stopped`, ADR-0232) and drops the foreground run; the parked `script`
+call is re-offered on resume (at-least-once, like any parked `ToolExec`).
 One exception keeps undo whole (ADR-0212): a `script_unbounded` tool that
 is no `Exec` command — a file write — runs on a task of its own once
 graded (`Dispatcher::run_shielded`, the call's `ToolExec` scope carried
@@ -120,12 +158,13 @@ in full.
 
 | module | what | IO |
 | --- | --- | --- |
-| Rune std | the language's std, no stdio; `print`/`println` captured | none |
-| `json` | `rune-modules`: `from_string`/`to_string`/`from_bytes`/`to_bytes` | none |
-| `toml` | `rune-modules`: `from_string`/`to_string`, plus `toml::de`/`toml::ser` | none |
+| Rune std | the language's std, no stdio; `print`/`println` discarded | none |
+| `json` | ours (`script::formats`), the `rune-modules` shape: `from_string`/`to_string`/`from_bytes`/`to_bytes`; `Err` is a message string, not `json::Error` | none |
+| `toml` | ours, the same shape; no `toml::de`/`toml::ser` error types | none |
+| `script` | ours: the `script::Error` type a binding's `Err` carries | none |
 | `time` | `rune-modules`: `Duration`, `sleep`, `interval`, `Instant` | `sleep` counts on the clock |
 | `rand`, `base64` | `rune-modules`, unrestricted | none |
-| `yaml` | ours (`script::yaml`): `from_string`/`to_string`, the `json`/`toml` shape, via JSON — non-string keys and tags unsupported, null ↔ `()` | none |
+| `yaml` | ours (`script::formats`): `from_string`/`to_string`, the `json`/`toml` shape, via JSON — non-string keys and tags unsupported, null ↔ `()` | none |
 | `http` | ours over the `http` tool and `HttpGate` — [script `http`](script-http.md) | through the seam |
 | `process` | ours: `process::Command` over the one tool declaring a `ScriptCommand` (absent when none) | through the seam |
 | `mcp::<server>::<tool>` | generated per run from the session's MCP scope | through the seam |
@@ -133,7 +172,7 @@ in full.
 | `<ns>::<fn>` | an embedder's host namespaces (ADR-0249) | through the seam |
 | `fs::…`, `host::…`, any other path | a registered tool's `ScriptBinding`s (`skutter`'s below) | through the seam |
 
-`std json toml time rand base64 yaml http process mcp skill` are the
+`std json toml time rand base64 yaml http process mcp skill script` are the
 library's own modules: no binding and no host namespace may claim one, so
 `json::…` or `mcp::…` always means the library's.
 
@@ -147,7 +186,7 @@ routed through the seam ([ADR-0269](../../adr/0269-rune-script-engine.md) §7).
 | --- | --- | --- |
 | all | — | every function is async (`.await`) and resolves to `Ok`/`Err`; a call is graded like the direct tool call and may park a card |
 | `http` | `http::get(url)`, `Client::new()`, `.get/.post/.put/.patch/.delete/.head(url)`, `.header(k, v)`, `.body_bytes(bytes)`, `.send()`, `Response.text()`/`.json()` | a non-2xx status is an `Err` from `send` (no `status()`); `body_bytes` must be UTF-8; added `.body(text)` and `.json(value)` (sets `Content-Type: application/json` unless set); no `basic_auth`/`bearer_auth`/`version`/`fetch_mode_no_cors`/`bytes()`/`content_length()`; credentials only from `http_auth`, reserved headers refused |
-| `process` | `Command::new(p)`, `c.arg(a)`/`c.args([..])` (mutate, return unit), `c.spawn()`, `c.output()`, `c.status()`, `child.wait_with_output()`, `child.wait()`, `Output { status, stdout, stderr }`, `status.code()`/`status.success()` | nothing runs until `output`/`status`/`wait*` is awaited — `spawn` only snapshots the command; it runs **once**, as the backing tool, with the words POSIX-shell-quoted into one command line, graded like the model's call on that line (a `bash(...)` rule matches it); `status`/`stdout`/`stderr` come from the tool's `ScriptCommand::split_output` (for `skutter`'s `bash`: the exit code, the stdout without the `[exit N]` header, the `[stderr]` block plus any capture warning or `[killed: …]` line; both streams as `bash` bounds them — its default `tail` of 30 lines and the byte cap), or, with none, the whole text as `stdout` and `""`; a non-zero exit is still `Ok`; `c.args([..])` adds all words or none; a program word with `=` is always quoted (never an env assignment); no stdio piping, `kill` or `id`; added `c.current_dir(d)`, an `Err` when the tool has no workdir key |
+| `process` | `Command::new(p)`, `c.arg(a)`/`c.args([..])` (mutate, return unit), `c.spawn()`, `c.output()`, `c.status()`, `child.wait_with_output()`, `child.wait()`, `Output { status, stdout, stderr }`, `status.code()`/`status.success()` | nothing runs until `output`/`status`/`wait*` is awaited — `spawn` only snapshots the command; it runs **once**, as the backing tool, with the words POSIX-shell-quoted into one command line, graded like the model's call on that line (a `bash(...)` rule matches it); `status.code()` is the tool's structured exit code and `stdout`/`stderr` its `ToolRun::streams` (for `skutter`'s `bash`: the two streams apart, untailed — `tail` trims only the model's text — each byte-capped, a capture warning or `[killed: …]` notice leading `stderr`), or, with no streams, the whole text as `stdout` and `""`; `success()` is exit 0 and no tool error — a command killed at its timeout (no code) is no success; a non-zero exit is still `Ok`; `c.args([..])` adds all words or none; a program word with `=` is always quoted (never an env assignment); no stdio piping, `kill` or `id`; added `c.current_dir(d)`, an `Err` when the tool has no workdir key |
 | `fs` (`skutter`) | `fs::read_to_string(path)` | project root only: out of the root is an `Err` with no escape-root card (use `host::read`); graded as `read` |
 | `fs` (`skutter`) | `fs::write(path, contents)` (the `std::fs::write` shape `rune-modules` lacks) | resolves to `Ok(the tool's confirmation text)`, not `()`; never cut by the budget |
 | `fs` (`skutter`) | — | every other `rune-modules` `fs` function is absent; the other file tools live under `host::` |
@@ -166,13 +205,14 @@ registered tool returns `&'static [ScriptBinding]` from
   refused). Rune has no overloading: one path is one parameter list;
 - `json` — parse the reply into a script value (a non-JSON reply is an `Err`);
 - `budget_key` — an input key set to the run's remaining whole seconds (at
-  least 1), so a tool that bounds itself cannot outlive the script;
+  least 1) when the call is served, so a tool that bounds itself cannot
+  outlive the script;
 - `doc` — the line(s) the `script` spec lists under "Host bindings".
 
 An unbindable binding (bad path, a library module, too many parameters) or
 a second claim on a path (tools name-sorted, first wins) is skipped with a
 `tracing` warning — neither bound nor listed. `Tool::script_command` returns
-a `ScriptCommand { command_key, workdir_key, budget_key, split_output }`: the name-first
+a `ScriptCommand { command_key, workdir_key, budget_key }`: the name-first
 tool declaring one backs `process::Command`. A wrapping tool must forward
 both (`skutter`'s `post_tool_use` wrapper does).
 
@@ -191,7 +231,7 @@ tool's own input keys:
 | `host::grep_json(pattern)`, `host::grep_json_with(…)` | `grep_json` | `#{matches: [#{path, lineno, line}], notices}` |
 | `host::edit(path, old, new)`, `host::edit_with(path, old, new, #{replaceAll: true})` | `edit` | the tool's text; never cut by the budget |
 | `host::bash(command)`, `host::bash_in(command, workdir)` | `bash` | the output text of `sh -c`; `timeout` = the remaining budget |
-| `process::Command` | `bash` (`ScriptCommand { command_key: "command", workdir_key: Some("workdir"), budget_key: Some("timeout"), split_output: Some(split_bash_output) }`) | `Output` |
+| `process::Command` | `bash` (`ScriptCommand { command_key: "command", workdir_key: Some("workdir"), budget_key: Some("timeout") }`) | `Output` |
 
 `bash` takes no options map on purpose: its optional keys include
 `background`, a detached job a script must not start, so `workdir` is
@@ -247,8 +287,8 @@ called (and listed) with `.await`. Live-reloaded with the skill registry;
 `load_skill` lists the public signatures after the body, each with its
 `///`/`/** */` doc comment (read by a text pass, `skills::lib_docs`). A doc
 comment on a statement rather than an item is a Rune compile error. A
-leftover 0.8 `lib.rhai` is never loaded; `skutter`'s discovery warns about
-it.
+leftover 0.8 `lib.rhai` fails the skill's discovery in `skutter` (an old
+name is an error, never silently ignored).
 
 ### Live nested-call reports — [ADR-0233](../../adr/archive/0233-live-only-nested-call-events-for-rhai-scripts.md) (#821, `script::activity`)
 

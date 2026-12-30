@@ -29,6 +29,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_yaml = "0.9"
+toml = "0.8"
 # Pure-Rust SHA-256 — hygiene-gate-clean (no UI/transport); used for the
 # EchoLlm system-prompt fingerprint.
 sha2 = "0.10"
@@ -61,8 +62,9 @@ libc = "0.2"
 # Embedded, sandboxed script engine for the `script` tool (#1019, amending
 # ADR-0046): async VM, per-run instruction budget + memory limit. Pure Rust,
 # cross-compile + lean-build friendly. `rune-modules` brings the safe std
-# extras (json, toml, time, rand, base64); its IO modules (fs, process, http)
-# are never enabled — the runtime ships seam-routed equivalents.
+# extras (time, rand, base64; json/toml are guarded wrappers of our own); its
+# IO modules (fs, process, http) are never enabled — the runtime ships
+# seam-routed equivalents.
 rune = "0.14.2"
 rune-modules = { version = "0.14.2", default-features = false }
 diffy = "0.5"

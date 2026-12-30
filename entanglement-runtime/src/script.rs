@@ -9,8 +9,8 @@
 //! card, any other script is shown once on a Run all / Ask per command /
 //! Reject card — [`gate`]) — with an optional `args` object bound as `args`.
 //! A fresh context has **no** filesystem, network, process or env access:
-//! Rune's std plus the pure `rune-modules` (`json`, `toml`, `time`, `rand`,
-//! `base64`) and our `yaml`. Every capability is a module registered here:
+//! Rune's std plus the pure `rune-modules` (`time`, `rand`, `base64`) and
+//! our guarded `json`, `toml` and `yaml`. Every capability is a module registered here:
 //! the `http` module, per-run generated `mcp::<server>::<tool>` and host
 //! `<ns>::<fn>` namespaces, each skill's `lib.rn` as `skill::<skill>`, and
 //! each registered tool's [`crate::host_ns::ScriptBinding`]s at their module
@@ -32,7 +32,7 @@
 //! file: no module loading, no `eval`.
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use crate::script_ops::StopSignal;
@@ -76,8 +76,10 @@ mod source;
 mod spec;
 // Script values <-> JSON.
 mod value;
-// The `yaml` module.
-mod yaml;
+// A binding's `Err` value, `script::Error`.
+mod failure;
+// The `json`, `toml` and `yaml` modules.
+mod formats;
 
 pub(crate) use clock::RunClock;
 pub use spec::script_spec;
@@ -209,50 +211,17 @@ pub(crate) async fn run_script(
         background::run_background(dispatcher, launch, request_id, label, run).await;
         return;
     }
-    let prints = Arc::new(Mutex::new(Prints::default()));
-    let sink = prints.clone();
-    let on_print = Arc::new(move |text: &str| {
-        if let Ok(mut buf) = sink.lock() {
-            buf.push(text);
-        }
-    });
+    // A run has two outcomes, its value or its error: `print` output never
+    // reaches the result (#1019; a print channel is #1042).
+    let on_print = context::discard_prints();
     let ended = engine::run_engine(&mut dispatcher, &launch, &request_id, run, on_print).await;
     // A `Stop` unwound a nested approval: the turn is being cancelled, so no
     // reply is owed.
     if matches!(ended, engine::Ended::Stopped) {
         return;
     }
-    let prints = prints.lock().map(|p| p.text()).unwrap_or_default();
-    let (output, is_error) = format_output(prints, ended, &dispatcher.tools);
+    let (output, is_error) = format_output(ended, &dispatcher.tools);
     seam::reply(&holly, session, request_id, output, is_error).await;
-}
-
-/// A blocking run's captured prints, capped like a background run's
-/// ([`crate::script_ops::push_capped`]): a print loop must not grow the
-/// buffer past what the reply could carry anyway.
-#[derive(Default)]
-struct Prints {
-    bytes: Vec<u8>,
-    dropped: u64,
-}
-
-impl Prints {
-    fn push(&mut self, text: &str) {
-        crate::script_ops::push_capped(&mut self.bytes, &mut self.dropped, text);
-    }
-
-    /// The kept tail, led by a note of what was dropped.
-    fn text(&self) -> String {
-        let kept = String::from_utf8_lossy(&self.bytes);
-        if self.dropped == 0 {
-            kept.into_owned()
-        } else {
-            format!(
-                "[{} bytes of older print output dropped]\n{kept}",
-                self.dropped
-            )
-        }
-    }
 }
 
 /// Evaluate `source` in a bare sandboxed context (std + the safe modules,

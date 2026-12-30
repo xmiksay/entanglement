@@ -161,8 +161,8 @@ retained-output registry (`o-`, a
 completed operation whose result overflowed its cap — #608, ADR-0161 §7), or
 the sub-agent registry (anything else, a `s-` session id), waiting up to
 `timeout_secs` (default 60, cap 600, `0` = wait until terminal) for new
-output/exit (job), new print output/finish (script — the terminal poll also
-carries the script's final `=> value`/error line), or the final answer
+output/exit (job), finish (script — the terminal poll carries the
+script's final `=> value`/error line, never its print output), or the final answer
 (agent) — the delta-vs-final
 distinction rides the `running`/`complete` status, not the tool name. A
 retained-output poll never waits (the operation already finished) and

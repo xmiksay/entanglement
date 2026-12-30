@@ -39,8 +39,11 @@ only cares that "a script" is running.
    variant — a `rhai` permission rule included, since a `deny: [rhai]`
    that silently stopped denying would loosen authority.
 3. **Async bindings, one call in flight.** Every binding is an async
-   function the script `.await`s and resolves to `Ok(value)` / `Err(why)`
-   (a refusal, a denial, a tool error, a cut call). The VM is one future on
+   function the script `.await`s and resolves to `Ok(value)` / `Err(e)`,
+   `e` a `script::Error` with a structured `e.code` — `denied`,
+   `rejected`, `invalid`, `timeout`, `tool_error` — and `e.message`. A run
+   limit (instruction budget, memory, wall clock) and `Stop` are not such
+   values: they end the run, uncatchable. The VM is one future on
    the executor's task; its binding calls are served one at a time between
    polls, so they are serialized by construction (a `join` in a script still
    runs its calls one after another; concurrency is its own issue). The
@@ -54,6 +57,10 @@ only cares that "a script" is running.
    drops the run, including a parked approval and an in-flight nested call.
    No script code can observe or catch it. Background kill is no longer
    cooperative (amends [ADR-0185](archive/0185-rhai-joins-background-and-poll.md)).
+   A parked card the drop takes still ends on the wire
+   (`ApprovalResolved { Stopped }`,
+   [ADR-0240](archive/0240-approval-resolved-event.md)): the park's wait
+   holds a drop guard.
    The one exception keeps undo whole
    ([ADR-0212](archive/0212-undo-rewind-via-per-write-file-backups.md)): a
    graded file write (`Tool::script_unbounded`, not `Exec`) runs on its own
@@ -62,10 +69,12 @@ only cares that "a script" is running.
    budget (default 10M) and a heap limit (default 64 MiB), both set by the
    embedder (`script_limits(ScriptLimits { instructions, memory })` on the
    executor or engine builder). The per-value caps are gone.
-7. **The library modules.** Rune's std (no stdio — `print`/`println` are
-   captured), the IO-free `rune-modules` without restriction (`json`,
-   `toml`, `time`, `rand`, `base64`) and our own `yaml` module of the same
-   shape. The IO `rune-modules` (`fs`, `process`, `http`) are never enabled
+7. **The library modules.** Rune's std (no stdio — `print`/`println`
+   output is discarded), the IO-free `rune-modules` without restriction
+   (`time`, `rand`, `base64`) and our own `json`, `toml` and `yaml` in the
+   `rune-modules` shape — ours because every host-side walk of a script
+   value must refuse a cyclic or over-deep value rather than overflow the
+   host's stack, and `rune-modules`' serializers do not. The IO `rune-modules` (`fs`, `process`, `http`) are never enabled
    raw: the runtime ships an API-compatible `http` module over `HttpGate`
    and a `process::Command` over the one tool that declares a
    `ScriptCommand`; a head binds `fs::…` (and anything else) through
@@ -85,7 +94,14 @@ only cares that "a script" is running.
     public API; embedder-facing items (binding paths, limits, errors) are
     our own language-neutral types, so a Rune upgrade never breaks our
     semver.
-11. **0.8 logs naming `rhai` are not resumable.** There is no serde alias
+11. **A run has two outcomes.** Success is the script's value,
+    serialized; failure is one message (an uncaught `Err`, a limit, a
+    compile error). What a script prints is in neither, foreground or
+    background (`poll`); a print channel is separate work (#1042).
+12. **`http` grades by method.** A `GET`/`HEAD` call is graded as a read,
+    any other method as a write (`Tool::call_grading`), so a read-only mode
+    lets a script fetch and not post.
+13. **0.8 logs naming `rhai` are not resumable.** There is no serde alias
     for the `rhai` tool or `ApprovalKind::Rhai`: a 0.8 session log holding
     either cannot be resumed in 0.9. The migration note says so.
 

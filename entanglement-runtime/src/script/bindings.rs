@@ -12,6 +12,7 @@ use rune::runtime::Value;
 use rune::{ContextError, Module};
 
 use super::bridge::Bridge;
+use super::failure::{Code, Error};
 use super::value::{from_json, to_json};
 use crate::host_ns::{ScriptArg, ScriptBinding};
 
@@ -88,27 +89,28 @@ fn call(
     tool: &str,
     binding: ScriptBinding,
     args: &[Value],
-) -> impl Future<Output = Result<Value, String>> {
-    let input = marshal(binding, args, bridge);
+) -> impl Future<Output = Result<Value, Error>> {
+    let input = marshal(binding, args).map_err(Error::invalid);
     let (bridge, tool) = (bridge.clone(), tool.to_string());
     async move {
-        let text = bridge.call(&tool, None, input?).await?;
+        let text = bridge.call(&tool, None, input?, binding.budget_key).await?;
         if binding.json {
-            let json: serde_json::Value = serde_json::from_str(&text)
-                .map_err(|e| format!("`{}` returned malformed JSON: {e}", binding.path))?;
-            from_json(&json)
+            let json: serde_json::Value = serde_json::from_str(&text).map_err(|e| {
+                Error::new(
+                    Code::ToolError,
+                    format!("`{}` returned malformed JSON: {e}", binding.path),
+                )
+            })?;
+            from_json(&json).map_err(|e| Error::new(Code::ToolError, e))
         } else {
-            rune::to_value(text).map_err(|e| e.to_string())
+            rune::to_value(text).map_err(|e| Error::new(Code::ToolError, e.to_string()))
         }
     }
 }
 
-/// The tool's JSON input for `args`, keyed by the binding's parameters.
-pub(super) fn marshal(
-    binding: ScriptBinding,
-    args: &[Value],
-    bridge: &Bridge,
-) -> Result<serde_json::Value, String> {
+/// The tool's JSON input for `args`, keyed by the binding's parameters
+/// (its `budget_key` is filled when the call is served).
+pub(super) fn marshal(binding: ScriptBinding, args: &[Value]) -> Result<serde_json::Value, String> {
     let mut input = serde_json::Map::new();
     for ((key, kind), value) in binding.params.iter().zip(args) {
         let wrong = |what: &str| format!("`{}`: `{key}` must be {what}", binding.path);
@@ -128,7 +130,8 @@ pub(super) fn marshal(
             ScriptArg::StrList => {
                 let items = match to_json(value) {
                     Ok(serde_json::Value::Array(items)) => items,
-                    _ => return Err(wrong("an array")),
+                    Ok(_) => return Err(wrong("an array")),
+                    Err(e) => return Err(format!("`{}`: `{key}`: {e}", binding.path)),
                 };
                 let items: Vec<serde_json::Value> = items
                     .into_iter()
@@ -140,8 +143,10 @@ pub(super) fn marshal(
                 input.insert(key.to_string(), items.into());
             }
             ScriptArg::Map => {
-                let Ok(serde_json::Value::Object(map)) = to_json(value) else {
-                    return Err(wrong("an object (#{...})"));
+                let map = match to_json(value) {
+                    Ok(serde_json::Value::Object(map)) => map,
+                    Ok(_) => return Err(wrong("an object (#{...})")),
+                    Err(e) => return Err(format!("`{}`: `{key}`: {e}", binding.path)),
                 };
                 for (k, v) in map {
                     if input.contains_key(&k) {
@@ -151,9 +156,6 @@ pub(super) fn marshal(
                 }
             }
         }
-    }
-    if let Some(key) = binding.budget_key {
-        input.insert(key.into(), bridge.remaining_secs().into());
     }
     Ok(serde_json::Value::Object(input))
 }

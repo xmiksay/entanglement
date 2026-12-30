@@ -13,7 +13,7 @@ use crate::seam::ApprovalDecision;
 
 use super::gates::Cleared;
 use super::grade::{graded_name, grant_key};
-use super::{Call, Dispatcher, Via};
+use super::{Call, Declined, Dispatcher, Via};
 
 /// The card reason for a write the trusted-script floor carded (ADR-0228).
 const FLOOR_NOTE: &str =
@@ -135,10 +135,13 @@ impl Dispatcher {
         let Some(decision) = decision else {
             // Silence is never consent (ADR-0207 §11).
             set_state(AgentState::Thinking);
-            return Some(Cleared::Refused(format!(
-                "tool `{graded}` denied: no response within {secs}s (mode `{}`)",
-                self.mode
-            )));
+            return Some(Cleared::Refused(
+                Declined::Denied,
+                format!(
+                    "tool `{graded}` denied: no response within {secs}s (mode `{}`)",
+                    self.mode
+                ),
+            ));
         };
         match decision.into_approval() {
             ApprovalDecision::Approve { scope, .. } => {
@@ -167,10 +170,13 @@ impl Dispatcher {
             }
             ApprovalDecision::Reject { reason } => {
                 set_state(AgentState::Thinking);
-                Some(Cleared::Refused(format!(
-                    "tool `{graded}` rejected: {}",
-                    reason.as_deref().unwrap_or("user")
-                )))
+                Some(Cleared::Refused(
+                    Declined::Rejected,
+                    format!(
+                        "tool `{graded}` rejected: {}",
+                        reason.as_deref().unwrap_or("user")
+                    ),
+                ))
             }
             // `Stop` (and a closed inbox) unwind.
             ApprovalDecision::Stop => None,

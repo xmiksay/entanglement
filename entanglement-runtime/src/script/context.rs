@@ -1,7 +1,8 @@
 //! The Rune context one run compiles against (#1019): Rune's std with its
 //! `std::io` print functions routed to the run's output instead of the
-//! process's stdout, the pure `rune-modules` (`json`, `toml`, `time`,
-//! `rand`, `base64`), our `yaml`, the hidden `args` source, and — per run —
+//! process's stdout, the pure `rune-modules` (`time`, `rand`, `base64`),
+//! our guarded `json`/`toml`/`yaml` ([`super::formats`]), the hidden `args`
+//! source, and — per run —
 //! every capability module ([`build`]). Nothing here touches the
 //! filesystem, the network, a process or the environment: those exist only
 //! as seam-routed bindings.
@@ -18,6 +19,12 @@ use crate::host_ns::{ScriptBinding, ScriptCommand};
 /// Where a run's `print`/`println` text goes.
 pub(super) type PrintSink = Arc<dyn Fn(&str) + Send + Sync>;
 
+/// A sink that drops `print`/`println` text: a run's result is its value
+/// or its error, never what it printed (#1019).
+pub(super) fn discard_prints() -> PrintSink {
+    Arc::new(|_: &str| {})
+}
+
 /// The hidden function the run's source prefix reads `args` from.
 pub(super) const ARGS_FN: &str = "__script_args";
 
@@ -25,6 +32,7 @@ pub(super) const ARGS_FN: &str = "__script_args";
 /// so a script's `json::…` or `mcp::…` always means the library's.
 pub(crate) const LIBRARY_MODULES: &[&str] = &[
     "std", "json", "toml", "time", "rand", "base64", "yaml", "http", "process", "mcp", "skill",
+    "script",
 ];
 
 /// Std + the safe modules, no `args` — the test oracle's context.
@@ -41,14 +49,13 @@ pub(super) fn base_with_args(
     // `false`: no stdio — `print`/`println` come from `io` below.
     let mut ctx = Context::with_config(false)?;
     ctx.install(io(on_print)?)?;
-    ctx.install(rune_modules::json::module(false)?)?;
-    ctx.install(rune_modules::toml::module(false)?)?;
-    ctx.install(rune_modules::toml::de::module(false)?)?;
-    ctx.install(rune_modules::toml::ser::module(false)?)?;
     ctx.install(rune_modules::time::module(false)?)?;
     ctx.install(rune_modules::rand::module(false)?)?;
     ctx.install(rune_modules::base64::module(false)?)?;
-    ctx.install(super::yaml::module()?)?;
+    ctx.install(super::failure::module()?)?;
+    for module in super::formats::modules()? {
+        ctx.install(module)?;
+    }
     let mut root = Module::new();
     let args = serde_json::Value::Object(args);
     // A fresh value per read: what the script does to it stays its own.

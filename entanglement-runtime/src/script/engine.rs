@@ -74,7 +74,9 @@ pub(super) async fn run_engine(
     // Inside the budget, and only half of it: a server too slow to connect
     // must leave the script the time to run and report the `mcp_tools`
     // hint, not time out before its first statement.
-    mcp_launch::connect_referenced(dispatcher, &script, &skills, timeout / 2).await;
+    // One scan of the script (and the libs it reaches) serves both.
+    let refs = mcp_launch::references(&script, &skills);
+    mcp_launch::connect_referenced(dispatcher, &refs.mcp, timeout / 2).await;
     let mcp = namespaces::mcp_entries(dispatcher);
     let host: Vec<namespaces::HostEntry> = launch
         .host_namespaces
@@ -87,7 +89,7 @@ pub(super) async fn run_engine(
             })
         })
         .collect();
-    let (bridge, mut rx) = Bridge::new(clock.clone());
+    let (bridge, mut rx) = Bridge::new();
     let tool_bindings = super::spec::tool_bindings(&dispatcher.tools);
     let caps = Capabilities {
         bridge,
@@ -102,8 +104,11 @@ pub(super) async fn run_engine(
         Err(e) => return error(format!("the script context failed to build: {e}")),
     };
     drop(caps);
-    let compiled = match source::compile(&ctx, &script, &namespaces::skill_source(&skills, &script))
-    {
+    let compiled = match source::compile(
+        &ctx,
+        &script,
+        &namespaces::skill_source(&skills, &refs.skills),
+    ) {
         Ok(c) => c,
         Err(e) => {
             let names = unknown_name(&e);
@@ -123,16 +128,29 @@ pub(super) async fn run_engine(
         Err(e) => return error(e.to_string()),
     };
     let limits = launch.limits;
+    // Whether the budget ran dry is read inside its own scope: Rune keeps
+    // its error kinds crate-private, so this is how the run tells a budget
+    // trip from any other error without matching message text.
     let vm_run = limit::with(
         limits.memory,
-        budget::with(limits.instructions, execution.async_complete()),
+        budget::with(limits.instructions, async move {
+            let result = execution.async_complete().await;
+            (result, !budget::acquire().take())
+        }),
     );
     // The value is rendered as the VM future ends: a script value is not
     // `Send`, so it must never live across this task's next await.
     let Compiled { unit, sources } = compiled;
     let vm_run = async move {
-        let result = vm_run.await.into_result();
-        finish(result, &runtime, &unit, &sources, limits)
+        let (result, exhausted) = vm_run.await;
+        finish(
+            result.into_result(),
+            exhausted,
+            &runtime,
+            &unit,
+            &sources,
+            limits,
+        )
     };
     let script_call = ScriptCall::new(detached, posture, clock.clone());
     let service = Service {
@@ -160,6 +178,7 @@ pub(super) async fn run_engine(
 /// How a VM run that ran to its end ended.
 fn finish(
     result: Result<Value, VmError>,
+    exhausted: bool,
     runtime: &Arc<rune::runtime::RuntimeContext>,
     unit: &Arc<rune::runtime::Unit>,
     sources: &rune::Sources,
@@ -173,7 +192,7 @@ fn finish(
             Err(text) => error(text),
         },
         Err(e) => {
-            let text = vm_error_text(&e, sources, limits);
+            let text = vm_error_text(&e, exhausted, sources, limits);
             Ended::Error {
                 names: unknown_name(&text),
                 text,
@@ -244,15 +263,25 @@ fn error(text: String) -> Ended {
 }
 
 /// Whether a compile or runtime error is about a name the context lacks.
+/// Text, not a kind: Rune 0.14 keeps its compile and VM error kinds
+/// crate-private; these are its fixed renderings of those two kinds.
 fn unknown_name(text: &str) -> bool {
     text.contains("Missing item") || text.contains("Missing function")
 }
 
 /// A runtime error as the script's author should read it: the sandbox
-/// bounds by name, anything else with its source location.
-fn vm_error_text(error: &VmError, sources: &rune::Sources, limits: ScriptLimits) -> String {
+/// bounds by name, anything else with its source location. `exhausted`:
+/// the instruction budget ran dry. The memory limit is known only by Rune's
+/// fixed rendering of its allocation error (its error kinds are
+/// crate-private).
+fn vm_error_text(
+    error: &VmError,
+    exhausted: bool,
+    sources: &rune::Sources,
+    limits: ScriptLimits,
+) -> String {
     let plain = error.to_string();
-    if plain.contains("unexpected reason `limited`") {
+    if exhausted {
         format!(
             "script exceeded its instruction budget ({} instructions)",
             limits.instructions

@@ -16,8 +16,6 @@
 //!
 //! [`ScriptRegistry`]: crate::script_ops::ScriptRegistry
 
-use std::sync::Arc;
-
 use crate::seam;
 use crate::tool_runner::Dispatcher;
 
@@ -60,8 +58,8 @@ pub(super) async fn run_background(
         request_id.clone(),
         format!(
             "[background script {id} started]\n\
-             Poll with `poll` (handle=\"{id}\") for incremental print output; \
-             the final poll carries the script's `=> result` (or error) line. \
+             Poll with `poll` (handle=\"{id}\"); the final poll carries the \
+             script's `=> result` (or error) line. \
              Pass kill=true to stop it at once, its in-flight binding call \
              included (a file write already running still completes). \
              Stopped automatically after {secs}s of running time (time \
@@ -71,8 +69,8 @@ pub(super) async fn run_background(
     )
     .await;
 
-    let print_op = op.clone();
-    let on_print = Arc::new(move |text: &str| print_op.append_output(text));
+    // Prints never reach the result, a poll's included (#1019).
+    let on_print = super::context::discard_prints();
     let ended = run_engine(&mut dispatcher, &launch, &request_id, run, on_print).await;
     // Unlike the blocking path, a stopped run still records a terminal
     // state: nothing else ever resolves this handle, so a poll of a killed

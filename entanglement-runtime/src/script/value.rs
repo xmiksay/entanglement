@@ -2,16 +2,37 @@
 //! `null` is `()`, an integer outside `i64` becomes a float, an object a
 //! Rune object. A value JSON cannot carry (a function, a native type) has no
 //! JSON form; the return line falls back to its debug form.
+//!
+//! Every host-side walk of a script value goes through [`check`] first:
+//! Rune's own serde and debug recurse unguarded, so a cyclic value
+//! (`let v = []; v.push(v)`) or one nested past the host's stack would
+//! abort the process, and a value shared many times over (`[a, a]`,
+//! nested) would expand without bound outside the run's memory limit.
 
-use rune::runtime::Value;
+use std::collections::HashSet;
+
+use rune::alloc::String as RuneString;
+use rune::runtime::{Bytes, Function, Object, OwnedTuple, TypeHash, TypeValue, Value, Vec};
+
+/// The deepest a value the host walks may nest.
+pub(crate) const MAX_DEPTH: usize = 128;
+/// The most nodes a value the host walks may have, a shared value counted
+/// each time it appears.
+pub(crate) const MAX_NODES: usize = 1 << 20;
 
 /// `json` as a script value.
 pub(super) fn from_json(json: &serde_json::Value) -> Result<Value, String> {
     serde_json::from_value(json.clone()).map_err(|e| format!("not representable in a script: {e}"))
 }
 
+/// `Ok` when serde may walk `value`: no cycle, within the bounds.
+pub(super) fn checked(value: &Value) -> Result<(), String> {
+    check(value, Walk::Serde).map_err(|e| format!("the value {e}"))
+}
+
 /// A script value as JSON.
 pub(crate) fn to_json(value: &Value) -> Result<serde_json::Value, String> {
+    checked(value)?;
     serde_json::to_value(value).map_err(|e| format!("not JSON-representable: {e}"))
 }
 
@@ -24,28 +45,212 @@ pub(super) fn render_return(
 ) -> Result<String, String> {
     if let Ok(result) = rune::from_value::<Result<Value, Value>>(value.clone()) {
         return match result {
-            Ok(inner) => Ok(render(&inner, &debug)),
-            Err(err) => Err(message(&err, &debug)),
+            Ok(inner) => render(&inner, &debug),
+            Err(err) => Err(message(&err, &debug)?),
         };
     }
-    Ok(render(&value, &debug))
+    render(&value, &debug)
 }
 
 /// A value as the `=> …` line shows it: `()` for unit, else JSON, else its
-/// debug form.
-fn render(value: &Value, debug: &impl Fn(&Value) -> String) -> String {
+/// debug form. `Err` when it is too big or cyclic to walk.
+fn render(value: &Value, debug: &impl Fn(&Value) -> String) -> Result<String, String> {
     match to_json(value) {
-        Ok(serde_json::Value::Null) => "()".to_string(),
-        Ok(json) => json.to_string(),
-        Err(_) => debug(value),
+        Ok(serde_json::Value::Null) => Ok("()".to_string()),
+        Ok(json) => Ok(json.to_string()),
+        Err(_) => fallback(value, debug),
     }
 }
 
-/// An `Err` payload as error text: a string as is, anything else rendered.
-fn message(value: &Value, debug: &impl Fn(&Value) -> String) -> String {
+/// An `Err` payload as error text: a string or a binding's
+/// `script::Error` as its message, anything else rendered.
+fn message(value: &Value, debug: &impl Fn(&Value) -> String) -> Result<String, String> {
+    if let Ok(e) = value.borrow_ref::<super::failure::Error>() {
+        return Ok(e.message().to_string());
+    }
     match to_json(value) {
-        Ok(serde_json::Value::String(s)) => s,
-        Ok(json) => json.to_string(),
-        Err(_) => debug(value),
+        Ok(serde_json::Value::String(s)) => Ok(s),
+        Ok(json) => Ok(json.to_string()),
+        Err(_) => fallback(value, debug),
+    }
+}
+
+/// The debug form, once [`check`] proved every value it reaches safe to
+/// walk; a value it cannot see into renders as its type name only.
+fn fallback(value: &Value, debug: &impl Fn(&Value) -> String) -> Result<String, String> {
+    match check(value, Walk::Debug) {
+        Ok(()) => Ok(debug(value)),
+        Err(Unsafe::Opaque) => Ok(format!("<{}>", value.type_info())),
+        Err(e) => Err(format!("the script's value {e}")),
+    }
+}
+
+/// Which recursive walk [`check`] vouches for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Walk {
+    /// serde's: it opens vectors, tuples, objects and options, and fails
+    /// fast (without recursing) on anything else.
+    Serde,
+    /// Rune's debug form: it opens every container, so one [`check`]
+    /// cannot see into is refused.
+    Debug,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Unsafe {
+    Cyclic,
+    TooDeep,
+    TooLarge,
+    /// A native value that may hold script values out of sight.
+    Opaque,
+}
+
+impl std::fmt::Display for Unsafe {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Unsafe::Cyclic => write!(f, "is cyclic (it contains itself)"),
+            Unsafe::TooDeep => write!(f, "is nested deeper than {MAX_DEPTH} levels"),
+            Unsafe::TooLarge => write!(f, "has more than {MAX_NODES} elements"),
+            Unsafe::Opaque => write!(f, "holds a value that cannot be inspected"),
+        }
+    }
+}
+
+/// Prove `value` is safe for `walk`: acyclic, at most [`MAX_DEPTH`] deep
+/// and [`MAX_NODES`] big.
+fn check(value: &Value, walk: Walk) -> Result<(), Unsafe> {
+    let mut state = Checker {
+        walk,
+        path: HashSet::new(),
+        nodes: 0,
+    };
+    state.visit(value, 0)
+}
+
+struct Checker {
+    walk: Walk,
+    /// The containers on the path from the root: one met again is a cycle.
+    path: HashSet<usize>,
+    nodes: usize,
+}
+
+impl Checker {
+    fn visit(&mut self, value: &Value, depth: usize) -> Result<(), Unsafe> {
+        self.nodes += 1;
+        if self.nodes > MAX_NODES {
+            return Err(Unsafe::TooLarge);
+        }
+        if depth > MAX_DEPTH {
+            return Err(Unsafe::TooDeep);
+        }
+        let hash = value.type_hash();
+        if hash == Vec::HASH {
+            let vec = value.borrow_ref::<Vec>().map_err(|_| Unsafe::Opaque)?;
+            return self.children(addr(&*vec), vec.iter(), depth);
+        }
+        if hash == Option::<Value>::HASH {
+            let opt = value
+                .borrow_ref::<Option<Value>>()
+                .map_err(|_| Unsafe::Opaque)?;
+            return self.children(addr(&*opt), opt.iter(), depth);
+        }
+        if hash == Result::<Value, Value>::HASH {
+            if self.walk == Walk::Serde {
+                return Ok(());
+            }
+            let res = value
+                .borrow_ref::<Result<Value, Value>>()
+                .map_err(|_| Unsafe::Opaque)?;
+            let inner = match &*res {
+                Ok(v) | Err(v) => v,
+            };
+            return self.children(addr(&*res), std::iter::once(inner), depth);
+        }
+        let leaf = [RuneString::HASH, Bytes::HASH, Function::HASH].contains(&hash)
+            || hash == super::failure::Error::HASH
+            || super::process_module::leaf_types().contains(&hash)
+            || super::http_module::leaf_types().contains(&hash);
+        if leaf {
+            return Ok(());
+        }
+        match value.as_type_value().map_err(|_| Unsafe::Opaque)? {
+            TypeValue::Unit | TypeValue::NotTypedInline(_) | TypeValue::EmptyStruct(_) => Ok(()),
+            TypeValue::Tuple(t) => self.children(addr::<OwnedTuple>(&t), t.iter(), depth),
+            TypeValue::Object(o) => self.children(addr::<Object>(&o), o.values(), depth),
+            TypeValue::Struct(_) | TypeValue::TupleStruct(_) if self.walk == Walk::Serde => Ok(()),
+            TypeValue::Struct(s) => {
+                self.children(s.data().as_ptr() as usize, s.data().iter(), depth)
+            }
+            TypeValue::TupleStruct(s) => {
+                self.children(s.data().as_ptr() as usize, s.data().iter(), depth)
+            }
+            // serde refuses any other native value without looking in.
+            _ if self.walk == Walk::Serde => Ok(()),
+            _ => Err(Unsafe::Opaque),
+        }
+    }
+
+    fn children<'v>(
+        &mut self,
+        at: usize,
+        items: impl Iterator<Item = &'v Value>,
+        depth: usize,
+    ) -> Result<(), Unsafe> {
+        if !self.path.insert(at) {
+            return Err(Unsafe::Cyclic);
+        }
+        for item in items {
+            self.visit(item, depth + 1)?;
+        }
+        self.path.remove(&at);
+        Ok(())
+    }
+}
+
+fn addr<T: ?Sized>(r: &T) -> usize {
+    r as *const T as *const () as usize
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn vec(items: std::vec::Vec<Value>) -> Value {
+        let mut v = rune::alloc::Vec::new();
+        for i in items {
+            v.try_push(i).unwrap();
+        }
+        Value::vec(v).unwrap()
+    }
+
+    #[test]
+    fn a_cycle_is_refused_not_walked() {
+        let v = vec(vec![]);
+        v.borrow_mut::<Vec>().unwrap().push(v.clone()).unwrap();
+        let err = to_json(&v).unwrap_err();
+        assert!(err.contains("cyclic"), "{err}");
+        let err = render_return(v.clone(), |_| unreachable!("never debug-walked")).unwrap_err();
+        assert!(err.contains("cyclic"), "{err}");
+        // Break it, or the test leaks the pair.
+        v.borrow_mut::<Vec>().unwrap().clear();
+    }
+
+    #[test]
+    fn depth_and_sharing_are_bounded() {
+        let mut v = rune::to_value(1i64).unwrap();
+        for _ in 0..=MAX_DEPTH {
+            v = vec(vec![v]);
+        }
+        assert!(to_json(&v).unwrap_err().contains("deeper than 128"));
+        // 2^25 leaves from 25 shared levels: refused, not expanded.
+        let mut v = rune::to_value(1i64).unwrap();
+        for _ in 0..25 {
+            v = vec(vec![v.clone(), v]);
+        }
+        assert!(to_json(&v).unwrap_err().contains("more than"));
+        // A shared value that is no cycle is fine.
+        let a = vec(vec![rune::to_value(1i64).unwrap()]);
+        let b = vec(vec![a.clone(), a]);
+        assert_eq!(to_json(&b).unwrap(), serde_json::json!([[1], [1]]));
     }
 }

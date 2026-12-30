@@ -31,7 +31,9 @@ pub(super) fn compile(ctx: &Context, script: &str, skills: &str) -> Result<Compi
     let mut diagnostics = Diagnostics::without_warnings();
     let mut options = Options::default();
     options.script(true);
+    let mut loader = OneFile;
     let unit = rune::prepare(&mut sources)
+        .with_source_loader(&mut loader)
         .with_context(ctx)
         .with_diagnostics(&mut diagnostics)
         .with_options(&options)
@@ -42,6 +44,25 @@ pub(super) fn compile(ctx: &Context, script: &str, skills: &str) -> Result<Compi
             sources,
         }),
         Ok(_) | Err(_) => Err(render(&diagnostics, &sources)),
+    }
+}
+
+/// A script is one file (ADR-0228): `mod name;` loads nothing, whatever
+/// the source's path — refused here, never left to Rune's filesystem
+/// loader.
+struct OneFile;
+
+impl rune::compile::SourceLoader for OneFile {
+    fn load(
+        &mut self,
+        _root: &rune::alloc::path::Path,
+        item: &rune::Item,
+        span: &dyn rune::ast::Spanned,
+    ) -> rune::compile::Result<Source> {
+        Err(rune::compile::Error::msg(
+            span,
+            format!("`mod {item};` is not supported: a script is one file"),
+        ))
     }
 }
 
@@ -64,5 +85,21 @@ pub(super) fn render_vm_error(error: &rune::runtime::VmError, sources: &Sources)
             .trim_end()
             .to_string(),
         Err(_) => error.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rune::compile::SourceLoader;
+
+    /// The loader refuses outright, whatever it is asked for: a source with
+    /// a path never reaches the filesystem.
+    #[test]
+    fn the_loader_never_loads() {
+        let item = rune::ItemBuf::with_item(["other"]).unwrap();
+        let root = rune::alloc::path::Path::new("/tmp/x.rn");
+        let span = rune::ast::Span::new(0, 1);
+        let err = super::OneFile.load(root, &item, &span).unwrap_err();
+        assert!(err.to_string().contains("a script is one file"), "{err}");
     }
 }

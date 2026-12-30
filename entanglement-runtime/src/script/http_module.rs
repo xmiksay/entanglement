@@ -15,6 +15,7 @@ use rune::runtime::{Bytes, Value};
 use rune::{Any, ContextError, Module};
 
 use super::bridge::Bridge;
+use super::failure::Error;
 use crate::tool_names::HTTP_TOOL;
 
 /// `http::Client` — stateless: every request goes through the `http` tool.
@@ -78,6 +79,12 @@ impl RequestBuilder {
 #[rune(item = ::http)]
 struct Response {
     body: String,
+}
+
+/// This module's types: they hold no script value (`super::value`).
+pub(super) fn leaf_types() -> [rune::Hash; 3] {
+    use rune::runtime::TypeHash;
+    [Client::HASH, RequestBuilder::HASH, Response::HASH]
 }
 
 pub(super) fn module(bridge: Bridge) -> Result<Module, ContextError> {
@@ -153,13 +160,13 @@ pub(super) fn module(bridge: Bridge) -> Result<Module, ContextError> {
         .build_associated::<RequestBuilder>()?;
 
     module
-        .function("text", |r: Response| async move { Ok::<_, String>(r.body) })
+        .function("text", |r: Response| async move { Ok::<_, Error>(r.body) })
         .build_associated::<Response>()?;
     module
         .function("json", |r: Response| async move {
             let json: serde_json::Value = serde_json::from_str(&r.body)
-                .map_err(|e| format!("http: the response is not JSON: {e}"))?;
-            super::value::from_json(&json)
+                .map_err(|e| Error::invalid(format!("http: the response is not JSON: {e}")))?;
+            super::value::from_json(&json).map_err(Error::invalid)
         })
         .build_associated::<Response>()?;
     Ok(module)
@@ -169,11 +176,11 @@ pub(super) fn module(bridge: Bridge) -> Result<Module, ContextError> {
 fn send(
     bridge: &Bridge,
     rb: RequestBuilder,
-) -> impl std::future::Future<Output = Result<Response, String>> {
-    let input = rb.input();
+) -> impl std::future::Future<Output = Result<Response, Error>> {
+    let input = rb.input().map_err(Error::invalid);
     let bridge = bridge.clone();
     async move {
-        let body = bridge.call(HTTP_TOOL, None, input?).await?;
+        let body = bridge.call(HTTP_TOOL, None, input?, None).await?;
         Ok(Response { body })
     }
 }

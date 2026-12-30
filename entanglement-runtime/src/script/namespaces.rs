@@ -23,6 +23,7 @@ use crate::skills::SkillRegistry;
 use crate::tool_runner::Dispatcher;
 
 use super::bridge::Bridge;
+use super::failure::Error;
 use super::value::to_json;
 
 /// One MCP tool a script may call.
@@ -226,17 +227,17 @@ fn call(
     path: String,
     args: Value,
     wrap: impl FnOnce(serde_json::Value) -> serde_json::Value,
-) -> impl Future<Output = Result<String, String>> {
+) -> impl Future<Output = Result<String, Error>> {
     let input = match to_json(&args) {
         Ok(serde_json::Value::Object(map)) => Ok(wrap(serde_json::Value::Object(map))),
         Ok(serde_json::Value::Null) => Ok(wrap(serde_json::json!({}))),
-        Ok(_) => Err(format!(
+        Ok(_) => Err(Error::invalid(format!(
             "{path}: pass the arguments as a map, #{{name: value}}"
-        )),
-        Err(e) => Err(format!("{path}: arguments are {e}")),
+        ))),
+        Err(e) => Err(Error::invalid(format!("{path}: arguments are {e}"))),
     };
     let (bridge, tool) = (bridge.clone(), tool.to_string());
-    async move { bridge.call(&tool, Some(path), input?).await }
+    async move { bridge.call(&tool, Some(path), input?, None).await }
 }
 
 /// The skill libs `script` calls as one `skill` module source, appended to
@@ -248,7 +249,7 @@ fn call(
 /// fail every script. A lib that calls another skill gets
 /// `use crate::skill;` — inside `skill::<ns>` a bare `skill::other::f()`
 /// would otherwise resolve relative to the lib.
-pub(super) fn skill_source(skills: &SkillRegistry, script: &str) -> String {
+pub(super) fn skill_source(skills: &SkillRegistry, called: &BTreeSet<String>) -> String {
     let with_lib: Vec<String> = skills
         .iter()
         .filter(|s| s.lib.is_some())
@@ -257,7 +258,6 @@ pub(super) fn skill_source(skills: &SkillRegistry, script: &str) -> String {
     if with_lib.is_empty() {
         return String::new();
     }
-    let called = super::mcp_launch::references(script, skills).skills;
     let plan = plan_skills(&with_lib);
     let mut out = String::new();
     for skill in skills.iter() {
@@ -265,7 +265,7 @@ pub(super) fn skill_source(skills: &SkillRegistry, script: &str) -> String {
         match &plan[&skill.name] {
             ScriptName::Path(ns) => {
                 let id = ns.trim_start_matches("skill::");
-                if !called.contains(id) {
+                if !called.contains(id) && !called.contains(super::mcp_launch::ANY) {
                     continue;
                 }
                 let uses = if lib.source.contains("skill::") {

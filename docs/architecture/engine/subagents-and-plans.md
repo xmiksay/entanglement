@@ -283,9 +283,9 @@ run has **no** filesystem/network/process/env access, no module loading and
 no `eval`. It is bounded per run by an instruction budget and a memory limit
 (`ScriptLimits`, default 10M instructions / 64 MiB, set by the embedder) and
 a wall-clock timeout (default 5 s, max 30 s) that pauses while a nested
-call's card waits on a human. `print`/`println` are captured; the
-last-expression value is serialized as JSON, the whole output bounded to the
-§8 32 KiB cap.
+call's card waits on a human. The result is the last-expression value
+serialized as JSON, or one error message — never `print`/`println` output
+(#1019) — bounded to the §8 32 KiB cap.
 
 Every capability is a module whose async functions the script `.await`s —
 `http`, `process`, the generated `mcp::`/`skill::`/host namespaces and each

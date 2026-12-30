@@ -55,19 +55,26 @@ async fn a_wrong_argument_type_and_a_failed_call_are_errs() {
     let h = with(&[("fetch", binding("docs::fetch", &[("path", ScriptArg::Str)]))]);
     let ran = h
         .run(
-            r#"match docs::fetch(1).await { Ok(_) => "ran", Err(e) => e }"#,
+            r#"match docs::fetch(1).await { Ok(_) => "ran", Err(e) => [e.code, e.message] }"#,
             |_, _| Ok(String::new()),
         )
         .await;
-    assert!(ran.result.unwrap().contains("`path` must be a string"));
+    let out = ran.result.unwrap();
+    assert!(out.starts_with(r#"["invalid","#), "{out}");
+    assert!(out.contains("`path` must be a string"), "{out}");
     assert!(ran.calls.is_empty(), "a bad call never reaches the seam");
     let ran = h
         .run(
-            r#"match docs::fetch("a").await { Ok(_) => "ran", Err(e) => e }"#,
-            |_, _| Err("denied".into()),
+            r#"match docs::fetch("a").await { Ok(_) => "ran", Err(e) => [e.code, `${e}`] }"#,
+            |_, _| Err("it broke".into()),
         )
         .await;
-    assert_eq!(ran.result.unwrap(), r#""denied""#);
+    assert_eq!(ran.result.unwrap(), r#"["tool_error","it broke"]"#);
+    // Uncaught, the run's error is the message.
+    let ran = h
+        .run(r#"docs::fetch("a").await?"#, |_, _| Err("it broke".into()))
+        .await;
+    assert_eq!(ran.result.unwrap_err(), "it broke");
 }
 
 /// A `json` binding resolves to the parsed reply; a non-JSON reply is an Err.
@@ -147,7 +154,7 @@ async fn a_failed_request_is_an_err() {
     };
     let ran = h
         .run(
-            r#"match http::get("https://a.io").await { Ok(_) => "ok", Err(e) => e }"#,
+            r#"match http::get("https://a.io").await { Ok(_) => "ok", Err(e) => e.message }"#,
             |_, _| Err("HTTP 404 from https://a.io/".into()),
         )
         .await;
@@ -288,7 +295,6 @@ async fn process_command_runs_the_command_tool() {
                 command_key: "command",
                 workdir_key: Some("workdir"),
                 budget_key: None,
-                split_output: None,
             },
         )),
         ..Harness::default()

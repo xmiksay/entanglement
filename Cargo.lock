@@ -688,6 +688,7 @@ dependencies = [
  "sha2",
  "tempfile",
  "tokio",
+ "toml",
  "tracing",
 ]
 
@@ -2195,9 +2196,7 @@ dependencies = [
  "base64 0.22.1",
  "nanorand",
  "rune",
- "serde_json",
  "tokio",
- "toml",
 ]
 
 [[package]]

@@ -3,9 +3,59 @@
 
 use std::time::Duration;
 
+use entanglement_core::SessionId;
 use tokio::sync::oneshot;
 
+use super::PendingDecisions;
 use crate::seam::Decision;
+
+/// A park's receiver, armed until its wait ends: dropped armed — the
+/// waiting future itself dropped — it closes the receiver and takes its
+/// own entry (`(session, request_id)` exactly, only while closed, so a card
+/// a re-offer put under the key stays), reporting it `Stopped`.
+pub(super) struct ParkGuard<'a> {
+    pending: &'a PendingDecisions,
+    session: &'a SessionId,
+    request_id: &'a str,
+    rx: oneshot::Receiver<Decision>,
+    armed: bool,
+}
+
+impl<'a> ParkGuard<'a> {
+    pub(super) fn new(
+        pending: &'a PendingDecisions,
+        session: &'a SessionId,
+        request_id: &'a str,
+        rx: oneshot::Receiver<Decision>,
+    ) -> Self {
+        Self {
+            pending,
+            session,
+            request_id,
+            rx,
+            armed: true,
+        }
+    }
+
+    pub(super) fn rx(&mut self) -> &mut oneshot::Receiver<Decision> {
+        &mut self.rx
+    }
+
+    /// The wait ended on its own: the caller owns what follows.
+    pub(super) fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for ParkGuard<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            // Closed first: `forget` only ever takes a waiter that is gone.
+            self.rx.close();
+            self.pending.abandon(self.session, self.request_id);
+        }
+    }
+}
 
 /// Await a registered waiter's decision. A dropped sender — the router resolved a
 /// `Stop`, a re-register superseded this waiter, or the whole executor stopped —

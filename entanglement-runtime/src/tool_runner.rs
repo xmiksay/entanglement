@@ -69,7 +69,9 @@ use crate::run_limits;
 // bridge; `resolve_effective` lives in `dispatch::grade`.
 mod dispatch;
 pub(crate) use dispatch::grade::resolve_effective;
-pub(crate) use dispatch::{grade::grant_key, Call, Dispatcher, Outcome, Posture, ScriptCall, Via};
+pub(crate) use dispatch::{
+    grade::grant_key, Call, Declined, Dispatcher, Outcome, Posture, ScriptCall, Via,
+};
 
 /// Lock the executor's per-session mode map. It holds plain values, valid
 /// whatever a panicking holder did, so a poisoned lock is read through.

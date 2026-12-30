@@ -15,24 +15,25 @@ use crate::tool_runner::Dispatcher;
 
 use super::namespaces::McpView;
 
-/// Connect the session's scope servers `script` (and the skill libs it
-/// calls) reaches through `mcp::<server>`, giving up after `budget`. Best
-/// effort: a server that fails stays unconnected and its calls get
-/// [`explain_missing`]'s hint.
+/// Connect the session's scope servers a script (and the skill libs it
+/// calls) reaches through `mcp::<server>` — `wanted`, its
+/// [`References::mcp`] — giving up after `budget`. Best effort: a server
+/// that fails stays unconnected and its calls get [`explain_missing`]'s
+/// hint.
 pub(super) async fn connect_referenced(
     d: &Dispatcher,
-    script: &str,
-    skills: &SkillRegistry,
+    wanted: &BTreeSet<String>,
     budget: Duration,
 ) {
     let Some(scopes) = &d.mcp_scopes else {
         return;
     };
-    let wanted = referenced_mcp(script, skills);
     if wanted.is_empty() {
         return;
     }
-    let connect = scopes.connect_picked(&d.session, |name| wanted.contains(&script_ident(name)));
+    let connect = scopes.connect_picked(&d.session, |name| {
+        wanted.contains(ANY) || wanted.contains(&script_ident(name))
+    });
     match tokio::time::timeout(budget, connect).await {
         Ok(failures) => {
             for (server, e) in failures {
@@ -43,13 +44,10 @@ pub(super) async fn connect_referenced(
     }
 }
 
-/// The `mcp::<segment>` segments `script` names, following its
-/// `skill::<skill>` calls into those skills' libs (and theirs).
-fn referenced_mcp(script: &str, skills: &SkillRegistry) -> BTreeSet<String> {
-    references(script, skills).mcp
-}
+/// The segment a glob import (`use mcp::*`) stands for: every one.
+pub(super) const ANY: &str = "*";
 
-/// What a script's text reaches: segments, not names.
+/// What a script's text reaches: segments, not names ([`ANY`] for a glob).
 #[derive(Debug, Default)]
 pub(super) struct References {
     /// The `skill::<segment>`s it calls, through the libs it calls too.
@@ -73,7 +71,7 @@ pub(super) fn references(script: &str, skills: &SkillRegistry) -> References {
             }
             let libs = skills
                 .iter()
-                .filter(|s| script_ident(&s.name) == seg)
+                .filter(|s| seg == ANY || script_ident(&s.name) == seg)
                 .filter_map(|s| s.lib.as_ref());
             texts.extend(libs.map(|lib| lib.source.clone()));
         }
@@ -81,18 +79,89 @@ pub(super) fn references(script: &str, skills: &SkillRegistry) -> References {
     found
 }
 
-/// Every identifier following `<ns>::` in `text`, where `ns` starts a path.
+fn is_ident(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_'
+}
+
+/// Every segment following `<ns>::` in `text`, where `ns` (or a name a
+/// `use <ns> as <alias>` gave it) starts a path — a `use` group's members
+/// too (`use skill::{a, b as c}`), and [`ANY`] for a glob (`<ns>::*`).
 fn segments<'a>(text: &'a str, ns: &str) -> Vec<&'a str> {
-    let pat = format!("{ns}::");
-    let is_ident = |c: char| c.is_ascii_alphanumeric() || c == '_';
-    text.match_indices(&pat)
-        .filter(|(at, _)| !text[..*at].ends_with(is_ident))
-        .filter_map(|(at, m)| {
-            let rest = &text[at + m.len()..];
-            let end = rest.find(|c: char| !is_ident(c)).unwrap_or(rest.len());
-            (end > 0).then(|| &rest[..end])
-        })
-        .collect()
+    let mut roots = vec![ns.to_string()];
+    roots.extend(aliases(text, ns));
+    let mut out = Vec::new();
+    for root in &roots {
+        let pat = format!("{root}::");
+        for (at, m) in text.match_indices(&pat) {
+            if text[..at].ends_with(is_ident) {
+                continue;
+            }
+            let rest = text[at + m.len()..].trim_start();
+            if rest.starts_with('*') {
+                out.push(ANY);
+            } else if let Some(group) = rest.strip_prefix('{') {
+                out.extend(group_heads(group));
+            } else if let Some(seg) = leading_ident(rest) {
+                out.push(seg);
+            }
+        }
+    }
+    out
+}
+
+/// The leading identifier of `text`, if it starts with one.
+fn leading_ident(text: &str) -> Option<&str> {
+    let end = text.find(|c: char| !is_ident(c)).unwrap_or(text.len());
+    (end > 0).then(|| &text[..end])
+}
+
+/// The first segment of each member of a `use` group whose `{` has been
+/// consumed: `a, b::c, d as e }` → `a`, `b`, `d`; a member `*` → [`ANY`].
+fn group_heads(group: &str) -> Vec<&str> {
+    let mut depth = 0usize;
+    let mut start = 0;
+    let mut heads = Vec::new();
+    for (i, c) in group.char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' if depth == 0 => {
+                heads.extend(member_head(&group[start..i]));
+                return heads;
+            }
+            '}' => depth -= 1,
+            ',' if depth == 0 => {
+                heads.extend(member_head(&group[start..i]));
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    heads
+}
+
+fn member_head(member: &str) -> Option<&str> {
+    let member = member.trim_start();
+    if member.starts_with('*') {
+        return Some(ANY);
+    }
+    leading_ident(member)
+}
+
+/// The names `use <ns> as <alias>;` binds `ns` to in `text`.
+fn aliases(text: &str, ns: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for (at, _) in text.match_indices("use ") {
+        if text[..at].ends_with(is_ident) {
+            continue;
+        }
+        let mut words = text[at + 4..].split_whitespace();
+        if words.next() == Some(ns) && words.next() == Some("as") {
+            if let Some(alias) = words.next().and_then(leading_ident) {
+                out.push(alias.to_string());
+            }
+        }
+    }
+    out
 }
 
 /// `err` with a hint appended when it names a missing `mcp::<segment>`
@@ -142,6 +211,24 @@ mod tests {
         }
     }
 
+    /// #1019: a grouped, aliased or glob `use` reaches what it names.
+    #[test]
+    fn use_trees_count_as_references() {
+        let text = "use skill::{git_tools, kb as k, nested::{x}};\nuse mcp::{gh};";
+        assert_eq!(segments(text, "skill"), ["git_tools", "kb", "nested"]);
+        assert_eq!(segments(text, "mcp"), ["gh"]);
+        assert_eq!(segments("use mcp::*;", "mcp"), [ANY]);
+        assert_eq!(segments("use skill::{a, *};", "skill"), ["a", ANY]);
+        let aliased = "use mcp as m;\nm::docs::read(#{}).await";
+        assert_eq!(segments(aliased, "mcp"), ["docs"]);
+        let mut skills = SkillRegistry::default();
+        skills.insert(skill("kb", "pub fn g() { mcp::docs::read(#{}) }"));
+        let found = references("use skill::{kb};\nkb::g()", &skills);
+        assert!(found.mcp.contains("docs"), "{found:?}");
+        let found = references("use skill::*;", &skills);
+        assert!(found.mcp.contains("docs"), "{found:?}");
+    }
+
     #[test]
     fn segments_take_path_starts_only() {
         let text = "mcp::gh::search(); xmcp::no::x(); a.mcp::nope; mcp::my_kb::read(); mcp::";
@@ -162,7 +249,7 @@ mod tests {
             "pub fn g() { mcp::docs::read(#{}) + skill::git_tools::f() }",
         ));
         skills.insert(skill("unused", "pub fn h() { mcp::other::x(#{}) }"));
-        let found = referenced_mcp("skill::git_tools::f() + mcp::a_b::t(#{})", &skills);
+        let found = references("skill::git_tools::f() + mcp::a_b::t(#{})", &skills).mcp;
         let found: Vec<&str> = found.iter().map(String::as_str).collect();
         assert_eq!(found, ["a_b", "docs", "gh"]);
     }

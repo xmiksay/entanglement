@@ -1,5 +1,5 @@
-//! Composing a script's tool output: captured prints plus the rendered
-//! return value or error.
+//! Composing a script's tool output: the rendered return value or error —
+//! a run's only two outcomes (#1019: `print` output is not part of it).
 
 use crate::output::truncate_head_tail;
 use crate::tools::ToolRegistry;
@@ -7,26 +7,16 @@ use crate::tools::ToolRegistry;
 use super::engine::Ended;
 use super::spec;
 
-/// Compose the tool output: captured `print` text, then the return value
-/// (or the error), bounded to [`crate::output::MAX_OUTPUT_BYTES`] with a
-/// head+tail split (#622) — the return value/error is the load-bearing part
-/// at the end.
-pub(super) fn format_output(prints: String, ended: Ended, tools: &ToolRegistry) -> (String, bool) {
-    let mut out = String::new();
-    if !prints.is_empty() {
-        out.push_str(&prints);
-        if !prints.ends_with('\n') {
-            out.push('\n');
-        }
-    }
+/// Compose the tool output: the return value (or the error), bounded to
+/// [`crate::output::MAX_OUTPUT_BYTES`] with a head+tail split (#622).
+pub(super) fn format_output(ended: Ended, tools: &ToolRegistry) -> (String, bool) {
     let (line, is_error) = result_line(ended, tools);
-    out.push_str(&line);
-    (truncate_head_tail(out), is_error)
+    (truncate_head_tail(line), is_error)
 }
 
 /// The final `=> <value>` / `script error: …` line for a run — shared by the
-/// blocking composition above and the background path (#637), which streams
-/// prints as they happen and appends only this line at finish.
+/// blocking composition above and the background path (#637), whose final
+/// poll carries it.
 ///
 /// A script that named a function or module the context does not bind gets
 /// the binding reference for `tools` appended: that is the "guessed the

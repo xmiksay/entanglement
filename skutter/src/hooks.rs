@@ -41,6 +41,7 @@ mod invoke;
 mod lifecycle;
 mod post_tool;
 mod resolver;
+mod retired;
 
 use invoke::invoke;
 #[cfg(test)]
@@ -145,7 +146,10 @@ impl Hooks {
         if section.is_null() {
             return Ok(Self::default());
         }
-        serde_yaml::from_value(section.clone()).context("parsing config.yml `hooks:`")
+        let hooks: Self =
+            serde_yaml::from_value(section.clone()).context("parsing config.yml `hooks:`")?;
+        retired::reject(&hooks)?;
+        Ok(hooks)
     }
 
     /// Whether any lifecycle point has a registered command.

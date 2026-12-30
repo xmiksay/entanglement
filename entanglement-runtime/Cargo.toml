@@ -54,11 +54,13 @@ async-trait = { workspace = true }
 sha2 = { workspace = true }
 # The `script` tool's engine (#1019): Rune's async VM, native, no feature
 # gate — pure Rust, so it stays lean-build/cross-compile clean. The safe
-# `rune-modules` (json, toml, time, rand, base64) are the script std extras;
-# the IO ones (fs, process, http) stay off — seam-routed equivalents replace
-# them.
+# `rune-modules` (time, rand, base64) are the script std extras; their
+# json/toml serialize unguarded (a cyclic value overflows the stack), so
+# `script::formats` provides those over serde_json/`toml`. The IO ones (fs,
+# process, http) stay off — seam-routed equivalents replace them.
 rune = { workspace = true }
-rune-modules = { workspace = true, features = ["json", "toml", "time", "rand", "base64"] }
+rune-modules = { workspace = true, features = ["time", "rand", "base64"] }
+toml = { workspace = true }
 # The debounced file-watch primitive (`watch`, #329) behind `plan_watch`.
 # Pure-Rust/inotify, no transport deps — rides in the lean library.
 notify = { workspace = true }

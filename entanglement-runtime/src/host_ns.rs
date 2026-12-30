@@ -115,8 +115,9 @@ pub enum ScriptArg {
 /// shell-quoted into one command line under [`command_key`](Self::command_key),
 /// and resolves to `Ok(Output)` (`status.code()`/`status.success()`,
 /// `stdout`, `stderr`) whatever the exit code, or `Err` when the call was
-/// refused. How the tool's one text splits into those parts is the tool's
-/// to say ([`split_output`](Self::split_output)).
+/// refused. `stdout`/`stderr` are the tool's
+/// [`ToolRun::streams`][crate::tools::ToolRun::streams] when it reports
+/// them, else its whole text is `stdout`.
 #[derive(Debug, Clone, Copy)]
 pub struct ScriptCommand {
     /// The input key the command line goes into (`command`).
@@ -125,17 +126,4 @@ pub struct ScriptCommand {
     pub workdir_key: Option<&'static str>,
     /// As [`ScriptBinding::budget_key`].
     pub budget_key: Option<&'static str>,
-    /// Split the tool's text (and its structured exit code) into the
-    /// command's parts. `None`: the whole text is `stdout`, `stderr` is
-    /// empty, the code is the structured one.
-    pub split_output: Option<fn(text: &str, exit_code: Option<i32>) -> CommandOutput>,
-}
-
-/// A command's output as a script's `process` module reports it.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct CommandOutput {
-    /// The exit code; `None` when the command was killed or never exited.
-    pub code: Option<i32>,
-    pub stdout: String,
-    pub stderr: String,
 }

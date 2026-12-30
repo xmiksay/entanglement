@@ -28,7 +28,7 @@ use crate::capability::Capability;
 use crate::http_gate::{HttpGate, HttpHop};
 use crate::policy::Grade;
 use crate::tool_names::HTTP_TOOL;
-use crate::tools::{text_parts, ArgKind, PermissionScope, Tool};
+use crate::tools::{text_parts, ArgKind, CallGrading, PermissionScope, Tool};
 
 /// Headers a script may not set: the credential carriers only `http_auth`
 /// may fill, and the host overrides that would let a request matched (and
@@ -77,6 +77,23 @@ impl Tool for HttpTool {
 
     fn capabilities(&self) -> &'static [Capability] {
         &[Capability::Exec]
+    }
+
+    /// #1019: graded by its method — `GET`/`HEAD` as a read, any other as
+    /// a write — so a read-only mode lets a script fetch but not post. An
+    /// input with no readable method keeps the tool's own `exec`.
+    fn call_grading(&self, input: &str) -> Option<CallGrading> {
+        let value: serde_json::Value = serde_json::from_str(input).ok()?;
+        let method =
+            entanglement_core::web_fetch::parse_method(value.get("method")?.as_str()?).ok()?;
+        let capabilities: &'static [Capability] = match method.as_str() {
+            "GET" | "HEAD" => &[Capability::Read],
+            _ => &[Capability::Write],
+        };
+        Some(CallGrading {
+            name: HTTP_TOOL.to_string(),
+            capabilities,
+        })
     }
 
     /// ADR-0227: `{METHOD} {url}`, so a rule can allow reads only —
@@ -360,3 +377,39 @@ async fn check_hop(method: String, url: String) -> Result<()> {
 #[cfg(test)]
 #[path = "http_tool_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod grading_tests {
+    use super::*;
+
+    /// #1019: `GET`/`HEAD` grade as a read, every other method as a write,
+    /// under the tool's own name; no readable method keeps `exec`.
+    #[test]
+    fn the_method_picks_the_graded_capability() {
+        let t = tool();
+        for (method, cap) in [
+            ("GET", Capability::Read),
+            ("head", Capability::Read),
+            ("POST", Capability::Write),
+            ("PUT", Capability::Write),
+            ("PATCH", Capability::Write),
+            ("DELETE", Capability::Write),
+        ] {
+            let input = serde_json::json!({"method": method, "url": "https://a.io"}).to_string();
+            let g = t.call_grading(&input).expect(method);
+            assert_eq!(
+                (g.name.as_str(), g.capabilities),
+                ("http", &[cap][..]),
+                "{method}"
+            );
+        }
+        assert!(t
+            .call_grading(r#"{"method":"BREW","url":"https://a.io"}"#)
+            .is_none());
+        assert!(t.call_grading("not json").is_none());
+    }
+
+    fn tool() -> HttpTool {
+        HttpTool::new(Arc::new(crate::http_gate::HttpGate::default())).unwrap()
+    }
+}

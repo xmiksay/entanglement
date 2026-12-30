@@ -20,6 +20,17 @@ pub struct ToolRun {
     /// `isError: true` (#727) — so `content` is the failure text, not an
     /// answer. `false` for every built-in tool, which fails via `Err` instead.
     pub is_error: bool,
+    /// A process's two output streams, apart — what a script's
+    /// `process::Command` reports as `stdout`/`stderr` (#1019). The model
+    /// reads only `content`; `None` for every tool but a process runner.
+    pub streams: Option<Streams>,
+}
+
+/// A process's stdout and stderr, each as the tool bounds it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Streams {
+    pub stdout: String,
+    pub stderr: String,
 }
 
 impl ToolRun {
@@ -56,6 +67,8 @@ pub struct ToolExecution {
     /// The process exit status for a process-running tool (#681, ADR-0186);
     /// `None` for every other tool, an errored dispatch, or a killed process.
     pub exit_code: Option<i32>,
+    /// As [`ToolRun::streams`].
+    pub streams: Option<Streams>,
 }
 
 impl ToolExecution {
@@ -64,6 +77,7 @@ impl ToolExecution {
             content: run.content,
             is_error: run.is_error,
             exit_code: run.exit_code,
+            streams: run.streams,
         }
     }
 
@@ -72,6 +86,7 @@ impl ToolExecution {
             content,
             is_error: true,
             exit_code: None,
+            streams: None,
         }
     }
 }

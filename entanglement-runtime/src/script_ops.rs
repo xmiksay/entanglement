@@ -33,9 +33,7 @@ use entanglement_core::{mint_id, IdKind, SessionId};
 /// keep-the-tail policy as a job's per-stream buffer.
 const MAX_SCRIPT_BUFFER: usize = 256 * 1024;
 /// Append `text` to a script's output `buf`, keeping the tail: the oldest
-/// bytes past [`MAX_SCRIPT_BUFFER`] go, counted in `dropped`. The one bound
-/// on print output, background and foreground alike (#1019) — a script's
-/// prints live outside its memory limit.
+/// bytes past [`MAX_SCRIPT_BUFFER`] go, counted in `dropped`.
 pub(crate) fn push_capped(buf: &mut Vec<u8>, dropped: &mut u64, text: &str) {
     buf.extend_from_slice(text.as_bytes());
     if buf.len() > MAX_SCRIPT_BUFFER {
@@ -121,8 +119,10 @@ pub struct ScriptOp {
 }
 
 impl ScriptOp {
-    /// Stream a chunk of script output (a `print` line, or the final result
-    /// line) into the buffer, waking any parked poll.
+    /// Append a chunk to the poll buffer, waking any parked poll. The
+    /// runtime's own runs write only their final result line
+    /// ([`finish`](Self::finish)): `print` output never reaches a result
+    /// (#1019).
     pub fn append_output(&self, text: &str) {
         {
             let mut st = self.state.lock().expect("script state poisoned");

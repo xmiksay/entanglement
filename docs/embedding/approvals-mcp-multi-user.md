@@ -208,8 +208,9 @@ seam implementations over it. Per seam:
   (`docs::fetch(path).await?`), each marshalled under its input key (a
   trailing `ScriptArg::Map` carries the optional keys); its `doc` line joins
   the `script` spec. Return a `host_ns::ScriptCommand` from
-  `Tool::script_command` to back `process::Command` with your command tool.
-  A wrapping tool must forward both. Bound the sandbox with
+  `Tool::script_command` to back `process::Command` with your command tool
+  (set `ToolRun::streams` from `run_with_meta` so its `Output` has
+  `stdout`/`stderr` apart). A wrapping tool must forward both. Bound the sandbox with
   `EngineBuilder::script_limits(ScriptLimits { instructions, memory })`
   (default 10M / 64 MiB). Details:
   [script surface](../architecture/gates/script-surface.md).

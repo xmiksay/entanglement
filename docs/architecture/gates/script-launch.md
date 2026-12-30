@@ -139,8 +139,8 @@ repository owner's call.
 ### Background runs — [ADR-0185](../../adr/archive/0185-rhai-joins-background-and-poll.md), changed by #1019
 
 `background: true` detaches after the launch and the read and returns a
-handle; `poll` drains print output incrementally and reports the final
-value. Its listing label is `script: <path>`. `kill` through `poll` trips
+handle; `poll` reports the final value or error (never print output,
+#1019). Its listing label is `script: <path>`. `kill` through `poll` trips
 the run's `StopSignal` and drops it at once — including a parked nested card
 and an in-flight call — with `script error: script stopped`; it is no longer
 cooperative. A file write already running finishes on its own task and

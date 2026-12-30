@@ -716,7 +716,7 @@ async fn prompt(holly: &Holly, sid: &SessionId, agent: &str) {
 }
 
 #[tokio::test]
-async fn allow_runs_script_captures_print_and_serializes_return() {
+async fn allow_runs_script_drops_print_and_serializes_return() {
     let dir = TempDir::new("allow");
     let holly = spawn_with_script(
         r#"print("hi"); 6 * 7"#,
@@ -736,8 +736,8 @@ async fn allow_runs_script_captures_print_and_serializes_return() {
     );
     let out = script_output(&events).expect("expected script output");
     assert_eq!(
-        out, "hi\n=> 42",
-        "print capture + serialized return; got {out}"
+        out, "=> 42",
+        "the serialized return alone — print output never reaches it (#1019); got {out}"
     );
 }
 
@@ -1290,15 +1290,11 @@ async fn bash_binding_runs_when_registered_and_allowed() {
 #[tokio::test]
 async fn approving_one_bash_command_does_not_auto_clear_a_different_one() {
     let dir = TempDir::new("bash-fix-a");
-    // `print(...)` (not a returned value) so the raw call output — including
-    // its real newlines — lands in the tool output verbatim; a *returned*
-    // string instead gets JSON-serialized (escaped `\n`), which would make a
-    // line-based assertion on the echoed output meaningless.
     // Custom mode table — `build`'s own `exec` class-allow would otherwise
     // let both calls through with no prompt at all.
     let permission = PermissionProfile::new(Permission::Allow).with("bash", Permission::Ask);
     let holly = spawn_with_script_exec_mode(
-        r#"print(host::bash("echo a").await?); print(host::bash("echo b").await?);"#,
+        r#"[host::bash("echo a").await?, host::bash("echo b").await?]"#,
         &dir.path,
         one_profile("askcall", permission.clone()),
         true,
@@ -1324,7 +1320,7 @@ async fn approving_one_bash_command_does_not_auto_clear_a_different_one() {
     );
     let out = script_output(&events).expect("expected script output");
     assert!(
-        out.lines().any(|l| l == "a") && out.lines().any(|l| l == "b"),
+        out.contains(r#"a\n""#) && out.contains(r#"b\n""#),
         "both calls ran: {out}"
     );
 }
@@ -1386,7 +1382,7 @@ async fn approving_a_bash_command_covers_a_repeat_of_the_same_command() {
     // Custom mode table — see `approving_one_bash_command_does_not_auto_clear_a_different_one`.
     let permission = PermissionProfile::new(Permission::Allow).with("bash", Permission::Ask);
     let holly = spawn_with_script_exec_mode(
-        r#"print(host::bash("echo a").await?); print(host::bash("echo a").await?);"#,
+        r#"[host::bash("echo a").await?, host::bash("echo a").await?]"#,
         &dir.path,
         one_profile("askcall", permission.clone()),
         true,
@@ -1407,9 +1403,8 @@ async fn approving_a_bash_command_covers_a_repeat_of_the_same_command() {
         "the same command line reuses the cached approval"
     );
     let out = script_output(&events).expect("expected script output");
-    assert_eq!(
-        out.lines().filter(|l| *l == "a").count(),
-        2,
+    assert!(
+        out.contains(r#"["[exit 0]\na\n","[exit 0]\na\n"]"#),
         "both calls ran: {out}"
     );
 }
@@ -1646,8 +1641,8 @@ fn spawn_with_script_background(
 
 /// #637, ADR-0185: `background: true` returns an `x-` handle immediately (with
 /// the 120 s default deadline in the notice), the turn completes without the
-/// script's result, and the registry-joined poll drains the streamed prints
-/// plus the final `=> value` line once the script finishes.
+/// script's result, and the registry-joined poll carries the final
+/// `=> value` line once the script finishes — never what it printed (#1019).
 #[tokio::test]
 async fn background_script_returns_a_handle_and_polls_to_completion() {
     let dir = TempDir::new("background");
@@ -1701,7 +1696,7 @@ async fn background_script_returns_a_handle_and_polls_to_completion() {
         finished,
         "script never reached a terminal state; got: {all}"
     );
-    assert!(all.contains("bg-hello"), "streamed print missing: {all}");
+    assert!(!all.contains("bg-hello"), "a print reached the poll: {all}");
     assert!(all.contains("=> 42"), "final result line missing: {all}");
 
     // Ownership scoping (#605 convention): a stranger session sees nothing.

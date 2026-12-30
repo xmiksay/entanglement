@@ -258,3 +258,24 @@ async fn a_misaimed_decision_for_a_gone_waiter_is_no_refusal() {
     );
     assert_eq!(drained(&mut sub), [resolved("s", "g", "Expired")]);
 }
+
+/// A waiter dropped mid-park (a killed background script, an aborted run)
+/// takes its card with it, reported `Stopped` — never left in the map
+/// with no `ApprovalResolved` (ADR-0240).
+#[tokio::test]
+async fn a_dropped_waiter_reports_stopped_and_leaves_nothing() {
+    let (pending, holly, mut sub) = announcing();
+    let s = SessionId::new("s");
+    let rx = park::park_approval(&holly, &pending, card(&s, "k"), "bash");
+    let wait = pending.await_timed(&s, "k", rx, crate::attendance::Expiry::after(None));
+    let cut = tokio::time::timeout(Duration::from_millis(20), wait).await;
+    assert!(cut.is_err(), "nothing answered the card");
+    assert_eq!(
+        drained(&mut sub),
+        [request("s", "k"), resolved("s", "k", "Stopped")]
+    );
+    assert!(pending.lock().waiters.is_empty());
+    // A late decision finds nothing and reports nothing.
+    let _ = pending.resolve(&s, "k", approve());
+    assert!(drained(&mut sub).is_empty());
+}

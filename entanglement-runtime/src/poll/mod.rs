@@ -16,9 +16,10 @@
 //! - a **job** poll ends on new output *or* exit, whichever comes first, and
 //!   returns the incremental delta since the last poll — still destructive,
 //!   still `mem::take` (mirrors `bash_output`'s drain);
-//! - a **script** poll has exactly the job contract — new `print` output or
-//!   finish ends the wait, each read drains the delta, and the terminal poll
-//!   carries the script's final `=> value` / error line;
+//! - a **script** poll has the job contract — new output or finish ends
+//!   the wait, each read drains the delta — and its only output is the
+//!   terminal poll's final `=> value` / error line (a script's `print`
+//!   output never reaches it, #1019);
 //! - a **retained-output** poll never waits (the operation already finished)
 //!   and instead pages the text with `offset`/`tail` — see below;
 //! - an **agent** poll ends only on the child's completion and returns its

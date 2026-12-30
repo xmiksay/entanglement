@@ -25,7 +25,7 @@ mod outcome;
 mod scope;
 pub(crate) use closest::closest_name;
 pub use outcome::text_parts;
-pub use outcome::{ToolExecution, ToolRun};
+pub use outcome::{Streams, ToolExecution, ToolRun};
 pub use scope::{ArgKind, PermissionScope};
 
 /// A single capability the engine can execute on the host.

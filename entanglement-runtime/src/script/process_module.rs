@@ -5,9 +5,9 @@
 //!
 //! `let c = process::Command::new("git"); c.arg("status"); c.output().await`
 //! (or `c.spawn()?.wait_with_output().await`) resolves to `Ok(Output)` with
-//! `status.code()`/`status.success()`, `stdout` and `stderr` — split from
-//! the tool's one text by its [`ScriptCommand::split_output`] (else all of
-//! it is `stdout`). Deviations from `rune-modules`: nothing runs until
+//! `status.code()`/`status.success()`, `stdout` and `stderr` — the
+//! tool's [`crate::tools::ToolRun::streams`] (else its whole text is
+//! `stdout`). Deviations from `rune-modules`: nothing runs until
 //! `output`/`status`/`wait*` is awaited (`spawn` only snapshots the
 //! command), `stdout`/`stderr` are strings (as the tool bounds them), stdio
 //! piping and `kill` do not exist, and `current_dir` is added.
@@ -16,7 +16,9 @@ use rune::runtime::Value;
 use rune::{Any, ContextError, Module};
 
 use super::bridge::Bridge;
-use crate::host_ns::{CommandOutput, ScriptCommand};
+use super::failure::Error;
+use crate::host_ns::ScriptCommand;
+use crate::tools::Streams;
 
 #[derive(Any, Debug, Clone)]
 #[rune(item = ::process)]
@@ -51,6 +53,13 @@ struct Output {
     stderr: String,
 }
 
+/// This module's types: they hold no script value, so a debug walk of one
+/// never recurses (`super::value`).
+pub(super) fn leaf_types() -> [rune::Hash; 4] {
+    use rune::runtime::TypeHash;
+    [Command::HASH, Child::HASH, ExitStatus::HASH, Output::HASH]
+}
+
 /// The `process` module over `tool`.
 pub(super) fn module(
     bridge: Bridge,
@@ -82,9 +91,9 @@ pub(super) fn module(
                 .into_iter()
                 .map(rune::from_value::<String>)
                 .collect::<Result<Vec<_>, _>>()
-                .map_err(|_| "process: every argument must be a string".to_string())?;
+                .map_err(|_| Error::invalid("process: every argument must be a string"))?;
             c.args.extend(args);
-            Ok::<(), String>(())
+            Ok::<(), Error>(())
         })
         .build_associated::<Command>()?;
     module
@@ -94,7 +103,7 @@ pub(super) fn module(
         .build_associated::<Command>()?;
     module
         .function("spawn", |c: &Command| {
-            Ok::<_, String>(Child { command: c.clone() })
+            Ok::<_, Error>(Child { command: c.clone() })
         })
         .build_associated::<Command>()?;
     let run = Runner {
@@ -142,7 +151,7 @@ struct Runner {
 }
 
 impl Runner {
-    fn output(self, command: Command) -> impl std::future::Future<Output = Result<Output, String>> {
+    fn output(self, command: Command) -> impl std::future::Future<Output = Result<Output, Error>> {
         let mut input = serde_json::Map::new();
         input.insert(self.shape.command_key.into(), command_line(&command).into());
         if let Some(dir) = command.dir {
@@ -151,49 +160,57 @@ impl Runner {
                     input.insert(key.into(), dir.into());
                 }
                 None => {
-                    let err = Err("process: this host's command tool takes no current_dir".into());
+                    let err = Err(Error::invalid(
+                        "process: this host's command tool takes no current_dir",
+                    ));
                     return futures_ready(err);
                 }
             }
         }
-        if let Some(key) = self.shape.budget_key {
-            input.insert(key.into(), self.bridge.remaining_secs().into());
-        }
         futures_boxed(async move {
             let ran = self
                 .bridge
-                .run(&self.tool, None, serde_json::Value::Object(input))
+                .run(
+                    &self.tool,
+                    None,
+                    serde_json::Value::Object(input),
+                    self.shape.budget_key,
+                )
                 .await?;
-            let parts = match self.shape.split_output {
-                Some(split) => split(&ran.text, ran.exit_code),
-                None => CommandOutput {
-                    code: ran.exit_code,
-                    stdout: ran.text,
-                    stderr: String::new(),
-                },
-            };
-            let code = parts.code.map(i64::from);
+            // The streams apart when the tool reports them; else its one
+            // text is all `stdout`.
+            let streams = ran.streams.unwrap_or(Streams {
+                stdout: ran.text,
+                stderr: String::new(),
+            });
+            let code = ran.exit_code.map(i64::from);
             Ok(Output {
                 status: ExitStatus {
                     code,
-                    success: !ran.is_error && code.is_none_or(|c| c == 0),
+                    success: success(ran.is_error, code),
                 },
-                stdout: parts.stdout,
-                stderr: parts.stderr,
+                stdout: streams.stdout,
+                stderr: streams.stderr,
             })
         })
     }
 }
 
-type OutputFuture =
-    std::pin::Pin<Box<dyn std::future::Future<Output = Result<Output, String>> + Send>>;
+/// Exit 0 and no tool error. No code — killed at its timeout or by a
+/// signal — is no success, whatever the tool's error flag says.
+fn success(is_error: bool, code: Option<i64>) -> bool {
+    !is_error && code == Some(0)
+}
 
-fn futures_ready(out: Result<Output, String>) -> OutputFuture {
+type OutputFuture =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<Output, Error>> + Send>>;
+
+fn futures_ready(out: Result<Output, Error>) -> OutputFuture {
     Box::pin(std::future::ready(out))
 }
 
 fn futures_boxed(
-    fut: impl std::future::Future<Output = Result<Output, String>> + Send + 'static,
+    fut: impl std::future::Future<Output = Result<Output, Error>> + Send + 'static,
 ) -> OutputFuture {
     Box::pin(fut)
 }
@@ -232,6 +249,14 @@ fn quote_always(word: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_killed_command_is_no_success() {
+        assert!(success(false, Some(0)));
+        assert!(!success(false, None), "killed at its timeout");
+        assert!(!success(false, Some(1)));
+        assert!(!success(true, Some(0)));
+    }
 
     #[test]
     fn words_are_quoted_only_when_they_need_it() {

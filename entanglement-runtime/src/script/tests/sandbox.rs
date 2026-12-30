@@ -1,6 +1,7 @@
 //! The sandbox itself: values, the std and safe modules, the bounds.
 
-use super::{bare, Harness};
+use super::{bare, binding, Harness};
+use crate::host_ns::ScriptArg;
 use crate::script::ScriptLimits;
 
 #[tokio::test]
@@ -159,4 +160,47 @@ async fn the_safe_modules_are_there() {
             .unwrap(),
         "2"
     );
+}
+
+/// #1019: a cyclic or over-deep value never reaches an unguarded walk —
+/// each serializer and the return line refuse it with an `Err` instead of
+/// overflowing the host's stack. (Each script breaks its cycle before it
+/// ends, so the test leaks nothing.)
+#[tokio::test]
+async fn cyclic_and_deep_values_are_refused() {
+    for f in [
+        "json::to_string",
+        "json::to_bytes",
+        "toml::to_string",
+        "yaml::to_string",
+    ] {
+        let script = format!(
+            "let v = []; v.push(v); let r = {f}(v); v.clear(); match r {{ Ok(_) => \"ok\", Err(e) => e }}"
+        );
+        let out = bare(&script).await.unwrap();
+        assert!(out.contains("is cyclic"), "{f}: {out}");
+    }
+    let deep = "let v = 1; for _ in 0..200 { v = [v]; } json::to_string(v)?";
+    let err = bare(deep).await.unwrap_err();
+    assert!(err.contains("nested deeper than 128 levels"), "{err}");
+    // The return line itself: a cycle left in the final value is an error.
+    let err = bare("let v = []; v.push(v); v").await.unwrap_err();
+    assert!(err.contains("is cyclic"), "{err}");
+    // A binding's argument is walked the same way.
+    let h = Harness {
+        tool_bindings: vec![(
+            "fetch".into(),
+            binding("docs::send", &[("doc", ScriptArg::Map)]),
+        )],
+        ..Harness::default()
+    };
+    let ran = h
+        .run(
+            r#"let v = #{}; v["me"] = v; let r = docs::send(v).await; v["me"] = (); r?"#,
+            |_, _| Ok(String::new()),
+        )
+        .await;
+    assert!(ran.calls.is_empty(), "the cyclic call was sent");
+    let err = ran.result.unwrap_err();
+    assert!(err.contains("is cyclic"), "{err}");
 }

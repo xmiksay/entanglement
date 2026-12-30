@@ -110,10 +110,22 @@ pub(crate) enum Via<'a> {
 
 /// What a call came to. `None` from [`Dispatcher::run`] means a `Stop`
 /// unwound it: core cancels the turn on the same Stop, so nothing is owed.
+/// Which gate declined a call — a script's `Err` reports it as its code
+/// (#1019); the model reads only the text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Declined {
+    /// The mode or resolver denied it, or nobody answered its card in time.
+    Denied,
+    /// A human rejected its card.
+    Rejected,
+    /// No such tool for this caller, or its input failed validation.
+    Invalid,
+}
+
 pub(crate) enum Outcome {
     /// A gate declined it (mode deny,
     /// rejection, unknown tool, unreachable from a script…) — it never ran.
-    Refused(String),
+    Refused(Declined, String),
     /// A script's nested call was cut off by the script's budget mid-run: it
     /// started, so whether it took effect is unknown — never "it never ran".
     TimedOut(String),
@@ -123,6 +135,8 @@ pub(crate) enum Outcome {
         is_error: bool,
         duration_ms: Option<u64>,
         exit_code: Option<i32>,
+        /// A process's streams apart, for a script's `process` (#1019).
+        streams: Option<crate::tools::Streams>,
     },
 }
 
@@ -137,6 +151,7 @@ impl Outcome {
             is_error,
             duration_ms: None,
             exit_code: None,
+            streams: None,
         }
     }
 }
@@ -179,7 +194,7 @@ impl Dispatcher {
         let session = self.session.clone();
         match self.run(call, Via::Model).await {
             None => {}
-            Some(Outcome::Refused(text) | Outcome::TimedOut(text)) => {
+            Some(Outcome::Refused(_, text) | Outcome::TimedOut(text)) => {
                 seam::reply(&self.holly, session, request_id, text, true).await;
             }
             Some(Outcome::Ran {
@@ -187,6 +202,7 @@ impl Dispatcher {
                 is_error,
                 duration_ms,
                 exit_code,
+                ..
             }) => {
                 seam::reply_content(
                     &self.holly,

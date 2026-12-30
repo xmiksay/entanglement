@@ -7,11 +7,13 @@
 //! session's mode (ADR-0243).
 
 use std::path::PathBuf;
+use std::time::Duration;
 
-use crate::tool_runner::{Call, Dispatcher, Outcome, ScriptCall, Via};
+use crate::tool_runner::{Call, Declined, Dispatcher, Outcome, ScriptCall, Via};
 
 use super::activity::NestedCalls;
 use super::bridge::{BindingCall, Ran};
+use super::failure::{Code, Error};
 
 /// A run's server of binding calls.
 pub(super) struct Service<'a> {
@@ -27,13 +29,26 @@ impl Service<'_> {
     /// Serve `call`. `false` when a `Stop` unwound its approval park: the
     /// run is over, and no reply is owed to anyone.
     pub(super) async fn serve(&mut self, call: BindingCall) -> bool {
+        // Its future was dropped after it queued the call: nobody waits on
+        // the outcome, so the call never runs.
+        if call.reply.is_closed() {
+            return true;
+        }
         let d = &mut *self.dispatcher;
+        let mut input = call.input;
+        if let (Some(key), serde_json::Value::Object(obj)) = (call.budget_key, &mut input) {
+            // Whole seconds, at least one: a self-bounded call (a shell
+            // `timeout`) ends within what is left of the run now.
+            let left = self.script.clock.remaining().max(Duration::from_secs(1));
+            obj.insert(key.into(), left.as_secs().into());
+        }
+        let input = input.to_string();
         let input = self
             .workdir
             .and_then(|(root, wd)| {
-                crate::path_grading::rewrite(&d.tools, root, Some(wd), &call.tool, &call.input)
+                crate::path_grading::rewrite(&d.tools, root, Some(wd), &call.tool, &input)
             })
-            .unwrap_or(call.input);
+            .unwrap_or(input);
         // Between calls, never mid-call: one already graded as the
         // predecessor finishes as it began (ADR-0238 moves its card).
         if let Some(successor) = d.follow_session(self.script) {
@@ -57,17 +72,20 @@ impl Service<'_> {
         };
         let (result, failed) = match outcome {
             None => return false,
-            Some(Outcome::Refused(why) | Outcome::TimedOut(why)) => (Err(why), true),
+            Some(Outcome::Refused(declined, why)) => (Err(Error::new(code(declined), why)), true),
+            Some(Outcome::TimedOut(why)) => (Err(Error::new(Code::Timeout, why)), true),
             Some(Outcome::Ran {
                 content,
                 is_error,
                 exit_code,
+                streams,
                 ..
             }) => {
                 let ran = Ran {
                     text: entanglement_core::content_text(&content),
                     is_error,
                     exit_code,
+                    streams,
                 };
                 (Ok(ran), is_error)
             }
@@ -75,5 +93,13 @@ impl Service<'_> {
         self.report.end(failed);
         let _ = call.reply.send(result);
         true
+    }
+}
+
+fn code(declined: Declined) -> Code {
+    match declined {
+        Declined::Denied => Code::Denied,
+        Declined::Rejected => Code::Rejected,
+        Declined::Invalid => Code::Invalid,
     }
 }

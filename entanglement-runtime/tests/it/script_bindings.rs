@@ -142,6 +142,37 @@ pub(crate) fn spawn_with_scripts(
     attendance: Attendance,
     scripts: ScriptRegistry,
 ) -> Holly {
+    build(reg, table, calls, limits, attendance, scripts, None)
+}
+
+/// [`spawn`] with the `http` tool (and module) over a default gate.
+pub(crate) fn spawn_with_http(
+    reg: ToolRegistry,
+    table: Arc<ModeTable>,
+    calls: Vec<LlmResponse>,
+) -> Holly {
+    let gate = Arc::new(entanglement_runtime::http_gate::HttpGate::default());
+    let (limits, attendance) = (ScriptLimits::default(), Attendance::new());
+    build(
+        reg,
+        table,
+        calls,
+        limits,
+        attendance,
+        ScriptRegistry::new(),
+        Some(gate),
+    )
+}
+
+fn build(
+    reg: ToolRegistry,
+    table: Arc<ModeTable>,
+    calls: Vec<LlmResponse>,
+    limits: ScriptLimits,
+    attendance: Attendance,
+    scripts: ScriptRegistry,
+    http: Option<Arc<entanglement_runtime::http_gate::HttpGate>>,
+) -> Holly {
     let profiles = crate::agents();
     let calls = Arc::new(calls);
     let cfg = EngineConfig {
@@ -163,7 +194,11 @@ pub(crate) fn spawn_with_scripts(
         PermissionProfile::new(Permission::Allow),
         None,
     ));
-    let _executor = ToolExecutor::builder(&holly, tools)
+    let mut builder = ToolExecutor::builder(&holly, tools);
+    if let Some(gate) = http {
+        builder = builder.http_gate(gate);
+    }
+    let _executor = builder
         .agents(profiles)
         .base(PermissionProfile::new(Permission::Allow))
         .active(Arc::new(Mutex::new(HashMap::new())))

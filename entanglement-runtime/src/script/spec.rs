@@ -50,7 +50,7 @@ Chain calls in ONE script — pass one call's result to the next instead of spen
   let page = mcp::docs::read(#{id: hits[0].id}).await?;
   page
 
-Result: the value of the last expression, as JSON (an Err ends it as an error), with any print/println output above it (a background run streams prints to `poll` as they happen)."#;
+Result: the value of the last expression, as JSON, or the error (an uncaught Err, a limit) — nothing else: print/println output is not returned. A failed call is Err(e): e.code (denied, rejected, invalid, timeout, tool_error) and e.message."#;
 
 /// Every registered tool's bindings a run binds and the reference lists,
 /// path-sorted. A binding a script could not call by its path (not
@@ -170,9 +170,9 @@ pub fn script_spec(tools: &ToolRegistry) -> ToolSpec {
                 "background": {
                     "type": "boolean",
                     "description": "Run detached and return a handle immediately \
-                        instead of the result — join with `poll`, which drains \
-                        print output incrementally and reports the final value; \
-                        kill via poll stops it at once. Default false."
+                        instead of the result — join with `poll`, which reports \
+                        the final value or error; kill via poll stops it at once. \
+                        Default false."
                 }
             },
             "required": []
@@ -239,7 +239,11 @@ mod tests {
                 "spec description never mentions `{name}`"
             );
         }
-        assert!(desc.contains("print"), "print output undocumented");
+        assert!(
+            desc.contains("print/println output is not returned"),
+            "dropped print output undocumented"
+        );
+        assert!(desc.contains("e.code"), "the Err shape undocumented");
         assert!(
             desc.contains("last expression"),
             "return value undocumented"
