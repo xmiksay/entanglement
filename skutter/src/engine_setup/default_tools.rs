@@ -48,6 +48,15 @@ pub(crate) fn register_default_tools(root: std::path::PathBuf, opts: DefaultTool
     tools
 }
 
+/// skutter's `load_skill` description (#1022): the runtime's neutral text
+/// plus how to use a ref here — skutter always advertises `read` and
+/// serves `script`, the same on every session's surface.
+pub(crate) const LOAD_SKILL_DESCRIPTION: &str = "Load a skill's full instructions by name \
+    (list_skills shows them). Returns the skill body with every file path resolved to an \
+    absolute path, plus a list of its supporting files: open one with `read` when the \
+    instructions call for it; run a `.rn` one with `script` {\"path\": ..., \"args\": {...}}. \
+    Deterministic: the skill_name must match a listed skill exactly.";
+
 /// The registry tools `build_setup` adds on top of [`register_default_tools`]
 /// — one helper so the #965 surface proof below registers exactly what
 /// startup does.
@@ -59,7 +68,7 @@ pub(crate) fn register_session_tools(
 ) {
     // `load_skill` is tier-2 progressive disclosure (#115): a registry tool,
     // `Capability::Control` like the other discovery tools (ADR-0226).
-    tools.register(LoadSkillTool::new(skills));
+    tools.register(LoadSkillTool::new(skills).with_description(LOAD_SKILL_DESCRIPTION));
     // `read_raw` and the script-facing search variants (script-only — the
     // `fs::read_to_string` and `host::glob_json`/`host::grep_json` bindings,
     // ADR-0206): present in `tools` for execution (the script bridge
@@ -106,6 +115,17 @@ mod tests {
             .addendum(crate::skills::SCRIPT_ADDENDUM)
             .skill();
         assert_eq!(guide, crate::skills::script_guide());
+    }
+
+    /// #1022: skutter's `load_skill` names the tools it advertises for a
+    /// ref — `read` and `script` — and nothing it lacks.
+    #[test]
+    fn load_skill_names_the_read_and_script_tools_skutter_advertises() {
+        let tools = startup_registry();
+        let spec = tools.spec_for("load_skill").expect("load_skill registered");
+        assert_eq!(spec.description, super::LOAD_SKILL_DESCRIPTION);
+        assert!(spec.description.contains("`read`") && spec.description.contains("`script`"));
+        assert!(tool_names().contains(&"read".to_string()));
     }
 
     fn tool_names() -> Vec<String> {

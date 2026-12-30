@@ -11,7 +11,10 @@ runtime registers no skill itself — an embedder inserts it into its
 `SkillRegistry` (or serves it per session from a `skill_resolver` /
 `session_policy`), and a same-named skill in a higher layer or another
 registry overrides it. With `script(false)` (#1029) an embedder registers
-no guide; `skutter` always serves `script`.
+no guide; `skutter` always serves `script`. The advertised `script` spec
+ends with one fixed pointer, true whether or not a host registers the
+guide: "If list_skills lists a `script` skill, load it for worked examples
+and detail."
 
 ## What it covers — only what the host binds
 
@@ -73,4 +76,10 @@ passes as `build_surface`'s `agent_specs`) and win the surface's dedup; the
 `load_skill` text reaches only the one the executor serves (with a resolver
 or session policy) — a registered `LoadSkillTool` takes
 `with_description(text)`, and `Engine::build` warns when the builder text
-would reach none.
+would reach none. `Engine::build` also warns when `script` is off and a
+registered `LoadSkillTool` is left at `script(true)` — its refs header
+would still point a `.rn` ref at `script` (#1029); it reads the tool's flag
+(a hidden `Tool::points_at_script`), never its description. The TUI tool
+index (`discover::index_rows`) takes the route specs too, so it shows the
+overridden texts. `skutter` registers its `LoadSkillTool` with its own
+description: open a ref with `read`, run a `.rn` one with `script`.

@@ -204,6 +204,17 @@ pub trait Tool: Send + Sync {
     fn script_command(&self) -> Option<crate::host_ns::ScriptCommand> {
         None
     }
+
+    /// Runtime-internal (#1029): whether this tool's output points the
+    /// model at the `script` tool — a [`LoadSkillTool`] at its default
+    /// `script(true)`, so `Engine::build` can warn when the engine serves
+    /// no `script`.
+    ///
+    /// [`LoadSkillTool`]: crate::skills::LoadSkillTool
+    #[doc(hidden)]
+    fn points_at_script(&self) -> bool {
+        false
+    }
 }
 
 /// Per-call grading override returned by [`Tool::call_grading`]: the

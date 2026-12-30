@@ -30,7 +30,7 @@ use crate::tool_names::HTTP_TOOL;
 use crate::tools::ToolRegistry;
 
 /// The guide skill's name — what the `script` tool spec tells the model to
-/// load.
+/// load when `list_skills` lists it.
 pub const GUIDE_SKILL: &str = "script";
 
 const DESCRIPTION: &str = "Long-form guide to the `script` tool: the language, \

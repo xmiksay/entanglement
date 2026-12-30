@@ -127,6 +127,9 @@ impl Tool for LoadSkillTool {
     fn description(&self) -> &str {
         self.description.as_deref().unwrap_or(DESCRIPTION)
     }
+    fn points_at_script(&self) -> bool {
+        self.script
+    }
     fn schema(&self) -> serde_json::Value {
         serde_json::json!({
             "type": "object",
@@ -461,8 +464,9 @@ mod tests {
         );
     }
 
-    /// #1029: with `script` off neither the description nor a skill's
-    /// refs point at running a `.rn` file; the refs are still listed.
+    /// #1029: with `script` off a skill's refs never point at running a
+    /// `.rn` file (the description names no tool either way, #1022); the
+    /// refs are still listed.
     #[test]
     fn without_script_nothing_points_at_a_script_run() {
         let dir = tempfile::tempdir().unwrap();

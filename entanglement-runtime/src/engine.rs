@@ -223,6 +223,15 @@ impl EngineBuilder {
         let served_load_skill = routes
             .iter()
             .any(|s| s.name == crate::tool_names::LOAD_SKILL_TOOL);
+        if !script
+            && !served_load_skill
+            && load_skill_points_at_script(&tools.read().unwrap_or_else(PoisonError::into_inner))
+        {
+            tracing::warn!(
+                "Engine::builder: the script tool is off, but the registered load_skill still \
+                 points a skill's .rn refs at it — build it with LoadSkillTool::script(false)"
+            );
+        }
         if executor.session_skills().load_skill_overridden() && !served_load_skill {
             tracing::warn!(
                 "Engine::builder: load_skill_description applies to the load_skill the \
@@ -282,6 +291,16 @@ impl EngineBuilder {
             persistence,
         })
     }
+}
+
+/// Whether a registered `load_skill` points a skill's `.rn` refs at
+/// `script` — with the tool off, one the executor does not shadow runs as
+/// is, so a [`crate::skills::LoadSkillTool`] left at its default
+/// `script(true)` would name a tool that is not there (#1029).
+fn load_skill_points_at_script(tools: &crate::ToolRegistry) -> bool {
+    tools
+        .get(crate::tool_names::LOAD_SKILL_TOOL)
+        .is_some_and(|t| t.points_at_script())
 }
 
 /// Why the engine-side mode knobs (`mode_ladder`, `modes_preamble`) disagree

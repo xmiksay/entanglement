@@ -2,10 +2,11 @@
 
 `process::Command` has `rune-modules`' shape, backed by one of this host's
 tools: `let c = process::Command::new(program);` then `c.arg(a)`,
-`c.args([..])`, `c.current_dir(dir)`, and `c.output().await` (or
-`c.status().await`, `c.spawn()?.wait_with_output().await`) → `Ok(Output)`
-with `.status.code()` (an `Option`), `.status.success()`, `.stdout` and
-`.stderr`. The command runs **once**, as one call of that tool on the
+`c.args([..])`, `c.current_dir(dir)`, then `c.output().await` (or
+`c.spawn()?.wait_with_output().await`) → `Ok(Output)` with `.status`,
+`.stdout` and `.stderr`; `c.status().await` (or `c.spawn()?.wait().await`)
+→ `Ok(ExitStatus)` alone. An `ExitStatus` has `.code()` (an `Option`) and
+`.success()`. The command runs **once**, as one call of that tool on the
 shell-quoted command line — each argument stays one word, a quote in it is
 data — and is graded exactly like that call. A non-zero exit is still `Ok`.
 

@@ -14,6 +14,7 @@ use entanglement_core::ToolSpec;
 
 use super::bindings::MAX_PARAMS;
 use super::context::LIBRARY_MODULES;
+use super::guide::GUIDE_SKILL;
 use crate::host_ns::{ScriptBinding, ScriptCommand};
 use crate::script_ident::is_ident;
 use crate::tool_names::SCRIPT_TOOL;
@@ -149,7 +150,8 @@ pub fn script_spec(tools: &ToolRegistry) -> ToolSpec {
              asks, the user runs it whole, has each command asked, or rejects \
              it. `args` is bound in the script as `args`, for either kind: \
              {{\"path\": \"scripts/report.rn\", \"args\": {{\"days\": 7}}}}.\n\n{}\n\n\
-             Load the `script` skill for worked examples and detail.",
+             If list_skills lists a `{GUIDE_SKILL}` skill, load it for worked examples \
+             and detail.",
             reference(tools)
         ),
         serde_json::json!({
@@ -258,7 +260,12 @@ mod tests {
             "return value undocumented"
         );
         assert!(desc.contains(".await"), "async bindings undocumented");
-        assert!(desc.contains("`script` skill"), "skill pointer lost");
+        // #1022: true whether or not the host registers the guide skill —
+        // one fixed text, the same on every session's surface.
+        assert!(
+            desc.contains("If list_skills lists a `script` skill, load it"),
+            "skill pointer lost"
+        );
         // #826: without an explicit chained example GLM models call one tool
         // per round even inside a script (ADR-0227).
         assert!(

@@ -179,4 +179,8 @@ async fn the_default_descriptions_are_neutral() {
             assert!(!text.contains(word), "{name} names {word}: {text}");
         }
     }
+    // The `script` spec's guide pointer holds whether or not the host
+    // registers the guide.
+    assert!(description(&surface, "script")
+        .contains("If list_skills lists a `script` skill, load it for worked examples"));
 }

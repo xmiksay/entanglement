@@ -297,3 +297,35 @@ async fn an_argument_is_moved_into_the_call() {
         .await;
     assert_eq!(cloned.result.unwrap(), "1");
 }
+
+/// The `process` section's shapes: `status()`/`wait()` resolve to an
+/// `ExitStatus` alone, `output()`/`wait_with_output()` to an `Output`.
+#[tokio::test]
+async fn status_and_wait_give_an_exit_status_output_gives_an_output() {
+    let h = harness(Vec::new());
+    let statuses = h
+        .run(
+            r#"let s = process::Command::new("true").status().await?;
+let w = process::Command::new("true").spawn()?.wait().await?;
+[s.code().is_none(), s.success(), w.code().is_none(), w.success()]"#,
+            reply,
+        )
+        .await;
+    // The stub's command exits 0.
+    assert_eq!(statuses.result.unwrap(), "[false,true,false,true]");
+    let no_stdout = h
+        .run(
+            r#"process::Command::new("true").status().await?.stdout"#,
+            reply,
+        )
+        .await;
+    assert!(no_stdout.result.is_err(), "{:?}", no_stdout.result);
+    let output = h
+        .run(
+            r#"let o = process::Command::new("true").spawn()?.wait_with_output().await?;
+o.stdout"#,
+            reply,
+        )
+        .await;
+    assert_eq!(output.result.unwrap(), r#""abc""#);
+}

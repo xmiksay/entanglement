@@ -391,7 +391,7 @@ explicit `script_limits`) contradict it: `Engine::build` refuses them with
 `script_trusted` is no script-only setting: a write into a trusted folder
 still always asks. A registered `load_skill` the executor does not shadow
 should be built with `LoadSkillTool::script(false)` (its refs then name no
-`.rn` run), and no guide skill is registered ([guide](script-guide.md)). An embedder that preloads skills into an
+`.rn` run; `Engine::build` warns otherwise), and no guide skill is registered ([guide](script-guide.md)). An embedder that preloads skills into an
 agent prompt renders them with `SkillRegistry::preload_body_for(name,
 false)`; the TUI tool index takes the flag too (`discover::index_rows`).
 

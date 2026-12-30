@@ -19,5 +19,11 @@ happened yet, the script waits, and its wall clock **stops** while the card
 waits. Approved, the script continues with the call's result; rejected, the
 call is `Err` with code `rejected`. An approval covers a repeat of the exact
 same call in the same run; any other target asks again, and a mode change
-mid-run forgets the run's approvals. In an unattended session a card nobody
-answers in time ends as `denied`.
+mid-run forgets the run's approvals.
+
+In an **unattended** session (nobody watching to answer a card) a call that
+needs approval is not carded the first time: it fails at once with code
+`denied` and a message saying to call it again. A repeat of that same call
+in the same turn — a retry in the script, or the script run again — parks
+a card that waits at most the session's question timeout; no answer by then
+is `denied` too.

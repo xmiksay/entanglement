@@ -104,8 +104,9 @@
 - **`/tools`** (#560 P9,
   [ADR-0199](../../adr/archive/0199-session-tool-listing-and-enablement-drive-advertisement.md))
   is a read-only *browser* over the session's whole reachable surface (host
-  tools, MCP servers + their tools, skills, endpoints via
-  `discover::index_rows`): each row shows its kind and advertising status
+  tools, the executor's routes — `agent`/`agent_send`, an overridden
+  `list_skills`/`load_skill` (#1022) — MCP servers + their tools, skills,
+  endpoints via `discover::index_rows`): each row shows its kind and advertising status
   (`advertised` when the name is in the session's surface snapshot, `hidden`
   otherwise — script-only tools, MCP tools reached through `mcp` — `n/a`
   before the first round; from the same `AdvertisingState` the resolver

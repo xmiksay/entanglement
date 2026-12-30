@@ -5,7 +5,9 @@
 resolves to a response whose `.text().await` / `.json().await` read the
 body. Methods: `get`, `head`, `post`, `put`, `patch`, `delete`; `.body(text)`
 sets a text body, `.json(value)` a JSON one (with `Content-Type:
-application/json` unless you set one). A `GET`/`HEAD` takes no body.
+application/json` unless you set one), and `.body_bytes(bytes)` takes
+`Bytes` that must be UTF-8 text — a body is always text. A `GET`/`HEAD`
+takes no body.
 
 Each request is graded as `http` with the argument `"{METHOD} {url}"`, so a
 rule can allow reads only: `http(GET https://api.github.com/*)`. Every
@@ -21,8 +23,9 @@ call to a host in a session always asks the user.
 
 Deviations from `rune-modules`' `http`: a non-2xx status is an `Err` from
 `send()` (its message carries the status and body), so a response has no
-`status()`; `basic_auth`/`bearer_auth` do not exist; `body(text)` and
-`json(value)` are added.
+`status()`; a response has only `text()` and `json()` — no `bytes()`,
+`version()` or `content_length()` (the body is text); `basic_auth`/
+`bearer_auth` do not exist; `body(text)` and `json(value)` are added.
 
 ```rune
 let found = http::Client::new()

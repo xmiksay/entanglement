@@ -3,6 +3,8 @@
 //! and MCP server of the session's scope (its tools when connected), each
 //! with a kind label. Built fresh per call from live state — never cached.
 
+use entanglement_core::ToolSpec;
+
 use crate::mcp::ServerRow;
 use crate::request_mode::ServedRequestMode;
 use crate::skills::SkillRegistry;
@@ -41,16 +43,26 @@ fn row(name: String, description: &str, source: String, kind: &'static str) -> I
 /// the executor serves — `None` hides the tool, as it is then neither
 /// advertised nor served (ADR-0267); `script` is whether the executor
 /// serves `script` — off, neither it nor any script text is listed (#1029).
+/// `routes` are the executor's own routes
+/// ([`route_specs`](crate::tool_runner::ToolExecutorBuilder::route_specs)):
+/// they win over a same-named spec, as on the surface, so an overridden
+/// `list_skills`/`load_skill` description is what the index shows (#1022).
 pub fn index_rows(
     registry: &ToolRegistry,
+    routes: &[ToolSpec],
     mcp: &[ServerRow],
     skills: &SkillRegistry,
     request_mode: Option<ServedRequestMode>,
     script: bool,
 ) -> Vec<IndexRow> {
     let mut rows = Vec::new();
-    for spec in registry_specs(registry).chain(runtime_owned_specs(registry, request_mode, script))
-    {
+    // First in, first kept: the stable sort + dedup below keep a route's row.
+    let specs = routes
+        .iter()
+        .cloned()
+        .chain(registry_specs(registry))
+        .chain(runtime_owned_specs(registry, request_mode, script));
+    for spec in specs {
         if spec.name.starts_with("mcp__") {
             continue; // listed per server below
         }
@@ -136,6 +148,7 @@ mod tests {
         };
         let rows = index_rows(
             &registry,
+            &[],
             &[kb, gh],
             &SkillRegistry::default(),
             Some(ServedRequestMode::builtin()),
@@ -164,10 +177,10 @@ mod tests {
         let skills = SkillRegistry::default();
         let has = |rows: Vec<IndexRow>| rows.iter().any(|r| r.name == "request_mode");
         let served = Some(ServedRequestMode::builtin());
-        assert!(has(index_rows(&registry, &[], &skills, served, true)));
-        assert!(!has(index_rows(&registry, &[], &skills, None, true)));
+        assert!(has(index_rows(&registry, &[], &[], &skills, served, true)));
+        assert!(!has(index_rows(&registry, &[], &[], &skills, None, true)));
         registry.register(Fake("request_mode"));
-        assert!(!has(index_rows(&registry, &[], &skills, None, true)));
+        assert!(!has(index_rows(&registry, &[], &[], &skills, None, true)));
     }
 
     /// ADR-0267: served, the one `request_mode` row is the served spec's,
@@ -179,6 +192,7 @@ mod tests {
         let served = ServedRequestMode::builtin();
         let rows = index_rows(
             &registry,
+            &[],
             &[],
             &SkillRegistry::default(),
             Some(served.clone()),
@@ -195,11 +209,45 @@ mod tests {
         let registry = ToolRegistry::new();
         let skills = SkillRegistry::default();
         let has = |script| {
-            index_rows(&registry, &[], &skills, None, script)
+            index_rows(&registry, &[], &[], &skills, None, script)
                 .iter()
                 .any(|r| r.name == "script")
         };
         assert!(has(true));
         assert!(!has(false));
+    }
+
+    /// #1022: an executor route (an overridden `list_skills`, a served
+    /// `load_skill`, `agent`) is indexed under its own description, ahead
+    /// of a registered or runtime-owned spec of the same name.
+    #[test]
+    fn a_route_wins_over_a_same_named_spec() {
+        let mut registry = ToolRegistry::new();
+        registry.register(Fake("load_skill"));
+        let route = |name: &str, text: &str| {
+            ToolSpec::with_schema(name, text, serde_json::json!({"type": "object"}))
+        };
+        let routes = [
+            route("list_skills", "Skill roster."),
+            route("load_skill", "Open a playbook."),
+            route("agent", "Spawn one."),
+        ];
+        let rows = index_rows(
+            &registry,
+            &routes,
+            &[],
+            &SkillRegistry::default(),
+            None,
+            true,
+        );
+        for (name, text) in [
+            ("list_skills", "Skill roster."),
+            ("load_skill", "Open a playbook."),
+            ("agent", "Spawn one."),
+        ] {
+            let hits: Vec<_> = rows.iter().filter(|r| r.name == name).collect();
+            assert_eq!(hits.len(), 1, "one {name} row");
+            assert_eq!(hits[0].description, text);
+        }
     }
 }
