@@ -13,10 +13,7 @@ pub fn poll_spec() -> ToolSpec {
 /// [`poll_spec`], naming background scripts only while `script` is served
 /// (#1029); `true` is the default bytes.
 pub fn poll_spec_for(script: bool) -> ToolSpec {
-    if !script {
-        return without_script();
-    }
-    ToolSpec::with_schema(
+    let mut spec = ToolSpec::with_schema(
         POLL_TOOL,
         "Wait on a handle from a background bash job (background=true), a \
          background script (script background=true), a \
@@ -85,15 +82,19 @@ pub fn poll_spec_for(script: bool) -> ToolSpec {
                 }
             }
         }),
-    )
+    );
+    if !script {
+        // Only the texts naming scripts change; the schema shape is shared.
+        spec.description = OFF_DESCRIPTION.into();
+        let props = &mut spec.schema["properties"];
+        props["handle"]["description"] = OFF_HANDLE.into();
+        props["kill"]["description"] = OFF_KILL.into();
+    }
+    spec
 }
 
-/// The spec with every script mention left out; the rest reads as the
-/// default.
-fn without_script() -> ToolSpec {
-    ToolSpec::with_schema(
-        POLL_TOOL,
-        "Wait on a handle from a background bash job (background=true), a \
+/// The off texts (#1029): the default's, with every script mention left out.
+const OFF_DESCRIPTION: &str = "Wait on a handle from a background bash job (background=true), a \
          sub-agent launched with agent (background=true), or a completed \
          operation's retained output (returned alongside a truncated call \
          result). Blocks up to timeout_secs for something to report — new \
@@ -113,64 +114,35 @@ fn without_script() -> ToolSpec {
          every background job/sub-agent still outstanding, with kind, handle, \
          launcher, elapsed time, and status — followed, when any exist, by \
          retained outputs, open ask_user questions and parked approvals \
-         across this session and its sub-agents.",
-        serde_json::json!({
-            "type": "object",
-            "properties": {
-                "handle": {
-                    "type": "string",
-                    "description": "The handle to await: a job id from bash \
+         across this session and its sub-agents.";
+const OFF_HANDLE: &str = "The handle to await: a job id from bash \
                         background=true, an agent_id from agent background=true, \
                         or a retained-output id returned alongside a truncated \
                         call result. Omit to list this session's pending \
-                        operations instead."
-                },
-                "timeout_secs": {
-                    "type": "integer",
-                    "description": "Max seconds to wait this poll before returning a \
-                        still-running status. Defaults to 60, capped at 600. 0 means \
-                        wait indefinitely for a terminal state. Ignored for a \
-                        retained-output handle, which never waits."
-                },
-                "kill": {
-                    "type": "boolean",
-                    "description": "Terminate a background job's process group \
+                        operations instead.";
+const OFF_KILL: &str = "Terminate a background job's process group \
                         before reading. Refused for a sub-agent or retained-output \
-                        handle. Default false."
-                },
-                "offset": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "description": "0-based line index to start paging a \
-                        retained-output handle's text from. Default 0. Ignored for \
-                        job/agent handles."
-                },
-                "tail": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "description": "How many lines to return from offset for a \
-                        retained-output handle (default 30). 0 returns the rest, \
-                        still byte-capped. Ignored for job/agent handles."
-                }
-            }
-        }),
-    )
-}
+                        handle. Default false.";
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Both texts offer the same parameters: off only drops script words.
+    /// Off differs from on only in the three texts, none naming a script.
     #[test]
-    fn both_specs_share_one_schema_shape() {
-        let keys = |spec: ToolSpec| {
-            let props = spec.schema["properties"].as_object().unwrap().clone();
-            props.keys().cloned().collect::<Vec<_>>()
-        };
-        assert_eq!(keys(poll_spec_for(true)), keys(poll_spec_for(false)));
-        assert!(poll_spec_for(true)
-            .description
-            .contains("background script"));
+    fn off_only_drops_the_script_words() {
+        let (on, off) = (poll_spec_for(true), poll_spec_for(false));
+        assert_eq!(on.description, poll_spec().description);
+        assert!(on.description.contains("background script"));
+        let mut patched = on.clone();
+        patched.description = off.description.clone();
+        for key in ["handle", "kill"] {
+            patched.schema["properties"][key]["description"] =
+                off.schema["properties"][key]["description"].clone();
+        }
+        assert_eq!(format!("{patched:?}"), format!("{off:?}"));
+        let word = regex::Regex::new(r"(?i)\bscript").unwrap();
+        let text = format!("{} {}", off.description, off.schema);
+        assert!(!word.is_match(&text), "{text}");
     }
 }

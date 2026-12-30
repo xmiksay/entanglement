@@ -59,6 +59,27 @@ pub fn modes_preamble() -> String {
 /// prompt cache is unaffected; the engine builder swaps in the `false` text
 /// when it would otherwise advertise a tool it does not serve.
 pub fn modes_preamble_for(request_mode: bool) -> String {
+    modes_preamble_with(request_mode, true)
+}
+
+/// The phrases of [`MODE_SUMMARIES`] that describe the `script` tool or its
+/// script-only `http` module, and what replaces each when it is off (#1029).
+/// Patched rather than restated so the two texts cannot drift.
+const SCRIPT_OFF_EDITS: [(&str, &str); 2] = [
+    (
+        "; a script launch and everything else prompts.",
+        "; everything else prompts.",
+    ),
+    (
+        ", paths outside the root, credentialed http hosts and writes of \
+         trusted scripts or skill files still ask:",
+        ", paths outside the root and writes of skill files still ask:",
+    ),
+];
+
+/// [`modes_preamble_for`], naming scripts only when the engine serves
+/// `script` (#1029). `(true, true)` is [`modes_preamble`] byte for byte.
+pub fn modes_preamble_with(request_mode: bool, script: bool) -> String {
     let switching = if request_mode {
         "Switching mode is the user's own action (/mode), or — for a narrow, \
          bounded widening — the request_mode tool."
@@ -70,6 +91,13 @@ pub fn modes_preamble_for(request_mode: bool) -> String {
          call. {switching} The four modes:"
     );
     for (name, summary) in MODE_SUMMARIES {
+        let summary = if script {
+            summary.to_string()
+        } else {
+            SCRIPT_OFF_EDITS
+                .iter()
+                .fold(summary.to_string(), |s, (from, to)| s.replace(from, to))
+        };
         out.push_str(&format!("\n- {name}: {summary}"));
     }
     out
@@ -121,5 +149,28 @@ mod tests {
             "This session runs under a permission mode that grades every tool call. \
              Switching mode is the user's own action (/mode). The four modes:\n- research: "
         ));
+    }
+
+    /// #1029: without `script` the preamble names no script (nor the
+    /// script-only `http` module), every edit actually lands, and the
+    /// rest of each summary is kept; with it, the default bytes.
+    #[test]
+    fn preamble_names_scripts_only_when_served() {
+        for (from, _) in SCRIPT_OFF_EDITS {
+            assert!(
+                MODE_SUMMARIES.iter().any(|(_, s)| s.contains(from)),
+                "stale edit: {from}"
+            );
+        }
+        assert_eq!(modes_preamble_with(true, true), modes_preamble());
+        assert_eq!(modes_preamble_with(false, true), modes_preamble_for(false));
+        for request_mode in [true, false] {
+            let off = modes_preamble_with(request_mode, false);
+            assert!(!off.contains("script"), "{off}");
+            assert!(!off.contains("http"), "{off}");
+            assert_eq!(off.contains("request_mode"), request_mode, "{off}");
+            assert!(off.contains("- build: implement changes:"), "{off}");
+            assert!(off.contains("paths outside the root and writes of skill files still ask"));
+        }
     }
 }

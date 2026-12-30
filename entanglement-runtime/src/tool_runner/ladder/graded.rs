@@ -1,5 +1,6 @@
 //! The permission-graded handlers of the interception ladder (issue #451):
-//! `script` and the generic `Permission` route.
+//! `script` and the generic `Permission` route (plus `list_skills`' script
+//! part, listed as a `script` launch binds).
 //! Both build one [`Dispatcher`] from the executor's shared state: the
 //! generic route dispatches its call through it, and `script` hands it to the
 //! script so every binding climbs the same ladder (ADR-0227). The spawning
@@ -89,21 +90,19 @@ pub(super) async fn script(
     request_id: String,
     input: String,
 ) {
-    let mut dispatcher = dispatcher(ctx, spawn_guard, &session);
-    // Turned off (#1029), the name is unadvertised and answered like any
-    // tool the host does not have — never by a registered tool of the name,
-    // whose grading would still follow the script rules.
+    // Turned off (#1029), the name is unadvertised and answered like a tool
+    // the host does not have — never by a registered tool of the name, whose
+    // grading would still follow the script rules. A fixed text: the
+    // registry's closest-match hint could suggest a registered `script`.
     if !ctx.script {
-        let reply = crate::tool_advertising::unknown_tool_reply(
-            &dispatcher.tools,
-            crate::tool_names::SCRIPT_TOOL,
-        );
+        let reply = format!("unknown tool: `{}`", crate::tool_names::SCRIPT_TOOL);
         let holly = ctx.holly.clone();
         tokio::spawn(async move {
             crate::seam::reply(&holly, session, request_id, reply, true).await;
         });
         return;
     }
+    let mut dispatcher = dispatcher(ctx, spawn_guard, &session);
     // One answer per launch to what the tool bindings and host namespaces
     // claim: the run installs them, the embedder bindings and the
     // libraries yield to them.
@@ -183,4 +182,27 @@ pub(super) async fn permission(
     ));
     ctx.cancels
         .register(&session, TaskCanceller::task(handle.abort_handle()));
+}
+
+/// The script part of `list_skills`: the bindings and libraries a launch in
+/// `session` would install, listed exactly as it binds them.
+pub(super) fn script_listing(ctx: &LadderCtx, session: &SessionId) -> String {
+    // A clone, so no guard is held while the claims run embedder
+    // host-namespace resolvers (one touching the registry would deadlock
+    // against a queued writer) or a library check misses.
+    let sets = ctx.binding_sets(session);
+    let tools = ctx
+        .tools
+        .read()
+        .expect("tool registry lock poisoned")
+        .clone();
+    let claims = crate::script::Claims::new(&tools, &ctx.host_namespaces, session);
+    let bound: std::collections::BTreeSet<String> = crate::script::bindable(&tools, &sets, &claims)
+        .into_iter()
+        .map(|b| b.path)
+        .collect();
+    let bindings = crate::binding_set::listing(&sets, |path| bound.contains(path));
+    let libraries =
+        crate::discover::libraries_list(&ctx.script_libraries(session, &ctx.taken_roots(&claims)));
+    bindings + &libraries
 }

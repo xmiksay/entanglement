@@ -72,9 +72,9 @@ impl RecordSink for NoSink {
     }
 }
 
-type Seen = Arc<Mutex<Vec<(String, Vec<ToolSpec>)>>>;
+pub(crate) type Seen = Arc<Mutex<Vec<(String, Vec<ToolSpec>)>>>;
 
-fn builder(target: &'static str) -> (EngineBuilder, Seen) {
+pub(crate) fn builder(target: &'static str) -> (EngineBuilder, Seen) {
     let seen: Seen = Arc::default();
     let rounds = seen.clone();
     let builder = Engine::builder(
@@ -93,11 +93,11 @@ fn builder(target: &'static str) -> (EngineBuilder, Seen) {
 }
 
 /// What one `request_mode` call from `mode` came to.
-struct Run {
+pub(crate) struct Run {
     /// The first round's `request_mode` spec, if advertised.
     spec: Option<ToolSpec>,
     /// The first round's system text and full surface.
-    system: String,
+    pub(crate) system: String,
     specs: Vec<ToolSpec>,
     parked: bool,
     /// The call's `ToolOutput`, if it got one before the card or `Done`.
@@ -106,7 +106,7 @@ struct Run {
 
 /// Set `mode`, prompt, and collect until the call parks a card or the turn
 /// ends.
-async fn run(builder: EngineBuilder, seen: Seen, mode: &str) -> Run {
+pub(crate) async fn run(builder: EngineBuilder, seen: Seen, mode: &str) -> Run {
     let engine = builder.build().expect("valid config");
     let sid = SessionId::new("s1");
     let mut events = engine.holly().subscribe();

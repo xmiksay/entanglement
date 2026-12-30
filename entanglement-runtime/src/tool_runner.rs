@@ -216,7 +216,7 @@ fn spawn_executor(b: ToolExecutorBuilder) -> tokio::task::JoinHandle<()> {
     policies.bind(crate::session_policy::store::Bound {
         holly: holly.clone(),
         resolver: policy_resolver,
-        default_limits: script_limits,
+        default_limits: script_limits.unwrap_or_default(),
         key: policy_key.unwrap_or_else(crate::session_policy::random_key),
         agents: agents.clone(),
         default_provider: default_backend.0,

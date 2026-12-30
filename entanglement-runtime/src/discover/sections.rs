@@ -39,16 +39,18 @@ fn row(name: String, description: &str, source: String, kind: &'static str) -> I
 /// scope rows ([`McpScopes::rows`][crate::mcp::McpScopes::rows]); a connected
 /// server's tools carry their own descriptions. `request_mode` is the spec
 /// the executor serves — `None` hides the tool, as it is then neither
-/// advertised nor served (ADR-0267). The index is the TUI's, whose head
-/// always serves `script`, so it lists it (#1029).
+/// advertised nor served (ADR-0267); `script` is whether the executor
+/// serves `script` — off, neither it nor any script text is listed (#1029).
 pub fn index_rows(
     registry: &ToolRegistry,
     mcp: &[ServerRow],
     skills: &SkillRegistry,
     request_mode: Option<ServedRequestMode>,
+    script: bool,
 ) -> Vec<IndexRow> {
     let mut rows = Vec::new();
-    for spec in registry_specs(registry).chain(runtime_owned_specs(registry, request_mode, true)) {
+    for spec in registry_specs(registry).chain(runtime_owned_specs(registry, request_mode, script))
+    {
         if spec.name.starts_with("mcp__") {
             continue; // listed per server below
         }
@@ -137,6 +139,7 @@ mod tests {
             &[kb, gh],
             &SkillRegistry::default(),
             Some(ServedRequestMode::builtin()),
+            true,
         );
         let kind = |name: &str| rows.iter().find(|r| r.name == name).map(|r| r.kind);
         assert_eq!(kind("glob"), Some("tool"));
@@ -161,10 +164,10 @@ mod tests {
         let skills = SkillRegistry::default();
         let has = |rows: Vec<IndexRow>| rows.iter().any(|r| r.name == "request_mode");
         let served = Some(ServedRequestMode::builtin());
-        assert!(has(index_rows(&registry, &[], &skills, served)));
-        assert!(!has(index_rows(&registry, &[], &skills, None)));
+        assert!(has(index_rows(&registry, &[], &skills, served, true)));
+        assert!(!has(index_rows(&registry, &[], &skills, None, true)));
         registry.register(Fake("request_mode"));
-        assert!(!has(index_rows(&registry, &[], &skills, None)));
+        assert!(!has(index_rows(&registry, &[], &skills, None, true)));
     }
 
     /// ADR-0267: served, the one `request_mode` row is the served spec's,
@@ -179,9 +182,24 @@ mod tests {
             &[],
             &SkillRegistry::default(),
             Some(served.clone()),
+            true,
         );
         let mode: Vec<_> = rows.iter().filter(|r| r.name == "request_mode").collect();
         assert_eq!(mode.len(), 1, "one request_mode row");
         assert_eq!(mode[0].description, one_line(&served.spec().description));
+    }
+
+    /// #1029: the index lists `script` only while the executor serves it.
+    #[test]
+    fn script_is_indexed_only_when_served() {
+        let registry = ToolRegistry::new();
+        let skills = SkillRegistry::default();
+        let has = |script| {
+            index_rows(&registry, &[], &skills, None, script)
+                .iter()
+                .any(|r| r.name == "script")
+        };
+        assert!(has(true));
+        assert!(!has(false));
     }
 }

@@ -131,7 +131,9 @@ pub struct ToolExecutorBuilder {
     pub(super) attendance: crate::attendance::Attendance,
     pub(super) host_namespaces: Vec<crate::host_ns::HostNamespace>,
     pub(super) binding_sets: crate::binding_set::BindingSets,
-    pub(super) script_limits: crate::script::ScriptLimits,
+    /// `None` until set, so [`Self::script_conflicts`] sees an explicit
+    /// setting; spawn falls back to the default limits.
+    pub(super) script_limits: Option<crate::script::ScriptLimits>,
     pub(super) script_libraries: crate::script_library::ScriptLibraries,
     pub(super) session_policy: Option<crate::session_policy::SessionPolicyResolver>,
     /// A `skill_resolver`, kept for the default policy (#1045).

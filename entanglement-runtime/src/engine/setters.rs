@@ -308,9 +308,10 @@ impl EngineBuilder {
 
     /// Serve the `script` tool (#1029). Off removes it entirely: not
     /// advertised, a call is an unknown tool, and no discovery or tool
-    /// text names scripts. Combined with a script-only setting
-    /// (`binding_sets`, `script_libraries`, `host_namespace`, `http_gate`,
-    /// `script_trusted`) [`Self::build`] fails with
+    /// text names scripts — the default modes preamble included. Combined
+    /// with a script-only setting (`binding_sets`, `script_libraries`,
+    /// `host_namespace`, `http_gate`, `script_limits`) [`Self::build`] fails
+    /// with
     /// [`ConfigError::Conflicting`](entanglement_core::ConfigError::Conflicting).
     /// Default: on.
     pub fn script(mut self, enabled: bool) -> Self {

@@ -93,10 +93,19 @@ impl SkillRegistry {
     /// surfaced loudly at load time (agent definitions validate loudly, never
     /// silently drop a typo'd skill).
     pub fn preload_body(&self, name: &str) -> Result<String> {
+        self.preload_body_for(name, true)
+    }
+
+    /// [`Self::preload_body`], pointing at `script` for a `.rn` ref only
+    /// when `script` is true (#1029). The runtime assembles no agent prompt
+    /// itself: an embedder that preloads skills into one passes its engine's
+    /// [`script_enabled`](crate::EngineBuilder::script_enabled), so a
+    /// preloaded skill reads as `load_skill` would render it.
+    pub fn preload_body_for(&self, name: &str, script: bool) -> Result<String> {
         let skill = self.get(name).ok_or_else(|| {
             anyhow::anyhow!("unknown preload skill `{name}`: it is not in the skill index")
         })?;
-        Ok(load_skill::render_skill(skill))
+        Ok(load_skill::render_skill_for(skill, script))
     }
 
     /// Tier-1 disclosure lines for the `list_skills` roster (ADR-0226; the
@@ -131,5 +140,27 @@ mod tests {
         assert_eq!(d.len(), 2);
         assert_eq!(d[0].name, "alpha");
         assert_eq!(d[1].name, "zebra");
+    }
+
+    /// #1029: a preload renders as `load_skill` does under the same knob.
+    #[test]
+    fn preload_body_follows_the_script_knob() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("SKILL.md"), "marker").unwrap();
+        std::fs::write(dir.path().join("x.rn"), "1").unwrap();
+        let mut reg = SkillRegistry::default();
+        reg.insert(SkillMeta {
+            name: "s".into(),
+            description: "d".into(),
+            root_dir: Some(dir.path().to_path_buf()),
+            body: "body".into(),
+        });
+        let on = reg.preload_body("s").unwrap();
+        assert_eq!(on, reg.preload_body_for("s", true).unwrap());
+        assert!(on.contains("`script`"), "{on}");
+        let off = reg.preload_body_for("s", false).unwrap();
+        assert!(!off.contains("`script`"), "{off}");
+        assert!(off.contains("x.rn"), "{off}");
+        assert!(reg.preload_body_for("nope", false).is_err());
     }
 }

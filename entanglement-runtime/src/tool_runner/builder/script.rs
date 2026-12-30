@@ -1,5 +1,5 @@
 //! The executor's script-tool knobs (ADR-0269): the on/off switch (#1029)
-//! and the settings only a script run reads — the `http` module, trusted
+//! and the settings a script run reads — the `http` module, trusted
 //! folders, host namespaces. Split out of `builder.rs` along the 400-line
 //! cap; the binding sets, libraries and limits sit with the session policy
 //! setters, which they feed.
@@ -33,8 +33,10 @@ impl ToolExecutorBuilder {
 
     /// The script-only settings that contradict [`Self::script`] off: each
     /// named by its setter. Empty when the tool is on or none is set. A
-    /// session policy's own binding sets and libraries cannot be seen here;
-    /// with the tool off nothing binds or lists them.
+    /// session policy's own binding sets, libraries and limits cannot be
+    /// seen here; with the tool off nothing binds, lists or reads them.
+    /// [`Self::script_trusted`] is not one: its folders' files stay
+    /// write-protected (every write asks) whether or not `script` is served.
     pub fn script_conflicts(&self) -> Vec<&'static str> {
         if self.script {
             return Vec::new();
@@ -44,7 +46,7 @@ impl ToolExecutorBuilder {
             ("script_libraries", !self.script_libraries.get().is_empty()),
             ("host_namespace", !self.host_namespaces.is_empty()),
             ("http_gate", self.http_gate.is_some()),
-            ("script_trusted", self.script_trusted.all().next().is_some()),
+            ("script_limits", self.script_limits.is_some()),
         ];
         set.into_iter()
             .filter_map(|(name, on)| on.then_some(name))
@@ -62,7 +64,9 @@ impl ToolExecutorBuilder {
 
     /// Trusted script folders, canonical (ADR-0228): a `script(path)` inside
     /// one runs card-free, nested calls force-allowed (denies still win); a
-    /// plain `Vec` is trusted like the project layer. Default: none.
+    /// plain `Vec` is trusted like the project layer. A write into one always
+    /// asks, in every mode — also with [`Self::script`] off, so it is no
+    /// script-only setting. Default: none.
     pub fn script_trusted(
         mut self,
         folders: impl Into<crate::script_trust::TrustedFolders>,

@@ -130,3 +130,31 @@ async fn a_script_only_setting_with_script_off_is_a_build_error() {
         .shutdown()
         .await;
 }
+
+/// The default modes preamble follows the knob: off, the system prompt
+/// names no script (nor the script-only `http` module); on, it keeps the
+/// default bytes. Combined with `request_mode` off, both drop.
+#[tokio::test]
+async fn the_default_preamble_names_scripts_only_when_served() {
+    use crate::request_mode_knobs::{builder as recording, run};
+    use entanglement_runtime::mode::describe::{modes_preamble, modes_preamble_with};
+
+    let (b, seen) = recording("build");
+    let on = run(b, seen, "research").await.system;
+    assert!(on.contains(&modes_preamble()), "{on}");
+
+    let (b, seen) = recording("build");
+    let off = run(b.script(false), seen, "research").await.system;
+    assert!(off.contains(&modes_preamble_with(true, false)), "{off}");
+    let word = regex::Regex::new(r"(?i)\bscript").unwrap();
+    assert!(!word.is_match(&off), "{off}");
+
+    let (b, seen) = recording("build");
+    let neither = run(b.script(false).request_mode(false), seen, "research")
+        .await
+        .system;
+    assert!(
+        neither.contains(&modes_preamble_with(false, false)),
+        "{neither}"
+    );
+}

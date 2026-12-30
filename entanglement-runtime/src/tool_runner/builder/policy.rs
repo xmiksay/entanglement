@@ -56,7 +56,7 @@ impl ToolExecutorBuilder {
     /// limit and wall-clock ceiling (#1019); a session policy's own limits
     /// override it per session.
     pub fn script_limits(mut self, limits: crate::script::ScriptLimits) -> Self {
-        self.script_limits = limits;
+        self.script_limits = Some(limits);
         self
     }
 

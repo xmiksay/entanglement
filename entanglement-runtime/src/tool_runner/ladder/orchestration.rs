@@ -338,30 +338,15 @@ pub(super) async fn discover(
         )),
         LIST_MODELS_TOOL => Some(discover::models_list(ctx.catalog.as_deref())),
         LIST_MCP_TOOL | MCP_TOOLS_TOOL => None,
-        // Off (#1029): no script libraries or bindings to list.
-        _ if !ctx.script => Some(discover::skills_list(
-            &ctx.skills.for_session(&session).disclosures(),
-        )),
         _ => {
-            // A clone, so no guard is held while the claims run embedder
-            // host-namespace resolvers (one touching the registry would
-            // deadlock against a queued writer) or a library check misses.
-            let sets = ctx.binding_sets(&session);
-            let tools = ctx
-                .tools
-                .read()
-                .expect("tool registry lock poisoned")
-                .clone();
-            let claims = crate::script::Claims::new(&tools, &ctx.host_namespaces, &session);
-            let bound = crate::script::bindable(&tools, &sets, &claims);
-            let taken = ctx.taken_roots(&claims);
-            // Listed exactly as a launch binds them.
-            let bound: std::collections::BTreeSet<String> =
-                bound.into_iter().map(|b| b.path).collect();
             let skills = discover::skills_list(&ctx.skills.for_session(&session).disclosures());
-            let bindings = crate::binding_set::listing(&sets, |path| bound.contains(path));
-            let libraries = discover::libraries_list(&ctx.script_libraries(&session, &taken));
-            Some(skills + &bindings + &libraries)
+            // Off (#1029): no script libraries or bindings to list.
+            let scripting = if ctx.script {
+                super::graded::script_listing(ctx, &session)
+            } else {
+                String::new()
+            };
+            Some(skills + &scripting)
         }
     };
     if let Some(output) = static_reply {

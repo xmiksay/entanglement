@@ -367,10 +367,6 @@ result without them. A nested call's approval card is
 `ApprovalKind::Script` with tool `<graded name> (script)` and request id
 `<id>:script:<tool>`.
 
----
-
-Previous: [§8 — One advertised surface, error taxonomy & removed sources](one-surface.md) · Next: [§8 — Script libraries](script-libraries.md)
-
 ### Turning `script` off (#1029)
 
 `script(false)` on `EngineBuilder`/`ToolExecutorBuilder` removes the tool
@@ -379,14 +375,25 @@ cost: `runtime_owned_specs`/`build_surface` leave the `script` spec out and
 render `poll`/`list_skills` without script wording, the served
 `load_skill` names no `.rn` run, `list_skills` lists no libraries or
 binding sets (a session policy's own are ignored), `mcp_tools`/`list_mcp`
-no script names, and the `http` tool (script-only) is not registered. A
+no script names, the `http` tool (script-only) is not registered, and
+the default modes preamble (`modes_preamble_with(request_mode, false)`)
+drops its script phrases — a script launch prompting in `build`,
+credentialed `http` hosts and trusted-script writes asking in `auto`. A
 `script` call — a replay, a re-offered interrupted call, a custom surface —
 gets the unknown-tool reply, never a registered tool of the name
 (`registry_specs` never advertises one either way). No run means no script
 handle for `poll` and no script card. A mode rule naming `script` stays
 inert, like one naming any absent tool. The script-only builder settings
-(`binding_sets`, `script_libraries`, `host_namespace`, `http_gate`,
-`script_trusted`) contradict it: `Engine::build` refuses them with
-`ConfigError::Conflicting`, a bare executor warns and ignores them. The
-static modes preamble keeps its two script phrases — it describes the
-shipped rule tables and stays byte-stable.
+(`binding_sets`, `script_libraries`, `host_namespace`, `http_gate`, an
+explicit `script_limits`) contradict it: `Engine::build` refuses them with
+`ConfigError::Conflicting`, a bare executor warns and ignores them.
+`script_trusted` is no script-only setting: a write into a trusted folder
+still always asks. A registered `load_skill` the executor does not shadow
+should be built with `LoadSkillTool::script(false)` — `Engine::build` warns
+when it still names `script`. An embedder that preloads skills into an
+agent prompt renders them with `SkillRegistry::preload_body_for(name,
+false)`; the TUI tool index takes the flag too (`discover::index_rows`).
+
+---
+
+Previous: [§8 — One advertised surface, error taxonomy & removed sources](one-surface.md) · Next: [§8 — Script libraries](script-libraries.md)

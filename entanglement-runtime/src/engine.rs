@@ -206,17 +206,30 @@ impl EngineBuilder {
                 .served_load_skill(script)
                 .map(|t| crate::tools::spec_of(t.as_ref())),
         );
+        if !script
+            && !routes
+                .iter()
+                .any(|s| s.name == crate::tool_names::LOAD_SKILL_TOOL)
+            && load_skill_names_script(&tools.read().unwrap_or_else(PoisonError::into_inner))
+        {
+            tracing::warn!(
+                "Engine::builder: the script tool is off, but the registered load_skill still \
+                 names it — build it with LoadSkillTool::script(false)"
+            );
+        }
         // `request_mode` widens along this engine's ladder — an empty one
         // widens nothing, as in core — so its schema names that ladder's
         // targets; off, or with none, it is not advertised and the default
-        // preamble stops pointing at it (ADR-0267).
+        // preamble stops pointing at it (ADR-0267) — as it stops naming
+        // scripts with `script` off (#1029).
         let executor = executor
             .mode_ladder(config.mode_ladder.clone())
             .default_backend(default_provider, config.default_model.clone());
-        if request_mode.is_none()
-            && config.modes_preamble.as_deref() == Some(mode::describe::modes_preamble().as_str())
-        {
-            config.modes_preamble = Some(mode::describe::modes_preamble_for(false));
+        if config.modes_preamble.as_deref() == Some(mode::describe::modes_preamble().as_str()) {
+            config.modes_preamble = Some(mode::describe::modes_preamble_with(
+                request_mode.is_some(),
+                script,
+            ));
         }
         // The engine-global fallback for a session no resolver shapes; the
         // default resolver below snapshots the same surface per session.
@@ -256,6 +269,17 @@ impl EngineBuilder {
             persistence,
         })
     }
+}
+
+/// Whether a registered `load_skill` names `script` — with the tool off,
+/// one the executor does not shadow advertises itself as is, so a
+/// [`crate::skills::LoadSkillTool`] left at its default `script(true)`
+/// would point at a tool that is not there (#1029). Its flag is private,
+/// so its description is what tells.
+fn load_skill_names_script(tools: &crate::ToolRegistry) -> bool {
+    tools
+        .get(crate::tool_names::LOAD_SKILL_TOOL)
+        .is_some_and(|t| t.description().contains("script"))
 }
 
 /// Why the engine-side mode knobs (`mode_ladder`, `modes_preamble`) disagree
