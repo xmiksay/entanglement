@@ -365,6 +365,14 @@ impl EngineBuilder {
         self
     }
 
+    /// What a sub-agent becomes once its parent collected its turn's
+    /// answer (#1026); `Hibernate` needs a `UnknownSession::Resume`
+    /// [`Self::unknown_session`]. Default: keep it live.
+    pub fn finished_subagents(mut self, policy: crate::subagent::FinishedSubagent) -> Self {
+        self.executor = self.executor.finished_subagents(policy);
+        self
+    }
+
     /// The retained sub-agent output registry. Default: private.
     pub fn retained(mut self, retained: RetainedOutputRegistry) -> Self {
         self.executor = self.executor.retained(retained);

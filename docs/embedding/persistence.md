@@ -281,6 +281,46 @@ keeps it (#1085), and since the prompt is your fixed text, a date your
 resolver would stamp into a new session's prompt (ADR-0202 §5) stays the one
 you pinned.
 
+**A finished sub-agent: keep, hibernate or close it** (#1026). Out of the
+box a sub-agent whose answer its parent collected stays live — its context
+in memory until its root's `idle_ttl` sweep, a `CloseSession`, or
+`Holly::shutdown` (which *ends* it, so it is no longer resumable by id,
+#1093). Choose otherwise on the builder:
+
+```rust,ignore
+use entanglement_runtime::subagent::FinishedSubagent;
+
+Engine::builder(llm, tools, resolver, sink)
+    .unknown_session(UnknownSession::Resume(Arc::new(MyLoader { .. })))
+    .finished_subagents(FinishedSubagent::Hibernate) // or Close; default Keep
+    .build()?;
+```
+
+- **`Hibernate` — prefer it when children should stay reachable.** Once its
+  answer is recorded, the child gets a `HibernateSession`: you see
+  `SessionHibernated { session: child }` (persist it like any record) and
+  its memory is freed. The parent's `agent_send` to it resumes it through
+  your `SessionLoader` — resume by its own id from the root's log (above) —
+  with its whole context; a load you refuse is the call's tool error. It
+  survives a clean shutdown resumable, so a later process (or your own
+  `Holly::resume`) reaches it too. `build` refuses `Hibernate` without
+  `UnknownSession::Resume` (`ConfigError::Conflicting`): nothing else could
+  bring it back.
+- **`Close`** — the child gets a `CloseSession`: you see `SessionEnded`, the
+  id is spent (ids are single-use), `agent_send` to it is refused with a
+  message pointing at a fresh `agent` call. Its answer stays readable by the
+  parent's `poll` either way.
+
+The policy only touches a *finished* child: its turn ended in a `Done` with
+an answer (a child parked on an approval card or a question is not
+finished), and nothing runs under it — no running sub-agent, background
+`script` or background job anywhere in its sub-tree, since a hibernate or
+close cascades over it. Such a child is kept, and left to `idle_ttl` (#1097); its
+sub-agents settle on their own as they finish. A child that compacted is
+settled as its successor. The policy is applied before the parent gets the
+answer, so by the time the parent's next round runs, the event is out.
+What it is: [engine §sub-agents](../architecture/engine/subagents-and-plans.md).
+
 **The loader is reachable from the wire.** `Prompt`, `SetModel` and the other
 covered frames are wire-allowed, so a client relayed via `send_from_wire`
 triggers your `load` for **any** id it names — one loader task per distinct

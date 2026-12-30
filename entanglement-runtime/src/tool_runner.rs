@@ -144,6 +144,8 @@ fn spawn_executor(b: ToolExecutorBuilder) -> tokio::task::JoinHandle<()> {
         script,
         mode_ladder,
         probes,
+        finished,
+        resumes_hibernated,
     } = b;
     // A bare executor serves no probe: a closed channel ends its arm.
     let probes = probes.unwrap_or_else(|| tokio::sync::mpsc::unbounded_channel().1);
@@ -308,6 +310,8 @@ fn spawn_executor(b: ToolExecutorBuilder) -> tokio::task::JoinHandle<()> {
         // (which only reads it for a `ListQuestions` snapshot).
         let open_questions = crate::questions::OpenQuestions::default();
         let served_load_skill = skills.served_load_skill(script);
+        let finish = crate::subagent::Finisher::new(finished, jobs.clone(), scripts.clone())
+            .resuming(resumes_hibernated);
         // The ladder's long-lived shared state (issue #451), built once here
         // by moving the locals above: the lifecycle loop, the background
         // listeners and every ladder handler read them off this one struct.
@@ -346,6 +350,7 @@ fn spawn_executor(b: ToolExecutorBuilder) -> tokio::task::JoinHandle<()> {
             policies,
             libraries: crate::script_library::Libraries::new(script_libraries),
             interrupted: crate::script::Interrupted::default(),
+            finish,
             request_mode,
             script,
             mode_ladder: mode_ladder.into(),

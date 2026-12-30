@@ -40,9 +40,11 @@ use crate::retained_output::RetainedOutputRegistry;
 use crate::seam::reply;
 
 mod answer;
+mod finish;
 mod spawn_guard;
 mod spec;
-pub use answer::{collect_child_answer, format_agent_answer};
+pub use answer::{collect_child_answer, collect_child_turn, format_agent_answer, ChildTurn};
+pub use finish::{FinishedSubagent, Finisher};
 pub use spawn_guard::{SpawnGuard, SpawnSlot};
 pub use spec::{agent_spec, agent_specs};
 
@@ -85,6 +87,8 @@ pub async fn launch_subagent(
     // task was even spawned, so a refusal never mints a child — see
     // `permission::resolve_model`. `None` inherits, exactly as before.
     model_pin: Option<(String, String)>,
+    // What happens to the child once its answer is recorded (#1026).
+    finish: Finisher,
 ) {
     launch(
         holly,
@@ -96,6 +100,7 @@ pub async fn launch_subagent(
         input,
         LaunchMode::Detached,
         model_pin,
+        finish,
     )
     .await;
 }
@@ -115,6 +120,7 @@ pub async fn run_agent(
     request_id: String,
     input: String,
     model_pin: Option<(String, String)>,
+    finish: Finisher,
 ) {
     launch(
         holly,
@@ -126,6 +132,7 @@ pub async fn run_agent(
         input,
         LaunchMode::AwaitAnswer,
         model_pin,
+        finish,
     )
     .await;
 }
@@ -146,6 +153,7 @@ async fn launch(
     input: String,
     mode: LaunchMode,
     model_pin: Option<(String, String)>,
+    finish: Finisher,
 ) {
     let (agent, prompt, _background, _model) = parse_input(&input);
     // Minted in the parent's lineage so it keeps the tenant prefix (ADR-0211).
@@ -219,7 +227,8 @@ async fn launch(
     }
 
     // Keep accumulating the child's answer; publish it (with timing) for poll.
-    let answer = collect_child_answer(&holly, &parent, &mut events, &child).await;
+    let ChildTurn { answer, settled } =
+        collect_child_turn(&holly, &parent, &mut events, &child).await;
     let elapsed = started.elapsed();
     // The registry keeps a receiver, so the completed value survives this drop —
     // a blocking `agent` whose parent `Stop`ped is still poll-able by handle.
@@ -227,6 +236,7 @@ async fn launch(
         answer: answer.clone(),
         elapsed,
     });
+    finish.settle(&holly, &registry, settled.as_ref()).await;
 
     // Blocking: the parent parked on this call — fold the answer back directly.
     // If the parent already `Stop`ped, core cancels its turn and ignores this
@@ -253,12 +263,14 @@ pub(crate) fn track_resumed(
     session: &SessionId,
     parent: &SessionId,
     agent: &str,
+    finish: &Finisher,
 ) {
     let handle = holly.lineage_head(session);
     if let Some(tx) =
         registry.track_resumed(handle, session.clone(), parent.clone(), agent.to_string())
     {
-        watch_resumed(holly, parent.clone(), session.clone(), tx);
+        let watch = (registry.clone(), finish.clone());
+        watch_resumed(holly, parent.clone(), session.clone(), tx, watch);
     }
 }
 
@@ -270,16 +282,20 @@ fn watch_resumed(
     parent: SessionId,
     child: SessionId,
     tx: tokio::sync::watch::Sender<crate::agent_registry::AgentStatus>,
+    (registry, finish): (AgentRegistry, Finisher),
 ) {
     let mut events = holly.subscribe();
     let holly = holly.clone();
     let started = std::time::Instant::now();
     tokio::spawn(async move {
-        let answer = collect_child_answer(&holly, &parent, &mut events, &child).await;
+        let turn = collect_child_turn(&holly, &parent, &mut events, &child).await;
         let _ = tx.send(crate::agent_registry::AgentStatus::Complete {
-            answer,
+            answer: turn.answer,
             elapsed: started.elapsed(),
         });
+        finish
+            .settle(&holly, &registry, turn.settled.as_ref())
+            .await;
     });
 }
 

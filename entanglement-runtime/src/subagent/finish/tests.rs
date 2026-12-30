@@ -1,0 +1,71 @@
+use std::time::Duration as Elapsed;
+
+use entanglement_core::EngineConfig;
+
+use super::*;
+
+fn complete(tx: &tokio::sync::watch::Sender<AgentStatus>) {
+    tx.send(AgentStatus::Complete {
+        answer: "done".into(),
+        elapsed: Elapsed::ZERO,
+    })
+    .unwrap();
+}
+
+fn finisher(policy: FinishedSubagent) -> Finisher {
+    Finisher::new(policy, JobRegistry::new(), ScriptRegistry::new())
+}
+
+/// A running sub-agent anywhere under the child keeps it; once every one
+/// of them answered, the child is quiet.
+#[tokio::test]
+async fn a_running_grandchild_keeps_its_ancestors_busy() {
+    let reg = AgentRegistry::default();
+    let (root, kid, grand) = (
+        SessionId::new("root"),
+        SessionId::new("kid"),
+        SessionId::new("grand"),
+    );
+    let (kid_tx, _) = reg.register(kid.clone(), root.clone(), "general".into());
+    let (grand_tx, _) = reg.register(grand.clone(), kid.clone(), "general".into());
+    complete(&kid_tx);
+    let f = finisher(FinishedSubagent::Hibernate);
+    assert!(f.busy_under(&reg, &kid), "its sub-agent still runs");
+    assert!(f.busy_under(&reg, &root), "busy two levels down");
+    complete(&grand_tx);
+    assert!(!f.busy_under(&reg, &kid));
+    assert!(!f.busy_under(&reg, &grand), "a leaf with no work");
+}
+
+/// Settling never touches a session the engine no longer holds, and
+/// `Keep` or an unsettled wait never retires anything.
+#[tokio::test]
+async fn settle_leaves_unsettled_kept_and_gone_children_alone() {
+    let holly = Holly::spawn(EngineConfig::default());
+    let reg = AgentRegistry::default();
+    let (parent, child) = (SessionId::new("p"), SessionId::new("c"));
+    let (tx, _) = reg.register(child.clone(), parent.clone(), "general".into());
+    complete(&tx);
+    finisher(FinishedSubagent::Close)
+        .settle(&holly, &reg, None)
+        .await;
+    finisher(FinishedSubagent::Keep)
+        .settle(&holly, &reg, Some(&child))
+        .await;
+    // Not live in this engine: nothing to tear down, nothing marked.
+    finisher(FinishedSubagent::Close)
+        .settle(&holly, &reg, Some(&child))
+        .await;
+    assert!(matches!(
+        reg.begin_send(&parent, &child, false),
+        crate::agent_registry::SendOutcome::Ok(..)
+    ));
+}
+
+#[test]
+fn keep_is_the_default_and_resuming_is_opt_in() {
+    assert_eq!(FinishedSubagent::default(), FinishedSubagent::Keep);
+    let f = Finisher::keep();
+    assert!(!f.resumes_hibernated());
+    assert!(f.resuming(true).resumes_hibernated());
+}

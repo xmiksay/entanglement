@@ -123,6 +123,7 @@ pub(super) async fn run(
                         &session,
                         parent,
                         &agent,
+                        &ctx.finish,
                     );
                 }
                 // A head-driven resume (ADR-0112) re-emits `SessionStarted`

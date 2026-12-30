@@ -114,6 +114,7 @@ pub(super) async fn spawn(
             let registry = ctx.registry.clone();
             let retained = ctx.retained.clone();
             let holly = ctx.holly.clone();
+            let finish = ctx.finish.clone();
             tokio::spawn(async move {
                 // Held until the child's answer is in (both launch shapes
                 // watch the child to the end), so the mode's `max_agents`
@@ -141,6 +142,7 @@ pub(super) async fn spawn(
                         request_id,
                         input,
                         model_pin,
+                        finish,
                     )
                     .await;
                 } else {
@@ -153,6 +155,7 @@ pub(super) async fn spawn(
                         request_id,
                         input,
                         model_pin,
+                        finish,
                     )
                     .await;
                 }
@@ -189,6 +192,7 @@ pub(super) async fn agent_send(
     let registry = ctx.registry.clone();
     let retained = ctx.retained.clone();
     let holly = ctx.holly.clone();
+    let finish = ctx.finish.clone();
     tokio::spawn(async move {
         if !gate(dispatcher, AGENT_SEND_TOOL, &session, &request_id, &input).await {
             return;
@@ -202,6 +206,7 @@ pub(super) async fn agent_send(
             session,
             request_id,
             input,
+            finish,
         )
         .await;
     });

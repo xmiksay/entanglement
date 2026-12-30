@@ -87,6 +87,10 @@ pub enum SendOutcome {
     /// but resumable. `agent_send` must not silently respawn it blank; the
     /// caller needs a head-driven resume (ADR-0112) first.
     Hibernated,
+    /// The child's session is hibernated and the engine resumes it lazily
+    /// on its next prompt (#1026): accepted like [`Self::Ok`], whose fields
+    /// it carries; the prompt it gets resumes it first.
+    Resume(watch::Sender<AgentStatus>, Instant, SessionId),
 }
 
 /// One outstanding child launched by a session, as reported to a #607
@@ -297,7 +301,9 @@ impl AgentRegistry {
     /// `poll` (and a later `agent_send`) observes this channel from now on,
     /// so the prior launch/send's answer, if already `Complete`, is
     /// superseded the moment a new send is accepted.
-    pub fn begin_send(&self, poller: &SessionId, child: &SessionId) -> SendOutcome {
+    /// `resume` accepts a hibernated child as [`SendOutcome::Resume`] — the
+    /// engine resumes it on the prompt (#1026) — instead of refusing it.
+    pub fn begin_send(&self, poller: &SessionId, child: &SessionId, resume: bool) -> SendOutcome {
         let mut map = self.lock();
         let Some(entry) = map.get_mut(child) else {
             return SendOutcome::Unknown;
@@ -307,15 +313,36 @@ impl AgentRegistry {
         }
         match entry.lifecycle {
             ChildLifecycle::Closed => SendOutcome::Closed,
-            ChildLifecycle::Hibernated => SendOutcome::Hibernated,
-            ChildLifecycle::Live => {
+            ChildLifecycle::Hibernated if !resume => SendOutcome::Hibernated,
+            lifecycle => {
                 let (tx, rx) = watch::channel(AgentStatus::Running);
                 let started = Instant::now();
                 entry.started = started;
                 entry.status = rx;
-                SendOutcome::Ok(tx, started, entry.session.clone())
+                let target = entry.session.clone();
+                match lifecycle {
+                    ChildLifecycle::Live => SendOutcome::Ok(tx, started, target),
+                    _ => SendOutcome::Resume(tx, started, target),
+                }
             }
         }
+    }
+
+    /// Mark the sub-agent whose live session is `session` hibernated or
+    /// closed by the finished-sub-agent policy (#1026), unless a follow-up
+    /// already began on it (its status is `Running` again). `false` then, or
+    /// for an untracked session. One lock with [`Self::begin_send`], so a
+    /// send and a retire never cross.
+    pub fn retire(&self, session: &SessionId, lifecycle: ChildLifecycle) -> bool {
+        let mut map = self.lock();
+        let Some(entry) = map.values_mut().find(|e| &e.session == session) else {
+            return false;
+        };
+        if *entry.status.borrow() == AgentStatus::Running {
+            return false;
+        }
+        entry.lifecycle = lifecycle;
+        true
     }
 
     /// A poller's view of `child`, as seen by `poller`: its launch instant and
@@ -485,7 +512,7 @@ mod tests {
         reg.register(child.clone(), parent.clone(), "build".to_string());
 
         assert!(matches!(
-            reg.begin_send(&parent, &child),
+            reg.begin_send(&parent, &child, false),
             SendOutcome::Ok(..)
         ));
     }
@@ -499,11 +526,11 @@ mod tests {
         reg.register(child.clone(), parent.clone(), "build".to_string());
 
         assert!(matches!(
-            reg.begin_send(&stranger, &child),
+            reg.begin_send(&stranger, &child, false),
             SendOutcome::Unknown
         ));
         assert!(matches!(
-            reg.begin_send(&parent, &SessionId::new("nope")),
+            reg.begin_send(&parent, &SessionId::new("nope"), false),
             SendOutcome::Unknown
         ));
     }
@@ -517,7 +544,7 @@ mod tests {
         reg.mark_closed(&child);
 
         assert!(matches!(
-            reg.begin_send(&parent, &child),
+            reg.begin_send(&parent, &child, false),
             SendOutcome::Closed
         ));
     }
@@ -531,14 +558,14 @@ mod tests {
         reg.mark_hibernated(&child);
 
         assert!(matches!(
-            reg.begin_send(&parent, &child),
+            reg.begin_send(&parent, &child, false),
             SendOutcome::Hibernated
         ));
 
         // A resumed child (`SessionStarted` re-fires) goes back to `Live`.
         reg.mark_live(&child);
         assert!(matches!(
-            reg.begin_send(&parent, &child),
+            reg.begin_send(&parent, &child, false),
             SendOutcome::Ok(..)
         ));
     }
@@ -558,7 +585,7 @@ mod tests {
         })
         .unwrap();
 
-        let SendOutcome::Ok(new_tx, _started, _) = reg.begin_send(&parent, &child) else {
+        let SendOutcome::Ok(new_tx, _started, _) = reg.begin_send(&parent, &child, false) else {
             panic!("expected Ok");
         };
         let (_started, rx) = reg.view(&parent, &child).expect("entry present");
@@ -596,7 +623,7 @@ mod tests {
         reg.mark_closed(&child);
 
         assert!(reg.view(&parent, &child).is_some());
-        let SendOutcome::Ok(_, _, target) = reg.begin_send(&parent, &child) else {
+        let SendOutcome::Ok(_, _, target) = reg.begin_send(&parent, &child, false) else {
             panic!("expected Ok");
         };
         assert_eq!(target, succ);
@@ -617,7 +644,7 @@ mod tests {
         reg.mark_closed(&child);
         reg.follow_successor(&child, &succ);
         assert!(matches!(
-            reg.begin_send(&parent, &child),
+            reg.begin_send(&parent, &child, false),
             SendOutcome::Ok(..)
         ));
     }
@@ -670,12 +697,12 @@ mod tests {
 
         assert!(reg.view(&succ, &live).is_some());
         assert!(matches!(
-            reg.begin_send(&succ, &compacted),
+            reg.begin_send(&succ, &compacted, false),
             SendOutcome::Ok(_, _, ref t) if t == &compacted_succ
         ));
         assert!(reg.view(&succ, &closed).is_none());
         assert!(matches!(
-            reg.begin_send(&pred, &closed),
+            reg.begin_send(&pred, &closed, false),
             SendOutcome::Closed
         ));
     }
@@ -700,11 +727,60 @@ mod tests {
             )
             .is_some());
         assert!(matches!(
-            reg.begin_send(&parent, &handle),
+            reg.begin_send(&parent, &handle, false),
             SendOutcome::Ok(_, _, ref t) if t == &succ
         ));
         assert!(reg
             .track_resumed(succ.clone(), succ, parent, "general".into())
             .is_none());
+    }
+
+    /// #1026: a hibernated child is refused unless the engine resumes it,
+    /// then accepted as `Resume` aimed at its live session.
+    #[tokio::test]
+    async fn begin_send_resumes_a_hibernated_child_only_when_asked() {
+        let reg = AgentRegistry::default();
+        let (parent, child) = (SessionId::new("p30"), SessionId::new("c30"));
+        reg.register(child.clone(), parent.clone(), "build".to_string());
+        reg.mark_hibernated(&child);
+        assert!(matches!(
+            reg.begin_send(&parent, &child, false),
+            SendOutcome::Hibernated
+        ));
+        assert!(matches!(
+            reg.begin_send(&parent, &child, true),
+            SendOutcome::Resume(_, _, ref t) if t == &child
+        ));
+        reg.mark_closed(&child);
+        assert!(matches!(
+            reg.begin_send(&parent, &child, true),
+            SendOutcome::Closed
+        ));
+    }
+
+    /// #1026: a finished child retires; a running one (a follow-up began)
+    /// and an untracked session do not.
+    #[tokio::test]
+    async fn retire_skips_a_child_a_follow_up_already_began_on() {
+        let reg = AgentRegistry::default();
+        let (parent, child) = (SessionId::new("p31"), SessionId::new("c31"));
+        let (tx, _) = reg.register(child.clone(), parent.clone(), "build".to_string());
+        assert!(!reg.retire(&child, ChildLifecycle::Closed), "still running");
+        tx.send(AgentStatus::Complete {
+            answer: "a".into(),
+            elapsed: Duration::ZERO,
+        })
+        .unwrap();
+        assert!(reg.retire(&child, ChildLifecycle::Hibernated));
+        assert!(matches!(
+            reg.begin_send(&parent, &child, false),
+            SendOutcome::Hibernated
+        ));
+        // A follow-up began (resumed): the next retire waits for its answer.
+        let SendOutcome::Resume(..) = reg.begin_send(&parent, &child, true) else {
+            panic!("expected Resume");
+        };
+        assert!(!reg.retire(&child, ChildLifecycle::Closed));
+        assert!(!reg.retire(&SessionId::new("stranger"), ChildLifecycle::Closed));
     }
 }

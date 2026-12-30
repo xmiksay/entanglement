@@ -86,6 +86,8 @@ impl ToolExecutorBuilder {
             script: true,
             mode_ladder: None,
             probes: None,
+            finished: Default::default(),
+            resumes_hibernated: false,
         }
     }
 
@@ -155,6 +157,9 @@ pub struct ToolExecutorBuilder {
     pub(super) mode_ladder: Option<Vec<String>>,
     /// The engine handle's script checks and test runs (#1042).
     pub(super) probes: Option<tokio::sync::mpsc::UnboundedReceiver<super::Probe>>,
+    pub(crate) finished: crate::subagent::FinishedSubagent,
+    /// Whether the engine lazily resumes a hibernated id (#1026).
+    pub(crate) resumes_hibernated: bool,
 }
 
 impl ToolExecutorBuilder {
@@ -361,6 +366,16 @@ impl ToolExecutorBuilder {
         self.request_mode
             .then(|| crate::request_mode::ServedRequestMode::for_ladder(ladder))
             .flatten()
+    }
+
+    /// What happens to a sub-agent once its parent collected its turn's
+    /// answer (#1026): kept live, hibernated or closed — see
+    /// [`FinishedSubagent`](crate::subagent::FinishedSubagent). A bare
+    /// executor's `agent_send` refuses a hibernated child; only
+    /// [`crate::Engine::builder`] knows the engine resumes it. Default: keep.
+    pub fn finished_subagents(mut self, policy: crate::subagent::FinishedSubagent) -> Self {
+        self.finished = policy;
+        self
     }
 
     /// Spawn the executor. Subscribes to the engine synchronously, before

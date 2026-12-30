@@ -194,6 +194,8 @@ pub(super) struct LadderCtx {
     /// Foreground script calls a hibernate or restart cut off (#1019):
     /// answered with an error when re-offered, never run again.
     pub interrupted: crate::script::Interrupted,
+    /// What a finished sub-agent becomes (#1026).
+    pub finish: crate::subagent::Finisher,
 }
 
 impl LadderCtx {

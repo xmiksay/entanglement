@@ -20,15 +20,16 @@
 //! lazy-`Prompt` path would otherwise respawn a *blank* session wearing the
 //! right id, discarding its context. [`AgentRegistry::begin_send`] resolves
 //! ownership and lifecycle in one lock acquisition and this module never
-//! calls `Holly::send` unless it returns `Ok`.
+//! calls `Holly::send` unless it returns `Ok` — or `Resume`, when the engine
+//! resumes a hibernated id lazily from the embedder's log (#1026).
 
 use entanglement_core::{AgentState, ContentPart, Holly, InMsg, OutEvent, SessionId, ToolSpec};
-use tokio::sync::broadcast::Receiver;
+use tokio::sync::broadcast::{error::RecvError, Receiver};
 
 use crate::agent_registry::{AgentRegistry, SendOutcome};
 use crate::retained_output::RetainedOutputRegistry;
 use crate::seam::reply;
-use crate::subagent::{collect_child_answer, format_agent_answer};
+use crate::subagent::{collect_child_turn, format_agent_answer, ChildTurn, Finisher};
 use crate::tool_names::AGENT_SEND_TOOL;
 
 /// The `agent_send` tool schema advertised to the model, alongside `agent`
@@ -47,8 +48,7 @@ pub fn agent_send_spec() -> ToolSpec {
          one. Blocks until the child's next answer by default, exactly like \
          agent; pass background: true to return immediately and collect the \
          answer later with poll. Refused for an agent_id you didn't launch, \
-         or one whose session has closed or gone hibernated — those can't be \
-         safely reached this way.",
+         or one whose session has closed — those can't be reached this way.",
         serde_json::json!({
             "type": "object",
             "properties": {
@@ -122,6 +122,7 @@ fn parse_input(input: &str) -> Option<SendInput> {
 /// subscribes synchronously in the tool executor's single-threaded loop), so
 /// the child's events can't race ahead of the watcher — mirrors
 /// [`crate::subagent::launch_subagent`]/[`crate::subagent::run_agent`].
+#[allow(clippy::too_many_arguments)]
 pub async fn run_agent_send(
     holly: Holly,
     mut events: Receiver<OutEvent>,
@@ -130,6 +131,8 @@ pub async fn run_agent_send(
     parent: SessionId,
     request_id: String,
     input: String,
+    // Resumes a hibernated child, and settles it once it answered (#1026).
+    finish: Finisher,
 ) {
     let Some(parsed) = parse_input(&input) else {
         reply(
@@ -147,24 +150,30 @@ pub async fn run_agent_send(
     // The lifecycle fold that moves a handle across compactions reads a lossy
     // broadcast; re-derive ownership and the live session from the engine's
     // directory first (ADR-0234).
+    // Held to the prompt's send: a finished child's retire is then wholly
+    // before or after this send (#1026).
+    let order = finish.order().await;
     registry.heal_from(&holly);
-    let (status_tx, started, target) = match begin(&registry, &parent, &child, &parsed.agent_id) {
-        Ok(v) => v,
-        Err(refusal) => {
-            reply(&holly, parent, request_id, refusal, true).await;
-            return;
-        }
-    };
+    let resume = finish.resumes_hibernated();
+    let (status_tx, started, target, resuming) =
+        match begin(&registry, &parent, &child, &parsed.agent_id, resume) {
+            Ok(v) => v,
+            Err(refusal) => {
+                drop(order);
+                reply(&holly, parent, request_id, refusal, true).await;
+                return;
+            }
+        };
 
     let content = vec![ContentPart::text(parsed.prompt)];
-    if holly
+    let sent = holly
         .send(InMsg::Prompt {
             session: target.clone(),
             content,
         })
-        .await
-        .is_err()
-    {
+        .await;
+    drop(order);
+    if sent.is_err() {
         reply(
             &holly,
             parent,
@@ -174,6 +183,18 @@ pub async fn run_agent_send(
         )
         .await;
         return;
+    }
+
+    if resuming {
+        if let Err(why) = await_resumed(&mut events, &target).await {
+            let refusal = format!("agent_send: could not resume sub-agent `{child}`: {why}");
+            let _ = status_tx.send(crate::agent_registry::AgentStatus::Complete {
+                answer: refusal.clone(),
+                elapsed: started.elapsed(),
+            });
+            reply(&holly, parent, request_id, refusal, true).await;
+            return;
+        }
     }
 
     if parsed.background {
@@ -192,12 +213,14 @@ pub async fn run_agent_send(
         holly.emit_status(&parent, AgentState::WaitingAgent);
     }
 
-    let answer = collect_child_answer(&holly, &parent, &mut events, &target).await;
+    let ChildTurn { answer, settled } =
+        collect_child_turn(&holly, &parent, &mut events, &target).await;
     let elapsed = started.elapsed();
     let _ = status_tx.send(crate::agent_registry::AgentStatus::Complete {
         answer: answer.clone(),
         elapsed,
     });
+    finish.settle(&holly, &registry, settled.as_ref()).await;
 
     if !parsed.background {
         reply(
@@ -222,16 +245,19 @@ fn begin(
     parent: &SessionId,
     child: &SessionId,
     agent_id: &str,
+    resume: bool,
 ) -> Result<
     (
         tokio::sync::watch::Sender<crate::agent_registry::AgentStatus>,
         std::time::Instant,
         SessionId,
+        bool,
     ),
     String,
 > {
-    match registry.begin_send(parent, child) {
-        SendOutcome::Ok(tx, started, target) => Ok((tx, started, target)),
+    match registry.begin_send(parent, child, resume) {
+        SendOutcome::Ok(tx, started, target) => Ok((tx, started, target, false)),
+        SendOutcome::Resume(tx, started, target) => Ok((tx, started, target, true)),
         SendOutcome::Unknown => Err(unknown_message(agent_id)),
         SendOutcome::Closed => Err(closed_message(agent_id)),
         SendOutcome::Hibernated => Err(hibernated_message(agent_id)),
@@ -253,8 +279,26 @@ fn unknown_message(agent_id: &str) -> String {
 fn closed_message(agent_id: &str) -> String {
     format!(
         "agent_send: sub-agent `{agent_id}` has closed — its session ended and \
-         cannot be sent another prompt."
+         cannot be sent another prompt. Its last answer stays readable with \
+         poll; spawn a fresh sub-agent with agent to continue the work."
     )
+}
+
+/// Wait for the prompt to resume `target` (#1026): its `SessionStarted`,
+/// or the `Error` a refused or failed load answers the prompt with.
+async fn await_resumed(events: &mut Receiver<OutEvent>, target: &SessionId) -> Result<(), String> {
+    loop {
+        match events.recv().await {
+            Ok(OutEvent::SessionStarted { session, .. }) if &session == target => return Ok(()),
+            Ok(OutEvent::Error {
+                session, message, ..
+            }) if &session == target => return Err(message),
+            Ok(_) => {}
+            // Lagged past the start: the answer wait copes with what follows.
+            Err(RecvError::Lagged(_)) => return Ok(()),
+            Err(RecvError::Closed) => return Err("engine closed".to_string()),
+        }
+    }
 }
 
 /// ADR-0162 §4: a hibernated child refuses loudly instead of silently
@@ -323,7 +367,7 @@ mod tests {
         let parent = SessionId::new("parent");
         let child = SessionId::new("s-nope");
 
-        let err = begin(&registry, &parent, &child, "s-nope").unwrap_err();
+        let err = begin(&registry, &parent, &child, "s-nope", false).unwrap_err();
         assert!(err.contains("unknown agent_id"), "{err}");
     }
 
@@ -335,7 +379,7 @@ mod tests {
         let child = SessionId::new("child");
         registry.register(child.clone(), owner, "build".to_string());
 
-        let err = begin(&registry, &stranger, &child, "child").unwrap_err();
+        let err = begin(&registry, &stranger, &child, "child", false).unwrap_err();
         assert!(err.contains("unknown agent_id"), "{err}");
     }
 
@@ -347,7 +391,7 @@ mod tests {
         registry.register(child.clone(), parent.clone(), "build".to_string());
         registry.mark_closed(&child);
 
-        let err = begin(&registry, &parent, &child, "child2").unwrap_err();
+        let err = begin(&registry, &parent, &child, "child2", false).unwrap_err();
         assert!(err.contains("closed"), "{err}");
     }
 
@@ -359,7 +403,7 @@ mod tests {
         registry.register(child.clone(), parent.clone(), "build".to_string());
         registry.mark_hibernated(&child);
 
-        let err = begin(&registry, &parent, &child, "child3").unwrap_err();
+        let err = begin(&registry, &parent, &child, "child3", false).unwrap_err();
         assert!(err.contains("hibernated"), "{err}");
     }
 
@@ -370,6 +414,6 @@ mod tests {
         let child = SessionId::new("child4");
         registry.register(child.clone(), parent.clone(), "build".to_string());
 
-        assert!(begin(&registry, &parent, &child, "child4").is_ok());
+        assert!(begin(&registry, &parent, &child, "child4", false).is_ok());
     }
 }

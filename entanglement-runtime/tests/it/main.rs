@@ -61,6 +61,7 @@ mod discovery_tools;
 mod engine_builder;
 mod engine_builder_skills;
 mod executor_builder;
+mod finished_subagents;
 mod list_operations;
 mod list_pending;
 mod mcp_compat;

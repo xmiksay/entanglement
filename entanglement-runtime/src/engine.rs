@@ -14,13 +14,16 @@
 use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
-use entanglement_core::{AgentCatalog, ConfigError, EngineConfig, Holly, LlmFactory};
+use entanglement_core::{
+    AgentCatalog, ConfigError, EngineConfig, Holly, LlmFactory, UnknownSession,
+};
 use tokio::task::JoinHandle;
 
 use crate::mode::ModeTable;
 use crate::persistence::{spawn_persistence_subscriber_with_sink, RecordSink};
 use crate::policy::PermissionResolver;
 use crate::session_policy::SessionPolicies;
+use crate::subagent::FinishedSubagent;
 use crate::tool_advertising::surface::{build_surface, tool_spec_resolver, SurfaceSources};
 use crate::tool_advertising::{AdvertisingState, SharedAdvertisingState};
 use crate::tool_runner::{DiscoverySurface, ToolExecutorBuilder};
@@ -198,10 +201,20 @@ impl EngineBuilder {
             sink,
             agents,
             advertising,
-            executor,
+            mut executor,
             mode_table,
             default_provider,
         } = self;
+        // A hibernated child is reachable again only through a lazy resume
+        // (#1026): `agent_send` resumes it on its next prompt.
+        executor.resumes_hibernated = matches!(config.unknown_session, UnknownSession::Resume(_));
+        if executor.finished == FinishedSubagent::Hibernate && !executor.resumes_hibernated {
+            return Err(ConfigError::Conflicting(
+                "finished_subagents(Hibernate) needs unknown_session(UnknownSession::Resume(..)) \
+                 to reach a hibernated sub-agent again"
+                    .to_string(),
+            ));
+        }
         if let Some(why) = mode_table.as_deref().and_then(|table| {
             mode_mismatch(table, &config.mode_ladder, config.modes_preamble.as_deref())
         }) {

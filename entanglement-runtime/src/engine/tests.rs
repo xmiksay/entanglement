@@ -147,3 +147,24 @@ fn a_script_pointing_load_skill_is_detected() {
     tools.register(LoadSkillTool::new(skills).script(false));
     assert!(!load_skill_points_at_script(&tools));
 }
+
+/// #1026: a hibernated sub-agent is reachable again only through a lazy
+/// resume, so hibernating finished ones without it is a conflict; closing
+/// them needs nothing.
+#[tokio::test]
+async fn hibernating_finished_sub_agents_needs_a_lazy_resume() {
+    use crate::subagent::FinishedSubagent;
+    match bare()
+        .finished_subagents(FinishedSubagent::Hibernate)
+        .build()
+    {
+        Err(ConfigError::Conflicting(why)) => assert!(why.contains("unknown_session"), "{why}"),
+        Err(other) => panic!("wrong error: {other}"),
+        Ok(_) => panic!("built without a lazy resume"),
+    }
+    let engine = bare()
+        .finished_subagents(FinishedSubagent::Close)
+        .build()
+        .expect("closing needs no resume");
+    engine.shutdown().await;
+}

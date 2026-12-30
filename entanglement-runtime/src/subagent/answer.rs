@@ -85,6 +85,29 @@ pub async fn collect_child_answer(
     events: &mut Receiver<OutEvent>,
     child: &SessionId,
 ) -> String {
+    collect_child_turn(holly, parent, events, child)
+        .await
+        .answer
+}
+
+/// How a [`collect_child_turn`] wait ended.
+pub struct ChildTurn {
+    /// The answer, or the explanatory note [`collect_child_answer`] returns.
+    pub answer: String,
+    /// The live session whose turn's `Done` ended the wait — the child, or
+    /// its compaction successor. `None` when the wait ended on anything else
+    /// (the child ended or hibernated, the watcher lagged or closed): only
+    /// a settled child is a finished one (#1026).
+    pub settled: Option<SessionId>,
+}
+
+/// [`collect_child_answer`], also saying which session settled the wait.
+pub async fn collect_child_turn(
+    holly: &Holly,
+    parent: &SessionId,
+    events: &mut Receiver<OutEvent>,
+    child: &SessionId,
+) -> ChildTurn {
     // Rebound when the child compacts (ADR-0205): its context overflowed, so
     // the engine forked it into a successor and retired it. The answer this
     // parent is parked on now comes from the successor, and the retired id's
@@ -103,6 +126,7 @@ pub async fn collect_child_answer(
     // The watched id announced `Compacted`: it is retiring into a successor,
     // so nothing more it says ends the followed turn.
     let mut compacted = false;
+    let mut settled = None;
     loop {
         match events.recv().await {
             // Checked before the session filter below — the announcement is
@@ -147,6 +171,7 @@ pub async fn collect_child_answer(
                         continue;
                     }
                 }
+                settled = Some(child.clone());
                 break;
             }
             // The successor's `SessionStarted` comes from another task, so it
@@ -176,11 +201,12 @@ pub async fn collect_child_answer(
         }
     }
     let text = text.trim();
-    match (text.is_empty(), last_error) {
+    let answer = match (text.is_empty(), last_error) {
         (false, _) => text.to_string(),
         (true, Some(e)) => format!("sub-agent ended with error: {e}"),
         (true, None) => "sub-agent produced no output".to_string(),
-    }
+    };
+    ChildTurn { answer, settled }
 }
 
 #[cfg(test)]
@@ -498,16 +524,50 @@ mod tests {
             tx.send(ev).unwrap();
         }
 
-        let answer = tokio::time::timeout(
+        let turn = tokio::time::timeout(
             Duration::from_secs(2),
-            collect_child_answer(&holly, &parent, &mut rx, &child),
+            collect_child_turn(&holly, &parent, &mut rx, &child),
         )
         .await
         .expect("the successor's Done ends the wait");
-        assert_eq!(answer, "partial full answer");
+        assert_eq!(turn.answer, "partial full answer");
+        // #1026: the successor is what a finished-child policy retires.
+        assert_eq!(turn.settled, Some(successor));
         assert!(
             parent_events.try_recv().is_err(),
             "no false \"ended its turn in error\" note to the parent"
         );
+    }
+
+    /// #1026: only a turn's `Done` settles the wait — on the session that
+    /// emitted it; an end leaves nothing settled.
+    #[tokio::test]
+    async fn collect_child_turn_names_the_settled_session_only_on_a_done() {
+        let holly = empty_engine();
+        let parent = SessionId::new("parent5");
+        let child = SessionId::new("child5");
+        let (tx, mut rx) = tokio::sync::broadcast::channel::<OutEvent>(16);
+        tx.send(OutEvent::TextDelta {
+            session: child.clone(),
+            seq: 1,
+            text: "answer".into(),
+        })
+        .unwrap();
+        tx.send(OutEvent::Done {
+            session: child.clone(),
+            seq: 2,
+        })
+        .unwrap();
+        let turn = collect_child_turn(&holly, &parent, &mut rx, &child).await;
+        assert_eq!(turn.answer, "answer");
+        assert_eq!(turn.settled, Some(child.clone()));
+
+        tx.send(OutEvent::SessionEnded {
+            session: child.clone(),
+            ts: 0,
+        })
+        .unwrap();
+        let turn = collect_child_turn(&holly, &parent, &mut rx, &child).await;
+        assert_eq!(turn.settled, None, "an end settles nothing");
     }
 }

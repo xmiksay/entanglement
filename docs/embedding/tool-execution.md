@@ -66,6 +66,7 @@ name:
 | `perm_modes(..)` | a private map. **A resolver that grades by mode must get the same `Arc` via `.perm_modes(..)`** — otherwise the executor folds `ModeChanged` into its private map and your resolver silently grades from a map that never changes; `ModeResolver::new(modes.clone(), ..)` + `.perm_modes(modes)` is the pattern ([`embedded_lifecycle.rs`](../../entanglement-runtime/examples/embedded_lifecycle.rs)) |
 | `active(Arc<Mutex<HashMap<SessionId, Agent>>>)` | a private map. The executor folds each session's agent into it from `SessionStarted`/`AgentChanged` (and every `ToolExec`); a resolver that grades by the session's agent must get the same `Arc` — `ResolveCtx` carries no agent |
 | `root(PathBuf)` | none — path arguments grade verbatim and plans resolve against the cwd. The library keeps no containment: a tool that must stay inside a root checks it itself or through your resolver (`skutter`'s `host::EscapeResolver` returns `Grade::ask_keyed(..)` for an out-of-root path, #968) |
+| `finished_subagents(FinishedSubagent)` | `Keep` — a sub-agent whose answer was collected stays live; `Hibernate` (needs `unknown_session(Resume(..))`, `agent_send` resumes it) or `Close` — see "A finished sub-agent" in [persistence §3](persistence.md) (#1026) |
 | `jobs` / `retained` / `scripts` / `plan_files` | private registries (share them with your exec tool/plans watcher if you wire those) |
 | `mcp_scopes(Arc<McpScopes>)` | none — no session sees an MCP server; this is the one MCP attach route (#941). Its resolver is asked lazily — at a session's first round or snapshot read, then once after each refresh mark (#1045). With a `session_policy` and no `mcp_scopes`, a private cache scrubs the built-in catalog's provider key env vars from stdio servers |
 | `http_gate(Arc<HttpGate>)` | no `http` tool — set it to enable the script `http` module; the builder registers the tool over this gate (ADR-0227). `HttpGate::new(auth, secrets)` takes the lookup its `${VAR}` credentials resolve through (#976); `with_hop_check`/`with_max_bytes` tighten it ([below](#tightening-http--hop-check-and-body-cap)) |
@@ -108,7 +109,7 @@ change to its log record. `skutter`'s per-write backups (`skutter::file_backup`,
 #932) are the worked example: its host tools record each write before it
 lands, and it hands the engine builder the matching `file_reverter`, which
 answers `InMsg::RevertFiles`; with no reverter every `RevertFiles` is a
-recoverable `Error`.
+recoverable `Error` (with a custom `RecordSink`, write your own `FileReverter`).
 
 **Session working directories are opt-in too** ([ADR-0224](../adr/archive/0224-session-working-directory.md)).
 Give the builder a `workdir_resolver` (the `/cd` validator — `skutter`'s is
@@ -129,9 +130,6 @@ Engine::builder(llm, tools.shared(), resolver, sink)
 Wrap your own call dispatch in `exec_scope::with_exec_seq(tool_exec.seq, ..)`
 if you don't use `ToolExecutor` — that is what places a change in its turn
 when request ids repeat.
-
-Without it `InMsg::RevertFiles` answers with a recoverable `Error`. With a
-custom `RecordSink` (no file log), write your own `FileReverter`.
 
 **Forking needs no wiring** ([ADR-0223](../adr/archive/0223-non-compacting-session-fork.md)).
 Send `InMsg::ForkSession { session, at_turn }` over `Holly::send` (it is
