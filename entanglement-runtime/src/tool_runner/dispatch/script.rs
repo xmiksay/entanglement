@@ -11,6 +11,7 @@ use std::time::Duration;
 use entanglement_core::SessionId;
 
 use crate::capability::{self, Capability};
+use crate::run_limits::Repeat;
 use crate::tool_names::{MCP_TOOL, SCRIPT_TOOL};
 use crate::tool_runner::lock_modes;
 use crate::tools::ToolRegistry;
@@ -22,6 +23,9 @@ pub(crate) struct ScriptCall {
     /// Calls the user approved this run, keyed on tool + full input — an
     /// approved `edit` of one file never clears an edit of another.
     approved: Mutex<HashSet<String>>,
+    /// Calls an unattended mode already refused in this run (#1048): the
+    /// script retrying one is no repeat — only the model escalates.
+    denied: Mutex<HashSet<Repeat>>,
     /// A `background: true` run (#637): no session state transitions.
     pub detached: bool,
     posture: Posture,
@@ -55,6 +59,7 @@ impl ScriptCall {
     ) -> Self {
         Self {
             approved: Mutex::default(),
+            denied: Mutex::default(),
             detached,
             posture,
             clock,
@@ -99,6 +104,15 @@ impl ScriptCall {
         let left = self.clock.remaining().max(Duration::from_secs(1));
         obj.insert(key.into(), left.as_secs().into());
         serde_json::Value::Object(obj).to_string()
+    }
+
+    /// Record that this run was refused `repeat` unattended; `true` the
+    /// first time — a retry in the same run is `false` and never escalates
+    /// (#1048).
+    pub(super) fn first_denial(&self, repeat: &Repeat) -> bool {
+        self.denied
+            .lock()
+            .is_ok_and(|mut set| set.insert(repeat.clone()))
     }
 
     pub(super) fn approve(&self, tool: &str, input: &str) {
@@ -288,6 +302,17 @@ mod tests {
         assert!(sc.was_approved("edit", r#"{"path":"a"}"#));
         assert!(!sc.was_approved("edit", r#"{"path":"b"}"#));
         assert!(!sc.was_approved("write", r#"{"path":"a"}"#));
+    }
+
+    /// #1048: only a run's first refusal of a call may escalate.
+    #[tokio::test]
+    async fn a_retry_in_the_same_run_is_no_first_denial() {
+        let sc = ScriptCall::new(false, Posture::AskPerCommand, clock(5));
+        let rule = Repeat::Rule("bash(rm -r*)".into());
+        assert!(sc.first_denial(&rule));
+        assert!(!sc.first_denial(&rule));
+        let fresh = ScriptCall::new(false, Posture::AskPerCommand, clock(5));
+        assert!(fresh.first_denial(&rule), "a new run starts clean");
     }
 
     #[tokio::test]

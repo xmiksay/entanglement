@@ -69,10 +69,12 @@ async fn a_trusted_script_runs_without_any_card() {
 }
 
 /// Explicit denies still win inside a trusted script — a catchable error.
+/// Scoped: a class `write` deny would read-grade the launch instead, which
+/// trusts nothing (#1048, `read_only_modes`).
 #[tokio::test]
 async fn an_explicit_deny_inside_a_trusted_script_is_catchable() {
     let (_tmp, root, mut setup) = trusted_fixture();
-    setup.table = table(Permission::Ask, &[], &["write"], 0);
+    setup.table = table(Permission::Ask, &[], &["write(no.txt)"], 0);
     std::fs::write(
         root.join("scripts/deny.rn"),
         r#"match fs::write("no.txt", "x").await { Ok(_) => "ran", Err(e) => e }"#,

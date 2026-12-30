@@ -64,9 +64,9 @@ fn mode(name: &str, default: Permission, deny: &[&str], allow: &[&str], prompt: 
 }
 
 /// `build` allows all, less `build_deny`. `research` is the built-in's
-/// shape — reads allowed, the rest asks — save its `deny: [write]`, which
-/// would refuse the `script` launch itself (a script is read, write and
-/// exec), so a write asks here; its launch is allowed. `auto` allows all but
+/// shape — reads allowed, the rest asks — save its `deny: [write]` (which
+/// would read-grade the launch, #1048), so a write asks here; its launch
+/// is allowed. `auto` allows all but
 /// asks for a write — the launch included, so a run parks on its launch card
 /// first.
 fn table(build_deny: &[&str]) -> Arc<ModeTable> {
@@ -182,6 +182,39 @@ async fn research_allows_a_read_binding_and_refuses_a_write_binding() {
     );
     assert_eq!(*log.lock().unwrap(), ["read"]);
     engine.shutdown().await;
+}
+
+/// #1048 (ADR-0273): the real built-in `research` and `plan` launch an
+/// inline script — read-graded, no card — and deny its write binding
+/// call by call, a catchable `denied`.
+#[tokio::test]
+async fn builtin_read_only_modes_launch_and_deny_the_write_binding() {
+    for mode in ["research", "plan"] {
+        let scripted = Scripted::new(vec![(
+            "go",
+            vec![script(
+                "s",
+                r#"kb::page_read("/a").await?;
+match kb::page_edit("/a").await { Ok(v) => v, Err(e) => [e.code, e.message] }"#,
+            )],
+        )]);
+        let log = Log::default();
+        let table = Arc::new(ModeTable::builtin().unwrap());
+        let engine = engine(
+            scripted,
+            table,
+            AgentCatalog::new(),
+            &log,
+            Attendance::new(),
+        );
+        let sid = SessionId::new(format!("acme:{mode}"));
+        set_mode(&engine, &sid, mode).await;
+        let outs = turn(&engine, &sid, "go").await;
+        let out = ok(&outs, "s");
+        assert!(out.contains(r#"["denied","#), "{mode}: {out}");
+        assert_eq!(*log.lock().unwrap(), ["read"], "{mode}");
+        engine.shutdown().await;
+    }
 }
 
 #[tokio::test]

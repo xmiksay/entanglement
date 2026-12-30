@@ -18,14 +18,16 @@ pub const MODE_SUMMARIES: [(&str, &str); 4] = [
     (
         "research",
         "read-only investigation: read/curated exec (find, grep, rg, ls, cat, \
-         head, tail, wc) allowed; write and plan authorship denied; \
-         everything else prompts.",
+         head, tail, wc) allowed; write and plan authorship denied; a \
+         script runs with every call inside graded the same way; everything \
+         else prompts.",
     ),
     (
         "plan",
         "analyze and author a plan, no code changes: read and propose_plan \
          allowed (propose_plan writes the plan file itself); every write \
-         denied; everything else prompts.",
+         denied; a script runs with every call inside graded the same way; \
+         everything else prompts.",
     ),
     (
         "build",
@@ -40,8 +42,9 @@ pub const MODE_SUMMARIES: [(&str, &str); 4] = [
          Deletions and publishing (gh/glab ... delete, cargo yank, npm \
          unpublish, docker push, recursive rm), paths outside the root, credentialed http \
          hosts and writes of trusted scripts or skill files still ask: a \
-         first call is usually refused, and a repeat parks a bounded \
-         approval that expires as a denial after 60s.",
+         first call is usually refused, saying so, and repeating it yourself \
+         (directly or by relaunching the script, not by a retry inside it) \
+         parks a bounded approval that expires as a denial after 60s.",
     ),
 ];
 
@@ -65,10 +68,18 @@ pub fn modes_preamble_for(request_mode: bool) -> String {
 /// The phrases of [`MODE_SUMMARIES`] that describe the `script` tool or its
 /// script-only `http` module, and what replaces each when it is off (#1029).
 /// Patched rather than restated so the two texts cannot drift.
-const SCRIPT_OFF_EDITS: [(&str, &str); 2] = [
+const SCRIPT_OFF_EDITS: [(&str, &str); 4] = [
     (
         "; a script launch and everything else prompts.",
         "; everything else prompts.",
+    ),
+    (
+        "; a script runs with every call inside graded the same way;",
+        ";",
+    ),
+    (
+        " (directly or by relaunching the script, not by a retry inside it)",
+        "",
     ),
     (
         ", paths outside the root, credentialed http hosts and writes of \
@@ -150,6 +161,20 @@ mod tests {
             "This session runs under a permission mode that grades every tool call. \
              Switching mode is the user's own action (/mode). The four modes:\n- research: "
         ));
+    }
+
+    /// #1048: `research`/`plan` say scripts run there, graded call by
+    /// call, and `auto` that only the model's own repeat escalates.
+    #[test]
+    fn summaries_describe_read_only_scripts_and_the_model_repeat() {
+        for (name, summary) in &MODE_SUMMARIES[..2] {
+            assert!(
+                summary.contains("a script runs with every call inside graded the same way"),
+                "{name}: {summary}"
+            );
+        }
+        let (_, auto) = MODE_SUMMARIES[3];
+        assert!(auto.contains("not by a retry inside it"), "{auto}");
     }
 
     /// #1029: without `script` the preamble names no script (nor the

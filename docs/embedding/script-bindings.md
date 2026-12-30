@@ -89,15 +89,15 @@ let engine = Engine::builder(llm, tools, resolver, sink)
   `pure` binding runs in the script — never graded or parked, so a rule
   naming it is logged once and ignored; declare only I/O-free helpers pure.
 - **The launch is graded first**: a binding runs only inside a `script`
-  run, and the `script` launch grades as `read` + `write` + `exec`. So the
-  built-in `research` and `plan` modes refuse every launch
-  ([ADR-0228](../adr/archive/0228-rhai-path-and-args-skill-tools-frontmatter-removed.md)),
-  and an agent with `disallowed_tools: [write]` (or `exec`) refuses every
-  launch — whatever the bindings declare. Declaring a binding `Read`
-  matters only under a mode that allows the launch but not the `write`
-  class (`build` and `auto` allow both): e.g. a custom `ModeTable` mode
-  `default: deny`, `allow: [read, script]` runs `read` bindings and
-  refuses the rest.
+  run, and the `script` launch grades as `read` + `write` + `exec` — except
+  in a mode whose own rules deny the `write` or `exec` class (the built-in
+  `research` and `plan`), where it is read-graded: graded as `read`, run
+  Ask per command, never force-allowed
+  ([ADR-0273](../adr/0273-read-graded-script-launch-and-model-only-repeat.md)).
+  There a `Read` binding runs and a `Write` one is a catchable
+  `Err(denied)`. An agent with `disallowed_tools: [write]` (or `exec`)
+  still refuses every launch in a mode that lets scripts write (`build`,
+  `auto`) — whatever the bindings declare.
 - **Cancellation**: a `Stop` drops a foreground run's future, and with it
   your handler's future mid-`.await` — write handlers cancel-safe (no
   half-applied write that only a later line would complete).

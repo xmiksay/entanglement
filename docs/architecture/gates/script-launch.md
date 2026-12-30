@@ -51,6 +51,7 @@ graded. An inline script matches only a bare `script` rule. Then:
 | grade / script | launch | nested calls |
 | --- | --- | --- |
 | Deny (mode, ceiling, a resolver veto such as `skutter`'s `pre_tool_use` hook) | refused, a tool error — a trusted path too | — |
+| read-graded: the mode denies the `write` or `exec` class (`research`, `plan`) | graded on `Read` alone: Allow → no card; Ask → one card whose **Run all** is not honored; a trusted path is not trusted | graded like direct calls (`Posture::AskPerCommand`) — a write is a catchable `Err(denied)` |
 | `path` inside a trusted folder (`TrustedFolders::runs_trusted`) | no card | force-allowed (`Posture::Trusted`) |
 | Allow (mode rule, grant) | no card | graded like direct calls (`Posture::AskPerCommand`) |
 | Ask | one card (`ApprovalKind::Script`, tool `script`): **Run all** · **Ask per command** · **Reject** (`InMsg::Approve.run_all`) + scope | Run all → force-allowed (`Posture::RunAll`); Ask per command → graded like direct calls |
@@ -61,7 +62,12 @@ launch grades Allow — no card, Ask per command; an inline script's approval
 is once only, and `run_all` is never recorded. Built-in grades: `build`
 asks (`prompt: [script]` — a prompt wins over the class allows,
 [agents & permissions](../agents-and-permissions.md)), `research`/`plan`
-deny (class `write` deny), `auto` allows. A 0.8 `rhai`/`rhai(...)` rule
+read-grade it (their class `write` deny; `script::gate::read_graded`,
+[ADR-0273](../../adr/0273-read-graded-script-launch-and-model-only-repeat.md),
+#1048 — they used to refuse every launch) and allow it on their `read`
+class allow, `auto` allows. Only the session's mode decides read-grading: an
+agent's `disallowed_tools: [write]` or a `write` ceiling deny refuses a
+launch in `build`/`auto` as before. A 0.8 `rhai`/`rhai(...)` rule
 in `skutter`'s `modes:` or `permissions:` fails the config load — a
 `deny: [rhai]` must not silently stop denying. **No
 answerer**: an `Ask` card waits for the head unless the mode has
@@ -124,7 +130,8 @@ grant is recorded for it; an explicit `Deny` stays `Deny`; unattended, the
 `grade_call`). The floor holds inside a **Run-all** script (its own nested
 card) but not for a **trusted** script's own writes, and it applies in
 every mode, `auto` included (unattended it collapses to a refusal, then
-parks up to `question_timeout` on a repeat). Other files in the folder
+parks up to `question_timeout` on the model's repeat — a direct call or a
+relaunched script, never a retry within one run, ADR-0273). Other files in the folder
 grade normally — safe because a non-`.rn` file can never run by `path`.
 When a resolver's reason (the escape-root check) is what parks a floored
 write, its reason names the floor too. A floored card carries

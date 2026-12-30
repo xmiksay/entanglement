@@ -129,6 +129,12 @@ mod graded_card;
 // #838: the shipped `script` skill's worked example runs.
 #[path = "script/skill_doc.rs"]
 mod skill_doc;
+// #1048: `research`/`plan` launch scripts, graded call by call.
+#[path = "script/read_only_modes.rs"]
+mod read_only_modes;
+// #1048: unattended, only the model's repeat escalates a refusal.
+#[path = "script/model_repeat.rs"]
+mod model_repeat;
 
 /// `script`'s own permission grading resolves through the same session-mode
 /// route as any other tool (ADR-0207 stage 4b), and every binding through the

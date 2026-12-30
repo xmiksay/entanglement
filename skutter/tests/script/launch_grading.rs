@@ -153,20 +153,23 @@ async fn denies_still_win_where_everything_else_runs() {
 }
 
 /// The escape-root check still asks in `auto` (Run all / trust pass it) —
-/// as any `Ask` there (#968): unattended, the first collapses to a refusal
-/// and an identical repeat parks a card.
+/// as any `Ask` there (#968): unattended, the first collapses to a refusal,
+/// a retry inside the same run is refused again (#1048), and the model
+/// relaunching the script parks a card.
 #[tokio::test]
 async fn auto_still_asks_before_a_script_reads_outside_the_root() {
     let (_tmp, root) = fixture();
     let script = r#"let r = match host::read("../out.txt").await { Ok(t) => t, Err(e) => e }; let s = host::read("../out.txt").await?; `${r}${s}`"#;
-    let seen = run(&root, &[&inline(script)], auto()).await;
+    let script = inline(script);
+    let seen = run(&root, &[&script, &script], auto()).await;
     assert!(seen.launch_cards.is_empty(), "{:?}", seen.launch_cards);
     assert_eq!(seen.nested_cards.len(), 1, "{:?}", seen.nested_cards);
-    let out = &seen.outputs[0];
+    let (first, second) = (&seen.outputs[0], &seen.outputs[1]);
     assert!(
-        out.contains("unattended") && out.contains("outside text"),
-        "{out}"
+        first.contains("unattended") && !first.contains("outside text"),
+        "{first}"
     );
+    assert!(second.contains("outside text"), "{second}");
 }
 
 /// The write floor applies in `auto` too: unattended, a write of a trusted

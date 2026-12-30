@@ -228,12 +228,14 @@ doc, never here**:
   resume instead of re-running it; inline `script` or a `.rn` file `path`; the
   launch is graded like any tool on its `path` (Allow → Ask per command,
   Ask → one Run all / Ask per command / Reject card); a `script.trusted`
-  folder's script runs force-allowed with no card; no module loading or
+  folder's script runs force-allowed with no card; in a mode denying the
+  write/exec class (`research`/`plan`) the launch is read-graded, Ask per
+  command, never force-allowed; no module loading or
   `eval` (a script is one file); writes of trusted scripts and skill files
   always ask, in every mode; an embedder's check/test run
   ([script check](../docs/architecture/gates/script-check.md)) is
   read-only, never logged, and refuses asks
-  ([gates §script surface](../docs/architecture/gates/script-surface.md), [ADR-0260](../docs/adr/0260-native-sandboxed-rhai-scripting.md)/[ADR-0269](../docs/adr/0269-rune-script-engine.md)/[ADR-0271](../docs/adr/0271-named-script-libraries.md)/[ADR-0272](../docs/adr/0272-embedder-script-bindings.md)/[ADR-0046](../docs/adr/archive/0046-rhai-sandboxed-script-tool.md)/[ADR-0185](../docs/adr/archive/0185-rhai-joins-background-and-poll.md)/[ADR-0227](../docs/adr/archive/0227-one-binding-path-namespaces-http-skill-libraries.md)/[ADR-0228](../docs/adr/archive/0228-rhai-path-and-args-skill-tools-frontmatter-removed.md)).
+  ([gates §script surface](../docs/architecture/gates/script-surface.md), [ADR-0260](../docs/adr/0260-native-sandboxed-rhai-scripting.md)/[ADR-0269](../docs/adr/0269-rune-script-engine.md)/[ADR-0271](../docs/adr/0271-named-script-libraries.md)/[ADR-0272](../docs/adr/0272-embedder-script-bindings.md)/[ADR-0273](../docs/adr/0273-read-graded-script-launch-and-model-only-repeat.md)/[ADR-0046](../docs/adr/archive/0046-rhai-sandboxed-script-tool.md)/[ADR-0185](../docs/adr/archive/0185-rhai-joins-background-and-poll.md)/[ADR-0227](../docs/adr/archive/0227-one-binding-path-namespaces-http-skill-libraries.md)/[ADR-0228](../docs/adr/archive/0228-rhai-path-and-args-skill-tools-frontmatter-removed.md)).
 - **MCP** — called only through `mcp(server, tool, args)` (core unwraps to
   `mcp__<server>__<tool>`), schemas never advertised; registered = available
   (`disabled: true` the one opt-out), lazy connect; attached only through a
@@ -280,8 +282,10 @@ doc, never here**:
   ([protocol](../docs/architecture/protocol.md), [ADR-0240](../docs/adr/archive/0240-approval-resolved-event.md)).
 - **Unattended is a fact about the session** — a watched session (TUI, a
   `serve` owner) or a child of one never collapses an `Ask` and its cards
-  and questions never time out; a decision for no card gets an `Error`
-  ([agents & permissions](../docs/architecture/agents-and-permissions.md), [ADR-0247](../docs/adr/archive/0247-attended-sessions-wait-for-their-approver.md)).
+  and questions never time out; a decision for no card gets an `Error`;
+  unattended, only the model's repeat escalates a refusal, never a script's
+  retry within one run
+  ([agents & permissions](../docs/architecture/agents-and-permissions.md), [ADR-0247](../docs/adr/archive/0247-attended-sessions-wait-for-their-approver.md)/[ADR-0273](../docs/adr/0273-read-graded-script-launch-and-model-only-repeat.md)).
 - **An ambiguous LLM stop retries in place**, bounded and persisted
   ([engine](../docs/architecture/engine.md), [ADR-0118](../docs/adr/archive/0118-ambiguous-stop-reason-bounded-retry.md)).
 - **Throttle and persistence outages are wire-visible transitions**

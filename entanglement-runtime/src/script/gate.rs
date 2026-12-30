@@ -17,6 +17,13 @@
 //!   for a script outside the project root), which the card shows and which
 //!   silence never approves.
 //!
+//! In a mode whose rules deny the write or exec class a script carries
+//! (`research`, `plan`) the launch is **read-graded** (#1048,
+//! [`read_graded`]): graded on its read capability alone and always run Ask
+//! per command — a trusted folder and **Run all** grant nothing there, so
+//! read-only is kept by grading each nested call, a write ending as a
+//! catchable `Err(denied)`.
+//!
 //! The grade needs only the raw input, so it runs before the file is
 //! touched: a denied launch never opens it. A `path` script is then read
 //! *before* the card so the user approves the very source that runs: the
@@ -27,12 +34,14 @@
 
 use std::path::{Path, PathBuf};
 
-use entanglement_core::{AgentState, ApprovalKind, ApprovalScope, CardReason};
+use entanglement_core::{AgentState, ApprovalKind, ApprovalScope, CardReason, Permission};
 
+use crate::capability::Capability;
 use crate::policy::{deny_text, AskReason, Grade};
 use crate::seam::ApprovalDecision;
 use crate::tool_names::SCRIPT_TOOL;
 use crate::tool_runner::{grant_key, Dispatcher, Posture};
+use crate::tools::ArgKind;
 
 use super::input::{read_script, ScriptInput, Source};
 use super::Launch;
@@ -62,7 +71,9 @@ pub(super) async fn gate(
     let d = dispatcher;
     let root = launch_root(d, launch);
     let graded = graded_input(root, input);
-    let (grade, arg) = d.grade(&d.tools, SCRIPT_TOOL, &graded).await;
+    let read_graded = read_graded(d);
+    let caps: Option<&[Capability]> = read_graded.then_some(&[Capability::Read]);
+    let (grade, arg) = d.grade_as(&d.tools, SCRIPT_TOOL, &graded, caps).await;
     let why = match grade {
         Grade::Deny(reason) => return Verdict::Refuse(deny_text(SCRIPT_TOOL, &d.mode, reason)),
         Grade::Allow => None,
@@ -71,7 +82,10 @@ pub(super) async fn gate(
     let (source, trusted) = match &parsed.source {
         Source::Inline(script) => (Ok(script.clone()), false),
         Source::Path(path) => match read(d, launch, path, arg.as_deref()).await {
-            Ok((text, canon)) => (Ok(text), d.trust.folders.runs_trusted(&canon, &d.mode)),
+            Ok((text, canon)) => {
+                let trusted = !read_graded && d.trust.folders.runs_trusted(&canon, &d.mode);
+                (Ok(text), trusted)
+            }
             Err(e) => (Err(e), false),
         },
     };
@@ -102,6 +116,15 @@ pub(super) async fn gate(
     // A script that could not be read never runs, so no grant is recorded
     // for it (`record` below): its card offers `Once` alone.
     let once_only = source.is_err();
+    let choices = if read_graded {
+        format!(
+            "run it or reject — mode `{}` grades every call inside on its own (Run all is not honored)",
+            d.mode
+        )
+    } else {
+        "run all, ask per command, or reject".to_string()
+    };
+    let reason = format!("{reason} — {choices}");
     match ask(d, request_id, &card, reason, card_reason, once_only).await {
         // Nobody answered within the mode's `question_timeout`: silence
         // never approves a reasoned ask, and otherwise costs only the
@@ -119,7 +142,7 @@ pub(super) async fn gate(
                 let (tool, arg) = grant_key(why.as_ref(), SCRIPT_TOOL, arg.as_deref());
                 record(d, tool, arg, scope).await;
             }
-            run(if run_all {
+            run(if run_all && !read_graded {
                 Posture::RunAll
             } else {
                 Posture::AskPerCommand
@@ -131,6 +154,21 @@ pub(super) async fn gate(
         )),
         Some(ApprovalDecision::Stop) => Verdict::Stopped,
     }
+}
+
+/// Whether the session's mode denies the write or the exec class a script
+/// carries (#1048: the built-in `research` and `plan` deny `write`): its
+/// launch is then graded on its read capability alone, runs Ask per command
+/// and is never force-allowed. The mode's own rules decide, so an agent's
+/// `disallowed_tools` or the ceiling denying `write` still refuses a launch
+/// in a mode that lets scripts write (a script carries write).
+fn read_graded(d: &Dispatcher) -> bool {
+    d.mode_table.get(&d.mode).is_some_and(|mode| {
+        [Capability::Write, Capability::Exec].iter().any(|c| {
+            let caps = std::slice::from_ref(c);
+            mode.resolve(SCRIPT_TOOL, caps, None, ArgKind::None, None) == Permission::Deny
+        })
+    })
 }
 
 /// What a wider approval earns: the launch grant for the exact script path,
@@ -208,7 +246,6 @@ async fn ask(
     once_only: bool,
 ) -> Option<ApprovalDecision> {
     let (holly, session) = (&d.holly, &d.session);
-    let reason = format!("{reason} — run all, ask per command, or reject");
     let mut req = crate::pending::approval(
         session,
         request_id,

@@ -19,7 +19,7 @@ decision is verified in practice (adoption or live runs), then `Accepted`.
 ## Format
 
 File `NNNN-kebab-case-title.md`, numbered after the archive (the next is
-`0273`), so `ADR-NNNN` stays unambiguous:
+`0274`), so `ADR-NNNN` stays unambiguous:
 
 ```
 # NNNN. Title
@@ -45,10 +45,10 @@ One line per ADR.
 | [0254](0254-compaction-forks-a-successor.md) | Every compaction forks a successor the engine creates | Proposed |
 | [0255](0255-provider-layer-owns-llm-communication.md) | The provider layer owns all communication with LLM APIs | Proposed |
 | [0256](0256-one-advertised-tool-surface.md) | One advertised tool surface; hundreds of tools behind skills | Proposed |
-| [0257](0257-permission-modes-and-one-precedence.md) | Permission modes, one precedence, and resolver seams | Proposed — Amended by ADR-0267 |
+| [0257](0257-permission-modes-and-one-precedence.md) | Permission modes, one precedence, and resolver seams | Proposed — Amended by ADR-0267, ADR-0273 |
 | [0258](0258-approvals-questions-and-plans.md) | Approval cards, questions and plans are protocol data | Proposed |
 | [0259](0259-sub-agents-and-background-work.md) | Sub-agents and background work: one launcher flag, one join | Proposed |
-| [0260](0260-native-sandboxed-rhai-scripting.md) | Native, sandboxed `rhai` scripting through the dispatch seam | Proposed — Amended by ADR-0268, ADR-0269 |
+| [0260](0260-native-sandboxed-rhai-scripting.md) | Native, sandboxed `rhai` scripting through the dispatch seam | Proposed — Amended by ADR-0268, ADR-0269, ADR-0273 |
 | [0261](0261-skills-agents-and-prompts-are-data.md) | Skills, agents and prompts are data the embedder hands in | Proposed — Amended by ADR-0266, ADR-0270, ADR-0271 |
 | [0262](0262-mcp-through-session-scopes.md) | MCP only through session scopes and the `mcp` envelope | Proposed — Amended by ADR-0270 |
 | [0263](0263-skutter-host-tools-containment-hooks-undo.md) | Host tools, filesystem containment, hooks and undo are `skutter`'s | Proposed — Amended by ADR-0268 |
@@ -61,6 +61,7 @@ One line per ADR.
 | [0270](0270-session-policy-snapshot.md) | One `SessionPolicy` snapshot per session, refreshed only on request | Proposed — Amended by ADR-0271, ADR-0272 |
 | [0271](0271-named-script-libraries.md) | Named script libraries replace the `skill::` namespace | Proposed — Amended by ADR-0272 |
 | [0272](0272-embedder-script-bindings.md) | Embedder script bindings: typed Rust functions graded at the seam | Proposed |
+| [0273](0273-read-graded-script-launch-and-model-only-repeat.md) | Read-graded script launches in read-only modes; only the model's repeat escalates | Proposed |
 
 ## Archive
 

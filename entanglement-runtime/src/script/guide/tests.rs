@@ -329,3 +329,21 @@ o.stdout"#,
         .await;
     assert_eq!(output.result.unwrap(), r#""abc""#);
 }
+
+/// #1048: the launch section says only the model's repeat escalates an
+/// unattended refusal — a retry inside the run does not — and that a
+/// read-only mode launches scripts, graded call by call.
+#[test]
+fn the_launch_section_says_only_the_model_escalates() {
+    let launch = LAUNCH.split_whitespace().collect::<Vec<_>>().join(" ");
+    for needle in [
+        "retrying the call inside the same script run fails the same way and asks nobody",
+        "calling the tool directly, or launching the script again",
+        "the script continues with that `Err`",
+        "such as `research` or `plan`) you can still launch scripts",
+        "a trusted folder or \"run all\" allows nothing extra there",
+    ] {
+        assert!(launch.contains(needle), "{needle}");
+    }
+    assert!(!launch.contains("a retry in the script, or the script run again"));
+}

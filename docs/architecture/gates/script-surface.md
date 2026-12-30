@@ -29,9 +29,9 @@ grade + grants (an embedder's resolver runs inside the grade — `skutter`'s
 `pre_tool_use` veto, [§9](hooks-and-seams.md), and its escape-root check,
 [§8](host-tools.md), #968) → resolver deny → credentialed-`http` gate → run / unattended collapse / park
 (`dispatch/decision.rs`; "unattended" is the mode's `question_timeout` and
-no head watching the call's ancestor chain, and an attended park has no
-deadline — `run_limits::unattended`/`expiry`,
-[ADR-0247](../../adr/archive/0247-attended-sessions-wait-for-their-approver.md)) →
+no head watching the call's ancestor chain, an attended park has no
+deadline — `run_limits::unattended`/`expiry`, [ADR-0247](../../adr/archive/0247-attended-sessions-wait-for-their-approver.md);
+a retry within one run never escalates, only the model's repeat or a relaunch does — [ADR-0273](../../adr/0273-read-graded-script-launch-and-model-only-repeat.md)) →
 execute (`dispatch/execute.rs`: state tools,
 arg validation, in-call grader, `FileChange` capture, script budget, loop
 breaker).

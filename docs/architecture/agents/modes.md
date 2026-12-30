@@ -244,7 +244,17 @@ below realize one model:
   same mode shadows, since it could never take effect. The `script` launch is graded like any tool, on its canonical
   script `path` (`script(scripts/deploy/*)`; an inline script matches only a
   bare `script` rule; a 0.8 `rhai` rule is a `skutter` config load error), and a script's nested calls by the same rules as direct
-  calls — one rule set. A compound command — the argument of any tool
+  calls — one rule set. In a mode whose own rules deny the `write` or
+  `exec` class (`research`, `plan`) the launch is **read-graded**
+  ([ADR-0273](../../adr/0273-read-graded-script-launch-and-model-only-repeat.md), #1048):
+  graded on `Read` alone and run Ask per command, never force-allowed (a
+  trusted folder and **Run all** grant nothing there), so read-only is kept
+  by grading each nested call — a write is a catchable `Err(denied)`. The
+  check reads the session's mode only: an agent's `disallowed_tools:
+  [write]` or a `write` ceiling deny still refuses the launch in a mode
+  that lets scripts write (a script carries `Write`), and in a read-graded
+  mode it has nothing to refuse at launch — the nested writes it covers are
+  denied call by call. A compound command — the argument of any tool
   that declares `ArgKind::Command`, such as `skutter`'s `bash` (#968;
   `&&`/`||`/`;`/`|`/`&`, ADR-0197) — grades **per segment**, folding to the most restrictive result, and
   anything the conservative splitter can't fully parse (`SplitOutcome::Opaque`
@@ -273,11 +283,16 @@ below realize one model:
   no head watches the session or any of its ancestors
   (`entanglement-runtime::attendance`; the TUI watches every session, a
   `serve` connection the sessions it owns, `run`/`pipe` none). Unattended,
-  a first `Ask` collapses to a refusal, a repeat parks a card bounded by
-  `question_timeout`, and an `ask_user` question defaults to its first
+  a first `Ask` collapses to a refusal that says repeating the call will
+  ask the user, a repeat parks a card bounded by `question_timeout` (no
+  answer is a refusal), and an `ask_user` question defaults to its first
   option. A repeat is the same call when the same scoped rule naming the
   tool graded it (`bash(rm -r*)`), else the same exact argument
-  (`run_limits::Repeat`, `Mode::deciding_rule`). Attended, an `Ask` parks
+  (`run_limits::Repeat`, `Mode::deciding_rule`). **Only the model repeats**
+  ([ADR-0273](../../adr/0273-read-graded-script-launch-and-model-only-repeat.md)):
+  its direct call, or a relaunched script (a new run) making the call; a
+  script retrying a call within one run is refused again and never parks.
+  A `Deny` never escalates. Attended, an `Ask` parks
   at once and nothing times out; a watcher arriving cancels a running
   deadline for good, and a waiting item outlives its watcher (listed,
   answerable; resume re-offers it after a hibernate still waiting — the

@@ -17,7 +17,9 @@
 //!   the same call in the same turn parks an approval instead of being
 //!   refused again silently, since a model insisting twice may genuinely
 //!   need it. "The same call" is the same named mode rule, else the same
-//!   exact argument ([`Repeat`]).
+//!   exact argument ([`Repeat`]). Only the model repeats (#1048): its direct
+//!   call, or a relaunched script (a new run) making it — a script retrying
+//!   a call within one run is refused again, never escalated.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;

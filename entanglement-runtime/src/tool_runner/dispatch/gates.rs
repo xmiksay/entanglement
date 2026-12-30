@@ -6,7 +6,7 @@
 use entanglement_core::Permission;
 
 use crate::capability::{self, Capability};
-use crate::policy::{deny_text, Grade};
+use crate::policy::{deny_text, AskReason, Grade};
 use crate::tools::ToolRegistry;
 use crate::{mode, run_limits};
 
@@ -150,24 +150,14 @@ impl Dispatcher {
             }
             // ADR-0207 §11: unattended, a first `Ask` collapses to a denial;
             // a repeat of the same call — graded by the same rule, ADR-0247
-            // — parks (bounded by the timeout).
-            if unattended
-                && !self
-                    .denials
-                    .record_repeat(&self.session, self.repeat_of(call, arg.as_deref()))
-            {
-                // A resolver's reason says why the call needs asking at all
-                // (#968: it reaches outside the project root).
-                let why = reason
-                    .as_ref()
-                    .map_or_else(String::new, |w| format!(" ({})", w.text));
+            // — parks (bounded by the timeout). Only the model repeats
+            // (#1048): a script retrying a call its run was refused is
+            // refused again, while the model's direct repeat or a relaunch
+            // (a new run) making it escalates.
+            if unattended && !self.escalates(call, arg.as_deref(), via) {
                 return Some(Cleared::Refused(
                     Declined::Denied,
-                    format!(
-                    "tool `{graded}` denied{why} — mode `{}` is unattended (question_timeout {}s, \
-                     no one to prompt); call it again to request a one-time approval",
-                    self.mode, self.limits.question_timeout
-                ),
+                    self.unattended_refusal(&graded, reason.as_ref(), via),
                 ));
             }
         }
@@ -195,6 +185,20 @@ impl Dispatcher {
         // capabilities to grade as (e.g. an embedder's `invoke` -> its target).
         let call_grade = tools.get(tool).and_then(|t| t.call_grading(input));
         let graded = call_grade.as_ref().map_or(tool, |cg| cg.name.as_str());
+        let capabilities = call_grade.as_ref().map(|cg| cg.capabilities);
+        self.grade_as(tools, graded, input, capabilities).await
+    }
+
+    /// [`grade`](Self::grade) of `tool` under `capabilities` instead of its
+    /// declared set (`None`: the declared set) — a read-graded `script`
+    /// launch (#1048) grades on its read capability alone.
+    pub(crate) async fn grade_as(
+        &self,
+        tools: &ToolRegistry,
+        tool: &str,
+        input: &str,
+        capabilities: Option<&[Capability]>,
+    ) -> (Grade, Option<String>) {
         let inputs = GradeInputs {
             tools,
             resolver: &*self.resolver,
@@ -206,9 +210,9 @@ impl Dispatcher {
             floor: Some((&*self.trust, self.files_root.as_path())),
             // `resolve_effective` falls back to the declared capabilities of
             // the tool in this call's snapshot.
-            capability_override: call_grade.as_ref().map(|cg| cg.capabilities),
+            capability_override: capabilities,
         };
-        grade_call(&inputs, graded, input).await
+        grade_call(&inputs, tool, input).await
     }
 
     /// Why a test run's call (#1042) is refused before grading: its session
@@ -244,6 +248,41 @@ impl Dispatcher {
     /// in every mode, `auto` included.
     pub(super) fn floored(&self, tools: &ToolRegistry, tool: &str, input: &str) -> bool {
         crate::script_trust::floored_write(tools, tool, input, &self.files_root, &self.trust)
+    }
+
+    /// Whether an unattended `Ask` of `call` parks: the session saw the
+    /// same call refused earlier this turn — and, from a script, this run
+    /// has not been refused it yet (#1048). Records the refusal either way.
+    fn escalates(&self, call: &Call, arg: Option<&str>, via: Via<'_>) -> bool {
+        let repeat = self.repeat_of(call, arg);
+        match via {
+            Via::Model => self.denials.record_repeat(&self.session, repeat),
+            Via::Script(sc) => {
+                sc.first_denial(&repeat) && self.denials.record_repeat(&self.session, repeat)
+            }
+        }
+    }
+
+    /// The refusal of an unattended `Ask` that does not park: it says that
+    /// the model's repeat asks the user (#1048) — from a script, that its
+    /// own retry does not, and a resolver's reason why the call needs
+    /// asking at all (#968: it reaches outside the project root).
+    fn unattended_refusal(&self, graded: &str, reason: Option<&AskReason>, via: Via<'_>) -> String {
+        let why = reason.map_or_else(String::new, |w| format!(" ({})", w.text));
+        let secs = self.limits.question_timeout;
+        let ask = format!("ask the user for a one-time approval (waiting up to {secs}s)");
+        let next = match via {
+            Via::Model => format!("repeating this call will {ask}"),
+            Via::Script(_) => format!(
+                "a retry inside this script is refused the same way; the model repeating the \
+                 call, or relaunching the script, will {ask}"
+            ),
+        };
+        format!(
+            "tool `{graded}` denied{why} — mode `{}` is unattended (no one is watching to \
+             approve); {next}",
+            self.mode
+        )
     }
 
     /// What makes a retry of `call` the same call (ADR-0247): the session
