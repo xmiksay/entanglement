@@ -15,6 +15,7 @@ This module is split into the pages below, one per seam; each stays under the 40
 | [script-http](gates/script-http.md) | §8 — Script `http` module & credentials |
 | [script-launch](gates/script-launch.md) | §8 — Script launch, trust & background runs |
 | [hooks-and-seams](gates/hooks-and-seams.md) | §9 — Lifecycle hooks & pluggable policy seams |
+| [session-policy](gates/session-policy.md) | §9 — The per-session policy snapshot: skills, MCP scope, limits; refresh |
 | [mcp](gates/mcp.md) | §10 — MCP client: transports, OAuth, scopes & proxy |
 | [mcp-config-and-live](gates/mcp-config-and-live.md) | §10 — MCP client: config, live management & lazy connect |
 
@@ -62,6 +63,10 @@ Now in [§9 — Lifecycle hooks & pluggable policy seams](gates/hooks-and-seams.
 ### Dynamic `ToolRegistry` — `SharedRegistry` — [ADR-0096](../adr/archive/0096-dynamic-toolregistry-sharedregistry.md) (#372)
 
 Now in [§9 — Lifecycle hooks & pluggable policy seams](gates/hooks-and-seams.md#dynamic-toolregistry--sharedregistry--adr-0096-372).
+
+### Session policy snapshot — [ADR-0270](../adr/0270-session-policy-snapshot.md) (#1045)
+
+Now in [§9 — Session policy snapshot](gates/session-policy.md#session-policy--one-snapshot-per-session--adr-0270-1045).
 
 ## 10. MCP client — external tool servers — [ADR-0067](../adr/archive/0067-mcp-client-as-runtime-tool-provider.md) (#198)
 

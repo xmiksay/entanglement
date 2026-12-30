@@ -219,7 +219,7 @@ the code, never as a description of current behaviour — that is
 | [0185](0185-rhai-joins-background-and-poll.md) | `rhai` joins `background`/`poll` — cooperative kill, own handle kind | current; amended by 0228; changed by #1019 | [0260](../0260-native-sandboxed-rhai-scripting.md) |
 | [0186](0186-exit-code-joins-the-structured-tool-result-side-channel.md) | `exit_code` joins the structured tool-result side channel | current; changed by #916 | [0251](../0251-session-multiplexed-wire-protocol.md) |
 | [0187](0187-mcp-oauth-web-redirect-flow-for-embedders.md) | MCP OAuth web-redirect flow for embedders | current | [0262](../0262-mcp-through-session-scopes.md) |
-| [0188](0188-session-keyed-per-user-mcp-scopes.md) | Session-keyed per-user MCP scopes | current; amended by 0226, 0227; changed by #941 | [0262](../0262-mcp-through-session-scopes.md) |
+| [0188](0188-session-keyed-per-user-mcp-scopes.md) | Session-keyed per-user MCP scopes | current; amended by 0226, 0227; changed by #941; changed by #1045 | [0262](../0262-mcp-through-session-scopes.md) |
 | [0189](0189-oauth-for-llm-provider-endpoints.md) | OAuth for LLM provider endpoints | current; removed by #917 | [0255](../0255-provider-layer-owns-llm-communication.md) |
 | [0190](0190-poll-is-always-on-non-maskable-internal-tool.md) | `poll` is an always-on, non-maskable internal tool | current; partly superseded by 0192; amended by 0232 | [0256](../0256-one-advertised-tool-surface.md) |
 | [0191](0191-inline-think-tags-catalog-format.md) | Inline `<think>` tags: a catalog-declared thinking format for the OpenAI-compat wire | current; changed by #940 | [0255](../0255-provider-layer-owns-llm-communication.md) |
@@ -280,4 +280,4 @@ the code, never as a description of current behaviour — that is
 | [0246](0246-resume-under-ancestors-and-the-teardown-tail.md) | A resumed sub-agent answers to its ancestors, and inherits its predecessor's teardown tail | current; changed by #921; changed by #923 | [0253](../0253-session-lifecycle-and-persistence.md) |
 | [0247](0247-attended-sessions-wait-for-their-approver.md) | Attended sessions wait for their approver | current; changed by #936 | [0258](../0258-approvals-questions-and-plans.md) |
 | [0248](0248-importable-rhai-library-modules.md) | Importable `rhai` library modules | current; removed by #926 | [0260](../0260-native-sandboxed-rhai-scripting.md) |
-| [0249](0249-in-process-mcp-servers-and-per-session-skills.md) | Per-call tool grading, host script namespaces and per-session skills | current; changed by #936; changed by #1019 | [0260](../0260-native-sandboxed-rhai-scripting.md) |
+| [0249](0249-in-process-mcp-servers-and-per-session-skills.md) | Per-call tool grading, host script namespaces and per-session skills | current; changed by #936; changed by #1019; changed by #1045 | [0260](../0260-native-sandboxed-rhai-scripting.md) |

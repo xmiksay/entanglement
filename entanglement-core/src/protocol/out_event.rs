@@ -20,10 +20,8 @@ mod parts;
 pub use parts::{CompactionMode, ToolEnvelope, UsagePurpose};
 
 /// Outbound: engine → harness, cloned through a `broadcast` channel. Content
-/// variants carry a per-session `seq` ([`seq`][OutEvent::seq]).
-///
-/// Not `Eq`: [`Usage::cost_usd`][OutEvent::Usage] is a floating-point dollar
-/// amount, so the enum is `PartialEq` only (#192).
+/// variants carry a per-session `seq` ([`seq`][OutEvent::seq]). Not `Eq`:
+/// [`Usage::cost_usd`][OutEvent::Usage] is an `f64` (#192).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum OutEvent {
@@ -354,6 +352,13 @@ pub enum OutEvent {
         skill_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         allowed_tools: Option<Vec<String>>,
+    },
+    /// The runtime re-resolved the session's policy snapshot to a new
+    /// `fingerprint` (#1045, ADR-0270): a digest, never the content.
+    PolicyChanged {
+        session: SessionId,
+        seq: u64,
+        fingerprint: String,
     },
     /// An ambiguous LLM stop triggered a bounded in-place retry with `nudge`
     /// (ADR-0118); persisted so replay rebuilds the exact round boundary.

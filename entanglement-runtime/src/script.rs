@@ -102,8 +102,9 @@ const MAX_TIMEOUT_SECS: u64 = 30;
 const BG_DEFAULT_TIMEOUT_SECS: u64 = 120;
 const BG_MAX_TIMEOUT_SECS: u64 = 600;
 
-/// A script run's sandbox bounds (#1019), set by the embedder with
-/// `script_limits` on the executor or engine builder.
+/// A script run's sandbox bounds (#1019): the engine default is
+/// `script_limits` on the executor or engine builder, a session's own comes
+/// from its policy snapshot (#1045).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ScriptLimits {
     /// VM instructions one run may execute — what ends a runaway loop.
@@ -116,14 +117,19 @@ pub struct ScriptLimits {
     pub instructions: usize,
     /// Bytes the run's script values may hold at once.
     pub memory: usize,
+    /// A ceiling on the run's wall clock under the tool's own `timeout`
+    /// clamp (max 30 s, 600 s in the background) — only ever lower, so the
+    /// advertised spec stays true. `None` keeps the clamp alone.
+    pub wall_clock: Option<Duration>,
 }
 
 impl Default for ScriptLimits {
-    /// 10M instructions, 64 MiB.
+    /// 10M instructions, 64 MiB, no wall-clock ceiling.
     fn default() -> Self {
         Self {
             instructions: 10_000_000,
             memory: 64 * 1024 * 1024,
+            wall_clock: None,
         }
     }
 }
@@ -196,6 +202,10 @@ pub(crate) async fn run_script(
             .unwrap_or(DEFAULT_TIMEOUT_SECS)
             .clamp(1, MAX_TIMEOUT_SECS)
     });
+    let timeout = launch
+        .limits
+        .wall_clock
+        .map_or(timeout, |cap| timeout.min(cap));
     // The launch gate runs inside the live turn even for a background
     // script (the turn is parked on this very ToolExec).
     let (script, posture) =

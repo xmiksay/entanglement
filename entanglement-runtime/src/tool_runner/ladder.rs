@@ -178,8 +178,9 @@ pub(super) struct LadderCtx {
     pub trust: Arc<crate::script_trust::Trust>,
     /// Host script namespaces (ADR-0249): only read by the `script` arm.
     pub host_namespaces: Vec<crate::host_ns::HostNamespace>,
-    /// A script run's instruction budget and memory limit (#1019).
-    pub script_limits: crate::script::ScriptLimits,
+    /// Each session's policy snapshot (#1045): its script limits are read
+    /// here; its skills and MCP scope through `skills` and `mcp_scopes`.
+    pub policies: crate::session_policy::SessionPolicies,
     /// Foreground script calls a hibernate or restart cut off (#1019):
     /// answered with an error when re-offered, never run again.
     pub interrupted: crate::script::Interrupted,

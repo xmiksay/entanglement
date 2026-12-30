@@ -67,6 +67,11 @@ pub(super) async fn run(
             }
             event = sub.recv() => event,
         };
+        // Before any arm below: a session's policy is resolved before its
+        // first `ToolExec` can read it (#1045).
+        if let Ok(ev) = &event {
+            ctx.policies.fold(ev);
+        }
         match event {
             Ok(OutEvent::SessionStarted {
                 session,

@@ -119,16 +119,17 @@ rejects an attribute on any statement, prefix or not).
 
 | bound | default | set by | when hit |
 | --- | --- | --- | --- |
-| instruction budget | 10 000 000 | `script_limits(ScriptLimits { instructions, .. })` on `ToolExecutorBuilder` or `EngineBuilder` | `script exceeded its instruction budget (N instructions)` |
+| instruction budget | 10 000 000 | `script_limits(ScriptLimits { instructions, .. })` on `ToolExecutorBuilder` or `EngineBuilder` (the engine default), or the session policy's `script_limits` ([session policy](session-policy.md)) | `script exceeded its instruction budget (N instructions)` |
 | memory (heap a run's values hold at once) | 64 MiB | `script_limits(ScriptLimits { memory, .. })` | `script exceeded its memory limit (N bytes)` |
-| wall clock (`timeout`) | 5 s, max 30; `background: true` 120 s, max 600 | the call's `timeout` | `script exceeded the Ns time limit` |
+| wall clock (`timeout`) | 5 s, max 30; `background: true` 120 s, max 600 | the call's `timeout`, under an optional lower `ScriptLimits::wall_clock` ceiling | `script exceeded the Ns time limit` |
 | host copy of a value (arguments, `to_string`, a body, the result) | 64 MiB of text, 2^20 nodes, 128 deep | fixed (`script::value::MAX_*`) | `Err(too_large)` / `is too large` |
 | input held by calls not yet awaited | 64 MiB | fixed | `Err(too_large)` |
 | source size (inline `script`, a `path` file, a `lib.rn`) | 256 KiB | fixed (`script::nesting::MAX_SOURCE_BYTES`) | declined before the launch card / lib refused |
 | source depth (open brackets plus operators chained in one expression) | 128 | fixed (`script::nesting::MAX_DEPTH`) | declined before the launch card / lib refused |
 | background kill (`poll` `kill`) | — | the model | `script error: script stopped` |
 
-`ScriptLimits` is a plain struct of `usize`s (`Default` = the values above);
+`ScriptLimits` is a plain struct (`Default` = the values above, no wall-clock ceiling);
+a launch reads its session's limits once, so a refresh reaches the next run, never a running one;
 no Rune type is in the public API
 ([ADR-0269](../../adr/0269-rune-script-engine.md) §10). There are no
 per-value caps (string/array/map) inside a run. The budget is Rune's

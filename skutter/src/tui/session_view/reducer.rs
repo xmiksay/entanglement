@@ -362,8 +362,9 @@ impl SessionView {
             }
             // The captured extended-thinking block: the live `ReasoningDelta`
             // lines already rendered this reasoning, so advance the seq dedupe
-            // guard without adding a duplicate transcript entry.
-            OutEvent::ReasoningBlock { seq, .. } => {
+            // guard without adding a duplicate transcript entry. A policy
+            // refresh (#1045) is an audit record with nothing to show.
+            OutEvent::ReasoningBlock { seq, .. } | OutEvent::PolicyChanged { seq, .. } => {
                 if seq > self.last_seen_seq {
                     self.last_seen_seq = seq;
                     true

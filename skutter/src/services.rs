@@ -77,6 +77,8 @@ pub(crate) fn start(booted: Booted, cwd: &Path) -> Result<(Holly, Head, Services
         aux_registry,
     } = booted;
     let holly = engine.holly().clone();
+    // A live MCP add/remove refreshes the sessions' policy snapshots (#1045).
+    mcp.bind_policies(engine.policies().clone());
 
     // `skutter`'s own frames (#939) ride their own bus, never the engine's.
     let coding = CodingBus::default();

@@ -1,6 +1,6 @@
 //! `EngineBuilder::skill_resolver` serves `load_skill` too (#998): with a
 //! per-session resolver, `list_skills` and `load_skill` serve one session
-//! the same skills, a changed selection shows on the next call of both, the
+//! the same skills, a refreshed selection shows on the next call of both, the
 //! executor's `load_skill` wins over one already in the registry — at
 //! dispatch, on the advertised surface (ADR-0266) and in the workdir
 //! rewrite of its path arguments — and two engines
@@ -275,6 +275,9 @@ async fn list_skills_and_load_skill_follow_the_resolver() {
     assert_loaded(&first, "k1", "alpha");
 
     *selection.lock().unwrap() = registry("beta");
+    // The resolver is asked once per session start: a changed selection
+    // reaches a running session through a refresh (#1045).
+    assert!(engine.policies().refresh(&sid));
     let second = turn(&engine, &sid, "two").await;
     let (listed, _) = output(&second, "l2");
     assert!(

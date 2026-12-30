@@ -5,10 +5,11 @@
 //! library keeps the transports, the lazy connect and the `TokenStore` seam;
 //! scopes are its only MCP attach route (#941).
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use entanglement_core::{SessionId, TokenStore};
 use entanglement_runtime::mcp::*;
+use entanglement_runtime::session_policy::SessionPolicies;
 
 pub mod browser;
 pub mod live;
@@ -33,6 +34,10 @@ pub struct LocalMcp {
     /// `mcp-tokens.yml`, #966).
     pub tokens: Arc<dyn TokenStore>,
     pub scopes: Arc<McpScopes>,
+    /// The engine's policy snapshots, bound once it is built: every session
+    /// reads its scope from its snapshot (#1045), so a live add/remove
+    /// refreshes them to reach running sessions.
+    policies: Arc<OnceLock<SessionPolicies>>,
 }
 
 impl LocalMcp {
@@ -53,6 +58,20 @@ impl LocalMcp {
             scopes: McpScopes::new(resolver, http, secret_env),
             configs,
             tokens,
+            policies: Arc::default(),
+        }
+    }
+
+    /// Bind the built engine's policy snapshots (see [`Self::changed`]).
+    pub fn bind_policies(&self, policies: SessionPolicies) {
+        let _ = self.policies.set(policies);
+    }
+
+    /// The configured server set changed: re-resolve every session's
+    /// snapshot, so its next `list_mcp`/`mcp` call sees the change.
+    pub(crate) fn changed(&self) {
+        if let Some(policies) = self.policies.get() {
+            policies.refresh_all();
         }
     }
 

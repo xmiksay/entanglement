@@ -96,6 +96,43 @@ async fn live_only_nested_call_events_do_not_change_replay() {
     );
 }
 
+/// #1045: a policy refresh mid-turn is a persisted, sequenced record that
+/// replay folds into nothing — the resumed history is the live one, byte for
+/// byte, and the log keeps when the policy changed.
+#[tokio::test]
+async fn a_policy_change_in_the_log_does_not_change_replay() {
+    let script = tool_round(vec![call("c1", "read", "{}")]);
+    let mut live = Run::start(vec![script, text_round("read it")], no_specs());
+    live.prompt("go").await;
+    live.until_exec("c1").await;
+    let sid = live.sid.clone();
+    live.emit(|seq| entanglement_core::OutEvent::PolicyChanged {
+        session: sid,
+        seq,
+        fingerprint: "f1".into(),
+    });
+    live.result("c1", "text").await;
+    live.until_done().await;
+    assert!(
+        live.log.iter().any(|(_, ev)| matches!(
+            ev,
+            entanglement_core::OutEvent::PolicyChanged { fingerprint, .. } if fingerprint == "f1"
+        )),
+        "the log holds the policy change"
+    );
+    let history = assert_resume_is_byte_identical(live).await;
+    assert_eq!(
+        shape(&history),
+        [
+            "user:go",
+            "assistant:[\"c1\"]",
+            "tool:c1",
+            "assistant:read it[]",
+            "user:probe"
+        ]
+    );
+}
+
 #[tokio::test]
 async fn parallel_calls_resolved_in_reverse_order() {
     let batch = tool_round(vec![call("c1", "read", "{}"), call("c2", "grep", "{}")]);

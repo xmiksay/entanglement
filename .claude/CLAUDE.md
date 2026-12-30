@@ -33,7 +33,7 @@ Four crates, dependency direction `provider (leaf) ← core ← runtime ← skut
 | --- | --- | --- |
 | `entanglement-provider` | leaf: the `Llm` trait + DTOs, all LLM clients (OpenAI-compat, Anthropic, Gemini, Responses — crate-private; a backend is built only by `factory_for`/`resolve_model` from a catalog entry + key, #940), per-endpoint pool/retry/rate-limit, the YAML catalog, the MCP client mechanism (HTTP transport + OAuth). [provider](../docs/architecture/provider.md) | no `entanglement-*` deps; owns `reqwest`. |
 | `entanglement-core` | actor engine: `Holly`, protocol, turn loop, `Context`. Advertises tool *schemas* only — no executable tools, no policy. Re-exports the provider ABI. [engine](../docs/architecture/engine.md) | no UI/web-server deps (`clap`/`axum`/`crossterm`/`ratatui`); `make tree` enforces. |
-| `entanglement-runtime` | embedder library: `Engine::builder(llm, tools, resolver, sink)` — engine + executor + persistence tap in one chain (#935), `Tool`/`ToolRegistry`, permission dispatch, sub-agents, the persistence tap over a `RecordSink` + the log record types. Ships no host tool and keeps no filesystem-root logic (#968). Reads no config/env file and resolves no user dir — the embedder hands it plain values (#967). Stores no session log, loads no agent/skill file, runs no aux model, keeps no global MCP roster (#932) — MCP servers attach only through a session's scope (#941). No binary. One feature, `provider` (default, the throttle relay) ([ADR-0025](../docs/adr/archive/0025-runtime-cargo-feature-gates.md), changed by #931, #968, #932, #933, #942); both MCP transports and the `script` tool (Rune, #1019) are native (#942, #933); no Rune type in its public API (ADR-0269). [gates & host tools](../docs/architecture/gates-and-host-tools.md) | default and `--no-default-features` stay CLI/TUI/web-server-free; `make check-lean` enforces. |
+| `entanglement-runtime` | embedder library: `Engine::builder(llm, tools, resolver, sink)` — engine + executor + persistence tap in one chain (#935), `Tool`/`ToolRegistry`, permission dispatch, sub-agents, the per-session `SessionPolicy` snapshot (#1045), the persistence tap over a `RecordSink` + the log record types. Ships no host tool and keeps no filesystem-root logic (#968). Reads no config/env file and resolves no user dir — the embedder hands it plain values (#967). Stores no session log, loads no agent/skill file, runs no aux model, keeps no global MCP roster (#932) — MCP servers attach only through a session's scope (#941). No binary. One feature, `provider` (default, the throttle relay) ([ADR-0025](../docs/adr/archive/0025-runtime-cargo-feature-gates.md), changed by #931, #968, #932, #933, #942); both MCP transports and the `script` tool (Rune, #1019) are native (#942, #933); no Rune type in its public API (ADR-0269). [gates & host tools](../docs/architecture/gates-and-host-tools.md) | default and `--no-default-features` stay CLI/TUI/web-server-free; `make check-lean` enforces. |
 | `skutter` | the coding CLI (binary `skutter`, `publish = false`): `run`/`pipe`/`tui`/`serve` + `sessions`/`inspect`/`config set-key`, the host tools with their containment, escape-root check, `/cd` and bwrap sandbox (#968), user slash commands, lifecycle hooks (#964), the file-backed grants/MCP/escape-root stores (#966), the layered `config.yml` + managed pin files + definitions watcher + key writer (#967), the on-disk session store + file sink + `ReplayFrom` answerer + per-write backups, file-based agents/skills + system-prompt assembly, the aux models (titles, narrator), its one MCP scope over the `mcp:` map + live add/remove + OAuth flows (#932, #941), its coding protocol extension — the MCP admin and `ReplayFrom` frames on a `CodingBus` (#939), log setup. Built on the runtime's public API. [heads & persistence](../docs/architecture/heads-and-persistence.md) | the only crate allowed `clap`/`axum`/`ratatui`/`crossterm`. |
 
 ## Commands — drive through `make`
@@ -147,7 +147,7 @@ OutEvent : SessionStarted | SessionEnded | SessionHibernated | SessionList | Que
           | PersistenceDegraded | PersistenceRecovered
           | Plan | TextDelta | ReasoningDelta | ToolCallDelta | ToolCall | ToolRequest | ApprovalResolved
           | ToolExec | UserQuestion | ToolOutput | TaskList | Usage | Error | Done | Compacted | FileChange | PlanChanged
-          | FilesReverted | SessionForked | SkillActive | AmbiguousRetry | ReasoningBlock
+          | FilesReverted | SessionForked | SkillActive | PolicyChanged | AmbiguousRetry | ReasoningBlock
           | NestedCall | NestedCallSummary (live only, never persisted)
 ```
 
@@ -232,6 +232,12 @@ doc, never here**:
   no global roster, no public client; `skutter`'s one scope is the user
   `mcp:` map, its live add/remove and the OAuth flows are `skutter`'s (#932)
   ([gates §10](../docs/architecture/gates/mcp.md), [ADR-0067](../docs/adr/archive/0067-mcp-client-as-runtime-tool-provider.md)/[ADR-0226](../docs/adr/archive/0226-one-advertised-surface-mcp-envelope-registered-is-available.md)/[ADR-0153](../docs/adr/archive/0153-mcp-server-oauth.md)/[ADR-0188](../docs/adr/archive/0188-session-keyed-per-user-mcp-scopes.md)).
+- **One policy snapshot per session** — skills, MCP scope, script
+  libraries/skill sets and limits come from one `SessionPolicy`, resolved
+  at the session's start and changed only by a trusted refresh, forward
+  only; the surface and system prompt never change, a changed fingerprint
+  is a persisted `PolicyChanged`
+  ([gates §session policy](../docs/architecture/gates/session-policy.md), [ADR-0270](../docs/adr/0270-session-policy-snapshot.md)).
 - **Discovery is six `Control` tools** — `list_agents`/`list_models`/
   `list_skills`/`load_skill`/`list_mcp`/`mcp_tools`, no arg or one `name`;
   `mcp_tools` reads (and lazily connects) one server's catalog; they, `mcp`,

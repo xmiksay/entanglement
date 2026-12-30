@@ -1,0 +1,67 @@
+//! The executor's per-session policy knobs (#1045, ADR-0270): the one
+//! [`SessionPolicyResolver`], and the older per-part setters that now only
+//! describe its default.
+
+use std::sync::Arc;
+
+use super::ToolExecutorBuilder;
+use crate::mcp::McpScopes;
+use crate::session_policy::{SessionPolicies, SessionPolicyResolver};
+use crate::skills::SkillResolver;
+
+impl ToolExecutorBuilder {
+    /// Resolve each session's whole policy — skills, MCP scope, script
+    /// libraries, skill sets, script limits — in one call at its start, kept
+    /// as one snapshot until [`SessionPolicies::refresh`]. It replaces what
+    /// [`Self::skill_resolver`] and the [`Self::mcp_scopes`] resolver would
+    /// answer (the scopes stay the connection cache), and its limits
+    /// override [`Self::script_limits`] per session. The executor serves
+    /// `load_skill` itself, as with a skill resolver. Default: the policy
+    /// those setters describe.
+    pub fn session_policy(mut self, resolver: SessionPolicyResolver) -> Self {
+        self.session_policy = Some(resolver);
+        self.serve_session_skills()
+    }
+
+    /// Serve each session its own skills (ADR-0249): `list_skills`,
+    /// `load_skill` and a script's `skill::` namespace read the session's
+    /// snapshot of `resolver(session)` — asked once at its start (#1045) —
+    /// falling back to the live registry on `None`. The executor then serves
+    /// `load_skill` itself, ahead of any registered one, without writing the
+    /// registry (#998); advertising it is the surface's job
+    /// ([`crate::Engine::builder`] does it). Default: none.
+    pub fn skill_resolver(mut self, resolver: SkillResolver) -> Self {
+        self.legacy_skills = Some(resolver);
+        self.serve_session_skills()
+    }
+
+    /// Session-keyed per-user MCP scopes (#684, ADR-0188): their resolver,
+    /// asked once per session start, is the default policy's MCP part.
+    /// Default: none — no session sees an MCP server.
+    pub fn mcp_scopes(mut self, scopes: Arc<McpScopes>) -> Self {
+        self.mcp_scopes = Some(scopes);
+        self
+    }
+
+    /// The engine default for a script run's instruction budget, memory
+    /// limit and wall-clock ceiling (#1019); a session policy's own limits
+    /// override it per session.
+    pub fn script_limits(mut self, limits: crate::script::ScriptLimits) -> Self {
+        self.script_limits = limits;
+        self
+    }
+
+    /// The snapshot store this executor will keep — the handle to refresh
+    /// a session's policy through once it runs.
+    pub fn policies(&self) -> SessionPolicies {
+        self.policies.clone()
+    }
+
+    fn serve_session_skills(mut self) -> Self {
+        let policies = self.policies.clone();
+        self.skills = self
+            .skills
+            .with_resolver(Arc::new(move |session| policies.skills(session)));
+        self
+    }
+}

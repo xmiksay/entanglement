@@ -109,6 +109,9 @@ pub mod script;
 // `background: true` launcher and `poll`'s `x-` handle path.
 pub mod script_ops;
 pub mod seam;
+// The one per-session policy snapshot (#1045, ADR-0270): skills, MCP
+// scope, script libraries, skill sets and limits, resolved once per start.
+pub mod session_policy;
 pub mod session_store;
 // Conservative, quote-aware compound-command splitter (ADR-0197) — the
 // splitting side a mode's `bash` rules grade against. Ungated — pure `char`

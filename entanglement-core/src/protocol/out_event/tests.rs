@@ -37,6 +37,26 @@ fn skill_active_roundtrips_when_set_and_when_cleared() {
     assert_eq!(cleared.seq(), Some(4));
 }
 
+/// #1045: a persisted content event, routed and sequenced like any other.
+#[test]
+fn policy_changed_is_a_sequenced_persisted_event() {
+    let ev = OutEvent::PolicyChanged {
+        session: SessionId::new("t:s1"),
+        seq: 7,
+        fingerprint: "ab12".into(),
+    };
+    let json = serde_json::to_string(&ev).unwrap();
+    assert_eq!(
+        json,
+        r#"{"kind":"policy_changed","session":"t:s1","seq":7,"fingerprint":"ab12"}"#
+    );
+    let back: OutEvent = serde_json::from_str(&json).unwrap();
+    assert_eq!(ev, back);
+    assert_eq!(ev.session(), Some(&SessionId::new("t:s1")));
+    assert_eq!(ev.seq(), Some(7));
+    assert!(!ev.is_live_only());
+}
+
 #[test]
 fn usage_roundtrips_with_and_without_cost() {
     for cost in [Some(0.0123), None] {

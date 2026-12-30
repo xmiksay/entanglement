@@ -204,7 +204,10 @@ graded by the same permission modes as `read`/`bash`. Their schemas are **never 
   `user_scoped(store, user)`. A single-user head answers every session with
   the same scope (`skutter::mcp::LocalMcp`); a multi-user one answers per
   user; a session the resolver leaves out (`None`, or no `McpScopes` wired at
-  all) sees **no** MCP server. There is no process-global roster, no
+  all) sees **no** MCP server. Under an executor the scope is read from the
+  session's policy snapshot — the resolver asked once at its start, or a
+  `session_policy`'s `mcp` field — until a refresh
+  ([session policy](session-policy.md), #1045). There is no process-global roster, no
   hand-registered `McpTool`, no public client to build (#941). A session's
   `mcp__*` namespace is entirely scope-owned — `list_mcp`/`mcp_tools` resolve
   through the scope (`McpScopes::rows`, `overlay_registry_for_call`,

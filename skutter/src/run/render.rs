@@ -52,6 +52,8 @@ pub(crate) fn render_text<W: Write>(
         OutEvent::OperationList { .. } => {}
         // `ListPending` reply (#726): same session-less snapshot shape.
         OutEvent::PendingList { .. } => {}
+        // A policy refresh (#1045) is an audit record: a digest, nothing to show.
+        OutEvent::PolicyChanged { .. } => {}
         OutEvent::Status { state, .. } => match state {
             AgentState::Thinking => writeln!(out, "… thinking")?,
             AgentState::Working => writeln!(out, "… working")?,

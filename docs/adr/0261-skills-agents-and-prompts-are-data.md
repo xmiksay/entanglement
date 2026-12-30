@@ -1,5 +1,5 @@
 # 0261. Skills, agents and prompts are data the embedder hands in
-- Status: Proposed — Amended by ADR-0266
+- Status: Proposed — Amended by ADR-0266, ADR-0270
 - Date: 2026-12-01
 
 ## Context

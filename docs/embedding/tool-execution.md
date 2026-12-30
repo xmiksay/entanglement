@@ -57,7 +57,8 @@ name:
 
 | Executor knob | Default when not called |
 | --- | --- |
-| `live_skills(Arc<RwLock<Arc<SkillRegistry>>>)` / `skill_resolver(..)` | empty registry / none. With a resolver set the executor serves `load_skill` per session itself, ahead of any registered one, and never writes the registry (#998); without one the registry's `load_skill` runs as before |
+| `session_policy(SessionPolicyResolver)` | the policy `skill_resolver` and the `mcp_scopes` resolver describe — see [session policy](#session-policy) |
+| `live_skills(Arc<RwLock<Arc<SkillRegistry>>>)` / `skill_resolver(..)` | empty registry / none. The resolver is asked once per session start (#1045). With a resolver set the executor serves `load_skill` per session itself, ahead of any registered one, and never writes the registry (#998); without one the registry's `load_skill` runs as before |
 | `request_mode(bool)` | on. Off — or with a ladder that has nothing to widen into — `request_mode` is left off the default surface, a call gets a tool error, never an approval card, and the default modes preamble and `propose_plan` description stop naming it (`propose_plan` names it only while `plan` is a target); it stays non-maskable, so this is the one way to drop it (ADR-0267). `EngineBuilder::request_mode_spec()` is what the built engine serves (a snapshot — read it after the last `request_mode`/`mode_ladder` setter) — a custom `tool_spec_resolver` passes it to `build_surface`/`SurfaceSources` rather than a hard-coded `ServedRequestMode::builtin()`. A bare `ToolExecutor` also takes `mode_ladder(Vec<String>)` (never set = the built-in ladder, empty = nothing widens) and hands its own `request_mode_spec()` to `SurfaceSources` |
 | `base(PermissionProfile)` | allow-all ceiling (no clamp — same as an absent `permissions:`) |
 | `grants(Arc<dyn GrantStore>)` | `InMemoryGrantStore` — `Always` grants last for the executor's lifetime; the library never writes a grants file (#966) |
@@ -66,12 +67,12 @@ name:
 | `active(Arc<Mutex<HashMap<SessionId, Agent>>>)` | a private map. The executor folds each session's agent into it from `SessionStarted`/`AgentChanged` (and every `ToolExec`); a resolver that grades by the session's agent must get the same `Arc` — `ResolveCtx` carries no agent |
 | `root(PathBuf)` | none — path arguments grade verbatim and plans resolve against the cwd. The library keeps no containment: a tool that must stay inside a root checks it itself or through your resolver (`skutter`'s `host::EscapeResolver` returns `Grade::ask_keyed(..)` for an out-of-root path, #968) |
 | `jobs` / `retained` / `scripts` / `plan_files` | private registries (share them with your exec tool/plans watcher if you wire those) |
-| `mcp_scopes(Arc<McpScopes>)` | none — no session sees an MCP server; this is the one MCP attach route (#941) |
+| `mcp_scopes(Arc<McpScopes>)` | none — no session sees an MCP server; this is the one MCP attach route (#941). Its resolver is asked once per session start (#1045) |
 | `http_gate(Arc<HttpGate>)` | no `http` tool — set it to enable the script `http` module; the builder registers the tool over this gate (ADR-0227). `HttpGate::new(auth, secrets)` takes the lookup its `${VAR}` credentials resolve through (#976); `with_hop_check`/`with_max_bytes` tighten it ([below](#tightening-http--hop-check-and-body-cap)) |
 | `workdirs(SessionWorkdirs)` | private — share it with your search tools so they list relative to a session's workdir (ADR-0224) |
 | `catalog(Arc<Catalog>)` | none — `list_models` and `agent`'s `model` validation report "no catalog configured" |
 | `skill_dirs(Vec<PathBuf>)` / `script_trusted(..)` / `host_namespace(..)` | none |
-| `script_limits(ScriptLimits)` | `ScriptLimits::default()` — 10M instructions and 64 MiB of heap per `script` run; a run that hits either ends with an error naming the bound (#1019, [ADR-0269](../adr/0269-rune-script-engine.md)) |
+| `script_limits(ScriptLimits)` | `ScriptLimits::default()` — the engine default, which a session policy's `script_limits` overrides per session: 10M instructions and 64 MiB of heap per `script` run, no wall-clock ceiling below the tool's own `timeout` clamp; a run that hits either ends with an error naming the bound (#1019, [ADR-0269](../adr/0269-rune-script-engine.md)) |
 | `attendance(Attendance)` | private — nobody watches, so a mode's `question_timeout` alone decides. Share it with your heads: a head that answers cards registers a `Watcher` (`watch_all()`, or `watcher()` + `attend(&session)`) for as long as it is attached, and that session and its sub-agents then park every `Ask` with no deadline (ADR-0247); pass the same value to `serve::router` |
 
 `engine.advertising()` is the shared advertising state, for a head that
@@ -143,6 +144,45 @@ over: the fork's id is minted in its source's lineage.
 + `spawn_persistence_subscriber_with_sink` quartet becomes one builder
 chain; the positional `spawn_tool_executor{,_with_policy}` are gone — see
 [engine builder](migrations/0.7-to-0.8/engine-builder.md).
+
+### Session policy
+
+One `SessionPolicyResolver` answers everything a session may reach — its
+skills, MCP scope, script libraries (#1020), skill sets (#1021) and script
+limits — in one call at the session's start; the executor keeps the answer
+as one snapshot every consumer reads ([ADR-0270](../adr/0270-session-policy-snapshot.md),
+call order and refresh points in
+[session policy](../architecture/gates/session-policy.md)):
+
+```rust,ignore
+use entanglement_runtime::session_policy::{PolicyContext, SessionPolicy};
+
+let engine = Engine::builder(llm, tools, resolver, sink)
+    .mcp_scopes(McpScopes::new(Arc::new(|_| None), http, secret_env)) // connection cache only
+    .script_limits(ScriptLimits::default())                           // the engine default
+    .session_policy(Arc::new(move |ctx: &PolicyContext| {
+        let tenant = tenants.of(&ctx.session);                        // the `{tenant}:` prefix
+        SessionPolicy {
+            skills: Some(tenant.skills.clone()),
+            mcp: Some(tenant.mcp_scope()),
+            script_limits: tenant.limits_for(&ctx.agent, ctx.model.as_deref()),
+            ..SessionPolicy::default()
+        }
+    }))
+    .build()?;
+
+// After a tenant's policy changed (trusted only — there is no wire frame):
+engine.policies().refresh_tenant("acme:");   // or refresh(&session), refresh_all()
+```
+
+A refresh applies from the next call: a new MCP server is listed and
+callable, a removed one is refused as unknown, the next script launch takes
+the new skills and limits. The advertised surface and the system prompt
+never change mid-session. A refresh that changed the snapshot's fingerprint
+emits a persisted `OutEvent::PolicyChanged { fingerprint }` (a digest, no
+content); an unchanged one emits nothing. Without a `session_policy`,
+`skill_resolver` and the `McpScopes` resolver form the default policy — each
+asked once per start, so an answer that changes later needs a refresh too.
 
 ### Tightening `http` — hop check and body cap
 

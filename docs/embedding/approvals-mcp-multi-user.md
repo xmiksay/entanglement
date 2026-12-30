@@ -168,8 +168,13 @@ seam implementations over it. Per seam:
   }), http_client.clone(), secret_env);
   ```
 
-  The resolver runs per discovery read and per MCP dispatch — keep it an
-  in-memory lookup, never I/O. Optionally await `scopes.prewarm(&session)`
+  The resolver is asked once per session start (the MCP part of the default
+  session policy, #1045) and the session keeps that scope until
+  `engine.policies().refresh(&session)` / `refresh_tenant("acme:")` — call
+  one after a user's server set changes; keep it non-blocking. A
+  `session_policy(..)` returns the scope in its `mcp` field instead, and
+  the `McpScopes` (built over `|_| None`) are then only the connection
+  cache ([tool execution](tool-execution.md#session-policy)). Optionally await `scopes.prewarm(&session)`
   between `Spawn` and the first `Prompt` so `list_mcp` already shows the
   scope's tools (otherwise the first `mcp_tools`/`mcp(...)` connects); call
   `scopes.evict_scope(key)` on logout or whenever a user's server set or

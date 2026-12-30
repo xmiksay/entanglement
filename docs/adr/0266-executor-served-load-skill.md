@@ -1,5 +1,5 @@
 # 0266. The executor serves `load_skill` when a skill resolver is set
-- Status: Proposed
+- Status: Proposed — Amended by ADR-0270
 - Date: 2026-12-29
 
 Amends [ADR-0261](0261-skills-agents-and-prompts-are-data.md) (decisions 2

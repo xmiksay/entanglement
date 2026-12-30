@@ -30,6 +30,7 @@ use crate::policy::GrantStore;
 use crate::retained_output::RetainedOutputRegistry;
 use crate::script_ops::ScriptRegistry;
 use crate::script_trust::TrustedFolders;
+use crate::session_policy::SessionPolicyResolver;
 use crate::skills::{SkillRegistry, SkillResolver};
 
 /// The engine's knobs ([`EngineConfig`][entanglement_core::EngineConfig]).
@@ -221,7 +222,8 @@ impl EngineBuilder {
         self
     }
 
-    /// Session-keyed MCP scopes — the one MCP attach route. Default: none.
+    /// Session-keyed MCP scopes — the one MCP attach route; their resolver
+    /// is the default policy's MCP part (#1045). Default: none.
     pub fn mcp_scopes(mut self, scopes: Arc<McpScopes>) -> Self {
         self.executor = self.executor.mcp_scopes(scopes);
         self
@@ -240,12 +242,24 @@ impl EngineBuilder {
     }
 
     /// Each session's own skills (ADR-0249): `list_skills`, a script's
-    /// `skill::` namespace and `load_skill` all read `resolver(session)`,
-    /// falling back to [`Self::live_skills`]. The executor serves that
-    /// `load_skill` ahead of any registered one and `build` advertises it;
-    /// the registry is never written (#998). Default: none.
+    /// `skill::` namespace and `load_skill` all read the session's snapshot
+    /// of `resolver(session)`, falling back to [`Self::live_skills`]. The
+    /// executor serves that `load_skill` ahead of any registered one and
+    /// `build` advertises it; the registry is never written (#998).
+    /// Default: none.
     pub fn skill_resolver(mut self, resolver: SkillResolver) -> Self {
         self.executor = self.executor.skill_resolver(resolver);
+        self
+    }
+
+    /// One resolver for a session's whole policy (#1045, ADR-0270), asked
+    /// once at its start and kept as one snapshot until
+    /// [`Engine::policies`][crate::Engine::policies] refreshes it. It
+    /// replaces [`Self::skill_resolver`] and the [`Self::mcp_scopes`]
+    /// resolver, and overrides [`Self::script_limits`] per session.
+    /// Default: the policy those setters describe.
+    pub fn session_policy(mut self, resolver: SessionPolicyResolver) -> Self {
+        self.executor = self.executor.session_policy(resolver);
         self
     }
 
@@ -282,8 +296,9 @@ impl EngineBuilder {
         self
     }
 
-    /// A script run's instruction budget and memory limit (#1019). Default:
-    /// 10M instructions, 64 MiB.
+    /// The engine default for a script run's instruction budget, memory
+    /// limit and wall-clock ceiling (#1019); a session policy overrides it
+    /// per session. Default: 10M instructions, 64 MiB, no ceiling.
     pub fn script_limits(mut self, limits: crate::script::ScriptLimits) -> Self {
         self.executor = self.executor.script_limits(limits);
         self

@@ -39,6 +39,7 @@ impl OutEvent {
             | OutEvent::FilesReverted { session, .. }
             | OutEvent::SessionForked { session, .. }
             | OutEvent::SkillActive { session, .. }
+            | OutEvent::PolicyChanged { session, .. }
             | OutEvent::AmbiguousRetry { session, .. }
             | OutEvent::ReasoningBlock { session, .. }
             | OutEvent::NestedCall { session, .. }
@@ -107,6 +108,7 @@ impl OutEvent {
             | OutEvent::FilesReverted { seq, .. }
             | OutEvent::SessionForked { seq, .. }
             | OutEvent::SkillActive { seq, .. }
+            | OutEvent::PolicyChanged { seq, .. }
             | OutEvent::AmbiguousRetry { seq, .. }
             | OutEvent::ReasoningBlock { seq, .. } => Some(*seq),
         }

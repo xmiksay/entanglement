@@ -195,6 +195,12 @@ impl Run {
         self.holly.emit_live(ev);
     }
 
+    /// Emit a runtime-authored persisted event on `sid` — the way the
+    /// runtime reports a policy refresh (#1045).
+    pub fn emit(&self, make: impl FnOnce(u64) -> OutEvent) {
+        self.holly.emit_for_session(&self.sid, make);
+    }
+
     pub async fn stop(&mut self) {
         self.send(InMsg::Stop {
             session: self.sid.clone(),

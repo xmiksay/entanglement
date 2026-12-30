@@ -75,6 +75,9 @@ impl ToolExecutorBuilder {
             attendance: crate::attendance::Attendance::new(),
             host_namespaces: Vec::new(),
             script_limits: Default::default(),
+            session_policy: None,
+            legacy_skills: None,
+            policies: Default::default(),
             request_mode: true,
             mode_ladder: None,
         }
@@ -123,6 +126,10 @@ pub struct ToolExecutorBuilder {
     pub(super) attendance: crate::attendance::Attendance,
     pub(super) host_namespaces: Vec<crate::host_ns::HostNamespace>,
     pub(super) script_limits: crate::script::ScriptLimits,
+    pub(super) session_policy: Option<crate::session_policy::SessionPolicyResolver>,
+    /// A `skill_resolver`, kept for the default policy (#1045).
+    pub(super) legacy_skills: Option<SkillResolver>,
+    pub(super) policies: crate::session_policy::SessionPolicies,
     pub(super) request_mode: bool,
     pub(super) mode_ladder: Option<Vec<String>>,
 }
@@ -175,17 +182,6 @@ impl ToolExecutorBuilder {
     /// executor emits `OutEvent::SkillActive` off it. Default: empty.
     pub fn live_skills(mut self, skills: Arc<RwLock<Arc<SkillRegistry>>>) -> Self {
         self.skills.set_live(skills);
-        self
-    }
-
-    /// Serve each session its own skills (ADR-0249): `list_skills`,
-    /// `load_skill` and a script's `skill::` namespace read
-    /// `resolver(session)`, falling back to the live registry on `None`. The
-    /// executor then serves `load_skill` itself, ahead of any registered one,
-    /// without writing the registry (#998); advertising it is the surface's
-    /// job ([`crate::Engine::builder`] does it). Default: none.
-    pub fn skill_resolver(mut self, resolver: SkillResolver) -> Self {
-        self.skills = self.skills.with_resolver(resolver);
         self
     }
 
@@ -267,13 +263,6 @@ impl ToolExecutorBuilder {
         self
     }
 
-    /// Session-keyed per-user MCP scopes (#684, ADR-0188). Default: none —
-    /// single-user, byte-identical to skutter.
-    pub fn mcp_scopes(mut self, scopes: Arc<McpScopes>) -> Self {
-        self.mcp_scopes = Some(scopes);
-        self
-    }
-
     /// The provider/model catalog `list_models` lists and `agent`'s `model`
     /// parameter is validated against. Default: none — both report "no
     /// catalog configured".
@@ -299,12 +288,6 @@ impl ToolExecutorBuilder {
         folders: impl Into<crate::script_trust::TrustedFolders>,
     ) -> Self {
         self.script_trusted = folders.into();
-        self
-    }
-
-    /// A script run's instruction budget and memory limit (#1019).
-    pub fn script_limits(mut self, limits: crate::script::ScriptLimits) -> Self {
-        self.script_limits = limits;
         self
     }
 
@@ -398,5 +381,7 @@ impl ToolExecutorBuilder {
     }
 }
 
+// The per-session policy setters (#1045), split out along the 400-line cap.
+mod policy;
 #[cfg(test)]
 mod tests;

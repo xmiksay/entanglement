@@ -21,9 +21,14 @@
 //! Connections are lazy and cached per `(scope key, server)` for the process
 //! lifetime — eviction is the embedder's explicit [`McpScopes::evict_scope`]
 //! call (logout, a changed server set or credential), or
-//! [`McpScopes::evict_server`] for one server's change. The resolver runs per
-//! discovery read and per MCP dispatch, so it must be cheap and non-blocking
-//! — an in-memory map lookup, never I/O.
+//! [`McpScopes::evict_server`] for one server's change.
+//!
+//! Under an executor the resolver is asked once per session start, as the
+//! MCP part of the default session policy (#1045): the session reads that
+//! snapshot until a `SessionPolicies::refresh`. A `session_policy` replaces
+//! it outright — its `mcp` field is the scope, and these scopes are then
+//! only the connection cache. Called directly (no executor), it still
+//! answers per call: keep it an in-memory lookup.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -35,6 +40,7 @@ use crate::tools::{Tool, ToolRegistry};
 use super::{McpClient, McpServerConfig};
 
 /// One session's MCP scope, resolved by the embedder.
+#[derive(Clone)]
 pub struct McpScope {
     /// Opaque cache key the embedder derives from its own user identity —
     /// sessions resolving to the same key share connections and credentials.
@@ -81,6 +87,9 @@ pub struct McpScopes {
     /// Scope key → eviction counts; a connect caches its entry only if
     /// neither its scope's nor its server's count changed since it started.
     generations: Mutex<HashMap<String, Generations>>,
+    /// The executor's policy snapshots, once it spawns (#1045): from then
+    /// on a session's scope is its snapshot's, not `resolver`'s answer.
+    policies: std::sync::OnceLock<crate::session_policy::SessionPolicies>,
 }
 
 /// One scope's eviction counts: the whole scope's and each server's.
@@ -108,12 +117,29 @@ impl McpScopes {
             cache: Mutex::new(HashMap::new()),
             connecting: Mutex::new(HashMap::new()),
             generations: Mutex::new(HashMap::new()),
+            policies: std::sync::OnceLock::new(),
         })
     }
 
-    /// The session's scope, per the embedder's resolver.
+    /// The session's scope: its policy snapshot's once an executor runs
+    /// over these scopes, else the resolver's answer.
     pub fn scope_of(&self, session: &SessionId) -> Option<McpScope> {
-        (self.resolver)(session)
+        match self.policies.get() {
+            Some(policies) => policies.mcp_scope(session),
+            None => (self.resolver)(session),
+        }
+    }
+
+    /// The resolver this was built with — the default policy's MCP part.
+    pub(crate) fn resolver(&self) -> McpScopeResolver {
+        self.resolver.clone()
+    }
+
+    /// Read every session's scope from `policies` from now on.
+    pub(crate) fn attach(&self, policies: crate::session_policy::SessionPolicies) {
+        if self.policies.set(policies).is_err() {
+            tracing::warn!("McpScopes shared by two executors; keeping the first's snapshots");
+        }
     }
 
     /// Connect `server` in `scope` now (or return its cached connection) and

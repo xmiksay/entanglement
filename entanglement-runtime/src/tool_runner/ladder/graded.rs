@@ -107,7 +107,7 @@ pub(super) async fn script(
             .map(|w| (ctx.plan_root.clone(), w)),
         scripts: ctx.scripts.clone(),
         host_namespaces: host_ns,
-        limits: ctx.script_limits,
+        limits: ctx.policies.script_limits(&session),
         interrupted: ctx.interrupted.clone(),
     };
     // A `background: true` script (#637, ADR-0185) survives a session `Stop`

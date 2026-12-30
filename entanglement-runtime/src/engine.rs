@@ -20,6 +20,7 @@ use tokio::task::JoinHandle;
 use crate::mode::ModeTable;
 use crate::persistence::{spawn_persistence_subscriber_with_sink, RecordSink};
 use crate::policy::PermissionResolver;
+use crate::session_policy::SessionPolicies;
 use crate::tool_advertising::surface::{build_surface, tool_spec_resolver, SurfaceSources};
 use crate::tool_advertising::{AdvertisingState, SharedAdvertisingState};
 use crate::tool_runner::{DiscoverySurface, ToolExecutorBuilder};
@@ -40,6 +41,7 @@ const PERSISTENCE_DRAIN: Duration = Duration::from_secs(5);
 pub struct Engine {
     holly: Holly,
     advertising: SharedAdvertisingState,
+    policies: SessionPolicies,
     executor: JoinHandle<()>,
     persistence: JoinHandle<()>,
 }
@@ -107,6 +109,13 @@ impl Engine {
     /// head reads to show which tools a session was advertised.
     pub fn advertising(&self) -> &SharedAdvertisingState {
         &self.advertising
+    }
+
+    /// Each session's policy snapshot (#1045, ADR-0270) — where a trusted
+    /// embedder refreshes one session's, or a tenant's, after its policy
+    /// changed. Never reachable from the wire.
+    pub fn policies(&self) -> &SessionPolicies {
+        &self.policies
     }
 
     /// Stop the executor, shut the engine down and let the persistence tap
@@ -205,6 +214,7 @@ impl EngineBuilder {
             config.system_prompt_resolver = Some(system_prompt_mode::resolver(advertising.clone()));
         }
         let holly = Holly::spawn(config);
+        let policies = executor.policies();
         let executor = executor
             .live_agents(agents)
             .discovery(DiscoverySurface {
@@ -216,6 +226,7 @@ impl EngineBuilder {
         Ok(Engine {
             holly,
             advertising,
+            policies,
             executor,
             persistence,
         })

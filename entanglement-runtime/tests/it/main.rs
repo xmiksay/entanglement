@@ -86,6 +86,8 @@ mod script_interrupted;
 mod script_kill;
 mod script_parks;
 mod script_runs;
+mod session_policy;
+mod session_policy_limits;
 mod spawn_grading;
 mod spawn_grading_park;
 mod spawn_grading_scoped;

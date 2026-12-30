@@ -14,8 +14,10 @@ use entanglement_core::SessionId;
 use super::{SkillMeta, SkillRegistry};
 
 /// The embedder seam: session → its skill registry. `None` falls back to the
-/// live (global) registry. Called per `list_skills`/`load_skill`/script
-/// launch, so keep it an in-memory lookup.
+/// live (global) registry. Under an executor it is the skills part of the
+/// default session policy (#1045), asked once per session start; a
+/// [`SessionSkills`] built by hand asks it per call — keep it an in-memory
+/// lookup.
 pub type SkillResolver = Arc<dyn Fn(&SessionId) -> Option<Arc<SkillRegistry>> + Send + Sync>;
 
 /// Where a session's skills come from: the live registry, overridden per

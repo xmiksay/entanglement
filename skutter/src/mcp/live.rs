@@ -67,6 +67,7 @@ pub async fn mcp_add(
         .lock()
         .expect("MCP server-config mutex poisoned")
         .insert(name.clone(), cfg);
+    mcp.changed();
     tracing::info!("MCP server `{name}`: live-added, {} tool(s)", tools.len());
     Ok(tools)
 }
@@ -127,6 +128,7 @@ pub fn mcp_remove(name: &str, mcp: &LocalMcp) -> Result<()> {
         bail!("no MCP server named `{name}` in the configuration");
     }
     mcp.evict(name);
+    mcp.changed();
     tracing::info!("MCP server `{name}`: removed live");
     Ok(())
 }
