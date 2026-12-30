@@ -267,7 +267,11 @@ replay or resume runs on it with no resolver state. A pinned prompt wins over
 appended), and is carried on by every later successor or `/fork` of the
 session. Failure is the ordinary `Error` + `Done` on the source, which stays
 live on its own prompt — the host retries or rolls back; nothing is left
-pending anywhere. Trusted-only (admittable with `WirePolicy::allow("compact")`).
+pending anywhere. A blank `system_prompt` fails that way. A `Compact` (or
+`Oneshot` compaction) the source can no longer run because it forked first —
+queued behind an earlier compaction, or stashed behind a turn that
+overflowed — is answered on the source with an `Error` naming the successor
+plus a `Done`. A pin is never cleared (#1085). Trusted-only (admittable with `WirePolicy::allow("compact")`).
 
 `kept` (#397, ADR-0102) is how many trailing messages ride verbatim inside
 `summary` rather than being paraphrased — clamped to the nearest safe turn

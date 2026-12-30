@@ -61,11 +61,22 @@ pub(crate) struct Inherited {
 }
 
 /// Whether a compaction forked the session away. `Yes` means this session is
-/// retired: its log ends here and it must emit nothing further.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// retired: its log ends here but for the answers to commands it can no
+/// longer run, which the session loop writes before it dispatches the fork
+/// (`super::leftover`).
 pub(crate) enum Forked {
-    Yes,
+    // Boxed: a fork is rare, and a bare one would bloat every `No`.
+    Yes(Box<PendingFork>),
     No,
+}
+
+impl Forked {
+    pub(crate) fn into_fork(self) -> Option<Box<PendingFork>> {
+        match self {
+            Forked::Yes(fork) => Some(fork),
+            Forked::No => None,
+        }
+    }
 }
 
 /// What one completed compaction produced, whichever path ran.
@@ -79,6 +90,9 @@ pub(crate) struct Compaction<'a> {
     pub kept: usize,
     pub auto: bool,
     pub mode: CompactionMode,
+    /// The successor's pinned prompt when a host `Compact` asked for one
+    /// (#1047); `None` carries the source's own pin over, if any.
+    pub system_prompt: Option<String>,
 }
 
 /// A fork announced but not yet dispatched. Held so the caller can finish
@@ -87,16 +101,15 @@ pub(crate) struct Compaction<'a> {
 #[must_use = "a fork that is never dispatched leaves the successor unspawned"]
 pub(crate) struct PendingFork {
     engine: mpsc::Sender<ForkFrame>,
+    successor: SessionId,
     spawn: ForkFrame,
     close: InMsg,
 }
 
 impl PendingFork {
-    /// Start the successor on `prompt` instead of the source's (#1047).
-    pub(crate) fn pin_system_prompt(&mut self, prompt: String) {
-        if let Some(inherit) = self.spawn.inherit.as_mut() {
-            inherit.system_prompt = Some(prompt);
-        }
+    /// The id the successor will start under.
+    pub(crate) fn successor(&self) -> &SessionId {
+        &self.successor
     }
 
     /// Send `Spawn` then `CloseSession`, off-task. Ordering between the two is
@@ -133,7 +146,7 @@ pub(crate) fn fork_successor(
     s: &mut Session,
     events: &broadcast::Sender<OutEvent>,
     compaction: Compaction<'_>,
-) -> Option<PendingFork> {
+) -> Option<Box<PendingFork>> {
     let engine = s.engine.clone()?;
     // Minted in the source's lineage so it keeps its tenant prefix — the
     // successor may be a root, with nothing else to supply it (ADR-0211).
@@ -153,10 +166,15 @@ pub(crate) fn fork_successor(
         "compaction forked a successor session"
     );
 
-    Some(PendingFork {
+    let mut inherit = Inherited::of(s);
+    if let Some(prompt) = compaction.system_prompt {
+        inherit.system_prompt = Some(prompt);
+    }
+    Some(Box::new(PendingFork {
         engine,
+        successor: successor.clone(),
         spawn: ForkFrame {
-            inherit: Some(Inherited::of(s)),
+            inherit: Some(inherit),
             msg: InMsg::Spawn {
                 session: successor,
                 // Never the source itself: the `CloseSession` below cascades
@@ -182,7 +200,7 @@ pub(crate) fn fork_successor(
         close: InMsg::CloseSession {
             session: session.clone(),
         },
-    })
+    }))
 }
 
 /// Frame the seed so the successor's first message says what it is continuing
@@ -249,6 +267,7 @@ mod tests {
                 kept: 0,
                 auto: true,
                 mode: CompactionMode::Summary,
+                system_prompt: None,
             },
         );
 
@@ -282,6 +301,7 @@ mod tests {
                 kept: 2,
                 auto: true,
                 mode: CompactionMode::Prune,
+                system_prompt: None,
             },
         )
         .expect("a session with an engine handle can fork");
@@ -347,6 +367,44 @@ mod tests {
         }
     }
 
+    /// The successor's pin rides on the `Spawn` the fork builds, so it cannot
+    /// be dropped: a requested prompt replaces the source's own pin, and with
+    /// none requested the source's pin carries over (#1047).
+    #[tokio::test]
+    async fn a_requested_pin_wins_and_a_source_pin_carries_over() {
+        let cfg = EngineConfig::default();
+        let profile = cfg.agents.get("general").cloned().expect("general");
+        let mut s = Session::new_empty(&cfg, profile);
+        let (engine_tx, mut engine_rx) = mpsc::channel(8);
+        s.engine = Some(engine_tx);
+        s.system_prompt = Some("OLD PIN".into());
+        let (events, _sub) = broadcast::channel(8);
+        let session = SessionId::new("s1");
+
+        for (requested, expected) in [(Some("NEW PIN"), "NEW PIN"), (None, "OLD PIN")] {
+            let fork = fork_successor(
+                &session,
+                &mut s,
+                &events,
+                Compaction {
+                    seed: "gist",
+                    kept: 0,
+                    auto: false,
+                    mode: CompactionMode::Summary,
+                    system_prompt: requested.map(str::to_string),
+                },
+            )
+            .expect("a fork");
+            let successor = fork.successor().clone();
+            fork.dispatch();
+            let frame = engine_rx.recv().await.expect("a Spawn");
+            assert!(matches!(&frame.msg, InMsg::Spawn { session, .. } if *session == successor));
+            let inherit = frame.inherit.expect("inherited state");
+            assert_eq!(inherit.system_prompt.as_deref(), Some(expected));
+            engine_rx.recv().await.expect("a CloseSession");
+        }
+    }
+
     /// A bound source hands the successor its backend with the *live*
     /// generation (a `SetGeneration` moves it off the resolution's own), so the
     /// successor resolves nothing (#768).
@@ -384,6 +442,7 @@ mod tests {
                 kept: 0,
                 auto: false,
                 mode: CompactionMode::Summary,
+                system_prompt: None,
             },
         )
         .expect("a fork")

@@ -47,7 +47,12 @@ again, and fell back to the agent's static prompt.
 4. **Outcome.** Success is the source's `Compacted`, then the successor's
    `SessionStarted { predecessor }` and `SystemPromptChanged`. Failure is
    the existing `Error` + `Done` on the source, which stays live on its old
-   prompt, with nothing left pending. The host retries or rolls back.
+   prompt, with nothing left pending. The host retries or rolls back. A
+   blank `system_prompt` is such a failure. A compaction request the
+   source can no longer run because it forked first (an overflow fork of
+   the turn it waited behind, or an earlier compaction) is never dropped:
+   the source answers it with an `Error` naming the successor and a `Done`
+   before the successor is spawned.
 5. **Trusted-only.** A system prompt replaces the successor's whole
    instruction set, so `Compact` is refused by the default wire policy.
    An embedder that gates it itself admits it with
@@ -60,10 +65,17 @@ again, and fell back to the agent's static prompt.
   that relays events to end users sees it. An embedder that keeps its
   prompts confidential filters `SystemPromptChanged` there.
 - A pinned session no longer follows resolver edits, such as a CMS prompt
-  change. The way to change it is another `Compact`.
+  change. The way to change it is another `Compact`. A pin is never
+  cleared: there is no way back to the resolver for the lineage (#1085).
+- A pin freezes everything the resolver would re-render for a new session,
+  notably the `<env>` date
+  ([ADR-0202](archive/0202-prompt-cache-discipline-anchors-deferral-replay-compaction-date.md)
+  §5): a successor normally starts on today's date, a pinned one keeps the
+  date in the host's text, on every later day (#1085).
 - Only the prompt changes. The successor keeps the source's agent, which
   stays fixed for the session's life (ADR-0257). The agent's
   `disallowed_tools`, model pin and `default_mode` therefore still apply.
+  A true agent switch is #1086.
 - A failure `Error` is not correlated to its request (#1084). It is the `Error`
   before the `Done` that closes the deferred op, as for every other
   session command.

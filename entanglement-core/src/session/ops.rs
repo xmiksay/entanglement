@@ -40,18 +40,31 @@ pub(crate) struct CompactRequest {
 }
 
 impl CompactRequest {
+    /// One request from either frame's fields; an absent `kept` keeps no
+    /// verbatim tail, the same default for `Compact` and `Oneshot`.
+    pub(crate) fn new(
+        instructions: Option<String>,
+        kept: Option<u64>,
+        system_prompt: Option<String>,
+    ) -> Self {
+        Self {
+            instructions,
+            kept: kept.unwrap_or(0) as usize,
+            system_prompt,
+        }
+    }
+
     /// `Oneshot { op: "compact" }`'s args. Never a system prompt: `Oneshot`
     /// is wire-allowed, and a prompt is authority only a trusted `Compact`
     /// may carry (ADR-0274).
     fn from_oneshot_args(args: &serde_json::Value) -> Self {
-        Self {
-            instructions: args
-                .get("instructions")
+        Self::new(
+            args.get("instructions")
                 .and_then(|v| v.as_str())
                 .map(str::to_string),
-            kept: args.get("kept").and_then(|v| v.as_u64()).unwrap_or(0) as usize,
-            system_prompt: None,
-        }
+            args.get("kept").and_then(|v| v.as_u64()),
+            None,
+        )
     }
 }
 
@@ -93,6 +106,21 @@ pub(crate) async fn run_compact(
     request: CompactRequest,
 ) -> Forked {
     thinking(session, events);
+    // A blank pin would start the successor on no instructions at all —
+    // never what a host meant, and unrecoverable once the source retires.
+    if request
+        .system_prompt
+        .as_deref()
+        .is_some_and(|p| p.trim().is_empty())
+    {
+        emit_turn_error(
+            session,
+            &s.seq,
+            events,
+            "cannot compact: the successor's system_prompt is empty".to_string(),
+        );
+        return Forked::No;
+    }
     compact_op(session, s, events, cfg, request).await
 }
 
@@ -165,9 +193,10 @@ async fn compact_op(
                     kept,
                     auto: false,
                     mode: CompactionMode::Summary,
+                    system_prompt: successor_prompt,
                 },
             );
-            let Some(mut fork) = fork else {
+            let Some(fork) = fork else {
                 emit_turn_error(
                     session,
                     &s.seq,
@@ -176,9 +205,6 @@ async fn compact_op(
                 );
                 return Forked::No;
             };
-            if let Some(prompt) = successor_prompt {
-                fork.pin_system_prompt(prompt);
-            }
             if let Some((_, usage)) = finish {
                 // Pricing mirrors turn.rs: model → profile.model → the
                 // backend's resolved default (the request field itself stops
@@ -189,12 +215,11 @@ async fn compact_op(
                     .map(|p| p.cost_usd(&usage));
                 emit_usage(session, s, events, &usage, cost, UsagePurpose::Compaction);
             }
-            // `Done` still closes the op so a one-shot head unblocks, and it is
-            // the source's last record — dispatching only afterwards keeps the
-            // successor's own events strictly after it on the wire.
+            // `Done` still closes the op so a one-shot head unblocks; the
+            // session loop dispatches the fork only after it, keeping the
+            // successor's own events strictly after the source's on the wire.
             emit_turn_done(session, &s.seq, events);
-            fork.dispatch();
-            Forked::Yes
+            Forked::Yes(fork)
         }
         Err(e) => {
             emit_turn_error(session, &s.seq, events, e.to_string());
@@ -207,6 +232,12 @@ async fn compact_op(
 mod tests {
     use super::CompactRequest;
     use serde_json::json;
+
+    #[test]
+    fn an_absent_kept_keeps_no_tail() {
+        assert_eq!(CompactRequest::new(None, None, None).kept, 0);
+        assert_eq!(CompactRequest::from_oneshot_args(&json!({})).kept, 0);
+    }
 
     #[test]
     fn oneshot_args_parse_the_steer_and_the_kept_tail() {

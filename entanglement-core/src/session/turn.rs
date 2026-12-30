@@ -17,7 +17,7 @@ use tokio::sync::{broadcast, mpsc};
 
 use super::compaction_request::SessionPrefix;
 use super::emit::{emit_turn_error, emit_usage};
-use super::fork::{fork_successor, Compaction, Forked};
+use super::fork::{fork_successor, Compaction, Forked, PendingFork};
 use super::round::{run_attempt, RoundAttempt, RoundSetup};
 use super::round_inputs::{resolve_specs, resolve_system_prompt};
 use super::summarize::{compose_report, summarize, AuxBackend, SummarizeOutcome};
@@ -45,9 +45,9 @@ pub(crate) enum RoundOutcome {
     /// `Stop` / inbox close preempted the round (ADR-0017).
     Cancelled,
     /// The round's context-window gate compacted, which forks (ADR-0205): this
-    /// session is retired and the turn continues in its successor. Nothing
-    /// more may be emitted here.
-    Forked,
+    /// session is retired and the turn continues in its successor, once the
+    /// session loop dispatches the fork. Nothing more may be emitted here.
+    Forked(Box<PendingFork>),
 }
 
 /// A session resumed mid-turn (#271/#272, ADR-0061): re-offer every pending
@@ -97,9 +97,9 @@ pub(crate) async fn drive_turn(
         state: AgentState::Thinking,
     });
     match run_round(session, rx, s, events, stash, cfg).await {
-        RoundOutcome::Forked => {
+        RoundOutcome::Forked(fork) => {
             s.turn = None;
-            return Forked::Yes;
+            return Forked::Yes(fork);
         }
         RoundOutcome::Parked => {
             // The batch's `ToolExec`s have all been emitted and the turn is now
@@ -284,6 +284,7 @@ async fn try_summary_fork(
             kept,
             auto: true,
             mode: CompactionMode::Summary,
+            system_prompt: None,
         },
     )?;
     if let Some((_, usage)) = finish {
@@ -293,8 +294,7 @@ async fn try_summary_fork(
             .map(|p| p.cost_usd(&usage));
         emit_usage(session, s, events, &usage, cost, UsagePurpose::Compaction);
     }
-    fork.dispatch();
-    Some(RoundOutcome::Forked)
+    Some(RoundOutcome::Forked(fork))
 }
 
 /// Step 2: placeholder-prune the oldest tool outputs and fork a successor
@@ -344,8 +344,8 @@ fn try_prune_fork(
             kept: 0,
             auto: true,
             mode: CompactionMode::Prune,
+            system_prompt: None,
         },
     )?;
-    fork.dispatch();
-    Some(RoundOutcome::Forked)
+    Some(RoundOutcome::Forked(fork))
 }

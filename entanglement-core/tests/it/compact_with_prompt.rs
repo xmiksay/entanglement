@@ -12,25 +12,27 @@ use std::time::Duration;
 use async_trait::async_trait;
 use entanglement_core::{
     stream_from_response, EngineConfig, Holly, InMsg, Llm, LlmRequest, LlmResponse, LlmStream,
-    OutEvent, SessionId, WirePolicy,
+    OutEvent, SessionId, ToolCall, WirePolicy,
 };
 use tokio::sync::broadcast::Receiver;
 
 use crate::common::collect_until_done;
 
-const OLD: &str = "OLD PROMPT";
-const NEW: &str = "NEW PROMPT";
+pub(crate) const OLD: &str = "OLD PROMPT";
+pub(crate) const NEW: &str = "NEW PROMPT";
 
 /// `(cache_key, system)` of every request, in arrival order.
-type Seen = Arc<Mutex<Vec<(String, String)>>>;
+pub(crate) type Seen = Arc<Mutex<Vec<(String, String)>>>;
 
 /// Records each request and answers with text; when `fail_on` is set, that
 /// (1-based) call fails instead — the compaction's summary call in the
-/// failure test.
+/// failure test — and when `tool_on` is, that call asks for one `probe` tool
+/// call `t1` instead.
 struct RecordingLlm {
     seen: Seen,
     calls: Arc<AtomicUsize>,
     fail_on: Option<usize>,
+    tool_on: Option<usize>,
 }
 
 #[async_trait]
@@ -44,9 +46,19 @@ impl Llm for RecordingLlm {
         if self.fail_on == Some(n) {
             anyhow::bail!("summary backend down");
         }
+        let tool_calls = if self.tool_on == Some(n) {
+            vec![ToolCall {
+                id: "t1".into(),
+                name: "probe".into(),
+                input: "{}".into(),
+                provider_meta: None,
+            }]
+        } else {
+            vec![]
+        };
         Ok(stream_from_response(LlmResponse {
             text: "the gist".into(),
-            tool_calls: vec![],
+            tool_calls,
             ..Default::default()
         }))
     }
@@ -55,6 +67,16 @@ impl Llm for RecordingLlm {
 /// An engine whose resolver answers [`OLD`] for every session, so a pinned
 /// prompt can only come from the successor's own pin.
 fn engine(seen: &Seen, fail_on: Option<usize>) -> Holly {
+    engine_with(seen, fail_on, None, None)
+}
+
+/// [`engine`] with a tool call on call `tool_on` and a `context_window`.
+pub(crate) fn engine_with(
+    seen: &Seen,
+    fail_on: Option<usize>,
+    tool_on: Option<usize>,
+    context_window: Option<usize>,
+) -> Holly {
     let seen = seen.clone();
     let calls = Arc::new(AtomicUsize::new(0));
     Holly::spawn(EngineConfig {
@@ -63,14 +85,16 @@ fn engine(seen: &Seen, fail_on: Option<usize>) -> Holly {
                 seen: seen.clone(),
                 calls: calls.clone(),
                 fail_on,
+                tool_on,
             }) as Box<dyn Llm>
         }),
         system_prompt_resolver: Some(Arc::new(|_, _| Some(OLD.to_string()))),
+        context_window,
         ..EngineConfig::default()
     })
 }
 
-fn compact(session: &SessionId, system_prompt: &str) -> InMsg {
+pub(crate) fn compact(session: &SessionId, system_prompt: &str) -> InMsg {
     InMsg::Compact {
         session: session.clone(),
         system_prompt: Some(system_prompt.into()),
@@ -80,7 +104,7 @@ fn compact(session: &SessionId, system_prompt: &str) -> InMsg {
 }
 
 /// The systems the requests cached under `key` were sent with.
-fn systems(seen: &Seen, key: &SessionId) -> Vec<String> {
+pub(crate) fn systems(seen: &Seen, key: &SessionId) -> Vec<String> {
     seen.lock()
         .unwrap()
         .iter()
@@ -89,14 +113,14 @@ fn systems(seen: &Seen, key: &SessionId) -> Vec<String> {
         .collect()
 }
 
-async fn one_turn(holly: &Holly, sid: &SessionId, text: &str) -> Vec<OutEvent> {
+pub(crate) async fn one_turn(holly: &Holly, sid: &SessionId, text: &str) -> Vec<OutEvent> {
     let sub = holly.subscribe();
     holly.send(InMsg::prompt(sid.clone(), text)).await.unwrap();
     collect_until_done(sub, sid).await
 }
 
 /// Wait for the `SessionStarted` of `source`'s successor.
-async fn successor_of(sub: &mut Receiver<OutEvent>, source: &SessionId) -> SessionId {
+pub(crate) async fn successor_of(sub: &mut Receiver<OutEvent>, source: &SessionId) -> SessionId {
     tokio::time::timeout(Duration::from_secs(3), async {
         loop {
             if let Ok(OutEvent::SessionStarted {
@@ -117,7 +141,7 @@ async fn successor_of(sub: &mut Receiver<OutEvent>, source: &SessionId) -> Sessi
 
 /// Run a turn on `s1`, compact it onto [`NEW`], and return the successor once
 /// its first (seed) turn is done.
-async fn compact_onto_new(holly: &Holly) -> SessionId {
+pub(crate) async fn compact_onto_new(holly: &Holly) -> SessionId {
     let s1 = SessionId::new("s1");
     one_turn(holly, &s1, "hello").await;
     let mut sub = holly.subscribe();

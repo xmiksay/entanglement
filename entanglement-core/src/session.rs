@@ -22,8 +22,9 @@
 //! request shape (ADR-0202) and [`transcript`] renders the fallback text;
 //! [`round_inputs`] resolves the system prompt + tool specs a round and a
 //! compaction share; [`cmd`] is the supervisor→session command set and its
-//! capped stash; [`start`] builds and announces a starting session; and
-//! [`commands`] applies the loop's state-changing commands.
+//! capped stash; [`start`] builds and announces a starting session;
+//! [`commands`] applies the loop's state-changing commands; and [`leftover`]
+//! answers the compaction requests a forked-away session can no longer run.
 
 mod cmd;
 mod commands;
@@ -31,6 +32,7 @@ mod compaction_request;
 mod emit;
 mod fork;
 mod immediate;
+mod leftover;
 mod mcp_envelope;
 mod mode;
 mod ops;
@@ -56,7 +58,7 @@ pub use state::{Session, SessionUsage};
 pub use turn_state::TurnState;
 
 use cmd::{cap_meta_field, stash_or_reject};
-use fork::Forked;
+use fork::PendingFork;
 pub(crate) use fork::{ForkFrame, Inherited};
 pub(crate) use ops::CompactRequest;
 use predecessor::Final;
@@ -100,11 +102,12 @@ pub(crate) async fn session_loop(
     let mut s = start_session(&session, &events, &cfg, &seqs, forks, start);
     let mut stash: VecDeque<SessionCmd> = VecDeque::new();
 
-    let mut forked = turn::resume_parked(&session, &mut rx, &mut s, &events, &mut stash, &cfg)
-        .await
-        == Forked::Yes;
+    let mut forked: Option<Box<PendingFork>> =
+        turn::resume_parked(&session, &mut rx, &mut s, &events, &mut stash, &cfg)
+            .await
+            .into_fork();
 
-    while !forked {
+    while forked.is_none() {
         // Publish settledness for the idle-TTL sweep (#363): `Some(now)` the
         // instant this session is genuinely at rest (about to pop a stash entry
         // or block on `rx.recv()`), `None` while parked on unresolved tool calls
@@ -176,8 +179,9 @@ pub(crate) async fn session_loop(
                         .lock()
                         .expect("activity registry mutex poisoned")
                         .insert(session.clone(), None);
-                    forked = drive_turn(&session, &mut rx, &mut s, &events, &mut stash, &cfg).await
-                        == Forked::Yes;
+                    forked = drive_turn(&session, &mut rx, &mut s, &events, &mut stash, &cfg)
+                        .await
+                        .into_fork();
                 }
             }
             // Live mode switch (ADR-0207): applied immediately, turn live or
@@ -254,11 +258,14 @@ pub(crate) async fn session_loop(
                 commands::set_generation(&mut s, &session, &events, overrides);
             }
             Some(SessionCmd::Oneshot(op, args)) => {
-                forked =
-                    run_oneshot(&session, &mut s, &events, &cfg, op, args).await == Forked::Yes;
+                forked = run_oneshot(&session, &mut s, &events, &cfg, op, args)
+                    .await
+                    .into_fork();
             }
             Some(SessionCmd::Compact(request)) => {
-                forked = run_compact(&session, &mut s, &events, &cfg, request).await == Forked::Yes;
+                forked = run_compact(&session, &mut s, &events, &cfg, request)
+                    .await
+                    .into_fork();
             }
             Some(SessionCmd::RevertFiles(to_turn)) => {
                 revert::revert_files(&mut s, &session, &events, &cfg, to_turn).await;
@@ -294,7 +301,7 @@ pub(crate) async fn session_loop(
                             forked =
                                 drive_turn(&session, &mut rx, &mut s, &events, &mut stash, &cfg)
                                     .await
-                                    == Forked::Yes;
+                                    .into_fork();
                         }
                     }
                     None => {
@@ -332,6 +339,9 @@ pub(crate) async fn session_loop(
     // compaction forked this session away and it is now retired (ADR-0205 —
     // the supervisor's `CloseSession` tombstones the id right behind us). Both
     // end the session identically, so the teardown lives here once.
+    if let Some(fork) = forked {
+        leftover::retire_into(fork, &session, &s.seq, &events, &mut stash, &mut rx);
+    }
     let ts = commands::retire(&session, &seqs, &activity);
     let _ = events.send(OutEvent::SessionEnded {
         session: session.clone(),

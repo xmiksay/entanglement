@@ -67,12 +67,18 @@ the mode notice, never pushed into `Context` and never in the system prompt.
 `SessionCmd::Compact(CompactRequest)` and deferred exactly like `Oneshot`; it
 runs the same `compact_op` below. `Oneshot`'s args parse into a
 `CompactRequest` too, but never with a `system_prompt`. After the summary
-(made under the source's resolved prompt) `PendingFork::pin_system_prompt`
-puts the new prompt on the successor's `Inherited`; `start.rs` sets
+(made under the source's resolved prompt) `fork_successor` puts the new
+prompt (`Compaction::system_prompt`) on the successor's `Inherited`; a blank
+one is refused before the summary; `start.rs` sets
 `Session::system_prompt` and emits `SystemPromptChanged`, which replay folds.
 `round_inputs::resolve_system_prompt` takes a pinned prompt ahead of the
 resolver and the agent's, and `Inherited::of` copies it, so an auto
-compaction or a fork of a pinned session keeps it.
+compaction or a fork of a pinned session keeps it. Every fork path returns
+its `PendingFork` in `Forked::Yes` instead of dispatching it: the session
+loop first answers each leftover `Compact`/`Oneshot` — stashed, or queued
+in its inbox — with an `Error` naming the successor plus `Done`
+(`session/leftover.rs`), then dispatches, so those records and its
+`SessionEnded` stay ahead of the successor's.
 
 **Single-shot ops — `InMsg::Oneshot` (`session/ops.rs`, #324,
 [ADR-0082](../../adr/archive/0082-single-shot-session-ops-and-persisted-compaction.md)).**

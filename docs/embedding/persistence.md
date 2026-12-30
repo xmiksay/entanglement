@@ -205,13 +205,20 @@ parent's `poll`, `agent_send` and `ListOperations` reach it.
 [ADR-0274](../adr/0274-host-compaction-with-a-successor-prompt.md)). To let
 a user switch a chat's agent (and so its prompt) mid-chat, send the trusted
 `InMsg::Compact { session, system_prompt: Some(new), .. }` over `Holly::send`.
-The summary runs under the old prompt; the successor's first record after
-its `SessionStarted { predecessor }` is `SystemPromptChanged`, which your sink
-persists with the successor's own log — a resume runs on it, and it wins over
-your `system_prompt_resolver`, so keep no "pending successor prompt" of your
-own. A failure is `Error` + `Done` on the source, which stays live on its old
-prompt: retry or roll your UI back. Only one compaction of a session can win
-(a lineage is linear); a `Compact` sent while a turn runs waits for it.
+The summary runs under the old prompt; the successor's start block (after
+its `SessionStarted { predecessor }`) holds a `SystemPromptChanged` record,
+which your sink persists with the successor's own log — a resume runs on it,
+and it wins over your `system_prompt_resolver`, so keep no "pending successor
+prompt" of your own. A failure — a blank `system_prompt` included — is
+`Error` + `Done` on the source, which stays live on its old prompt: retry or
+roll your UI back. Only one compaction of a session can win (a lineage is
+linear); a `Compact` sent while a turn runs waits for it, and one the source
+can no longer run because it forked first (the turn overflowed, or an
+earlier compaction won) gets an `Error` naming the successor plus a `Done`
+— resend it there. A pin is never cleared: every later successor and fork
+keeps it (#1085), and since the prompt is your fixed text, a date your
+resolver would stamp into a new session's prompt (ADR-0202 §5) stays the one
+you pinned.
 
 **The loader is reachable from the wire.** `Prompt`, `SetModel` and the other
 covered frames are wire-allowed, so a client relayed via `send_from_wire`

@@ -155,11 +155,11 @@ pub(super) fn msg_to_cmd(msg: InMsg) -> Option<SessionCmd> {
             instructions,
             kept,
             ..
-        } => SessionCmd::Compact(crate::session::CompactRequest {
+        } => SessionCmd::Compact(crate::session::CompactRequest::new(
             instructions,
-            kept: kept.unwrap_or(0) as usize,
+            kept.map(u64::from),
             system_prompt,
-        }),
+        )),
         InMsg::RevertFiles { to_turn, .. } => SessionCmd::RevertFiles(to_turn),
         InMsg::ForkSession { at_turn, .. } => SessionCmd::Fork(at_turn),
         // Already validated (and `dir` made absolute) by the supervisor.

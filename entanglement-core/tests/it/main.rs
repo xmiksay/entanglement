@@ -12,6 +12,7 @@ mod ambiguous_stop;
 mod auto_compact;
 mod cache_key;
 mod compact_with_prompt;
+mod compact_with_prompt_edges;
 mod compaction_fallback;
 mod compaction_fork;
 mod compaction_shape;
