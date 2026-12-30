@@ -64,14 +64,23 @@ impl PermissionResolver for TenantResolver {
         let Some(mode) = self.tenants.get(tenant_of(ctx.session)) else {
             return Grade::deny(format!("tool `{tool}` denied: unknown tenant"));
         };
-        let tools = self.tools.read().expect("tool registry lock poisoned");
+        // The call's own registry snapshot first (`ctx.tools`): an embedder
+        // binding or a session scope's MCP tool is only there (ADR-0272).
+        let guard;
+        let tools: &ToolRegistry = match ctx.tools {
+            Some(tools) => tools,
+            None => {
+                guard = self.tools.read().expect("tool registry lock poisoned");
+                &guard
+            }
+        };
         // A per-call capability override (ADR-0249) wins.
         let caps = match ctx.capabilities {
             Some(caps) => caps,
-            None => capability_of(tool, &tools).unwrap_or(&[]),
+            None => capability_of(tool, tools).unwrap_or(&[]),
         };
-        let arg = permission_arg(&tools, tool, input);
-        let kind = permission_scope(&tools, tool).arg;
+        let arg = permission_arg(tools, tool, input);
+        let kind = permission_scope(tools, tool).arg;
         mode.resolve(tool, caps, arg.as_deref(), kind, None).into()
     }
 }

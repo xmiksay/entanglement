@@ -351,25 +351,26 @@ impl PermissionResolver for TenantResolver {
         let Some(mode) = self.tenants.get(tenant_of(ctx.session)) else {
             return Grade::deny(format!("tool `{tool}` denied: unknown tenant"));
         };
-        // Each tool declares its own argument and capabilities (#962).
-        let tools = self.tools.read().expect("tool registry lock poisoned");
-        // The executor fills these on every ask; a hand-built one has none.
-        let caps = match ctx.capabilities {
-            Some(caps) => caps,
-            None => capability_of(tool, &tools).unwrap_or(&[]),
+        // The call's snapshot first: a binding or scoped MCP tool is only there.
+        let guard;
+        let tools: &ToolRegistry = match ctx.tools {
+            Some(tools) => tools,
+            None => { guard = self.tools.read().expect("lock poisoned"); &guard }
         };
-        let arg = permission_arg(&tools, tool, input);
-        let kind = permission_scope(&tools, tool).arg;
+        // Filled on every executor ask; a hand-built one has none.
+        let caps = ctx.capabilities.or_else(|| capability_of(tool, tools)).unwrap_or(&[]);
+        let arg = permission_arg(tools, tool, input);
+        let kind = permission_scope(tools, tool).arg;
         mode.resolve(tool, caps, arg.as_deref(), kind, None).into()
     }
 }
 ```
 
-Read-lock the registry inside `resolve`, as the library's `ModeResolver`
-does: the build registers `http` and a lazy MCP connect
-registers its tools later, so a resolver holding a `ToolRegistry` clone gets no
-argument for them and a scoped rule such as `http(POST *)` never matches — the
-call falls through to the tool's bare rules (#962).
+Read `ctx.tools` when set, else read-lock the shared registry inside
+`resolve`, as `ModeResolver` does: a script binding or scoped MCP tool is only
+in the call's snapshot (ADR-0272), and `http`/a lazy MCP connect register
+later, so reading a clone or only the shared registry gets no argument and a
+scoped rule (`http(POST *)`, `kb::page_edit(private/*)`) never matches (#962).
 
 `resolve` is `async` (a real embedder hits its DB) but
 `GrantStore::is_granted(session, tool, arg, mode)` is deliberately **sync** —
