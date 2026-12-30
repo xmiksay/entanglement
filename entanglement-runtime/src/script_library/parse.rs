@@ -26,6 +26,9 @@ pub(crate) struct ParsedFn {
 pub(crate) struct Parsed {
     pub functions: Vec<ParsedFn>,
     pub source: std::sync::Arc<str>,
+    /// The names it uses as a path root ([`crate::script::paths`]): what
+    /// it may call of another library, read once per source.
+    pub roots: std::collections::BTreeSet<String>,
 }
 
 impl Parsed {
@@ -87,6 +90,7 @@ pub(crate) fn parse(source: &str) -> Result<Parsed, String> {
     Ok(Parsed {
         functions,
         source: source.into(),
+        roots: crate::script::paths::path_roots(source),
     })
 }
 

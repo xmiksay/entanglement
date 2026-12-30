@@ -74,13 +74,7 @@ impl Harness {
             mcp: &self.mcp,
             host: &self.host,
         };
-        let called = super::mcp_launch::references(script, &self.libraries).libraries;
-        let libs: Vec<Library> = self
-            .libraries
-            .iter()
-            .filter(|l| called.contains(&l.name))
-            .cloned()
-            .collect();
+        let libs = super::mcp_launch::references(script, &self.libraries).called(&self.libraries);
         let run = match start(caps, self.args.clone(), script, &libs, self.limits) {
             Ok(run) => run,
             Err(ended) => {

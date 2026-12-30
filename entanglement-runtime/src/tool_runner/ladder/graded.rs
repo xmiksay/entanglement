@@ -100,7 +100,7 @@ pub(super) async fn script(
         .collect();
     let launch = crate::script::Launch {
         root: ctx.plan_root.clone(),
-        libraries: ctx.script_libraries(&session, &dispatcher.tools),
+        libraries: ctx.script_libraries(&session, &ctx.taken_roots(&dispatcher.tools)),
         workdir: ctx
             .workdirs
             .get(&session)

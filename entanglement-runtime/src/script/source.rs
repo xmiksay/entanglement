@@ -3,7 +3,8 @@
 //! order and the last expression is its value. A prefix on its first line
 //! binds `args`; each library the script reaches is appended after it as
 //! `mod <library> { … }` (ADR-0271) — items are hoisted, so every line of
-//! the script keeps its number.
+//! the script keeps its number. The script is parsed alone first, so only
+//! an error of a library's own is ever blamed on it.
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -24,16 +25,42 @@ pub(super) struct Compiled {
     pub sources: Sources,
 }
 
-/// Compile `script` plus `libs` against `ctx`. A library an error points
-/// into is left out — logged with its name — and the rest compiled again,
-/// so a broken library costs only the scripts that call it. `Err` is the
+/// Compile `script` plus `libs` against `ctx`. The script is parsed alone
+/// first: its own syntax error is reported as is, never blamed on a
+/// library spliced after it. A library whose name the script defines at
+/// its root (`fn deploy`, `use mcp::kb`) is left out — the script's own
+/// item wins its name. A library an error points into is left out —
+/// logged with its name, once per reason — and the rest compiled again, so
+/// a broken library costs only the scripts that call it. `Err` is the
 /// rendered diagnostics, with a note for each left-out library the error
 /// names.
 pub(super) fn compile(ctx: &Context, script: &str, libs: &[Library]) -> Result<Compiled, String> {
-    let mut kept: Vec<&Library> = libs.iter().collect();
+    // No newline after the prefix: line 1 of the error snippets stays the
+    // script's line 1 (only its columns shift by the prefix). Rune's script
+    // mode takes no `//!` inner docs anywhere in a body, prefix or not.
+    let head = format!("let args = {ARGS_FN}(); {script}\n");
+    super::nesting::check_run(&head)?;
+    let Ok(defined) = super::paths::root_items(&head) else {
+        return build(ctx, head).map_err(|failure| failure.text);
+    };
     let mut dropped: Vec<(String, String)> = Vec::new();
+    let mut kept: Vec<&Library> = Vec::new();
+    for lib in libs {
+        if defined.contains(&lib.name) {
+            dropped.push((
+                lib.name.clone(),
+                format!(
+                    "script library `{0}` was left out of this run: the script defines its own \
+                     `{0}` at its root, which takes the name",
+                    lib.name
+                ),
+            ));
+        } else {
+            kept.push(lib);
+        }
+    }
     loop {
-        let (text, ranges) = assemble(script, &kept);
+        let (text, ranges) = assemble(&head, &kept);
         // Every part was checked as it came in; this bounds the whole, so no
         // path reaches Rune's recursive parser with a source it overflows on.
         super::nesting::check_run(&text)?;
@@ -42,46 +69,58 @@ pub(super) fn compile(ctx: &Context, script: &str, libs: &[Library]) -> Result<C
             Err(failure) => failure,
         };
         let bad: Vec<usize> = (0..kept.len())
-            .filter(|&i| failure.at.iter().any(|&at| ranges[i].contains(&at)))
+            .filter(|&i| failure.at.iter().any(|(at, _)| ranges[i].contains(at)))
             .collect();
         if bad.is_empty() {
             let mut text = failure.text;
             let named: Vec<_> = dropped.iter().filter(|(n, _)| mentions(&text, n)).collect();
-            for (name, why) in named {
-                text.push_str(&format!(
-                    "\nscript library `{name}` does not compile in this run and was left \
-                     out:\n{why}"
-                ));
+            for (_, note) in named {
+                text.push('\n');
+                text.push_str(note);
             }
             return Err(text);
         }
         for &i in bad.iter().rev() {
             let lib = kept.remove(i);
-            tracing::warn!(
-                library = %lib.name,
-                "script library left out of this run: it does not compile:\n{}",
-                failure.text
-            );
-            dropped.push((lib.name.clone(), failure.text.clone()));
+            let reasons: Vec<&str> = failure
+                .at
+                .iter()
+                .filter(|(at, _)| ranges[i].contains(at))
+                .map(|(_, why)| why.as_str())
+                .collect();
+            if crate::log_once::first(&format!("library-compile\0{}\0{reasons:?}", lib.name)) {
+                tracing::warn!(
+                    library = %lib.name,
+                    "script library left out of a run: it does not compile:\n{}",
+                    failure.text
+                );
+            }
+            dropped.push((
+                lib.name.clone(),
+                format!(
+                    "script library `{}` does not compile in this run and was left out:\n{}",
+                    lib.name, failure.text
+                ),
+            ));
         }
     }
 }
 
-/// The run's text, and each library's byte range in it.
-fn assemble(script: &str, libs: &[&Library]) -> (String, Vec<Range<usize>>) {
-    // No newline after the prefix: line 1 of the error snippets stays the
-    // script's line 1 (only its columns shift by the prefix). Rune's script
-    // mode takes no `//!` inner docs anywhere in a body, prefix or not.
-    let mut text = format!("let args = {ARGS_FN}(); {script}\n");
+/// The run's text — `head`, the prefixed script, then each library as its
+/// `mod` — and each library's byte range in it.
+fn assemble(head: &str, libs: &[&Library]) -> (String, Vec<Range<usize>>) {
+    let mut text = head.to_string();
     let mut ranges = Vec::with_capacity(libs.len());
     for lib in libs {
         // Inside `mod a`, a bare `b::f()` would resolve under `a`: every
-        // other library a source names is imported from the crate root. Not
+        // other library a source calls by path is imported from the crate
+        // root. Only a path use: a `use` of a name the source also defines
+        // (`pub fn search()` beside a `search` library) would clash. Not
         // `a` itself — that would clash with an `a::a` function; a library
         // calls its own functions bare.
         let uses: String = libs
             .iter()
-            .filter(|other| other.name != lib.name && mentions(lib.source(), &other.name))
+            .filter(|other| other.name != lib.name && lib.parsed.roots.contains(&other.name))
             .map(|other| format!("use crate::{};\n", other.name))
             .collect();
         let start = text.len() + 1;
@@ -97,10 +136,10 @@ fn assemble(script: &str, libs: &[&Library]) -> (String, Vec<Range<usize>>) {
 }
 
 /// A failed compile: the rendered diagnostics, and where each fatal one
-/// points (byte offsets into the run's text).
+/// points (a byte offset into the run's text) with its message.
 struct Failure {
     text: String,
-    at: Vec<usize>,
+    at: Vec<(usize, String)>,
 }
 
 fn build(ctx: &Context, text: String) -> Result<Compiled, Failure> {
@@ -133,8 +172,8 @@ fn build(ctx: &Context, text: String) -> Result<Compiled, Failure> {
     }
 }
 
-/// Where each fatal diagnostic points.
-fn error_offsets(diagnostics: &Diagnostics) -> Vec<usize> {
+/// Where each fatal diagnostic points, with its message.
+fn error_offsets(diagnostics: &Diagnostics) -> Vec<(usize, String)> {
     use rune::ast::Spanned;
     let mut at = Vec::new();
     for diagnostic in diagnostics.diagnostics() {
@@ -142,9 +181,18 @@ fn error_offsets(diagnostics: &Diagnostics) -> Vec<usize> {
             continue;
         };
         match fatal.kind() {
-            FatalDiagnosticKind::CompileError(e) => at.push(e.span().range().start),
-            FatalDiagnosticKind::LinkError(LinkerError::MissingFunction { spans, .. }) => {
-                at.extend(spans.iter().map(|(span, _)| span.range().start));
+            FatalDiagnosticKind::CompileError(e) => {
+                at.push((e.span().range().start, e.to_string()))
+            }
+            FatalDiagnosticKind::LinkError(LinkerError::MissingFunction {
+                hash, spans, ..
+            }) => {
+                let why = format!("missing function {hash}");
+                at.extend(
+                    spans
+                        .iter()
+                        .map(|(span, _)| (span.range().start, why.clone())),
+                );
             }
             _ => {}
         }

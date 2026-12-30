@@ -117,11 +117,11 @@
   foreign skill dirs included — is how `skutter` supplies the **script
   library** named after the skill (lowercased, non-identifier → `_`:
   `git-tools` → `git_tools::changed()`), described by the skill's
-  description, checked at discovery (a refused one is warned and skipped,
-  a second skill mapping to a taken name too) and re-derived on a
+  description, checked at discovery (a refused one is warned and skipped;
+  two skills mapping to one name both lose it, warned) and re-derived on a
   definitions reload. Its rules — fn-only, `pub fn` callable, compiled into
   a run only when reached, dropped alone when it does not compile, listed by
-  `list_skills` — are the [script surface](../gates/script-surface.md#namespaces-and-script-libraries)'s.
+  `list_skills` — are on [§8 — Script libraries](../gates/script-libraries.md).
   A library function calls every binding a script can — including the
   `http` module with the user's `http_auth` credentials, which is why a
   credentialed call still forces a per-host approval. The 0.8

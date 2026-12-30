@@ -3,7 +3,7 @@
 //! bracket, and per operator of a chain (`1 + 1 + …`, `!!…x`, `a.b.c…`,
 //! `a = b = …`) — so a few hundred levels overflow a 2 MiB thread and abort
 //! the process; no `Result`, no limit catches that. Every source a run
-//! compiles (an inline `script`, a script file, a skill's `lib.rn`) is
+//! compiles (an inline `script`, a script file, a script library) is
 //! checked here first: at most [`MAX_SOURCE_BYTES`] long and at most
 //! [`MAX_DEPTH`] deep.
 //!
@@ -14,7 +14,7 @@
 //! and comments does not count; a template is a level, its `${…}` another.
 
 /// The longest source a run compiles: an inline `script`, a script file or
-/// a skill's `lib.rn`.
+/// a script library.
 pub(crate) const MAX_SOURCE_BYTES: usize = 256 * 1024;
 
 /// The deepest a source may nest: brackets plus chained operators. Rune
@@ -22,8 +22,9 @@ pub(crate) const MAX_SOURCE_BYTES: usize = 256 * 1024;
 /// 400 and 600 levels.
 pub(crate) const MAX_DEPTH: usize = 128;
 
-/// The levels the run's `skill` module wraps a lib in.
-const SKILL_WRAP: usize = 2;
+/// The levels a run wraps a script library in: its one `mod <library> {
+/// … }` (ADR-0271).
+const LIBRARY_WRAP: usize = 1;
 
 /// `Ok` when `source` is within both bounds; `Err` says which it is past.
 pub(crate) fn check(source: &str) -> Result<(), String> {
@@ -40,10 +41,10 @@ pub(crate) fn check(source: &str) -> Result<(), String> {
 }
 
 /// [`check`]'s depth bound for a whole run's source — a script plus the
-/// libs it reached, each already checked — which may nest
-/// [`SKILL_WRAP`] deeper.
+/// libraries it reached, each already checked — which may nest
+/// [`LIBRARY_WRAP`] deeper.
 pub(crate) fn check_run(source: &str) -> Result<(), String> {
-    if depth(source) > MAX_DEPTH + SKILL_WRAP {
+    if depth(source) > MAX_DEPTH + LIBRARY_WRAP {
         return Err(too_deep());
     }
     Ok(())
@@ -313,5 +314,18 @@ mod tests {
         assert!(check(&ifs(MAX_DEPTH / 2)).is_ok());
         // Unbalanced closers never underflow; Rune reports them.
         assert!(check(")))]]]}}}").is_ok());
+    }
+
+    /// A library at the bound still fits a run: its one `mod` wrap is the
+    /// only level a run adds — a level more is refused.
+    #[test]
+    fn a_run_allows_exactly_the_library_wrap() {
+        let lib = |n: usize| format!("pub fn f() {{ {}1{} }}", "[".repeat(n), "]".repeat(n));
+        let ok = lib(MAX_DEPTH - depth(&lib(0)));
+        assert_eq!(depth(&ok), MAX_DEPTH);
+        assert!(check(&ok).is_ok());
+        assert!(check_run(&format!("mod a {{\nuse crate::b;\n{ok}\n}}")).is_ok());
+        let over = format!("mod a {{ mod b {{\n{ok}\n}} }}");
+        assert!(check_run(&over).unwrap_err().contains("deeper than 128"));
     }
 }

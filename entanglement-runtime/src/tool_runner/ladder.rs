@@ -189,17 +189,25 @@ pub(super) struct LadderCtx {
 }
 
 impl LadderCtx {
+    /// The module roots `tools`' bindings and the host namespaces own: a
+    /// script library of one of these names is left out (ADR-0271).
+    pub(super) fn taken_roots(
+        &self,
+        tools: &crate::tools::ToolRegistry,
+    ) -> std::collections::BTreeSet<String> {
+        crate::script::taken_roots(tools, &self.host_namespaces)
+    }
+
     /// `session`'s script libraries now (ADR-0271): the prelude plus its
-    /// policy's, less a name `tools`' bindings or a host namespace owns —
-    /// what a launch compiles in and `list_skills` lists alike.
+    /// policy's, less a name in `taken` ([`Self::taken_roots`]) — what a
+    /// launch compiles in and `list_skills` lists alike.
     pub(super) fn script_libraries(
         &self,
         session: &SessionId,
-        tools: &crate::tools::ToolRegistry,
+        taken: &std::collections::BTreeSet<String>,
     ) -> Vec<crate::script_library::Library> {
-        let taken = crate::script::taken_roots(tools, &self.host_namespaces);
         self.libraries
-            .resolve(&self.policies.script_libraries(session), &taken)
+            .resolve(&self.policies.script_libraries(session), taken)
     }
 
     /// The eager hand-over on a successor's `SessionStarted` (ADR-0231,

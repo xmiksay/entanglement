@@ -107,14 +107,16 @@ fn check_lists_the_functions_or_says_why_not() {
         .is_err());
 }
 
-/// A policy answer's badly named library never reaches the snapshot.
+/// A policy answer's badly named library never reaches the snapshot, nor
+/// does a name given twice after its first (as the prelude refuses one).
 #[test]
-fn the_sanitizing_resolver_drops_bad_names() {
+fn the_sanitizing_resolver_drops_bad_names_and_repeats() {
     let resolver = sanitizing(Arc::new(|_: &PolicyContext| {
         crate::session_policy::SessionPolicy {
             script_libraries: vec![
                 ScriptLibrary::new("mcp", "pub fn f() { 1 }"),
                 ScriptLibrary::new("ok", "pub fn f() { 1 }"),
+                ScriptLibrary::new("ok", "pub fn f() { 2 }"),
             ],
             ..Default::default()
         }
@@ -126,10 +128,8 @@ fn the_sanitizing_resolver_drops_bad_names() {
         provider: None,
         model: None,
     };
-    let names: Vec<String> = resolver(&ctx)
-        .script_libraries
-        .into_iter()
-        .map(|l| l.name)
-        .collect();
+    let kept = resolver(&ctx).script_libraries;
+    let names: Vec<&str> = kept.iter().map(|l| l.name.as_str()).collect();
     assert_eq!(names, ["ok"]);
+    assert!(kept[0].source().contains("1"), "the first one stays");
 }

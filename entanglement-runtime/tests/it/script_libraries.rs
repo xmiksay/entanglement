@@ -65,6 +65,7 @@ async fn a_library_composes_a_binding_and_only_the_binding_is_graded() {
         vec![
             script("s", r#"pages::page_length("/test").await"#),
             ("l", "list_skills", "{}".into()),
+            script("old", r#"skill::pages::page_length("/test").await"#),
         ],
     )]);
     let graded = Graded::default();
@@ -89,6 +90,12 @@ async fn a_library_composes_a_binding_and_only_the_binding_is_graded() {
         listed.contains("pages — page helpers")
             && listed.contains("pages::page_length(path).await"),
         "{listed}"
+    );
+    // The removed 0.8 namespace: refused, with the way to its successor.
+    let (old, is_error) = output(&outs, "old");
+    assert!(
+        is_error && old.contains("`skill::<skill>::<fn>` namespace is gone"),
+        "{old}"
     );
     engine.shutdown().await;
 }

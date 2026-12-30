@@ -325,6 +325,14 @@ async fn the_old_skill_namespace_is_refused() {
         .result
         .unwrap_err();
     assert!(err.contains("Missing item"), "{err}");
+    assert!(
+        err.contains("the `skill::<skill>::<fn>` namespace is gone (0.9)")
+            && err.contains("`<library>::<fn>(...)`"),
+        "the run's error carries the hint: {err}"
+    );
+    // The library itself, by its own name, is the way.
+    let ran = h.run("git::log(1)", |_, _| Ok(String::new())).await;
+    assert_eq!(ran.result.unwrap(), "1");
 }
 
 /// #1019: `process::Command` runs the command tool once, its words

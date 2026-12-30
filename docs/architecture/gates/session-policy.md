@@ -13,7 +13,7 @@ Everything a session may reach beyond its advertised surface comes from one
 | --- | --- | --- |
 | `skills: Option<Arc<SkillRegistry>>` | `list_skills`, `load_skill` | the live (global) registry |
 | `mcp: Option<Arc<McpScope>>` | `list_mcp`, `mcp_tools`, the `mcp` dispatch (one read per call), a script's `mcp::` namespaces and calls | no MCP server |
-| `script_libraries: Vec<ScriptLibrary>` | a script launch's `<library>::` modules and the `list_skills` library listing, on top of the engine's prelude (a same-named one replaces the prelude's; a badly named one is dropped at resolution, logged) — [script surface](script-surface.md#namespaces-and-script-libraries), ADR-0271 | the prelude only |
+| `script_libraries: Vec<ScriptLibrary>` | a script launch's `<library>::` modules and the `list_skills` library listing, on top of the engine's prelude (a same-named one replaces the prelude's; a badly named one, or a name's repeat, is dropped at resolution, logged) — [script libraries](script-libraries.md), ADR-0271 | the prelude only |
 | `skill_sets: Vec<String>` | nothing yet — #1021 plugs in here | none |
 | `script_limits: Option<ScriptLimits>` | a script launch (budget, memory, wall-clock ceiling) | the engine default (`script_limits` on the builder) |
 

@@ -59,6 +59,8 @@ pub mod http_auth;
 // The script-only `http` tool behind that gate.
 pub mod http_tool;
 pub mod jobs;
+// A warning logged once per key, not on every launch or listing.
+mod log_once;
 // The identifier mapping for generated script namespaces (ADR-0227).
 pub mod script_ident;
 // `script.trusted` folders on disk: containment and the trusted-script write

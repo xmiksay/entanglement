@@ -55,27 +55,48 @@ pub(super) struct References {
     pub mcp: BTreeSet<String>,
 }
 
-/// [`References`] of `script` among `libs`. A text scan: a match in a
-/// comment or string only connects a server early or compiles a library in
-/// needlessly.
+impl References {
+    /// The libraries of `libs` the script reaches, in `libs`' order: Rune
+    /// compiles every function it is given, so an unrelated library naming
+    /// an item this run lacks (an unconnected server) would cost a needless
+    /// compile and drop.
+    pub(super) fn called(&self, libs: &[Library]) -> Vec<Library> {
+        libs.iter()
+            .filter(|l| self.libraries.contains(&l.name))
+            .cloned()
+            .collect()
+    }
+}
+
+/// [`References`] of `script` among `libs`. A library is reached by a path
+/// use of its name ([`crate::script::paths::path_roots`]) — in the script
+/// or a reached library — never by a local, field, string or comment of
+/// that name. The `mcp::` scan is textual: a match in a comment or string
+/// only connects a server early.
 pub(super) fn references(script: &str, libs: &[Library]) -> References {
     let mut found = References::default();
-    let mut texts: Vec<&str> = vec![script];
-    while let Some(text) = texts.pop() {
-        found
-            .mcp
-            .extend(segments(text, "mcp").into_iter().map(str::to_string));
+    found
+        .mcp
+        .extend(segments(script, "mcp").into_iter().map(str::to_string));
+    let mut roots: Vec<std::collections::BTreeSet<String>> = vec![super::paths::path_roots(script)];
+    while let Some(used) = roots.pop() {
         for lib in libs {
-            if !found.libraries.contains(&lib.name) && mentions(text, &lib.name) {
+            if !found.libraries.contains(&lib.name) && used.contains(&lib.name) {
                 found.libraries.insert(lib.name.clone());
-                texts.push(lib.source());
+                found.mcp.extend(
+                    segments(lib.source(), "mcp")
+                        .into_iter()
+                        .map(str::to_string),
+                );
+                roots.push(lib.parsed.roots.clone());
             }
         }
     }
     found
 }
 
-/// Whether `name` occurs in `text` as a whole identifier.
+/// Whether `name` occurs in `text` as a whole identifier — for a rendered
+/// error's text; code is read with [`crate::script::paths`].
 pub(super) fn mentions(text: &str, name: &str) -> bool {
     text.match_indices(name).any(|(at, _)| {
         !text[..at].ends_with(is_ident) && !text[at + name.len()..].starts_with(is_ident)
@@ -171,9 +192,12 @@ fn aliases(text: &str, ns: &str) -> Vec<String> {
 /// item with no connected server behind it, or the removed `skill::`
 /// namespace; any other error comes back unchanged.
 pub(super) fn explain_missing(err: String, mcp: &McpView) -> String {
-    let removed_skill = err
-        .lines()
-        .any(|l| l.contains("Missing item") && !segments(l, "skill").is_empty());
+    // The item a "Missing item" names, from its root: `mcp::skill::t` is
+    // an MCP server named `skill`, not the removed namespace.
+    let removed_skill = err.lines().any(|l| {
+        l.split_once("Missing item ")
+            .is_some_and(|(_, item)| item.trim_start_matches("{root}::").starts_with("skill::"))
+    });
     if removed_skill {
         return format!(
             "{err}\nthe `skill::<skill>::<fn>` namespace is gone (0.9): call a script library \
@@ -239,6 +263,21 @@ mod tests {
         assert_eq!(segments(text, "mcp"), ["gh", "nope", "my_kb"]);
     }
 
+    /// #1020: only a path use of a library's name reaches it — a local, a
+    /// field, a string, a comment or an MCP server of that name does not.
+    #[test]
+    fn only_a_path_use_reaches_a_library() {
+        let libs = [lib("kb", "pub fn g() { 1 }")];
+        let script = r#"let kb = 1; x.kb; "kb::x"; // kb::y
+            mcp::kb::search(#{})"#;
+        let found = references(script, &libs);
+        assert!(found.libraries.is_empty(), "{found:?}");
+        assert!(found.mcp.contains("kb"), "{found:?}");
+        assert!(found.called(&libs).is_empty());
+        let found = references("use kb as k; k::g()", &libs);
+        assert_eq!(found.called(&libs).len(), 1, "{found:?}");
+    }
+
     /// A library's MCP calls count — through a library calling another,
     /// once each — and an uncalled library's never do.
     #[test]
@@ -263,6 +302,14 @@ mod tests {
             msg.contains("`skill::<skill>::<fn>` namespace is gone"),
             "{msg}"
         );
+    }
+
+    /// An MCP server named `skill` is no use of the removed namespace.
+    #[test]
+    fn an_mcp_server_named_skill_gets_the_mcp_hint() {
+        let msg = explain_missing(missing("mcp::skill::t(#{})"), &view(&[], &[]));
+        assert!(!msg.contains("namespace is gone"), "{msg}");
+        assert!(msg.contains("no MCP server maps to `mcp::skill`"), "{msg}");
     }
 
     fn view(servers: &[&str], connected: &[&str]) -> McpView {

@@ -121,7 +121,7 @@ pub(super) fn of(policy: &SessionPolicy, key: &[u8]) -> String {
     h.count(policy.script_libraries.len());
     for lib in &policy.script_libraries {
         h.put(&lib.name);
-        h.put(&*lib.source);
+        h.put(lib.source());
         match &lib.description {
             None => h.put("desc:none"),
             Some(d) => {

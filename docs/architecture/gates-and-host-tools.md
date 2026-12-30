@@ -12,6 +12,7 @@ This module is split into the pages below, one per seam; each stays under the 40
 | [web-fetch-and-undo](gates/web-fetch-and-undo.md) | §8 — `web_fetch` and undo/rewind |
 | [one-surface](gates/one-surface.md) | §8 — One advertised surface, error taxonomy & removed sources |
 | [script-surface](gates/script-surface.md) | §8 — Script surface: the Rune `script` tool, modules, limits, bindings |
+| [script-libraries](gates/script-libraries.md) | §8 — Script libraries: named `<library>::<fn>` code, reach, compile, names |
 | [script-http](gates/script-http.md) | §8 — Script `http` module & credentials |
 | [script-launch](gates/script-launch.md) | §8 — Script launch, trust & background runs |
 | [hooks-and-seams](gates/hooks-and-seams.md) | §9 — Lifecycle hooks & pluggable policy seams |

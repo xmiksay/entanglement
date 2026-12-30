@@ -5,9 +5,12 @@
 //! with the skill's description. The skill itself stays a description;
 //! scripts call `git_tools::changed()`.
 
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
 use entanglement_runtime::script_ident::script_ident;
 use entanglement_runtime::script_library::ScriptLibrary;
-use entanglement_runtime::skills::SkillRegistry;
+use entanglement_runtime::skills::{SkillMeta, SkillRegistry};
 
 /// The library file beside a skill's `SKILL.md`.
 pub const LIB_FILE: &str = "lib.rn";
@@ -17,40 +20,46 @@ pub fn library_name(skill: &str) -> String {
     script_ident(&skill.to_ascii_lowercase())
 }
 
-/// Every skill's `lib.rn` in `registry` as a library, skill-name order. A
-/// lib that is unreadable, refused (not fn-only, a reserved name), or whose
-/// name an earlier skill took is skipped with a warning.
+/// Every skill's `lib.rn` in `registry` as a library, name order. A
+/// lib that is unreadable or refused (not fn-only, a reserved name) is
+/// skipped with a warning. Two skills whose names map to one library name
+/// (`Git-Tools`, `git-tools` → `git_tools`) both lose it, with a warning
+/// naming them: the registry keeps no layer to decide by, and sort order
+/// is no precedence.
 pub fn libraries(registry: &SkillRegistry) -> Vec<ScriptLibrary> {
-    let mut out: Vec<ScriptLibrary> = Vec::new();
-    // library name → the skill that supplied it
-    let mut owners: std::collections::HashMap<String, String> = Default::default();
+    // library name → the skills with a lib.rn that map to it
+    let mut by_name: BTreeMap<String, Vec<(&SkillMeta, PathBuf)>> = BTreeMap::new();
     for skill in registry.iter() {
         let Some(path) = skill.root_dir.as_ref().map(|d| d.join(LIB_FILE)) else {
             continue;
         };
-        let source = match std::fs::read_to_string(&path) {
+        if path.exists() {
+            by_name
+                .entry(library_name(&skill.name))
+                .or_default()
+                .push((skill, path));
+        }
+    }
+    let mut out: Vec<ScriptLibrary> = Vec::new();
+    for (name, owners) in by_name {
+        let [(skill, path)] = owners.as_slice() else {
+            let skills: Vec<&str> = owners.iter().map(|(s, _)| s.name.as_str()).collect();
+            tracing::warn!(
+                "skipping lib.rn of skills {skills:?}: each would be library `{name}` — rename \
+                 all but one"
+            );
+            continue;
+        };
+        let source = match std::fs::read_to_string(path) {
             Ok(source) => source,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
             Err(e) => {
                 tracing::warn!(skill = %skill.name, path = %path.display(), "skipping unreadable lib.rn: {e}");
                 continue;
             }
         };
-        let name = library_name(&skill.name);
-        if let Some(first) = owners.get(&name) {
-            tracing::warn!(
-                skill = %skill.name,
-                path = %path.display(),
-                "skipping lib.rn: skill `{first}` already supplies library `{name}`"
-            );
-            continue;
-        }
         let lib = ScriptLibrary::new(name, source).with_description(skill.description.clone());
         match lib.check() {
-            Ok(_) => {
-                owners.insert(lib.name.clone(), skill.name.clone());
-                out.push(lib);
-            }
+            Ok(_) => out.push(lib),
             Err(why) => {
                 tracing::warn!(skill = %skill.name, path = %path.display(), "skipping lib.rn: {why}");
             }
@@ -62,7 +71,6 @@ pub fn libraries(registry: &SkillRegistry) -> Vec<ScriptLibrary> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use entanglement_runtime::skills::SkillMeta;
 
     fn skill(reg: &mut SkillRegistry, name: &str, dir: &std::path::Path, lib: Option<&str>) {
         let dir = dir.join(name);
@@ -90,10 +98,26 @@ mod tests {
         skill(&mut reg, "http", dir.path(), Some("pub fn get() { 1 }"));
         skill(&mut reg, "plain", dir.path(), None);
         reg.insert(SkillMeta::new("builtin", "d", "body"));
+        skill(&mut reg, "Kb", dir.path(), Some("pub fn hi() { 1 }"));
         let libs = libraries(&reg);
         let names: Vec<&str> = libs.iter().map(|l| l.name.as_str()).collect();
-        assert_eq!(names, ["git_tools"]);
-        assert_eq!(libs[0].description.as_deref(), Some("Git-Tools skill"));
-        assert!(libs[0].source.contains("pub fn hi"));
+        assert_eq!(names, ["kb"]);
+        assert_eq!(libs[0].description.as_deref(), Some("Kb skill"));
+        assert!(libs[0].source().contains("pub fn hi"));
+    }
+
+    /// Two skills mapping to one library name both lose it, whatever
+    /// their sort order — never one by accident.
+    #[test]
+    fn a_name_clash_after_mapping_refuses_both() {
+        for (a, b) in [("Git-Tools", "git-tools"), ("git.tools", "Git-Tools")] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut reg = SkillRegistry::default();
+            skill(&mut reg, a, dir.path(), Some("pub fn a() { 1 }"));
+            skill(&mut reg, b, dir.path(), Some("pub fn b() { 1 }"));
+            skill(&mut reg, "other", dir.path(), Some("pub fn o() { 1 }"));
+            let names: Vec<String> = libraries(&reg).into_iter().map(|l| l.name).collect();
+            assert_eq!(names, ["other"], "{a} vs {b}");
+        }
     }
 }

@@ -35,14 +35,25 @@ a skill two things: a description the model reads and a module it calls.
    identifier, no Rune keyword, no built-in module (`http`, `mcp`, `json`,
    `fs`, `process`, `host`, `skill`, …) or lowercase prelude name:
    `ScriptLibraries::new`/`replace` return `Err`; a policy answer's bad name
-   is dropped and logged at resolution. A name a run's tool binding or host
-   namespace owns is left out of that run (and its listing).
-4. **Failure is local.** A refused source, or one that does not compile in
-   a run (an error pointing into its spliced `mod`), drops only that
-   library — logged with its name — and the run compiles again; a script
-   that calls it gets the error with a note why it was left out.
+   is dropped and logged at resolution, and so is a name the answer
+   repeats (its first entry stays). A name a run's tool binding or host
+   namespace owns is left out of that run (and its listing); a name the
+   script itself defines at its root (`fn deploy`, `use mcp::kb`) is left
+   out of that run — the script's own item wins. A left-out warning is
+   logged once per name and reason, not per launch.
+4. **Reached by path, failure is local.** A run compiles in only the
+   libraries reached by a *path use* of their name (`<name>::…`,
+   `use <name>`, read off Rune's lexer — no local, field, string, comment
+   or `mcp::<name>::` segment), in the script or a reached library; each
+   `mod` imports only the libraries its source calls by path. The script
+   is parsed alone first, so its own syntax error is never blamed on a
+   library. A refused source, or one that does not compile in a run (an
+   error pointing into its spliced `mod`), drops only that library —
+   logged with its name — and the run compiles again; a script that calls
+   it gets the error with a note why it was left out.
 5. **Checks are cached by source hash.** Per executor, bounded (LRU, 256):
-   tenants sharing a source check it once. Rune links no units, so the
+   tenants sharing a source check it once. The hash is taken once, when a
+   `ScriptLibrary` is built, never per launch or listing. Rune links no units, so the
    compile itself happens per run, against that run's context, for the
    libraries the script's text reaches.
 6. **Grading is unchanged.** A library function is script code: only the
@@ -55,7 +66,9 @@ a skill two things: a description the model reads and a module it calls.
    `script` spec names only the `<library>::<fn>` shape, so it stays
    identical for every session (the prompt cache). `skutter` supplies each
    skill's `lib.rn` as the library named after the skill (lowercased,
-   identifier-mapped), re-derived on a definitions reload.
+   identifier-mapped), re-derived on a definitions reload; two skills
+   mapping to one name both lose it, warned (its registry keeps no layer
+   to decide by).
 
 ## Consequences
 

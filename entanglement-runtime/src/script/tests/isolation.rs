@@ -25,14 +25,60 @@ async fn a_failing_library_is_dropped_alone() {
     let h = &h;
     let ok = move |s: &'static str| async move { h.run(s, |_, _| Ok(String::new())).await.result };
     assert_eq!(ok("1 + 1").await.unwrap(), "2");
-    // `jira` is reached (named in a string) and compiled in, then dropped.
-    assert_eq!(ok(r#"let _ = "jira"; num::dbl(21)"#).await.unwrap(), "42");
+    // `jira` named in a string is not reached, so never compiled in.
+    assert_eq!(
+        ok(r#"let _ = "jira::x"; num::dbl(21)"#).await.unwrap(),
+        "42"
+    );
     let err = ok("jira::issue().await").await.unwrap_err();
     assert!(err.contains("Missing item"), "{err}");
     assert!(
         err.contains("script library `jira` does not compile in this run"),
         "{err}"
     );
+}
+
+/// #1020: a script's own root item wins its name — the same-named
+/// library is left out, with a note when the script then fails — and a
+/// library defining a function named like another library still runs.
+#[tokio::test]
+async fn a_script_item_or_a_function_named_like_a_library_never_clashes() {
+    let h = Harness {
+        libraries: vec![
+            Library::for_test("deploy", r#"pub fn run() { "lib" }"#),
+            Library::for_test("pages", r#"pub fn search() { "p" }"#),
+            Library::for_test("search", r#"pub fn find() { pages::search() + "s" }"#),
+        ],
+        ..Harness::default()
+    };
+    let run = |s: &'static str| {
+        let h = &h;
+        async move { h.run(s, |_, _| Ok(String::new())).await.result }
+    };
+    let own = r#"mod deploy { pub fn run() { "mine" } } deploy::run()"#;
+    assert_eq!(run(own).await.unwrap(), r#""mine""#);
+    let err = run("fn deploy() { 1 } deploy::run()").await.unwrap_err();
+    assert!(err.contains("Missing item"), "{err}");
+    assert!(err.contains("the script defines its own `deploy`"), "{err}");
+    let both = "[pages::search(), search::find()]";
+    assert_eq!(run(both).await.unwrap(), r#"["p","ps"]"#);
+}
+
+/// #1020: a script's own syntax error is reported against the script —
+/// never blamed on a library spliced after it.
+#[tokio::test]
+async fn a_script_syntax_error_blames_no_library() {
+    let h = Harness {
+        libraries: vec![Library::for_test("num", "pub fn dbl(n) { n * 2 }")],
+        ..Harness::default()
+    };
+    let err = h
+        .run("num::dbl(1);\nlet x = (1 +", |_, _| Ok(String::new()))
+        .await
+        .result
+        .unwrap_err();
+    assert!(!err.contains("script library"), "{err}");
+    assert!(err.contains("script:2"), "the script's own line: {err}");
 }
 
 /// Two host functions meeting at one identifier, or one landing on a tool

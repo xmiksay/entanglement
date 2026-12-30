@@ -6,6 +6,7 @@ The `script` tool (`entanglement-runtime::script`) runs a
 [Rune](https://rune-rs.github.io) script in one call, every binding call
 climbing the same dispatch seam as a model call. This page covers the
 language, the modules, the limits and the bindings. Continued in
+[§8 — Script libraries](script-libraries.md),
 [§8 — Script `http` module & credentials](script-http.md) and
 [§8 — Script launch, trust & background runs](script-launch.md).
 Why Rune, and why this shape: [ADR-0260](../../adr/0260-native-sandboxed-rhai-scripting.md)
@@ -304,8 +305,9 @@ every tool of a server of the session's MCP scope connected at launch
 `mcp__<server>__<tool>` name. The launch (`script::mcp_launch`) first
 connects, concurrently and within half the run's budget, the scope servers
 whose `mcp::<segment>` the script's text names, following its calls into
-the script libraries it names (a text scan; a match in a comment only
-connects early) — so a library wrapping an MCP tool works in a fresh
+the script libraries it calls (a library is reached by a path use of its
+name; the `mcp::` scan is textual, a match in a comment only connects
+early) — so a library wrapping an MCP tool works in a fresh
 process. A server still unconnected has no module: the
 "missing item" error for an `mcp::<segment>` path becomes a runtime error
 naming `mcp_tools {"name": "<server>"}` (or `list_mcp`, for a segment no
@@ -327,42 +329,10 @@ mcp::…(#{…}).await`, the `mcp {…}` call line, then the schema; arguments i
 examples are `script_ident::script_literal` (Rune syntax: `\u{..}` escapes,
 `()` for null).
 
-**Script libraries** (`script_library`, #1020,
-[ADR-0271](../../adr/0271-named-script-libraries.md)): named Rune source an
-embedder hands the engine as data (`ScriptLibrary { name, source,
-description }` — no Rune type in the API). A library's `pub fn`s are called
-under its name, `pages::page_length("/x").await`, so two libraries'
-same-named functions never meet. A session's libraries are the engine's
-**prelude** (`ScriptLibraries`, a live handle on both builders — a
-`replace` is seen by the next launch) plus its policy snapshot's
-`script_libraries` ([session policy](session-policy.md)); a session
-library replaces the prelude's of the same name. A name is a lowercase
-identifier, no Rune keyword and no built-in module (`std json toml time
-rand base64 yaml http process mcp skill script fs host args` and Rune's
-lowercase prelude names) — refused when the prelude is built
-(`ScriptLibraries::new`/`replace` return `Err`) and dropped, logged, when a
-policy answer carries one; a name a run's tool binding or host namespace
-owns is left out of that run. A source is **fn-only**: any other item
-(`use`, `const`, `mod`, `struct`, `impl`, a macro call, a top-level
-statement) refuses the whole library; only a `pub fn` is callable and
-listed, an `async fn` with `.await`. The check is cached per executor by
-the SHA-256 of the source (bounded, LRU, 256 entries), so tenants sharing
-a source check it once and a refused one is logged once. Rune links no
-units, so a library is compiled with each run that reaches it — its name
-appears in the script's text, directly or through another called library
-(the MCP connect's text scan) — as `mod <library> { use crate::<other>; …
-}`; an error pointing into a library drops that library alone (logged with
-its name) and the run compiles again, so a library naming something this
-run lacks fails only the scripts that call it, whose error notes why. A
-library calls its own functions bare or as `self::f()`. Only the bindings a
-library function makes reach the seam — the call into the library is
-never graded. `list_skills` lists the libraries after the skills, each
-public signature with its doc comment; the `script` spec only names the
-`<library>::<fn>` shape, identical for every session. Skills are
-descriptions only: `skutter` supplies each skill's `lib.rn` as the library
-named after the skill (`git-tools` → `git_tools`), re-derived on reload
-(a leftover 0.8 `lib.rhai` fails discovery). The 0.8 `skill::<skill>::<fn>`
-namespace is gone, no alias: its missing item gets a hint.
+**Script libraries** (`<library>::<fn>`, #1020): named Rune source an
+embedder hands the engine as data — prelude and per-session policy, how a
+run reaches and compiles them, names and clashes — are their own page:
+[§8 — Script libraries](script-libraries.md).
 
 ### Live nested-call reports — [ADR-0233](../../adr/archive/0233-live-only-nested-call-events-for-rhai-scripts.md) (#821, `script::activity`)
 
@@ -397,4 +367,4 @@ result without them. A nested call's approval card is
 
 ---
 
-Previous: [§8 — One advertised surface, error taxonomy & removed sources](one-surface.md) · Next: [§8 — Script `http` module & credentials](script-http.md)
+Previous: [§8 — One advertised surface, error taxonomy & removed sources](one-surface.md) · Next: [§8 — Script libraries](script-libraries.md)

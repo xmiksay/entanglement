@@ -339,13 +339,11 @@ pub(super) async fn discover(
         LIST_MODELS_TOOL => Some(discover::models_list(ctx.catalog.as_deref())),
         LIST_MCP_TOOL | MCP_TOOLS_TOOL => None,
         _ => {
-            let tools = ctx
-                .tools
-                .read()
-                .expect("tool registry lock poisoned")
-                .clone();
+            // Under the read guard only for the roots: a library check
+            // (a cache miss) must not hold the registry.
+            let taken = ctx.taken_roots(&ctx.tools.read().expect("tool registry lock poisoned"));
             let skills = discover::skills_list(&ctx.skills.for_session(&session).disclosures());
-            let libraries = discover::libraries_list(&ctx.script_libraries(&session, &tools));
+            let libraries = discover::libraries_list(&ctx.script_libraries(&session, &taken));
             Some(skills + &libraries)
         }
     };

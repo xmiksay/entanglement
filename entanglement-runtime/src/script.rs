@@ -65,6 +65,8 @@ mod mcp_launch;
 mod namespaces;
 // Return-value/error composition into the tool output.
 mod output;
+// Path roots and root items, read off Rune's lexer and parser (ADR-0271).
+pub(crate) mod paths;
 // The `process` module over a host's command tool.
 mod process_module;
 // Serving one binding call through the seam.

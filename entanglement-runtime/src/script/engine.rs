@@ -98,15 +98,7 @@ pub(super) async fn run_engine(
         mcp: &mcp,
         host: &host,
     };
-    // Only the libraries the script reaches: Rune compiles every function
-    // it is given, so an unrelated library naming an item this run lacks
-    // (an unconnected server) would cost a needless compile and drop.
-    let called: Vec<_> = launch
-        .libraries
-        .iter()
-        .filter(|l| refs.libraries.contains(&l.name))
-        .cloned()
-        .collect();
+    let called = refs.called(&launch.libraries);
     let vm_run = match start(caps, args, &script, &called, launch.limits) {
         Ok(run) => run,
         Err(ended) => return ended,

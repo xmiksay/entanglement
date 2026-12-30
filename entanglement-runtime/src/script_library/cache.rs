@@ -20,6 +20,14 @@ pub(super) const CAP: usize = 256;
 
 type Checked = Result<Arc<Parsed>, String>;
 
+/// A source's cache key: the SHA-256 of its text.
+pub(super) type Key = [u8; 32];
+
+/// `source`'s [`Key`].
+pub(super) fn key(source: &str) -> Key {
+    Sha256::digest(source.as_bytes()).into()
+}
+
 #[derive(Default)]
 pub(super) struct Cache {
     inner: Mutex<Inner>,
@@ -28,17 +36,18 @@ pub(super) struct Cache {
 #[derive(Default)]
 struct Inner {
     /// hash → (last use, the check's outcome)
-    map: HashMap<[u8; 32], (u64, Checked)>,
+    map: HashMap<Key, (u64, Checked)>,
     tick: u64,
     /// How many sources were actually checked — the tests' probe.
     parses: u64,
 }
 
 impl Cache {
-    /// `source` checked, and whether this call did the check (`true` on a
-    /// miss — the caller logs a refusal only then).
-    pub(super) fn get(&self, source: &str) -> (Checked, bool) {
-        let key: [u8; 32] = Sha256::digest(source.as_bytes()).into();
+    /// `source` (whose [`key`] is `key`) checked, and whether this call
+    /// did the check (`true` on a miss — the caller logs a refusal only
+    /// then).
+    pub(super) fn get(&self, key: &Key, source: &str) -> (Checked, bool) {
+        let key = *key;
         {
             let mut inner = self.lock();
             inner.tick += 1;
@@ -89,20 +98,26 @@ impl Cache {
 mod tests {
     use super::*;
 
+    impl Cache {
+        fn of(&self, source: &str) -> (Checked, bool) {
+            self.get(&key(source), source)
+        }
+    }
+
     #[test]
     fn one_source_is_checked_once_and_the_cache_stays_bounded() {
         let cache = Cache::default();
-        let (first, fresh) = cache.get("pub fn f() { 1 }");
+        let (first, fresh) = cache.of("pub fn f() { 1 }");
         assert!(first.is_ok() && fresh);
-        let (again, fresh) = cache.get("pub fn f() { 1 }");
+        let (again, fresh) = cache.of("pub fn f() { 1 }");
         assert!(!fresh);
         assert!(Arc::ptr_eq(&first.unwrap(), &again.unwrap()));
         // A refusal is cached too: reported once.
-        assert!(cache.get("let x = 1;").1);
-        assert!(!cache.get("let x = 1;").1);
+        assert!(cache.of("let x = 1;").1);
+        assert!(!cache.of("let x = 1;").1);
         assert_eq!(cache.parses(), 2);
         for i in 0..CAP + 10 {
-            let _ = cache.get(&format!("pub fn f{i}() {{ 1 }}"));
+            let _ = cache.of(&format!("pub fn f{i}() {{ 1 }}"));
         }
         assert_eq!(cache.len(), CAP);
     }

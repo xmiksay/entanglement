@@ -31,23 +31,43 @@ mod docs;
 pub(crate) mod parse;
 
 /// One named library as data.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ScriptLibrary {
     /// What a script calls it by: `<name>::<fn>(…)`. See [`check_name`].
     pub name: String,
     /// Rune source holding only `fn` items.
-    pub source: Arc<str>,
+    source: Arc<str>,
+    /// The SHA-256 of `source`, taken once here: the parse cache's key, so
+    /// no launch or listing hashes a source again.
+    key: cache::Key,
     /// What `list_skills` says about it.
     pub description: Option<String>,
 }
 
+impl std::fmt::Debug for ScriptLibrary {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ScriptLibrary")
+            .field("name", &self.name)
+            .field("source", &self.source)
+            .field("description", &self.description)
+            .finish()
+    }
+}
+
 impl ScriptLibrary {
     pub fn new(name: impl Into<String>, source: impl Into<Arc<str>>) -> Self {
+        let source: Arc<str> = source.into();
         Self {
             name: name.into(),
-            source: source.into(),
+            key: cache::key(&source),
+            source,
             description: None,
         }
+    }
+
+    /// Its Rune source.
+    pub fn source(&self) -> &str {
+        &self.source
     }
 
     pub fn with_description(mut self, description: impl Into<String>) -> Self {
@@ -244,17 +264,21 @@ impl Libraries {
         let mut out = Vec::new();
         for (name, lib) in by_name {
             if let Err(why) = check_name(name) {
-                tracing::error!(library = name, "script library left out: {why}");
+                if crate::log_once::first(&format!("library-name\0{name}")) {
+                    tracing::error!(library = name, "script library left out: {why}");
+                }
                 continue;
             }
             if taken.contains(name) {
-                tracing::warn!(
-                    library = name,
-                    "script library left out: a binding or host namespace owns `{name}::`"
-                );
+                if crate::log_once::first(&format!("library-taken\0{name}")) {
+                    tracing::warn!(
+                        library = name,
+                        "script library left out: a binding or host namespace owns `{name}::`"
+                    );
+                }
                 continue;
             }
-            match self.cache.get(&lib.source) {
+            match self.cache.get(&lib.key, &lib.source) {
                 (Ok(parsed), _) => out.push(Library {
                     name: name.to_string(),
                     description: lib.description.clone(),
@@ -271,17 +295,29 @@ impl Libraries {
     }
 }
 
-/// `resolver` with every answer's badly named libraries dropped — each
-/// logged with its name — so a snapshot only ever holds callable names.
+/// `resolver` with every answer's badly named libraries dropped, and every
+/// repeat of a name after its first (as the prelude refuses one given
+/// twice) — each logged with its name — so a snapshot only ever holds
+/// callable, distinct names.
 pub(crate) fn sanitizing(resolver: SessionPolicyResolver) -> SessionPolicyResolver {
     Arc::new(move |ctx: &PolicyContext| {
         let mut policy = resolver(ctx);
-        policy.script_libraries.retain(|lib| match check_name(&lib.name) {
-            Ok(()) => true,
-            Err(why) => {
+        let mut seen = BTreeSet::new();
+        policy.script_libraries.retain(|lib| {
+            if let Err(why) = check_name(&lib.name) {
                 tracing::error!(session = %ctx.session, "{why}; left out of the session policy");
-                false
+                return false;
             }
+            if !seen.insert(lib.name.clone()) {
+                tracing::error!(
+                    session = %ctx.session,
+                    "script library `{}` is given twice; the later one is left out of the \
+                     session policy",
+                    lib.name
+                );
+                return false;
+            }
+            true
         });
         policy
     })

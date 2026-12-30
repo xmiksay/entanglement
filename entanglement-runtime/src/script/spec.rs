@@ -66,12 +66,20 @@ pub(crate) fn tool_bindings(tools: &ToolRegistry) -> Vec<(String, ScriptBinding)
             continue;
         };
         for binding in tool.script_bindings() {
-            if let Some(why) = unbindable(binding) {
-                tracing::warn!(tool = %name, path = binding.path, "script binding skipped: {why}");
-            } else if out.iter().any(|(_, b)| b.path == binding.path) {
-                tracing::warn!(tool = %name, path = binding.path, "script binding skipped: path taken");
-            } else {
-                out.push((name.clone(), *binding));
+            let why = unbindable(binding).or_else(|| {
+                out.iter()
+                    .any(|(_, b)| b.path == binding.path)
+                    .then_some("path taken")
+            });
+            match why {
+                // Every launch and listing reads the bindings: once is news.
+                Some(why) => {
+                    let key = format!("binding-skipped\0{name}\0{}\0{why}", binding.path);
+                    if crate::log_once::first(&key) {
+                        tracing::warn!(tool = %name, path = binding.path, "script binding skipped: {why}");
+                    }
+                }
+                None => out.push((name.clone(), *binding)),
             }
         }
     }

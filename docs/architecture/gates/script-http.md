@@ -98,4 +98,4 @@ or wildcard warns at load. `web_fetch` never injects.
 
 ---
 
-Previous: [§8 — Script surface](script-surface.md) · Next: [§8 — Script launch, trust & background runs](script-launch.md)
+Previous: [§8 — Script libraries](script-libraries.md) · Next: [§8 — Script launch, trust & background runs](script-launch.md)

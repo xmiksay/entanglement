@@ -239,9 +239,13 @@ seam implementations over it. Per seam:
   built-in module (`http`, `mcp`, `json`, `fs`, `process`, `host`, `skill`,
   …), and a `replace` reaches the next launch. Per session, return them in
   `SessionPolicy::script_libraries` (they add to the prelude, a same-named
-  one replacing it). A source is checked once per hash; one that is refused
-  or does not compile in a run drops only itself, logged with its name.
-  `list_skills` lists them with their functions.
+  one replacing it; a repeated name keeps its first entry). A source is
+  checked once per hash (read back with `source()`); one that is refused
+  or does not compile in a run drops only itself, logged with its name. A
+  run compiles in only the libraries its script reaches by a path use of
+  the name (`pages::…`), and a name the script defines itself wins over
+  the library. `list_skills` lists them with their functions. Details:
+  [script libraries](../architecture/gates/script-libraries.md).
 - **Per-session skills** — build skills in code with
   `SkillMeta::new(name, description, body)` (a skill is a description
   only — its code is a script library), collect them in a `SkillRegistry`,
