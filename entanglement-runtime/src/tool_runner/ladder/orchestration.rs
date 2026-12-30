@@ -339,15 +339,18 @@ pub(super) async fn discover(
         LIST_MODELS_TOOL => Some(discover::models_list(ctx.catalog.as_deref())),
         LIST_MCP_TOOL | MCP_TOOLS_TOOL => None,
         _ => {
-            // Under the read guard only for the claims and the bindable
-            // set: a library check (a cache miss) must not hold the registry.
+            // A clone, so no guard is held while the claims run embedder
+            // host-namespace resolvers (one touching the registry would
+            // deadlock against a queued writer) or a library check misses.
             let sets = ctx.binding_sets(&session);
-            let (taken, bound) = {
-                let tools = ctx.tools.read().expect("tool registry lock poisoned");
-                let claims = crate::script::Claims::new(&tools, &ctx.host_namespaces, &session);
-                let bound = crate::script::bindable(&tools, &sets, &claims);
-                (ctx.taken_roots(&claims), bound)
-            };
+            let tools = ctx
+                .tools
+                .read()
+                .expect("tool registry lock poisoned")
+                .clone();
+            let claims = crate::script::Claims::new(&tools, &ctx.host_namespaces, &session);
+            let bound = crate::script::bindable(&tools, &sets, &claims);
+            let taken = ctx.taken_roots(&claims);
             // Listed exactly as a launch binds them.
             let bound: std::collections::BTreeSet<String> =
                 bound.into_iter().map(|b| b.path).collect();

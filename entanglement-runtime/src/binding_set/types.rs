@@ -43,6 +43,15 @@ impl BindingType {
         }
     }
 
+    /// `value` as this type reads it: an integer for a `float` becomes
+    /// one (`2` → `2.0`); anything else unchanged.
+    pub(crate) fn coerce(self, value: Value) -> Value {
+        match value.as_f64() {
+            Some(n) if self == BindingType::Float && !value.is_f64() => Value::from(n),
+            _ => value,
+        }
+    }
+
     /// Whether `value` is of this type.
     pub fn accepts(self, value: &Value) -> bool {
         match self {
@@ -76,16 +85,18 @@ pub struct BindingCall {
     /// pure and graded calls alike; a blocking run never switches. Its
     /// prefix up to the first `:` is the tenant (ADR-0211).
     pub session: SessionId,
-    /// The nested call's id (`<script call id>:script:<path>`).
+    /// The nested call's id, `<script call id>:script:<path>`: not unique
+    /// per call — it names the script call and the binding, the same for
+    /// every call of that binding in one run.
     pub request_id: String,
     /// The arguments by parameter name, each already of its declared type.
     pub args: serde_json::Map<String, Value>,
 }
 
 impl BindingCall {
-    /// The session's tenant: its id up to the first `:`, `None` without one.
+    /// The session's tenant ([`SessionId::tenant`]).
     pub fn tenant(&self) -> Option<&str> {
-        self.session.0.split_once(':').map(|(tenant, _)| tenant)
+        self.session.tenant()
     }
 
     /// One argument by name.

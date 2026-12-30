@@ -82,6 +82,14 @@ impl BindingFn {
     /// parameters, returns [`BindingType::Json`], graded as
     /// [`Capability::Write`] — the fail-closed answer a read-only mode
     /// refuses until it is declared [`Read`](Capability::Read).
+    ///
+    /// A binding call happens inside a `script` run, and the launch is
+    /// graded first, as `read` + `write` + `exec`: the built-in `research`
+    /// and `plan` modes refuse every launch (ADR-0228), and so does an
+    /// agent whose `disallowed_tools` names `write` or `exec`. Declaring a
+    /// binding `Read` matters only under a mode that allows the launch but
+    /// not the `write` class (`build` and `auto` allow both) — e.g. a
+    /// custom `ModeTable` mode `default: deny`, `allow: [read, script]`.
     pub fn new<F, Fut>(name: impl Into<String>, handler: F) -> Self
     where
         F: Fn(BindingCall) -> Fut + Send + Sync + 'static,
@@ -166,9 +174,10 @@ impl BindingFn {
         &self.params
     }
 
-    /// Run the handler on `call` and check its value's declared type.
+    /// Run the handler on `call` and check its value's declared type — an
+    /// integer returned for a `float` becomes one, as an argument does.
     pub(crate) async fn invoke(&self, path: &str, call: BindingCall) -> BindingResult {
-        let value = (self.handler)(call).await?;
+        let value = self.returns.coerce((self.handler)(call).await?);
         if !self.returns.accepts(&value) {
             return Err(BindingError::failed(format!(
                 "`{path}` returned a value that is no {}",

@@ -22,7 +22,9 @@ pub struct ResolveCtx<'a> {
     /// The capabilities the call grades as: the ones its tool names per call
     /// (ADR-0249, [`Tool::call_grading`][crate::tools::Tool::call_grading]),
     /// else the declared ones of the tool in the registry it dispatches
-    /// against ([`Self::tools`]); `None`: no tool there declares any.
+    /// against ([`Self::tools`]), else a runtime-owned tool's own. The
+    /// executor fills it on every ask it makes; `None`: the tool is unknown,
+    /// or a hand-built ask ([`Self::new`]).
     pub capabilities: Option<&'a [Capability]>,
     /// The registry the call dispatches against — the shared one plus what
     /// only this call's snapshot holds (a session scope's MCP tools, #941; a
@@ -53,6 +55,14 @@ impl<'a> ResolveCtx<'a> {
             capabilities: None,
             tools: None,
         }
+    }
+
+    /// [`Self::capabilities`], else — a hand-built ask carries none — the
+    /// declared ones of `tool` in `registry`; empty for an unknown tool.
+    pub(crate) fn capabilities_in(&self, tool: &str, registry: &ToolRegistry) -> &'a [Capability] {
+        self.capabilities
+            .or_else(|| crate::capability::capability_of(tool, registry))
+            .unwrap_or(&[])
     }
 
     /// Whether `session` is the caller (not an ancestor being clamped).

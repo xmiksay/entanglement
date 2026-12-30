@@ -33,6 +33,16 @@ fn types_accept_their_json_values() {
 }
 
 #[test]
+fn only_a_float_coerces_an_integer() {
+    assert!(BindingType::Float.coerce(json!(2)).is_f64());
+    assert!(BindingType::Float.coerce(json!(u64::MAX)).is_f64());
+    assert_eq!(BindingType::Float.coerce(json!(2.5)), json!(2.5));
+    assert_eq!(BindingType::Int.coerce(json!(2)), json!(2));
+    assert_eq!(BindingType::Json.coerce(json!(2)), json!(2));
+    assert_eq!(BindingType::Float.coerce(json!("2")), json!("2"));
+}
+
+#[test]
 fn bad_names_and_signatures_are_refused() {
     assert!(refused(vec![set("KB", vec![])]).contains("lowercase identifiers"));
     assert!(refused(vec![set("json", vec![])]).contains("built-in"));

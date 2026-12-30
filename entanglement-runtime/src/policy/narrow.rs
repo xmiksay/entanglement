@@ -23,7 +23,6 @@ use entanglement_core::{Agent, AgentCatalog, Permission, SessionId};
 
 use super::{with_registry, Grade, PermissionResolver, ResolveCtx};
 use crate::agent_registry::AgentRegistry;
-use crate::capability::capability_of;
 use crate::mode::{rules, Rules};
 use crate::permission::{permission_scope, permission_workdir};
 use crate::permission_path::grading_arg;
@@ -101,9 +100,7 @@ impl AgentNarrowing {
         // only it holds (a run's embedder binding) is narrowed too.
         let (caps, arg, kind, workdir) = with_registry(ctx, &self.registry, |registry| {
             (
-                ctx.capabilities
-                    .or_else(|| capability_of(tool, registry))
-                    .unwrap_or(&[]),
+                ctx.capabilities_in(tool, registry),
                 grading_arg(registry, tool, input, self.root.as_deref()),
                 permission_scope(registry, tool).arg,
                 permission_workdir(registry, tool, input),

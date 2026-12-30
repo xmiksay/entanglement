@@ -65,6 +65,13 @@ impl SessionId {
     pub fn new_uuid() -> Self {
         Self(crate::ids::mint_id(crate::ids::IdKind::Session, None))
     }
+
+    /// The tenant of the `{tenant}:{id}` convention (ADR-0211): the id up to
+    /// its first `:`, `None` without one. An empty tenant (`:abc`) is
+    /// `Some("")` — it is still the prefix a minted descendant keeps.
+    pub fn tenant(&self) -> Option<&str> {
+        self.0.split_once(':').map(|(tenant, _)| tenant)
+    }
 }
 
 impl std::fmt::Display for SessionId {

@@ -62,8 +62,11 @@ let engine = Engine::builder(llm, tools, resolver, sink)
 - **Types** are `string int float bool list map json` (`null` as a return
   only). A script passing another type gets `Err(e)` with `e.code ==
   "invalid"` before your handler runs; `call.args` holds each argument by
-  name, already of its type. At most five parameters — put optional ones in
-  a trailing `map`.
+  name, already of its type (an `int` for a `float` becomes one, and so
+  does an integer your handler returns for a `float`). A wrong argument
+  *count* is different: it is a Rune arity error that ends the run, not a
+  catchable `invalid`. At most five parameters — put optional ones in a
+  trailing `map`.
 - **Errors**: return `BindingError::invalid/denied/failed(msg)`; the script
   sees that code (`failed` is `tool_error`). An `anyhow::Error` converts to
   `failed` with its context chain. A value of another type than `returns`
@@ -72,13 +75,26 @@ let engine = Engine::builder(llm, tools, resolver, sink)
   and its capabilities (default `write`, fail closed) — your
   `PermissionResolver` and mode rules see `tool == "kb::page_read"`; a rule
   `deny: [kb::page_edit]` refuses it (`Err(denied)`), `prompt:
-  [kb::page_edit]` parks a card whose tool is the path. The handler's
+  [kb::page_edit]` parks a card whose tool is `kb::page_edit (script)`. The handler's
   `call.session` is the calling session; `call.tenant()` its `{tenant}:`
-  prefix. The dispatch hands your resolver the run's registry snapshot in
+  prefix (`SessionId::tenant`). `call.request_id` is
+  `<script call id>:script:<path>` — not unique per call: it names the
+  script call and the binding, the same for every call of that binding in
+  one run. The dispatch hands your resolver the run's registry snapshot in
   `ResolveCtx::tools` and the binding's capabilities in
   `ResolveCtx::capabilities` — the binding is in no shared registry. A
   `pure` binding runs in the script — never graded or parked, so a rule
   naming it is logged once and ignored; declare only I/O-free helpers pure.
+- **The launch is graded first**: a binding runs only inside a `script`
+  run, and the `script` launch grades as `read` + `write` + `exec`. So the
+  built-in `research` and `plan` modes refuse every launch
+  ([ADR-0228](../adr/archive/0228-rhai-path-and-args-skill-tools-frontmatter-removed.md)),
+  and an agent with `disallowed_tools: [write]` (or `exec`) refuses every
+  launch — whatever the bindings declare. Declaring a binding `Read`
+  matters only under a mode that allows the launch but not the `write`
+  class (`build` and `auto` allow both): e.g. a custom `ModeTable` mode
+  `default: deny`, `allow: [read, script]` runs `read` bindings and
+  refuses the rest.
 - **Cancellation**: a `Stop` drops a foreground run's future, and with it
   your handler's future mid-`.await` — write handlers cancel-safe (no
   half-applied write that only a later line would complete).

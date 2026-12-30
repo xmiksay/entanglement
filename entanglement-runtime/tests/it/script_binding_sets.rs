@@ -22,7 +22,7 @@ use entanglement_runtime::session_policy::{PolicyContext, SessionPolicy};
 use entanglement_runtime::{Engine, ToolRegistry};
 use serde_json::json;
 
-use crate::attended_mode::{approve, card};
+use crate::attended_mode::{approve, card_of};
 use crate::session_policy::{output, turn, Outputs, Recorded, Scripted, Step};
 
 /// Deny `kb::secret`, ask `kb::page_edit` and `kb::slug`, allow the rest —
@@ -258,7 +258,11 @@ async fn an_ask_parks_a_card_under_the_binding_path_and_an_approval_runs_it() {
         .send(InMsg::prompt(sid.clone(), "go"))
         .await
         .unwrap();
-    let rid = card(&mut events, &sid).await;
+    let (rid, tool) = card_of(&mut events, &sid).await;
+    assert_eq!(
+        tool, "kb::page_edit (script)",
+        "a nested card names the binding path"
+    );
     assert!(log.lock().unwrap().is_empty(), "parked, not yet run");
     engine.holly().send(approve(&sid, &rid)).await.unwrap();
     let (mut nested, mut out) = (None, None);

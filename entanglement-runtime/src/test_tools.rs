@@ -7,6 +7,7 @@ use async_trait::async_trait;
 
 use crate::capability::Capability;
 use crate::path_grading::str_arg;
+use crate::policy::{Grade, PermissionResolver, ResolveCtx};
 use crate::tools::{ArgKind, PermissionScope, Tool, ToolRegistry};
 
 /// A tool whose argument is its input's `path`.
@@ -71,4 +72,18 @@ pub(crate) fn stub_tools() -> ToolRegistry {
     reg.register(PathTool("put", &[Capability::Write]));
     reg.register(CommandTool("sh"));
     reg
+}
+
+/// A resolver that allows everything and records the capabilities each ask
+/// carried ([`ResolveCtx::capabilities`]).
+#[derive(Default)]
+pub(crate) struct SeenCaps(pub std::sync::Mutex<Vec<Option<Vec<Capability>>>>);
+
+#[async_trait]
+impl PermissionResolver for SeenCaps {
+    async fn resolve(&self, ctx: &ResolveCtx<'_>, _: &str, _: &str) -> Grade {
+        let caps = ctx.capabilities.map(<[Capability]>::to_vec);
+        self.0.lock().expect("test mutex").push(caps);
+        Grade::Allow
+    }
 }

@@ -20,11 +20,11 @@ by tenant count for no isolation benefit — `SessionId` is a plain string
 
 **Convention: `{tenant}:{uuid}`.** Mint every root session as
 `format!("{tenant}:{}", SessionId::new_uuid())`. The tenant is recovered by
-splitting on the first `:`:
+`SessionId::tenant()` — the id up to its first `:`, `None` without one:
 
 ```rust
 fn tenant_of(session: &SessionId) -> &str {
-    session.0.split_once(':').map_or(&session.0[..], |(t, _)| t)
+    session.tenant().unwrap_or(&session.0)
 }
 ```
 

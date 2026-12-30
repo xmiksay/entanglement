@@ -21,8 +21,8 @@ use super::claims::Claims;
 use super::failure::{Code, Error};
 use super::value::{from_json, to_json};
 use crate::binding_set::tool::{decode_error, BindingTool};
+use crate::binding_set::MAX_PARAMS;
 use crate::binding_set::{BindingCall, BindingError, BindingErrorCode, BindingFn, BindingSet};
-use crate::binding_set::{BindingType, MAX_PARAMS};
 use crate::tool_runner::SuccessorProbe;
 use crate::tools::ToolRegistry;
 
@@ -250,12 +250,9 @@ fn marshal(
     let mut out = serde_json::Map::new();
     for (param, value) in bound.function.params().iter().zip(args) {
         let context = format!("`{}`: `{}`: ", bound.path, param.name);
-        let mut json = to_json(value).map_err(|e| e.into_error(&context))?;
-        if param.ty == BindingType::Float {
-            if let Some(n) = json.as_i64() {
-                json = serde_json::Value::from(n as f64);
-            }
-        }
+        let json = param
+            .ty
+            .coerce(to_json(value).map_err(|e| e.into_error(&context))?);
         if !param.ty.accepts(&json) {
             return Err(Error::invalid(format!(
                 "`{}`: `{}` must be of type {}, not {}",

@@ -99,22 +99,23 @@ pub(super) async fn script(
     let sets = ctx.binding_sets(&session);
     let bindings = crate::script::bind(&mut dispatcher.tools, &sets, &claims);
     crate::binding_set::warn_inert_rules(&bindings, &ctx.mode_table, &ctx.agents);
+    let libraries = ctx.script_libraries(&session, &ctx.taken_roots(&claims));
     let crate::script::Claims {
         tool_bindings,
         host_namespaces,
         ..
-    } = &claims;
+    } = claims;
     let launch = crate::script::Launch {
         root: ctx.plan_root.clone(),
-        libraries: ctx.script_libraries(&session, &ctx.taken_roots(&claims)),
+        libraries,
         workdir: ctx
             .workdirs
             .get(&session)
             .map(|w| (ctx.plan_root.clone(), w)),
         scripts: ctx.scripts.clone(),
-        tool_bindings: tool_bindings.clone(),
+        tool_bindings,
         bindings,
-        host_namespaces: host_namespaces.clone(),
+        host_namespaces,
         limits: ctx.policies.script_limits(&session),
         interrupted: ctx.interrupted.clone(),
     };

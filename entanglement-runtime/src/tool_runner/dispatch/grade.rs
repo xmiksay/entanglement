@@ -10,7 +10,7 @@ use std::path::Path;
 
 use entanglement_core::SessionId;
 
-use crate::capability::Capability;
+use crate::capability::{self, Capability};
 use crate::permission::min_permission;
 use crate::permission_path::grading_arg;
 use crate::policy::{AskReason, Grade, GrantStore, PermissionResolver, ResolveCtx};
@@ -118,7 +118,8 @@ pub(crate) fn graded_name(tools: &ToolRegistry, tool: &str, input: &str) -> Stri
 /// [`PermissionResolver`] returns, so a tenant rule can never widen a child
 /// beyond its parent. Each session is asked with a [`ResolveCtx`] naming it
 /// and the caller (`chain[0]`, #936), plus the call's capabilities
-/// (ADR-0249) and the registry it dispatches against (ADR-0272). An empty chain is impossible — the leaf session is always
+/// (ADR-0249) — the override, else the tool's declared ones — and the
+/// registry it dispatches against (ADR-0272). An empty chain is impossible — the leaf session is always
 /// present — but defaults to `Deny` if one ever arrives. A `Deny` keeps the
 /// reason of the first session in the chain (leaf first) that denied (#964).
 ///
@@ -134,12 +135,20 @@ pub(crate) async fn resolve_effective(
     let Some(origin) = chain.first() else {
         return Grade::Deny(None);
     };
+    // The one capability fallback (ADR-0249): the per-call override, else
+    // the declared set of the tool in the dispatching registry, else a
+    // runtime-owned tool's own (`propose_plan` grades with no registry) —
+    // so every resolver sees `ctx.capabilities` filled for a known tool.
+    let capabilities = capability_override.or_else(|| match tools {
+        Some(tools) => capability::capability_of(tool, tools),
+        None => capability::runtime_owned(tool),
+    });
     let mut folded = Grade::Allow;
     for session in chain {
         let ctx = ResolveCtx {
             session,
             origin,
-            capabilities: capability_override,
+            capabilities,
             tools,
         };
         let grade = resolver.resolve(&ctx, tool, input).await;
@@ -234,6 +243,33 @@ mod tests {
         resolve_effective(&seen, &chain, "bash", "{}", None, None).await;
         let seen = seen.0.into_inner().expect("test mutex");
         assert_eq!(seen, vec![(child.clone(), child.clone()), (parent, child)]);
+    }
+
+    /// B1 (#1021): with no per-call override, every ask still carries the
+    /// tool's capabilities — the dispatching registry's declared ones, or a
+    /// runtime-owned tool's with no registry (`propose_plan`'s gate) — and
+    /// an override wins over both.
+    #[tokio::test]
+    async fn every_ask_carries_the_call_capabilities() {
+        let tools = crate::test_tools::stub_tools();
+        let seen = crate::test_tools::SeenCaps::default();
+        let chain = [SessionId::new("s")];
+        let plan = crate::tool_names::PROPOSE_PLAN_TOOL;
+        resolve_effective(&seen, &chain, "put", "{}", None, Some(&tools)).await;
+        resolve_effective(&seen, &chain, plan, "{}", None, None).await;
+        let exec = [Capability::Exec];
+        resolve_effective(&seen, &chain, "put", "{}", Some(&exec), Some(&tools)).await;
+        resolve_effective(&seen, &chain, "nope", "{}", None, Some(&tools)).await;
+        let seen = seen.0.into_inner().expect("test mutex");
+        assert_eq!(
+            seen,
+            vec![
+                Some(vec![Capability::Write]),
+                Some(vec![Capability::Plan]),
+                Some(vec![Capability::Exec]),
+                None,
+            ]
+        );
     }
 
     /// #964: the first deny in the chain (leaf first) names the reason; a

@@ -75,6 +75,25 @@ async fn a_wrong_argument_type_is_a_catchable_invalid_that_never_reaches_the_sea
     assert!(ran.calls.is_empty());
 }
 
+/// A script's unsigned int past `i64` reaches an `int` parameter as no
+/// int (Rune has `u64` values), named as such.
+#[tokio::test]
+async fn an_unsigned_int_past_i64_is_no_int() {
+    let set = BindingSet::new("kb", "pages").function(
+        BindingFn::new("page", |_| async { Ok(Value::Null) }).param("n", BindingType::Int, ""),
+    );
+    let ran = with(set)
+        .run(
+            r#"match kb::page(18446744073709551615u64).await { Ok(_) => "ran", Err(e) => e.message }"#,
+            |_, _| Ok("null".into()),
+        )
+        .await;
+    assert_eq!(
+        ran.result.unwrap(),
+        r#""`kb::page`: `n` must be of type int, not an int beyond the i64 range""#
+    );
+}
+
 #[tokio::test]
 async fn a_pure_binding_runs_in_the_script_with_the_caller_and_never_reaches_the_seam() {
     let ran = with(kb())

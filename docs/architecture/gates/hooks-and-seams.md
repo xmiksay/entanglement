@@ -123,7 +123,10 @@ embedder that stores rules per user in its own DB swaps both without forking the
   resolver with a per-call side effect runs it when `ctx.is_origin()`), and
   the call's `capabilities` (ADR-0249 `Tool::call_grading`'s per-call ones,
   else the declared ones of the tool in the registry the call dispatches
-  against; `None`: no tool there declares any) and that registry itself,
+  against, else a runtime-owned tool's own — one fallback, in
+  `resolve_effective`, so the dispatch gate, the `script` launch, a
+  redirect hop's grade and `propose_plan`'s gate all fill it; `None`: an
+  unknown tool, or a hand-built `ResolveCtx::new`) and that registry itself,
   `tools` — the call's snapshot, which alone holds a session scope's MCP
   tools and a script run's embedder bindings, so a resolver reads a tool's
   permission argument there (ADR-0272). A `Grade::Deny(Some(reason))`

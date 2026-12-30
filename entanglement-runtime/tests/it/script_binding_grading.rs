@@ -17,7 +17,7 @@ use entanglement_runtime::policy::ModeResolver;
 use entanglement_runtime::{Engine, ToolRegistry};
 use serde_json::json;
 
-use crate::attended_mode::{approve, card};
+use crate::attended_mode::{approve, card, card_of};
 use crate::session_policy::{output, turn, Outputs, Recorded, Scripted, Step};
 
 type Log = Arc<Mutex<Vec<String>>>;
@@ -210,8 +210,9 @@ async fn an_auto_prompt_write_rule_parks_a_default_binding() {
     let launch = card(&mut events, &sid).await;
     assert_eq!(launch, "edit");
     engine.holly().send(approve(&sid, &launch)).await.unwrap();
-    let rid = card(&mut events, &sid).await;
-    assert!(rid.ends_with("kb::page_edit"), "{rid}");
+    let (rid, tool) = card_of(&mut events, &sid).await;
+    assert_eq!(rid, "edit:script:kb::page_edit");
+    assert_eq!(tool, "kb::page_edit (script)");
     assert_eq!(
         *log.lock().unwrap(),
         ["read"],

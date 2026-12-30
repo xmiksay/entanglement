@@ -32,7 +32,6 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use entanglement_core::{ApprovalScope, Permission, PermissionProfile, SessionId};
 
-use crate::capability;
 use crate::mode::ModeTable;
 use crate::permission::{clamp_to_base, permission_scope, permission_workdir};
 use crate::permission_path::grading_arg;
@@ -96,7 +95,7 @@ pub trait GrantStore: Send + Sync {
 /// carries any permission fact. Looks up the mode name in the folded `modes`
 /// map (mirrors `OutEvent::ModeChanged` the way `active` mirrors
 /// `AgentChanged`), resolves it against `table`, reads the tool's declared
-/// [`capability::Capability`] set from the call's registry snapshot
+/// [`Capability`][crate::capability::Capability] set from the call's registry snapshot
 /// ([`ResolveCtx::tools`], else the live registry), and calls
 /// [`Mode::resolve`][crate::mode::Mode::resolve] with the call's
 /// argument/workdir — then clamps to the config permission ceiling (#172),
@@ -143,9 +142,7 @@ impl ModeResolver {
         // tool) still grades by its capabilities and scope argument.
         let (caps, arg, kind, workdir) = with_registry(ctx, &self.registry, |registry| {
             (
-                ctx.capabilities
-                    .or_else(|| capability::capability_of(tool, registry))
-                    .unwrap_or(&[]),
+                ctx.capabilities_in(tool, registry),
                 grading_arg(registry, tool, input, self.root.as_deref()),
                 permission_scope(registry, tool).arg,
                 permission_workdir(registry, tool, input),

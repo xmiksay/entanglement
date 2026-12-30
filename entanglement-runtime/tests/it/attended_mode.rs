@@ -39,13 +39,19 @@ pub(crate) fn bash_engine(
 
 /// `sid`'s next `ToolRequest` id.
 pub(crate) async fn card(sub: &mut Receiver<OutEvent>, sid: &SessionId) -> String {
+    card_of(sub, sid).await.0
+}
+
+/// `sid`'s next `ToolRequest`: its id and the tool it names.
+pub(crate) async fn card_of(sub: &mut Receiver<OutEvent>, sid: &SessionId) -> (String, String) {
     loop {
         match tokio::time::timeout(Duration::from_secs(5), sub.recv()).await {
             Ok(Ok(OutEvent::ToolRequest {
                 session,
                 request_id,
+                tool,
                 ..
-            })) if &session == sid => return request_id,
+            })) if &session == sid => return (request_id, tool),
             Ok(Ok(_)) => {}
             other => panic!("expected a card on {sid}: {other:?}"),
         }

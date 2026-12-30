@@ -144,10 +144,9 @@ impl Tool for Clock {
 }
 
 /// The `{tenant}:{uuid}` convention: the tenant is whatever precedes the first
-/// `:`. `SessionId`'s inner string is public, so this is the whole "filter"
-/// idiom — no dedicated core API needed for it.
+/// `:` ([`SessionId::tenant`]); an id with none is its own tenant here.
 fn tenant_of(session: &SessionId) -> &str {
-    session.0.split_once(':').map_or(&session.0[..], |(t, _)| t)
+    session.tenant().unwrap_or(&session.0)
 }
 
 #[tokio::main]

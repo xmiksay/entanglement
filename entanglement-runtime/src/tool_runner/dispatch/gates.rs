@@ -184,14 +184,9 @@ impl Dispatcher {
             mode: &self.mode,
             root: self.grading_root.as_deref(),
             floor: Some((&*self.trust, self.files_root.as_path())),
-            // What the call grades as, for every resolver alike: a per-call
-            // override, else the declared capabilities of the tool in this
-            // call's snapshot — which alone holds a scope's MCP tools (#941)
-            // and a script run's embedder bindings (ADR-0272).
-            capability_override: call_grade
-                .as_ref()
-                .map(|cg| cg.capabilities)
-                .or_else(|| capability::capability_of(graded, tools)),
+            // `resolve_effective` falls back to the declared capabilities of
+            // the tool in this call's snapshot.
+            capability_override: call_grade.as_ref().map(|cg| cg.capabilities),
         };
         grade_call(&inputs, graded, input).await
     }

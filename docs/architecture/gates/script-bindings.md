@@ -19,9 +19,9 @@ one async closure:
 | --- | --- | --- |
 | name | a lowercase identifier; the path is `<set>::<name>` | — |
 | `param(name, type, doc)` | the next positional parameter, at most five (`MAX_PARAMS`, Rune's native arity) — optional ones go in a trailing `map` | none |
-| `returns(type)` | the return type; a value of another type is a `tool_error` | `json` |
+| `returns(type)` | the return type; a value of another type is a `tool_error` (an integer for a `float` is converted) | `json` |
 | `doc`, `example` | the listing's text | empty |
-| `capabilities(..)` | what the mode's class rules grade it as: `read`, `write`, `exec` | `write` (fail closed) |
+| `capabilities(..)` | what the mode's class rules grade it as: `read`, `write`, `exec` — after the `script` launch itself passed as `read` + `write` + `exec` (below) | `write` (fail closed) |
 | `scope_param(name)` | a `string` parameter a `<path>(pattern)` rule and an `Always` grant key on | none |
 | `pure()` | run in the script, never graded | graded |
 | handler | `Fn(BindingCall) -> Future<Result<serde_json::Value, BindingError>>`, may capture embedder state | — |
@@ -53,12 +53,20 @@ never a running one; it is part of the fingerprint.
 
 | step | graded binding | pure binding |
 | --- | --- | --- |
-| arguments | checked against the declared types in the script — a mismatch is `Err(invalid)` and nothing leaves the run | the same |
+| arguments | checked against the declared types in the script — a mismatch is `Err(invalid)` and nothing leaves the run; a wrong *count* is a Rune arity error that ends the run, not a catchable `invalid` | the same |
 | where it runs | the launch lays a `BindingTool` named by the path over the run's registry snapshot (never the shared registry: no model call and no other session reaches it); the call goes over the bridge to the dispatch seam like any binding | the handler is awaited in the script |
 | grading | under the path and the declared capabilities: mode rules, the agent's `disallowed_tools`, the `PermissionResolver` (every ancestor), grants, `Always`, the unattended collapse; the schema the typed parameters make is validated too. The resolver gets the run's snapshot in `ResolveCtx::tools` and the capabilities in `ResolveCtx::capabilities`, so `ModeResolver` and the agent narrowing find the binding's class and its `scope_param` argument | none — never parked, no `NestedCall`; a mode rule or agent key naming it never applies and is logged once at launch |
-| reported | a live `NestedCall` with the path as its tool; a card's tool is the path | nothing |
-| caller | `BindingCall::session` — the session the run grades as (a background run's successor after a compaction); `tenant()` is its prefix up to the first `:` | the same, read at call time: a background run follows its session's compaction first, as its next graded call would |
+| reported | a live `NestedCall` with the path as its tool; a card's tool is the path plus ` (script)`, as for every nested card | nothing |
+| caller | `BindingCall::session` — the session the run grades as (a background run's successor after a compaction); `tenant()` is its prefix up to the first `:` (`SessionId::tenant`); `request_id` is `<script call id>:script:<path>`, not unique per call — it names the script call and the binding | the same, read at call time: a background run follows its session's compaction first, as its next graded call would |
 | budget | clamped to the run's remaining time, like any nested call | runs on the run's clock |
+
+A binding is reached only inside a `script` run, and the launch is graded
+first, as `read` + `write` + `exec` (`capability::runtime_owned`): the
+built-in `research` and `plan` modes deny every launch (ADR-0228), and so
+does an agent whose `disallowed_tools` names `write` or `exec`. A binding's
+own `read` therefore only matters under a mode that allows the launch but
+not the `write` class (`build`/`auto` allow both) — a custom `ModeTable`
+mode such as `default: deny`, `allow: [read, script]`.
 
 The handler's value comes back as a script value (`json` → Rune via serde);
 a `BindingError` keeps its code (`invalid`, `denied`, `tool_error`) as the

@@ -212,6 +212,26 @@ mod tests {
         assert!(e.message.contains("no int"), "{}", e.message);
     }
 
+    /// An integer returned for a `float` is one, as an argument is: the
+    /// script reads `1.0`, never an int.
+    #[tokio::test]
+    async fn an_int_returned_for_a_float_becomes_one() {
+        for n in [json!(3), json!(u64::MAX)] {
+            let f = BindingFn::new("n", move |_| {
+                let n = n.clone();
+                async move { Ok(n) }
+            })
+            .returns(BindingType::Float);
+            let run = tool(f)
+                .run_with_meta(&SessionId::new("s"), "r", "{}")
+                .await
+                .unwrap();
+            let text = entanglement_core::content_text(&run.content);
+            let back: Value = serde_json::from_str(&text).unwrap();
+            assert!(back.is_f64(), "{text}");
+        }
+    }
+
     #[test]
     fn a_scope_param_is_the_rule_argument() {
         let f = BindingFn::new("edit", |_| async { Ok(Value::Null) })

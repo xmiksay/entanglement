@@ -349,7 +349,7 @@ impl PermissionResolver for TenantResolver {
         };
         // Each tool declares its own argument and capabilities (#962).
         let tools = self.tools.read().expect("tool registry lock poisoned");
-        // A per-call capability override (ADR-0249) wins.
+        // The executor fills these on every ask; a hand-built one has none.
         let caps = match ctx.capabilities {
             Some(caps) => caps,
             None => capability_of(tool, &tools).unwrap_or(&[]),

@@ -71,8 +71,9 @@ pub fn mint_id(kind: IdKind, lineage: Option<&SessionId>) -> String {
     )
 }
 
+/// The tenant with its `:` ([`SessionId::tenant`]).
 fn tenant_prefix(id: &SessionId) -> Option<&str> {
-    id.0.find(':').map(|i| &id.0[..=i])
+    id.tenant().map(|t| &id.0[..=t.len()])
 }
 
 // Process-global (module statics, not per-caller state), so "never twice"
@@ -182,6 +183,13 @@ mod tests {
         let nested = SessionId::new("t1:t2:abc");
         assert_eq!(tenant_prefix(&nested), Some("t1:"));
         assert_eq!(tenant_prefix(&SessionId::new(":abc")), Some(":"));
+    }
+
+    #[test]
+    fn a_session_s_tenant_is_its_id_up_to_the_first_colon() {
+        assert_eq!(SessionId::new("t1:t2:abc").tenant(), Some("t1"));
+        assert_eq!(SessionId::new(":abc").tenant(), Some(""));
+        assert_eq!(SessionId::new("s-6a708af0a1002").tenant(), None);
     }
 
     #[test]

@@ -163,4 +163,19 @@ mod tests {
         assert_eq!(graded.0.map(|g| g.0), Some(Grade::Allow));
         assert_eq!(graded.1.map(|g| g.0), Some(Grade::Deny(None)));
     }
+
+    /// B1 (#1021): a mid-call hop (a `web_fetch` redirect) hands the
+    /// resolver the hop tool's declared capabilities, as a dispatched call
+    /// does — a resolver grading by `ctx.capabilities` grades it the same.
+    #[tokio::test]
+    async fn a_redirect_hop_carries_the_tool_capabilities() {
+        use crate::capability::Capability;
+        use crate::test_tools::SeenCaps;
+        let seen = Arc::new(SeenCaps::default());
+        let mut grader = grader_for(mode(), crate::test_tools::stub_tools());
+        grader.resolver = seen.clone();
+        scope(grader, grade_in_scope("put", r#"{"path":"x"}"#)).await;
+        let seen = seen.0.lock().expect("test mutex").clone();
+        assert_eq!(seen, vec![Some(vec![Capability::Write])]);
+    }
 }
