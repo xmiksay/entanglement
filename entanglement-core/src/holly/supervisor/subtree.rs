@@ -138,7 +138,7 @@ impl Supervisor {
             // messages are refused like any frame racing a close, and the
             // completion finds no queue and applies nothing.
             if let Some(load) = self.pending_loads.remove(&victim) {
-                self.refuse_queued(&victim, load.queued.len(), unknown::CLOSED_ID);
+                self.refuse_queued(&victim, &load.queued, unknown::CLOSED_ID);
             }
             // Tombstone the id regardless of liveness: it is spent
             // (ADR-0028), so a `Prompt` queued behind this `CloseSession`

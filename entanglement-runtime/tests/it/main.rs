@@ -56,6 +56,7 @@ mod arg_validate;
 mod ask_user;
 mod attended_mode;
 mod attended_rejoin;
+mod compact_child_answer;
 mod discovery_tools;
 mod engine_builder;
 mod engine_builder_skills;

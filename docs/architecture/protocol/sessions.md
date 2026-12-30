@@ -271,7 +271,15 @@ pending anywhere. A blank `system_prompt` fails that way. A `Compact` (or
 `Oneshot` compaction) the source can no longer run because it forked first —
 queued behind an earlier compaction, or stashed behind a turn that
 overflowed — is answered on the source with an `Error` naming the successor
-plus a `Done`. A pin is never cleared (#1085). Trusted-only (admittable with `WirePolicy::allow("compact")`).
+plus a `Done`, right after its `Compacted` and before its `SessionEnded`;
+a closed or unknown id refuses one with an `Error` + `Done` too. **After
+`Compacted`, a source's later `Error`/`Done` only answer commands queued
+behind the fork, never the turn a head is following**: the turn goes on in
+the successor, so a head waiting for it ignores them and follows
+`SessionStarted { predecessor }` (`skutter run` and the runtime's sub-agent
+answer collector do). The successor's records come after the source's
+`SessionEnded`. A pinned prompt is not re-announced on resume (it would
+re-log the whole prompt each time); replay restores it from the log. A pin is never cleared (#1085). Trusted-only (admittable with `WirePolicy::allow("compact")`).
 
 `kept` (#397, ADR-0102) is how many trailing messages ride verbatim inside
 `summary` rather than being paraphrased — clamped to the nearest safe turn

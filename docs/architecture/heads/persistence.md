@@ -172,7 +172,10 @@ assistant/tool messages and the model appears to forget the conversation.
   `OutEvent::SessionStarted { predecessor: Some(source), .. }`, and a head that
   tracks one particular session (the one-shot `run` loop, the `agent` tool's
   child-answer collector, the TUI's active view) rebinds to the successor on
-  that event, because the turn — and its `Done` — now land there. `Compacted`
+  that event, because the turn — and its `Done` — now land there. Between
+  the two, the source's own `Error` + `Done` after its `Compacted` only
+  answer compaction requests queued behind the fork (ADR-0274 §4), so `run`
+  and the collector ignore them rather than ending the wait. `Compacted`
   carries the seed text for a head that wants to show what the new session
   continues from, and `mode` (`summary` | `prune`) says whether there is a real
   summary behind it. The TUI records the seed on `Compacted`, opens the

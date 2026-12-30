@@ -53,7 +53,9 @@ that turn clears the per-turn state and keeps watching instead of unblocking
 the parent on a failed child — the child session is still alive and
 steerable (prompting it "continue" starts a new turn), and the wait ends only
 on a `Done` that carries a usable answer or the child's `SessionEnded`/
-`SessionHibernated`. Each re-arm emits an explanatory `OutEvent::Error` on the
+`SessionHibernated`. A child that compacts mid-turn is followed to its
+successor, and its `Error`/`Done` after `Compacted` (a queued compaction's
+answer, ADR-0274 §4) are ignored. Each re-arm emits an explanatory `OutEvent::Error` on the
 *parent* naming the child, so the user knows to steer it; `AgentState` stays
 `WaitingAgent` throughout (no new lifecycle state).
 Every `AgentRegistry` entry also carries the profile the child was launched

@@ -77,8 +77,11 @@ compaction or a fork of a pinned session keeps it. Every fork path returns
 its `PendingFork` in `Forked::Yes` instead of dispatching it: the session
 loop first answers each leftover `Compact`/`Oneshot` — stashed, or queued
 in its inbox — with an `Error` naming the successor plus `Done`
-(`session/leftover.rs`), then dispatches, so those records and its
-`SessionEnded` stay ahead of the successor's.
+(`session/leftover.rs`), then emits the source's `SessionEnded`, and only
+then dispatches, so those records and its end stay ahead of the
+successor's. A closed or unknown id refuses a `Compact`/`Oneshot` with an
+`Error` + `Done` too (`supervisor/unknown.rs`'s `refuse_queued`). The pin
+is announced only at a fresh start, never re-announced on resume.
 
 **Single-shot ops — `InMsg::Oneshot` (`session/ops.rs`, #324,
 [ADR-0082](../../adr/archive/0082-single-shot-session-ops-and-persisted-compaction.md)).**

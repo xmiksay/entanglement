@@ -55,7 +55,7 @@ impl Supervisor {
         // A closed id is spent under every policy (ADR-0028, issue #105): a
         // frame that raced behind its `CloseSession` must never resurrect it.
         if self.closed.contains(session_id) {
-            self.refuse_queued(session_id, 1, CLOSED_ID);
+            self.refuse_queued(session_id, &[msg], CLOSED_ID);
             return None;
         }
         // Cloned (an `Arc` at most) so the arms below can borrow `self` mutably.
@@ -104,19 +104,19 @@ impl Supervisor {
             match result {
                 Ok(Some(records)) => {
                     if let Some(reason) = self.down_ancestor(&session_id, &records, &hibernated) {
-                        self.refuse_queued(&session_id, queued.len(), reason);
+                        self.refuse_queued(&session_id, &queued, reason);
                         return;
                     }
                     self.resume(&session_id, &records).await
                 }
                 Ok(None) => {
-                    self.refuse_unknown(&session_id, queued.len());
+                    self.refuse_unknown(&session_id, &queued);
                     return;
                 }
                 Err(e) => {
                     tracing::warn!(%session_id, "session loader failed: {e:#}");
                     let reason = format!("failed to load session `{session_id}`: {e:#}");
-                    self.refuse_queued(&session_id, queued.len(), &reason);
+                    self.refuse_queued(&session_id, &queued, &reason);
                     return;
                 }
             }
@@ -156,18 +156,28 @@ impl Supervisor {
             .then_some(PARENT_HIBERNATED)
     }
 
-    fn refuse_unknown(&self, session_id: &SessionId, count: usize) {
+    fn refuse_unknown(&self, session_id: &SessionId, queued: &[InMsg]) {
         let reason =
             format!("unknown session `{session_id}`: not live and not spawned (message dropped)");
-        self.refuse_queued(session_id, count, &reason);
+        self.refuse_queued(session_id, queued, &reason);
     }
 
     /// One `Error` per dropped message (seq `0` unless the registry still keeps
     /// the id's retired seq cell, ADR-0239), so a head counting its sends sees every one
-    /// accounted for.
-    pub(super) fn refuse_queued(&self, session_id: &SessionId, count: usize, reason: &str) {
-        for _ in 0..count {
+    /// accounted for. A compaction request (`Compact`, or a `Oneshot`, whose
+    /// only op is `compact`) also gets the `Done` that closes its op, as a
+    /// live session answers one it cannot run (ADR-0274 §4).
+    pub(super) fn refuse_queued(&self, session_id: &SessionId, queued: &[InMsg], reason: &str) {
+        for msg in queued {
             emit_supervisor_error(&self.events, &self.seqs, session_id, reason);
+            if matches!(msg, InMsg::Compact { .. } | InMsg::Oneshot { .. }) {
+                self.seqs.with_next(session_id, |seq| {
+                    let _ = self.events.send(OutEvent::Done {
+                        session: session_id.clone(),
+                        seq,
+                    });
+                });
+            }
         }
     }
 }

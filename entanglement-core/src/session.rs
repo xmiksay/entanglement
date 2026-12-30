@@ -339,13 +339,17 @@ pub(crate) async fn session_loop(
     // compaction forked this session away and it is now retired (ADR-0205 —
     // the supervisor's `CloseSession` tombstones the id right behind us). Both
     // end the session identically, so the teardown lives here once.
-    if let Some(fork) = forked {
-        leftover::retire_into(fork, &session, &s.seq, &events, &mut stash, &mut rx);
+    if let Some(fork) = &forked {
+        leftover::answer_leftovers(fork, &session, &s.seq, &events, &mut stash, &mut rx);
     }
     let ts = commands::retire(&session, &seqs, &activity);
     let _ = events.send(OutEvent::SessionEnded {
         session: session.clone(),
         ts,
     });
+    // Only now: the successor's records start after the source's end.
+    if let Some(fork) = forked {
+        fork.dispatch();
+    }
     Ending::Ended
 }

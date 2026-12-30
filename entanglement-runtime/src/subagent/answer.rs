@@ -74,6 +74,11 @@ pub(crate) fn bound_answer(
 /// whose `Done` carries a usable answer, or on the child's `SessionEnded`/
 /// `SessionHibernated` — a lagging or closed watcher still breaks defensively so
 /// a missed event can't park the parent forever.
+///
+/// A child that compacts mid-turn (ADR-0205) hands the turn to a successor.
+/// Once the watched id announced `Compacted`, its later `Error`/`Done` only
+/// answer commands that were queued behind the fork (ADR-0274 §4) — never the
+/// followed turn — so they are ignored and the wait follows the successor.
 pub async fn collect_child_answer(
     holly: &Holly,
     parent: &SessionId,
@@ -95,6 +100,9 @@ pub async fn collect_child_answer(
     // without ever landing an answer — losing it to "produced no output" would
     // erase the one piece of context the user has for why the child stalled.
     let mut last_error: Option<String> = None;
+    // The watched id announced `Compacted`: it is retiring into a successor,
+    // so nothing more it says ends the followed turn.
+    let mut compacted = false;
     loop {
         match events.recv().await {
             // Checked before the session filter below — the announcement is
@@ -106,8 +114,11 @@ pub async fn collect_child_answer(
             }) if source == child => {
                 tracing::debug!(%source, %successor, "sub-agent watch follows the compaction successor");
                 child = successor;
+                compacted = false;
             }
             Ok(ev) if ev.session() != Some(&child) => {}
+            Ok(OutEvent::Compacted { .. }) => compacted = true,
+            Ok(OutEvent::Error { .. } | OutEvent::Done { .. }) if compacted => {}
             Ok(OutEvent::TextDelta { text: delta, .. }) => text.push_str(&delta),
             // An ambiguous-stop retry (ADR-0118) supersedes the truncated round:
             // drop the partial text so the final answer is the recovered round's
@@ -149,7 +160,10 @@ pub async fn collect_child_answer(
                     Some(successor) => {
                         tracing::debug!(%child, %successor, "sub-agent watch follows the compaction successor (directory)");
                         child = successor;
+                        compacted = false;
                     }
+                    // Its successor's `SessionStarted` is still to come.
+                    None if compacted => {}
                     None => break,
                 }
             }
@@ -417,5 +431,83 @@ mod tests {
         .await
         .expect("a clean Done must resolve immediately");
         assert_eq!(answer, "all good");
+    }
+
+    /// ADR-0274 §4: after `Compacted`, the source's `Error` + `Done` answer a
+    /// compaction queued behind the fork, not the followed turn — the wait
+    /// follows the successor even when its `SessionStarted` trails the
+    /// source's end, and the directory does not know it yet.
+    #[tokio::test]
+    async fn collect_child_answer_ignores_the_source_after_compacted() {
+        use entanglement_core::CompactionMode;
+        let holly = empty_engine();
+        let parent = SessionId::new("parent4");
+        let child = SessionId::new("child4");
+        let successor = SessionId::new("child4-next");
+        let mut parent_events = holly.subscribe();
+        let (tx, mut rx) = tokio::sync::broadcast::channel::<OutEvent>(16);
+
+        let source_tail = [
+            OutEvent::TextDelta {
+                session: child.clone(),
+                seq: 1,
+                text: "partial ".into(),
+            },
+            OutEvent::Compacted {
+                session: child.clone(),
+                seq: 2,
+                summary: "gist".into(),
+                kept: 0,
+                auto: true,
+                mode: CompactionMode::Summary,
+            },
+            OutEvent::Error {
+                session: child.clone(),
+                seq: 3,
+                message: "this session was compacted into child4-next; resend there".into(),
+            },
+            OutEvent::Done {
+                session: child.clone(),
+                seq: 4,
+            },
+            OutEvent::SessionEnded {
+                session: child.clone(),
+                ts: 0,
+            },
+            OutEvent::SessionStarted {
+                session: successor.clone(),
+                parent: Some(parent.clone()),
+                predecessor: Some(child.clone()),
+                agent: "general".into(),
+                model: None,
+                root: false,
+                ts: 0,
+                user: None,
+            },
+            OutEvent::TextDelta {
+                session: successor.clone(),
+                seq: 1,
+                text: "full answer".into(),
+            },
+            OutEvent::Done {
+                session: successor.clone(),
+                seq: 2,
+            },
+        ];
+        for ev in source_tail {
+            tx.send(ev).unwrap();
+        }
+
+        let answer = tokio::time::timeout(
+            Duration::from_secs(2),
+            collect_child_answer(&holly, &parent, &mut rx, &child),
+        )
+        .await
+        .expect("the successor's Done ends the wait");
+        assert_eq!(answer, "partial full answer");
+        assert!(
+            parent_events.try_recv().is_err(),
+            "no false \"ended its turn in error\" note to the parent"
+        );
     }
 }

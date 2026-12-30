@@ -18,18 +18,18 @@ use super::SessionCmd;
 use crate::holly::SeqCell;
 use crate::protocol::{OutEvent, SessionId};
 
-/// Answer the leftovers, then dispatch `fork`. Answering *before* the
-/// dispatch keeps these records — and the `SessionEnded` the caller emits
-/// next — ahead of the successor's on the wire, as for every retired source.
-pub(super) fn retire_into(
-    fork: Box<PendingFork>,
+/// Answer the leftovers of a session `fork` retires. The caller then ends
+/// the source (`SessionEnded`) and only then dispatches the fork, so these
+/// records and the source's end precede the successor's on the wire.
+pub(super) fn answer_leftovers(
+    fork: &PendingFork,
     session: &SessionId,
     seq: &SeqCell,
     events: &broadcast::Sender<OutEvent>,
     stash: &mut VecDeque<SessionCmd>,
     rx: &mut mpsc::Receiver<SessionCmd>,
 ) {
-    let successor = fork.successor().clone();
+    let successor = fork.successor();
     let answer = |cmd: SessionCmd| {
         if awaits_done(&cmd) {
             emit_turn_error(
@@ -44,7 +44,6 @@ pub(super) fn retire_into(
     while let Ok(cmd) = rx.try_recv() {
         answer(cmd);
     }
-    fork.dispatch();
 }
 
 /// A compaction request — the typed `Compact` or any `Oneshot`, whose only

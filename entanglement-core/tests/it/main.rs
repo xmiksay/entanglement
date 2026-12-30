@@ -11,6 +11,7 @@ mod agent_model_pin;
 mod ambiguous_stop;
 mod auto_compact;
 mod cache_key;
+mod compact_answer_order;
 mod compact_with_prompt;
 mod compact_with_prompt_edges;
 mod compaction_fallback;

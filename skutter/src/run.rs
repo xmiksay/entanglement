@@ -20,7 +20,9 @@ pub(crate) mod summary;
 /// so the turn — and its `Done` — land on the successor. The `SessionStarted`
 /// that announces it carries `predecessor`, which is how this loop learns to
 /// keep listening there instead of waiting out the timeout on a session that
-/// will never speak again.
+/// will never speak again. Once the source announced `Compacted`, its later
+/// `Error`/`Done` only answer commands queued behind the fork (ADR-0274 §4),
+/// so they neither print nor end the run.
 ///
 /// A generic (non-`propose_plan`) `ToolRequest` reaching this head (e.g. the
 /// escape-root gate forcing an approval prompt even under a mode's
@@ -54,7 +56,7 @@ pub async fn run_one(
     let stdout = std::io::stdout();
     let mut out = stdout.lock();
     // Rebound when a compaction forks this session away (see the doc above).
-    let mut session = session.clone();
+    let mut followed = Followed::new(session.clone());
     loop {
         let ev = match tokio::time::timeout(Duration::from_secs(60), sub.recv()).await {
             Ok(Ok(ev)) => ev,
@@ -67,20 +69,8 @@ pub async fn run_one(
             Ok(Err(RecvError::Closed)) => break,
             Err(_) => anyhow::bail!("timed out waiting for engine event"),
         };
-        // Checked *before* the session filter: the announcement belongs to the
-        // successor, so filtering first would drop the very event that says
-        // where this run continues.
-        if let OutEvent::SessionStarted {
-            session: successor,
-            predecessor: Some(source),
-            ..
-        } = &ev
-        {
-            if *source == session {
-                tracing::debug!(%source, %successor, "run follows the compaction successor");
-                session = successor.clone();
-            }
-        }
+        followed.follow(&ev);
+        let session = followed.session.clone();
         // A session-log outage (#767) names no session, so it is printed
         // before the filter below — whatever the root: everything this
         // one-shot process logs belongs to this run.
@@ -88,7 +78,7 @@ pub async fn run_one(
             eprintln!("{line}");
             continue;
         }
-        if !relays(&ev, &session) {
+        if !followed.relays(&ev) {
             continue;
         }
         if json {
@@ -198,15 +188,58 @@ fn headless_answer(
     }
 }
 
-/// Whether the relay loop prints `ev` for the run bound to `session`: its own
-/// events, plus an endpoint `Throttle` transition (#794) — engine-global
-/// (`session()` is `None`, the pool is per-endpoint, ADR-0141), yet it is the
-/// only signal telling a headless run why its turn has gone quiet. It rides
-/// the normal output (a text line, or an NDJSON frame under `--format json`)
-/// like `Status`, unlike a persistence outage, which is an operational fault
-/// and goes to stderr.
-fn relays(ev: &OutEvent, session: &SessionId) -> bool {
-    matches!(ev, OutEvent::Throttle { .. }) || ev.session() == Some(session)
+/// The session a run follows across compaction forks (ADR-0205).
+struct Followed {
+    session: SessionId,
+    /// The followed session announced `Compacted` and is retiring.
+    compacted: bool,
+}
+
+impl Followed {
+    fn new(session: SessionId) -> Self {
+        Self {
+            session,
+            compacted: false,
+        }
+    }
+
+    /// Move to a successor that names the followed session as its
+    /// predecessor. Called on every event *before* [`Self::relays`]: the
+    /// announcement belongs to the successor, so filtering first would drop
+    /// the very event that says where this run continues.
+    fn follow(&mut self, ev: &OutEvent) {
+        if let OutEvent::SessionStarted {
+            session: successor,
+            predecessor: Some(source),
+            ..
+        } = ev
+        {
+            if *source == self.session {
+                tracing::debug!(%source, %successor, "run follows the compaction successor");
+                self.session = successor.clone();
+                self.compacted = false;
+            }
+        }
+        if matches!(ev, OutEvent::Compacted { session, .. } if *session == self.session) {
+            self.compacted = true;
+        }
+    }
+
+    /// Whether the relay loop prints (and acts on) `ev`: the followed
+    /// session's events, plus an endpoint `Throttle` transition (#794) —
+    /// engine-global (`session()` is `None`, the pool is per-endpoint,
+    /// ADR-0141), yet it is the only signal telling a headless run why its
+    /// turn has gone quiet. It rides the normal output (a text line, or an
+    /// NDJSON frame under `--format json`) like `Status`, unlike a
+    /// persistence outage, which is an operational fault and goes to stderr.
+    /// A retiring source's `Error`/`Done` answer a command queued behind its
+    /// fork (ADR-0274 §4), not this run's turn, so they are not relayed.
+    fn relays(&self, ev: &OutEvent) -> bool {
+        if self.compacted && matches!(ev, OutEvent::Error { .. } | OutEvent::Done { .. }) {
+            return false;
+        }
+        matches!(ev, OutEvent::Throttle { .. }) || ev.session() == Some(&self.session)
+    }
 }
 
 /// The auto-reject reason for a `ToolRequest` this one-shot head has no
@@ -233,6 +266,49 @@ fn reject_reason(tool: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// After `Compacted`, the source's `Error` + `Done` (a queued compaction's
+    /// answer, ADR-0274 §4) neither print nor end the run; the successor's do.
+    #[test]
+    fn a_retiring_sources_turn_end_is_not_the_runs() {
+        let (source, successor) = (SessionId::new("s1"), SessionId::new("s2"));
+        let mut followed = Followed::new(source.clone());
+        let compacted = OutEvent::Compacted {
+            session: source.clone(),
+            seq: 1,
+            summary: "gist".into(),
+            kept: 0,
+            auto: true,
+            mode: entanglement_core::CompactionMode::Summary,
+        };
+        let done = |session: &SessionId| OutEvent::Done {
+            session: session.clone(),
+            seq: 2,
+        };
+        assert!(followed.relays(&done(&source)), "an ordinary turn end");
+        followed.follow(&compacted);
+        assert!(followed.relays(&compacted));
+        let error = OutEvent::Error {
+            session: source.clone(),
+            seq: 2,
+            message: "compacted into s2".into(),
+        };
+        assert!(!followed.relays(&error));
+        assert!(!followed.relays(&done(&source)));
+        followed.follow(&OutEvent::SessionStarted {
+            session: successor.clone(),
+            parent: None,
+            predecessor: Some(source.clone()),
+            agent: "general".into(),
+            model: None,
+            root: true,
+            ts: 0,
+            user: None,
+        });
+        assert_eq!(followed.session, successor);
+        assert!(followed.relays(&done(&successor)));
+        assert!(!followed.relays(&done(&source)));
+    }
 
     #[test]
     fn propose_plan_gets_its_own_reason_regardless_of_any_mode() {
@@ -301,12 +377,13 @@ mod tests {
             shared_leases: None,
         };
         assert_eq!(throttle.session(), None);
-        assert!(relays(&throttle, &mine));
+        let followed = Followed::new(mine);
+        assert!(followed.relays(&throttle));
         let other = OutEvent::Status {
             session: SessionId::new("s-2"),
             state: entanglement_core::AgentState::Thinking,
         };
-        assert!(!relays(&other, &mine), "another session stays filtered");
+        assert!(!followed.relays(&other), "another session stays filtered");
     }
 
     #[test]

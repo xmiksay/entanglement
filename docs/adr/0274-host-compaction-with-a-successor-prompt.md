@@ -37,7 +37,10 @@ again, and fell back to the agent's static prompt.
    session event. Replay folds the event into `Session::system_prompt`, so a
    resume runs on the pinned prompt with no resolver or embedder state.
    The predecessor's log is unchanged, apart from the inbound `Compact`
-   frame, which replay ignores.
+   frame, which replay ignores, and the `Error` + `Done` answers to
+   compaction requests queued behind the fork (§4), which follow its
+   `Compacted`. The pin is announced at the fresh start only, never
+   re-announced on resume, which would re-log the whole prompt each time.
 3. **A pin wins.** A pinned prompt is the session's base prompt, ahead of
    `system_prompt_resolver` and the agent's own. If a resolver were asked
    first, it could hand a resumed successor a prompt the successor never
@@ -51,8 +54,12 @@ again, and fell back to the agent's static prompt.
    blank `system_prompt` is such a failure. A compaction request the
    source can no longer run because it forked first (an overflow fork of
    the turn it waited behind, or an earlier compaction) is never dropped:
-   the source answers it with an `Error` naming the successor and a `Done`
-   before the successor is spawned.
+   the source answers it with an `Error` naming the successor and a `Done`,
+   then ends, before the successor is spawned. After `Compacted`, a
+   source's later `Error`/`Done` therefore only answer such queued commands,
+   never the turn a head follows: a head waiting for that turn's `Done`
+   follows the successor and ignores them. A closed or unknown id refuses a
+   compaction request with an `Error` + `Done` as well.
 5. **Trusted-only.** A system prompt replaces the successor's whole
    instruction set, so `Compact` is refused by the default wire policy.
    An embedder that gates it itself admits it with

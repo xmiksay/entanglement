@@ -215,7 +215,10 @@ roll your UI back. Only one compaction of a session can win (a lineage is
 linear); a `Compact` sent while a turn runs waits for it, and one the source
 can no longer run because it forked first (the turn overflowed, or an
 earlier compaction won) gets an `Error` naming the successor plus a `Done`
-— resend it there. A pin is never cleared: every later successor and fork
+— resend it there. That answer lands on the source after its `Compacted`:
+**after `Compacted`, a source's later `Error`/`Done` only answer commands
+queued behind the fork** — if you wait for a turn's `Done`, keep following
+the successor (`SessionStarted { predecessor }`) and ignore them. A pin is never cleared: every later successor and fork
 keeps it (#1085), and since the prompt is your fixed text, a date your
 resolver would stamp into a new session's prompt (ADR-0202 §5) stays the one
 you pinned.
