@@ -1,5 +1,5 @@
 # 0254. Every compaction forks a successor the engine creates
-- Status: Proposed
+- Status: Proposed — Amended by ADR-0274
 - Date: 2026-12-01
 
 ## Context

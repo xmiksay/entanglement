@@ -62,6 +62,18 @@ is told through the per-round **trailing notice** —
 `[mode: …] [workdir: <dir> — …]`, rebuilt from `s.workdir` every round like
 the mode notice, never pushed into `Context` and never in the system prompt.
 
+**Host compaction — `InMsg::Compact` (`session/ops.rs`, #1047,
+[ADR-0274](../../adr/0274-host-compaction-with-a-successor-prompt.md)).** Routed as
+`SessionCmd::Compact(CompactRequest)` and deferred exactly like `Oneshot`; it
+runs the same `compact_op` below. `Oneshot`'s args parse into a
+`CompactRequest` too, but never with a `system_prompt`. After the summary
+(made under the source's resolved prompt) `PendingFork::pin_system_prompt`
+puts the new prompt on the successor's `Inherited`; `start.rs` sets
+`Session::system_prompt` and emits `SystemPromptChanged`, which replay folds.
+`round_inputs::resolve_system_prompt` takes a pinned prompt ahead of the
+resolver and the agent's, and `Inherited::of` copies it, so an auto
+compaction or a fork of a pinned session keeps it.
+
 **Single-shot ops — `InMsg::Oneshot` (`session/ops.rs`, #324,
 [ADR-0082](../../adr/archive/0082-single-shot-session-ops-and-persisted-compaction.md)).**
 Separate from the [turn loop](turn-loop.md): `run_oneshot` never streams tool calls and

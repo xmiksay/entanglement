@@ -192,6 +192,24 @@ pub enum InMsg {
         #[serde(default)]
         args: serde_json::Value,
     },
+    /// The host's typed compaction (#1047, ADR-0274): `Oneshot`'s
+    /// `"compact"`, plus a `system_prompt` the successor runs on instead of
+    /// the source's. The summary is made under the source's own prompt; the
+    /// successor announces its prompt with [`OutEvent::SystemPromptChanged`],
+    /// which pins it for every later round and replay. `None` keeps the
+    /// source's. Success is the source's `Compacted` then the successor's
+    /// `SessionStarted { predecessor }`; a failure is an `Error` + `Done` on
+    /// `session`, which stays live and unchanged. Deferred while a turn is
+    /// live. Trusted-only: a system prompt is authority.
+    Compact {
+        session: SessionId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        system_prompt: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        instructions: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kept: Option<u32>,
+    },
     /// Revert the file edits this session and its spawn sub-tree made after
     /// user turn `to_turn` (#731, ADR-0212; 1-based, `Some(0)` = all, `None`
     /// = undo the latest turn with edits). Core does no file I/O: it calls

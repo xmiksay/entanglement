@@ -138,12 +138,12 @@ extension `skutter::protocol` on a `CodingBus`, never engine variants (#939,
 
 ```
 InMsg    : Prompt | Approve | Reject | ToolResult | AnswerQuestion | Stop
-          | SetMode | SetModel | SetGeneration | SetSessionMeta | Oneshot | Spawn
+          | SetMode | SetModel | SetGeneration | SetSessionMeta | Oneshot | Compact | Spawn
           | ListSessions | ListQuestions | ListOperations | ListPending | CloseSession
           | RevertFiles | ForkSession | SetWorkdir | HibernateSession | Resume (internal, not serialized)
 OutEvent : SessionStarted | SessionEnded | SessionHibernated | SessionList | QuestionList | OperationList | PendingList
           | Status | AgentChanged | ModeChanged | ModelChanged | GenerationChanged | SessionMetaChanged
-          | WorkdirChanged | ParentChanged | Throttle
+          | WorkdirChanged | SystemPromptChanged | ParentChanged | Throttle
           | PersistenceDegraded | PersistenceRecovered
           | Plan | TextDelta | ReasoningDelta | ToolCallDelta | ToolCall | ToolRequest | ApprovalResolved
           | ToolExec | UserQuestion | ToolOutput | TaskList | Usage | Error | Done | Compacted | FileChange | PlanChanged
@@ -190,7 +190,10 @@ doc, never here**:
   background script then grades and grants as the successor); `/fork` is
   the non-compacting copy; a lineage is linear — a compacted-away session is
   not resumable
-  ([ADR-0243](../docs/adr/archive/0243-running-script-reads-mode-and-overlay-epochs.md))
+  ([ADR-0243](../docs/adr/archive/0243-running-script-reads-mode-and-overlay-epochs.md));
+  a host's trusted `Compact` may start the successor on a new system prompt,
+  pinned in its log and winning over the resolver
+  ([ADR-0274](../docs/adr/0274-host-compaction-with-a-successor-prompt.md))
   ([engine](../docs/architecture/engine.md), [ADR-0205](../docs/adr/archive/0205-every-compaction-forks-a-successor-session.md)/[ADR-0223](../docs/adr/archive/0223-non-compacting-session-fork.md)/[ADR-0234](../docs/adr/archive/0234-live-sub-agents-survive-compaction.md)/[ADR-0241](../docs/adr/archive/0241-background-script-follows-compaction.md)).
 - **Session lifecycle** — hibernate is eviction, not termination; `Stop`
   cancels the turn, never the session; idle TTL, unknown-session policy, tenant-prefixed ids; a resumed sub-agent

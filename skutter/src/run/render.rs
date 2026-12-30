@@ -54,6 +54,9 @@ pub(crate) fn render_text<W: Write>(
         OutEvent::PendingList { .. } => {}
         // A policy refresh (#1045) is an audit record: a digest, nothing to show.
         OutEvent::PolicyChanged { .. } => {}
+        // A host-pinned prompt (#1047) comes only from a trusted `Compact`,
+        // which skutter never sends; the prompt text is not for display.
+        OutEvent::SystemPromptChanged { .. } => {}
         OutEvent::Status { state, .. } => match state {
             AgentState::Thinking => writeln!(out, "… thinking")?,
             AgentState::Working => writeln!(out, "… working")?,

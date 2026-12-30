@@ -1,8 +1,6 @@
-//! Outbound events: the [`OutEvent`] wire enum — the engine protocol only; a
-//! head's own replies (e.g. `skutter`'s MCP admin and history, #939) live in
-//! that head. Its small companion types live in `parts.rs`; the
-//! `session`/`seq` accessors in `accessors.rs`. Each variant's full contract
-//! is in `docs/architecture/protocol/messages.md`.
+//! Outbound events: the [`OutEvent`] wire enum — the engine protocol only (a
+//! head's own replies live in that head, #939); companions in `parts.rs`,
+//! accessors in `accessors.rs`, contracts in `docs/architecture/protocol/messages.md`.
 
 use entanglement_provider::{ContentPart, GenerationParams, Message, UserId};
 use serde::{Deserialize, Serialize};
@@ -109,6 +107,12 @@ pub enum OutEvent {
     /// The session's validated absolute working directory (#764, ADR-0224),
     /// in reply to [`InMsg::SetWorkdir`] and at start/resume.
     WorkdirChanged { session: SessionId, dir: String },
+    /// The session's host-pinned system prompt (#1047, ADR-0274), at a fresh
+    /// start only; replay restores it, so it wins over every resolver.
+    SystemPromptChanged {
+        session: SessionId,
+        system_prompt: String,
+    },
     /// The session moved under a new spawn `parent` — its parent compacted
     /// and the live sub-agent follows the successor (ADR-0234).
     ParentChanged {
@@ -213,9 +217,8 @@ pub enum OutEvent {
         request_id: String,
         outcome: ApprovalOutcome,
     },
-    /// Core asks the runtime to execute a cleared tool call; the runtime
-    /// replies with [`InMsg::ToolResult`]. Only `ToolExec` drives execution,
-    /// so a denied tool never runs (ADR-0006/0010).
+    /// Core asks the runtime to run a cleared tool call, answered by
+    /// [`InMsg::ToolResult`]; only this drives execution (ADR-0006/0010).
     ToolExec {
         session: SessionId,
         seq: u64,
@@ -232,9 +235,8 @@ pub enum OutEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         workdir: Option<String>,
     },
-    /// One `ask_user` call's questions (#488); a head answers once with
-    /// [`InMsg::AnswerQuestion`]. `questions` flattens onto the wire so a
-    /// legacy single-question log still deserializes.
+    /// One `ask_user` call's questions (#488), answered once by
+    /// [`InMsg::AnswerQuestion`]; flattened so legacy logs deserialize.
     UserQuestion {
         session: SessionId,
         seq: u64,
@@ -242,9 +244,8 @@ pub enum OutEvent {
         #[serde(flatten)]
         questions: Questions,
     },
-    /// Result of an executed, denied or built-in tool: `output` is display
-    /// text, `content` the multimodal result for faithful replay (#221); the
-    /// rest mirrors [`InMsg::ToolResult`]'s side channel (ADR-0176/0186).
+    /// A tool's result: `output` display text, `content` the multimodal replay
+    /// result (#221), the rest [`InMsg::ToolResult`]'s side channel (ADR-0176/0186).
     ToolOutput {
         session: SessionId,
         seq: u64,
@@ -290,10 +291,9 @@ pub enum OutEvent {
     },
     /// Turn finished cleanly. Heads waiting on a one-shot turn exit on this.
     Done { session: SessionId, seq: u64 },
-    /// This session was compacted into a successor and is retired (ADR-0205:
-    /// every compaction forks; replay folds nothing). `auto`/`mode` name the
-    /// path — manual `/compact`, overflow auto-summary, or the prune-only
-    /// fallback; `kept` trailing messages ride verbatim in `summary` (#397).
+    /// Compacted into a successor and retired (ADR-0205; replay folds nothing).
+    /// `auto`/`mode` name the path (manual, overflow summary, prune fallback);
+    /// `kept` trailing messages ride verbatim in `summary` (#397).
     Compacted {
         session: SessionId,
         seq: u64,

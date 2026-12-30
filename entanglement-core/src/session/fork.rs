@@ -52,6 +52,9 @@ pub(crate) struct Inherited {
     pub(crate) generation: Option<GenerationParams>,
     /// The source's working directory (#764), already validated.
     pub(crate) workdir: Option<String>,
+    /// The system prompt the session starts pinned to (#1047, ADR-0274): the
+    /// source's own pin, or the one a host `Compact` asked for.
+    pub(crate) system_prompt: Option<String>,
     /// A user fork's verbatim history (#786); `None` for a compaction
     /// successor, whose history is its seed prompt.
     pub(crate) seed: Option<ForkSeed>,
@@ -89,6 +92,13 @@ pub(crate) struct PendingFork {
 }
 
 impl PendingFork {
+    /// Start the successor on `prompt` instead of the source's (#1047).
+    pub(crate) fn pin_system_prompt(&mut self, prompt: String) {
+        if let Some(inherit) = self.spawn.inherit.as_mut() {
+            inherit.system_prompt = Some(prompt);
+        }
+    }
+
     /// Send `Spawn` then `CloseSession`, off-task. Ordering between the two is
     /// preserved (one task, two sequential sends); ordering against the
     /// supervisor's other work is not needed — the successor is a fresh id

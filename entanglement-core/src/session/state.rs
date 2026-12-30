@@ -67,6 +67,14 @@ pub struct Session {
     /// [`WorkdirChanged`][crate::protocol::OutEvent::WorkdirChanged]
     /// records (last write wins).
     pub workdir: Option<String>,
+    /// The host-pinned system prompt (#1047, ADR-0274): when set it is the
+    /// session's base prompt, winning over the `system_prompt_resolver` and
+    /// the agent's own. Set only at a fresh start (a host `Compact`'s
+    /// successor, or inherited by a successor or fork of a pinned session),
+    /// announced as [`SystemPromptChanged`][crate::protocol::OutEvent::SystemPromptChanged]
+    /// and reconstructed on replay from it — so the log, not the resolver,
+    /// decides what a resumed session runs on.
+    pub system_prompt: Option<String>,
     /// Effective model id when the user switched model/provider mid-session
     /// (#218), overriding the agent's pinned [`Agent::model`] on every
     /// request and in pricing. `None` keeps the agent's model (the startup
@@ -189,6 +197,7 @@ impl Session {
             mode: DEFAULT_MODE.to_string(),
             mode_transition_from: None,
             workdir: None,
+            system_prompt: None,
             model: None,
             provider: None,
             bound: None,

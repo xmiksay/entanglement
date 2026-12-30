@@ -150,6 +150,16 @@ pub(super) fn msg_to_cmd(msg: InMsg) -> Option<SessionCmd> {
             ..
         } => SessionCmd::SetSessionMeta(name, action, if_unset),
         InMsg::Oneshot { op, args, .. } => SessionCmd::Oneshot(op, args),
+        InMsg::Compact {
+            system_prompt,
+            instructions,
+            kept,
+            ..
+        } => SessionCmd::Compact(crate::session::CompactRequest {
+            instructions,
+            kept: kept.unwrap_or(0) as usize,
+            system_prompt,
+        }),
         InMsg::RevertFiles { to_turn, .. } => SessionCmd::RevertFiles(to_turn),
         InMsg::ForkSession { at_turn, .. } => SessionCmd::Fork(at_turn),
         // Already validated (and `dir` made absolute) by the supervisor.

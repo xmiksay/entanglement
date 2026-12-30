@@ -201,6 +201,18 @@ when it has not launched it itself (a resumed sub-agent, or a child your head
 spawned directly with `InMsg::Spawn { parent }`), it registers it so the
 parent's `poll`, `agent_send` and `ListOperations` reach it.
 
+**A compaction onto a new system prompt** (#1047,
+[ADR-0274](../adr/0274-host-compaction-with-a-successor-prompt.md)). To let
+a user switch a chat's agent (and so its prompt) mid-chat, send the trusted
+`InMsg::Compact { session, system_prompt: Some(new), .. }` over `Holly::send`.
+The summary runs under the old prompt; the successor's first record after
+its `SessionStarted { predecessor }` is `SystemPromptChanged`, which your sink
+persists with the successor's own log — a resume runs on it, and it wins over
+your `system_prompt_resolver`, so keep no "pending successor prompt" of your
+own. A failure is `Error` + `Done` on the source, which stays live on its old
+prompt: retry or roll your UI back. Only one compaction of a session can win
+(a lineage is linear); a `Compact` sent while a turn runs waits for it.
+
 **The loader is reachable from the wire.** `Prompt`, `SetModel` and the other
 covered frames are wire-allowed, so a client relayed via `send_from_wire`
 triggers your `load` for **any** id it names — one loader task per distinct

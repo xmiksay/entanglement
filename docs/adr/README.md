@@ -19,7 +19,7 @@ decision is verified in practice (adoption or live runs), then `Accepted`.
 ## Format
 
 File `NNNN-kebab-case-title.md`, numbered after the archive (the next is
-`0274`), so `ADR-NNNN` stays unambiguous:
+`0275`), so `ADR-NNNN` stays unambiguous:
 
 ```
 # NNNN. Title
@@ -39,10 +39,10 @@ One line per ADR.
 | # | Title | Status |
 | --- | --- | --- |
 | [0250](0250-crate-layering-and-the-library-boundary.md) | Crate layering and the library boundary | Proposed |
-| [0251](0251-session-multiplexed-wire-protocol.md) | Session-multiplexed wire protocol and the trust split | Proposed |
+| [0251](0251-session-multiplexed-wire-protocol.md) | Session-multiplexed wire protocol and the trust split | Proposed — Amended by ADR-0274 |
 | [0252](0252-deterministic-turn-loop.md) | A deterministic turn loop with tool execution as a protocol round-trip | Proposed |
 | [0253](0253-session-lifecycle-and-persistence.md) | Session lifecycle and event-sourced persistence | Proposed |
-| [0254](0254-compaction-forks-a-successor.md) | Every compaction forks a successor the engine creates | Proposed |
+| [0254](0254-compaction-forks-a-successor.md) | Every compaction forks a successor the engine creates | Proposed — Amended by ADR-0274 |
 | [0255](0255-provider-layer-owns-llm-communication.md) | The provider layer owns all communication with LLM APIs | Proposed |
 | [0256](0256-one-advertised-tool-surface.md) | One advertised tool surface; hundreds of tools behind skills | Proposed |
 | [0257](0257-permission-modes-and-one-precedence.md) | Permission modes, one precedence, and resolver seams | Proposed — Amended by ADR-0267, ADR-0273 |
@@ -62,6 +62,7 @@ One line per ADR.
 | [0271](0271-named-script-libraries.md) | Named script libraries replace the `skill::` namespace | Proposed — Amended by ADR-0272 |
 | [0272](0272-embedder-script-bindings.md) | Embedder script bindings: typed Rust functions graded at the seam | Proposed |
 | [0273](0273-read-graded-script-launch-and-model-only-repeat.md) | Read-graded script launches in read-only modes; only the model's repeat escalates | Proposed |
+| [0274](0274-host-compaction-with-a-successor-prompt.md) | A host compaction can start its successor on a new system prompt | Proposed |
 
 ## Archive
 

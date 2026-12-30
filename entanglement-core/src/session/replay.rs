@@ -229,6 +229,9 @@ impl Session {
                 // `Prompt`).
                 OutEvent::ModeChanged { mode, .. } => session.mode = mode.clone(),
                 OutEvent::WorkdirChanged { dir, .. } => session.workdir = Some(dir.clone()),
+                OutEvent::SystemPromptChanged { system_prompt, .. } => {
+                    session.system_prompt = Some(system_prompt.clone());
+                }
                 OutEvent::ParentChanged { parent, .. } => session.parent = Some(parent.clone()),
                 // Re-bind a resumed session to the model it was switched to
                 // (#218) so the continued turn runs under the same provider/model

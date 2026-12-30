@@ -29,13 +29,14 @@ pub(crate) struct ForkSeed {
 
 impl Inherited {
     /// Everything a session hands a session continuing from it: its live
-    /// backend, generation and workdir (#768/#764). `seed` is the
+    /// backend, generation, workdir and pinned prompt (#768/#764/#1047). `seed` is the
     /// caller's: only a user fork carries history this way.
     pub(crate) fn of(s: &Session) -> Self {
         Self {
             model: s.live_binding(),
             generation: s.generation,
             workdir: s.workdir.clone(),
+            system_prompt: s.system_prompt.clone(),
             seed: None,
         }
     }

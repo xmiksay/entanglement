@@ -65,6 +65,11 @@ pub(super) fn resolve_specs(cfg: &EngineConfig, session: &SessionId, s: &Session
 /// be a remote fetch, so a round calls this exactly once — compaction reuses
 /// the round's value rather than resolving again.
 ///
+/// A host-pinned [`Session::system_prompt`] (#1047, ADR-0274) wins over both:
+/// the host chose it for this session, and the log restores it on replay —
+/// a resolver consulted instead could hand a resumed successor a prompt it
+/// never ran on.
+///
 /// [`EngineConfig::modes_preamble`] (ADR-0207 §9), when set, is appended
 /// after the resolved base prompt. It describes what modes exist — the
 /// runtime's mode table, never core's to author — and stays **static** across
@@ -77,11 +82,12 @@ pub(super) fn resolve_system_prompt(
     session: &SessionId,
     s: &Session,
 ) -> String {
-    let base = cfg
-        .system_prompt_resolver
-        .as_ref()
-        .and_then(|resolve| resolve(session, &s.agent))
-        .unwrap_or_else(|| s.agent.system_prompt.clone());
+    let base = s.system_prompt.clone().unwrap_or_else(|| {
+        cfg.system_prompt_resolver
+            .as_ref()
+            .and_then(|resolve| resolve(session, &s.agent))
+            .unwrap_or_else(|| s.agent.system_prompt.clone())
+    });
     match cfg.modes_preamble.as_deref() {
         Some(preamble) if !preamble.is_empty() => format!("{base}\n\n{preamble}"),
         _ => base,

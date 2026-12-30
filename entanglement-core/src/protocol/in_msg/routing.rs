@@ -25,6 +25,7 @@ impl InMsg {
             | InMsg::SetGeneration { session, .. }
             | InMsg::SetSessionMeta { session, .. }
             | InMsg::Oneshot { session, .. }
+            | InMsg::Compact { session, .. }
             | InMsg::RevertFiles { session, .. }
             | InMsg::ForkSession { session, .. }
             | InMsg::SetWorkdir { session, .. }
@@ -73,6 +74,9 @@ impl InMsg {
     /// - [`SetWorkdir`][InMsg::SetWorkdir] (#764, ADR-0224): its `approve`
     ///   records an escape-root grant (ADR-0109), which only the user's own
     ///   trusted head may give.
+    /// - [`Compact`][InMsg::Compact] (#1047, ADR-0274): its `system_prompt`
+    ///   replaces the successor's whole instruction set — a wire head keeps
+    ///   `Oneshot { op: "compact" }`, which never reads one.
     ///
     /// [`ListQuestions`][InMsg::ListQuestions] (#515) is wire-allowed: it is a
     /// read-only snapshot query, exactly like `ListSessions`. [`ListOperations`][InMsg::ListOperations]
@@ -114,7 +118,8 @@ impl InMsg {
             | InMsg::SetMode { .. }
             | InMsg::RevertFiles { .. }
             | InMsg::ForkSession { .. }
-            | InMsg::SetWorkdir { .. } => false,
+            | InMsg::SetWorkdir { .. }
+            | InMsg::Compact { .. } => false,
         }
     }
 
@@ -139,6 +144,7 @@ impl InMsg {
             InMsg::SetGeneration { .. } => "set_generation",
             InMsg::SetSessionMeta { .. } => "set_session_meta",
             InMsg::Oneshot { .. } => "oneshot",
+            InMsg::Compact { .. } => "compact",
             InMsg::RevertFiles { .. } => "revert_files",
             InMsg::ForkSession { .. } => "fork_session",
             InMsg::SetWorkdir { .. } => "set_workdir",

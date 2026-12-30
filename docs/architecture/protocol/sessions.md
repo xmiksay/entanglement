@@ -24,7 +24,9 @@ it rewrites and deletes files in the user's working tree from the session's
 backups), `ForkSession` (#786, [ADR-0223](../../adr/archive/0223-non-compacting-session-fork.md):
 it mints a session, so it stays a trusted head's call like `Spawn`), `SetWorkdir` (#764,
 [ADR-0224](../../adr/archive/0224-session-working-directory.md): its `approve` records an
-escape-root grant). A refused frame is `WireError::Privileged`. The MCP
+escape-root grant), `Compact` (#1047, [ADR-0274](../../adr/0274-host-compaction-with-a-successor-prompt.md):
+its `system_prompt` replaces the successor's whole instruction set; a wire
+head keeps `Oneshot { op: "compact" }`, whose args never carry one). A refused frame is `WireError::Privileged`. The MCP
 admin frames left the engine protocol for `skutter`'s coding extension
 (#939); its wire heads apply the same split to them — `McpAdd`/`McpRemove`/
 `McpAuth` trusted-only ([ADR-0124](../../adr/archive/0124-wire-refused-mcp-mutation-and-stdio-key-scrub.md),
@@ -252,6 +254,20 @@ successor and announces each with `ParentChanged{session,parent}`, so the close
 cascade ends only the source. A sub-agent's own successor starts under that
 sub-agent's parent (`SessionStarted{parent: Some(p), predecessor: Some(source),
 root: false}`), so it needs no extra event. `/fork` moves nothing.
+
+**The host's typed compaction — `InMsg::Compact`** (#1047,
+[ADR-0274](../../adr/0274-host-compaction-with-a-successor-prompt.md)). The
+same op as `Oneshot`'s `"compact"` (typed `instructions`/`kept`), plus an
+optional `system_prompt` the successor runs on. The summary request is made
+under the source's own prompt; the successor's `Spawn` carries the new one
+in-process and the successor announces it, at its fresh start only, as
+`SystemPromptChanged{session,system_prompt}` — the record its log keeps, so a
+replay or resume runs on it with no resolver state. A pinned prompt wins over
+`system_prompt_resolver` and the agent's own (`modes_preamble` is still
+appended), and is carried on by every later successor or `/fork` of the
+session. Failure is the ordinary `Error` + `Done` on the source, which stays
+live on its own prompt — the host retries or rolls back; nothing is left
+pending anywhere. Trusted-only (admittable with `WirePolicy::allow("compact")`).
 
 `kept` (#397, ADR-0102) is how many trailing messages ride verbatim inside
 `summary` rather than being paraphrased — clamped to the nearest safe turn

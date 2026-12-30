@@ -434,6 +434,32 @@ fn oneshot_roundtrips_defaults_args_and_is_wire_allowed() {
     );
 }
 
+/// #1047, ADR-0274: `Compact` carries a system prompt, so it is
+/// trusted-only; every field but `session` may be omitted on the wire.
+#[test]
+fn compact_roundtrips_and_is_wire_refused() {
+    let msg = InMsg::Compact {
+        session: SessionId::new("s1"),
+        system_prompt: Some("You are the reviewer.".into()),
+        instructions: None,
+        kept: Some(2),
+    };
+    let json = serde_json::to_string(&msg).unwrap();
+    assert_eq!(serde_json::from_str::<InMsg>(&json).unwrap(), msg);
+    assert!(!msg.wire_allowed());
+    assert_eq!(msg.session(), Some(&SessionId::new("s1")));
+    assert_eq!(msg.variant_name(), "compact");
+    assert_eq!(
+        serde_json::from_str::<InMsg>(r#"{"kind":"compact","session":"s1"}"#).unwrap(),
+        InMsg::Compact {
+            session: SessionId::new("s1"),
+            system_prompt: None,
+            instructions: None,
+            kept: None,
+        }
+    );
+}
+
 /// #731, ADR-0212: `RevertFiles` writes to disk, so it is trusted-only; an
 /// omitted `to_turn` is the "undo" form.
 #[test]

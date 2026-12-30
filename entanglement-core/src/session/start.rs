@@ -254,6 +254,16 @@ pub(super) fn start_session(
             generation,
         });
     }
+    // A pinned prompt (#1047, ADR-0274): a host `Compact`'s, or one a
+    // successor/fork carries on from its pinned source. Announced only here,
+    // at the fresh start — the log keeps it, so a resume replays it.
+    if let Some(prompt) = inherited.as_mut().and_then(|i| i.system_prompt.take()) {
+        s.system_prompt = Some(prompt.clone());
+        let _ = events.send(OutEvent::SystemPromptChanged {
+            session: session.clone(),
+            system_prompt: prompt,
+        });
+    }
     // A user fork's verbatim history (#786), announced after the hand-over
     // above so the fork's log carries it ahead of anything it does next.
     if let Some(seed) = fork_seed {

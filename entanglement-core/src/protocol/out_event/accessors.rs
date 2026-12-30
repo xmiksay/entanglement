@@ -15,6 +15,7 @@ impl OutEvent {
             | OutEvent::AgentChanged { session, .. }
             | OutEvent::ModeChanged { session, .. }
             | OutEvent::WorkdirChanged { session, .. }
+            | OutEvent::SystemPromptChanged { session, .. }
             | OutEvent::ParentChanged { session, .. }
             | OutEvent::ModelChanged { session, .. }
             | OutEvent::GenerationChanged { session, .. }
@@ -60,7 +61,7 @@ impl OutEvent {
     /// (`SessionStarted`, `SessionEnded`, `SessionList`, `QuestionList`,
     /// `OperationList`, `PendingList`, `Status`, `AgentChanged`, `ModelChanged`,
     /// `GenerationChanged`, `SessionMetaChanged`, `ModeChanged`, `WorkdirChanged`,
-    /// `ParentChanged`). Returning `Option`
+    /// `SystemPromptChanged`, `ParentChanged`). Returning `Option`
     /// instead of a fake `0`
     /// (#160, ADR-0072) lets a head tell "seq 0" apart from "no seq" — the
     /// supervisor-shed `Error` sentinel (seq `0`) is a real `Some(0)`, distinct
@@ -81,6 +82,7 @@ impl OutEvent {
             | OutEvent::AgentChanged { .. }
             | OutEvent::ModeChanged { .. }
             | OutEvent::WorkdirChanged { .. }
+            | OutEvent::SystemPromptChanged { .. }
             | OutEvent::ParentChanged { .. }
             | OutEvent::ModelChanged { .. }
             | OutEvent::GenerationChanged { .. }

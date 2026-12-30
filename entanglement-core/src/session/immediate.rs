@@ -108,6 +108,7 @@ pub(super) fn apply_or_stash_mid_stream(
         | SessionCmd::SetModel(..)
         | SessionCmd::SetGeneration(_)
         | SessionCmd::Oneshot(..)
+        | SessionCmd::Compact(_)
         | SessionCmd::RevertFiles(_)
         | SessionCmd::Fork(_)
         | SessionCmd::SetWorkdir(_) => stash_or_reject(stash, cmd, session, events, seq),

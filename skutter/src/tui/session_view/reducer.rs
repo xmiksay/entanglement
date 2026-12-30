@@ -142,6 +142,9 @@ impl SessionView {
                 self.workdir = Some(dir);
                 true
             }
+            // A host-pinned prompt (#1047): skutter never pins one, and the
+            // prompt text is not view state.
+            OutEvent::SystemPromptChanged { .. } => false,
             // Re-nested under the compaction successor of its old parent
             // (ADR-0234): the sidebar tree reads `parent()`.
             OutEvent::ParentChanged { parent, .. } => {

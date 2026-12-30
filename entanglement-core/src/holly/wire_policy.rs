@@ -17,6 +17,7 @@ const OPT_IN: &[&str] = &[
     "revert_files",
     "fork_session",
     "set_workdir",
+    "compact",
 ];
 
 /// Which [`InMsg`] variants [`Holly::send_from_wire`][super::Holly::send_from_wire]
@@ -102,6 +103,12 @@ mod tests {
                 session: s.clone(),
                 dir: "sub".into(),
                 approve: None,
+            },
+            InMsg::Compact {
+                session: s.clone(),
+                system_prompt: Some("You are the new agent.".into()),
+                instructions: None,
+                kept: None,
             },
         ]
     }

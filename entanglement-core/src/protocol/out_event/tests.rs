@@ -521,6 +521,26 @@ fn files_reverted_roundtrips_with_seq_and_compact_empty_lists() {
     );
 }
 
+/// #1047 (ADR-0274): `SystemPromptChanged` is a seq-less, persisted state
+/// event.
+#[test]
+fn system_prompt_changed_roundtrips_without_a_seq() {
+    let ev = OutEvent::SystemPromptChanged {
+        session: SessionId::new("s1"),
+        system_prompt: "You are the reviewer.".into(),
+    };
+    let json = serde_json::to_string(&ev).unwrap();
+    assert_eq!(
+        json,
+        r#"{"kind":"system_prompt_changed","session":"s1","system_prompt":"You are the reviewer."}"#
+    );
+    assert_eq!(serde_json::from_str::<OutEvent>(&json).unwrap(), ev);
+    assert_eq!(
+        (ev.seq(), ev.session(), ev.is_live_only()),
+        (None, Some(&SessionId::new("s1")), false)
+    );
+}
+
 /// #764 (ADR-0224): `WorkdirChanged` is a point-in-time state event, and a
 /// `ToolExec` from a session that never set a workdir is byte-identical to
 /// the pre-#764 shape.

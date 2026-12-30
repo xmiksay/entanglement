@@ -97,6 +97,8 @@ pub(crate) enum SessionCmd {
     SetSessionMeta(Option<String>, Option<String>, bool),
     /// Single out-of-band LLM op (`op`, `args`, #324) — `"compact"` today.
     Oneshot(String, serde_json::Value),
+    /// The host's typed compaction (#1047, ADR-0274), deferred like `Oneshot`.
+    Compact(super::ops::CompactRequest),
     /// Revert tracked file edits after a turn (#731, ADR-0212) through
     /// `EngineConfig::file_reverter`. Deferred mid-turn like
     /// `SetModel`: a revert must not race the turn's own tool writes.

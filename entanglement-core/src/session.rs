@@ -58,6 +58,7 @@ pub use turn_state::TurnState;
 use cmd::{cap_meta_field, stash_or_reject};
 use fork::Forked;
 pub(crate) use fork::{ForkFrame, Inherited};
+pub(crate) use ops::CompactRequest;
 use predecessor::Final;
 pub(crate) use predecessor::{collect_tail, Ending, ExitSignal, Records};
 
@@ -70,7 +71,7 @@ use crate::protocol::{OutEvent, SessionId};
 use crate::EngineConfig;
 
 use emit::{emit_tool_output, reoffer_pending, Caller};
-use ops::run_oneshot;
+use ops::{run_compact, run_oneshot};
 use start::start_session;
 pub(crate) use start::SessionStart;
 use turn::drive_turn;
@@ -224,13 +225,14 @@ pub(crate) async fn session_loop(
             ) => {
                 let _ = immediate::try_apply(cmd, immediate::fields!(s), &session, &events);
             }
-            // A deferrable command (`SetModel`/`SetGeneration`/`Oneshot`/
+            // A deferrable command (`SetModel`/`SetGeneration`/`Oneshot`/`Compact`/
             // `RevertFiles`/`Fork`/`SetWorkdir`) arriving during a live turn
             // is stashed and replays once the turn ends (stash replay).
             Some(
                 cmd @ (SessionCmd::SetModel(..)
                 | SessionCmd::SetGeneration(_)
                 | SessionCmd::Oneshot(..)
+                | SessionCmd::Compact(_)
                 | SessionCmd::RevertFiles(_)
                 | SessionCmd::Fork(_)
                 | SessionCmd::SetWorkdir(_)),
@@ -254,6 +256,9 @@ pub(crate) async fn session_loop(
             Some(SessionCmd::Oneshot(op, args)) => {
                 forked =
                     run_oneshot(&session, &mut s, &events, &cfg, op, args).await == Forked::Yes;
+            }
+            Some(SessionCmd::Compact(request)) => {
+                forked = run_compact(&session, &mut s, &events, &cfg, request).await == Forked::Yes;
             }
             Some(SessionCmd::RevertFiles(to_turn)) => {
                 revert::revert_files(&mut s, &session, &events, &cfg, to_turn).await;
