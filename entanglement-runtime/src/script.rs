@@ -89,11 +89,14 @@ mod formats;
 pub(crate) mod nesting;
 // Foreground runs a hibernate or restart cut off.
 mod interrupted;
+// The scripting guide skill as data (#1022).
+mod guide;
 
 pub(crate) use claims::Claims;
 pub(crate) use clock::RunClock;
 pub(crate) use context::LIBRARY_MODULES;
 pub(crate) use embedder::{bind, bindable, Bound};
+pub use guide::{guide_skill, ScriptGuide, GUIDE_SKILL};
 pub(crate) use interrupted::{Interrupted, INTERRUPTED};
 pub use spec::script_spec;
 

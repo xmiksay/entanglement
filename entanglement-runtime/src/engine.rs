@@ -24,7 +24,7 @@ use crate::session_policy::SessionPolicies;
 use crate::tool_advertising::surface::{build_surface, tool_spec_resolver, SurfaceSources};
 use crate::tool_advertising::{AdvertisingState, SharedAdvertisingState};
 use crate::tool_runner::{DiscoverySurface, ToolExecutorBuilder};
-use crate::{mode, subagent, system_prompt_mode, SharedRegistry};
+use crate::{mode, system_prompt_mode, SharedRegistry};
 
 mod setters;
 #[cfg(test)]
@@ -153,6 +153,25 @@ impl EngineBuilder {
         self.executor.script_enabled()
     }
 
+    /// Advertise `list_skills` under `text` instead of the runtime's
+    /// neutral default — one engine-wide text, so every session's surface
+    /// stays identical (#1022). Default: the runtime's text.
+    pub fn list_skills_description(mut self, text: impl Into<String>) -> Self {
+        self.executor = self.executor.list_skills_description(text);
+        self
+    }
+
+    /// Advertise the `load_skill` the executor serves (with a
+    /// [`Self::skill_resolver`] or [`Self::session_policy`]) under `text`
+    /// — engine-wide, like [`Self::list_skills_description`]; a registered
+    /// [`LoadSkillTool`](crate::skills::LoadSkillTool) takes its own
+    /// `with_description`, and `build` warns when this text would reach no
+    /// served one. Default: the runtime's neutral text.
+    pub fn load_skill_description(mut self, text: impl Into<String>) -> Self {
+        self.executor = self.executor.load_skill_description(text);
+        self
+    }
+
     /// Validate the configuration and start the engine, the executor and
     /// the persistence tap. Both subscribe before this returns, so nothing
     /// sent afterwards is missed. Must run inside a Tokio runtime.
@@ -192,29 +211,23 @@ impl EngineBuilder {
             .clone();
         config.validate()?;
         // The executor's own routes, advertised from here because the
-        // registry never holds them: `agent`/`agent_send`, and `load_skill`
-        // when a skill resolver makes the executor serve it (ADR-0266) — the
+        // registry never holds them: `agent`/`agent_send`, `load_skill`
+        // when a skill resolver makes the executor serve it (ADR-0266) and
+        // `list_skills` under an overridden description (#1022) — the
         // caller's registry is shared and never written. They beat a
         // registered tool of the same name on the surface, as at dispatch.
         // This `load_skill` instance only yields the spec: the executor's own is
         // private to its spawn, and the schema is deterministic, so the
         // advertised and the validated specs match.
-        let mut routes = subagent::agent_specs();
-        routes.extend(
-            executor
-                .session_skills()
-                .served_load_skill(script)
-                .map(|t| crate::tools::spec_of(t.as_ref())),
-        );
-        if !script
-            && !routes
-                .iter()
-                .any(|s| s.name == crate::tool_names::LOAD_SKILL_TOOL)
-            && load_skill_names_script(&tools.read().unwrap_or_else(PoisonError::into_inner))
-        {
+        let routes = executor.route_specs();
+        let served_load_skill = routes
+            .iter()
+            .any(|s| s.name == crate::tool_names::LOAD_SKILL_TOOL);
+        if executor.session_skills().load_skill_overridden() && !served_load_skill {
             tracing::warn!(
-                "Engine::builder: the script tool is off, but the registered load_skill still \
-                 names it — build it with LoadSkillTool::script(false)"
+                "Engine::builder: load_skill_description applies to the load_skill the \
+                 executor serves (with a skill resolver or session policy); the registered \
+                 one keeps its own — build it with LoadSkillTool::with_description"
             );
         }
         // `request_mode` widens along this engine's ladder — an empty one
@@ -269,17 +282,6 @@ impl EngineBuilder {
             persistence,
         })
     }
-}
-
-/// Whether a registered `load_skill` names `script` — with the tool off,
-/// one the executor does not shadow advertises itself as is, so a
-/// [`crate::skills::LoadSkillTool`] left at its default `script(true)`
-/// would point at a tool that is not there (#1029). Its flag is private,
-/// so its description is what tells.
-fn load_skill_names_script(tools: &crate::ToolRegistry) -> bool {
-    tools
-        .get(crate::tool_names::LOAD_SKILL_TOOL)
-        .is_some_and(|t| t.description().contains("`script`"))
 }
 
 /// Why the engine-side mode knobs (`mode_ladder`, `modes_preamble`) disagree

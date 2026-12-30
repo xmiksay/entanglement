@@ -4,6 +4,8 @@
 
 use std::sync::Arc;
 
+use entanglement_core::ToolSpec;
+
 use super::ToolExecutorBuilder;
 use crate::mcp::McpScopes;
 use crate::session_policy::{SessionPolicies, SessionPolicyResolver};
@@ -37,6 +39,45 @@ impl ToolExecutorBuilder {
     pub fn skill_resolver(mut self, resolver: SkillResolver) -> Self {
         self.legacy_skills = Some(resolver);
         self.serve_session_skills()
+    }
+
+    /// Advertise `list_skills` under `text` instead of the runtime's
+    /// default — engine-wide, so every session's surface stays identical
+    /// (the tool, its schema and its listing are unchanged).
+    /// [`Self::route_specs`] carries it onto the surface. Default: the
+    /// runtime's neutral text.
+    pub fn list_skills_description(mut self, text: impl Into<String>) -> Self {
+        self.skills.set_list_skills_description(text.into());
+        self
+    }
+
+    /// Advertise the `load_skill` the executor serves (with a
+    /// [`Self::skill_resolver`] or [`Self::session_policy`]) under `text`
+    /// instead of the runtime's default — engine-wide, like
+    /// [`Self::list_skills_description`]. A `load_skill` the embedder
+    /// registers itself takes its text from
+    /// [`LoadSkillTool::with_description`](crate::skills::LoadSkillTool::with_description).
+    /// Default: the runtime's neutral text.
+    pub fn load_skill_description(mut self, text: impl Into<String>) -> Self {
+        self.skills.set_load_skill_description(text.into());
+        self
+    }
+
+    /// The executor's own route specs, advertised ahead of the registry:
+    /// `agent`/`agent_send`, the served `load_skill` (with a skill resolver
+    /// or session policy) and `list_skills` under an overridden
+    /// description. [`crate::Engine::builder`] advertises them; a custom
+    /// surface passes them as `build_surface`'s / `SurfaceSources`'
+    /// `agent_specs`.
+    pub fn route_specs(&self) -> Vec<ToolSpec> {
+        let mut routes = crate::subagent::agent_specs();
+        routes.extend(
+            self.skills
+                .served_load_skill(self.script)
+                .map(|t| crate::tools::spec_of(t.as_ref())),
+        );
+        routes.extend(self.skills.list_skills_spec(self.script));
+        routes
     }
 
     /// Session-keyed per-user MCP scopes (#684, ADR-0188): their resolver,

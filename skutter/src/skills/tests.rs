@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use super::discovery::{walk, BUILT_INS};
+use super::discovery::{walk, SCRIPT_ADDENDUM};
 use super::parse::parse_skill;
 use super::*;
 
@@ -23,18 +23,42 @@ fn write_skill(base: &Path, dir: &str, contents: &str) -> PathBuf {
     skill_dir
 }
 
+/// #1022: the built-in `script` skill is the runtime's guide for what
+/// skutter binds plus its own addendum, which keeps its documented place.
 #[test]
-fn built_ins_parse() {
-    // The embedded stock skills must parse — this is what lets
-    // `load_registry` treat their parse as infallible.
-    let mut reg = SkillRegistry::default();
-    for (file, contents) in BUILT_INS {
-        let s = parse(contents).unwrap_or_else(|e| panic!("{file}: {e}"));
-        reg.insert(s);
-    }
+fn the_script_built_in_is_the_runtime_guide_plus_the_addendum() {
+    let root = Path::new("/nonexistent-skill-root");
+    let reg = load_registry(root, &no_user(root)).unwrap();
     let script = reg.get("script").expect("script built-in");
+    assert_eq!(script, &script_guide());
     assert_eq!(script.root_dir, None);
-    assert!(script.body.contains("Rune"));
+    let body = &script.body;
+    for section in [
+        "## `http`",
+        "## `process`",
+        "## Host bindings",
+        "## Script libraries",
+    ] {
+        assert!(body.contains(section), "{section} missing");
+    }
+    assert!(
+        !body.contains("## Host namespaces"),
+        "skutter registers none"
+    );
+    let addendum = body
+        .find(SCRIPT_ADDENDUM.trim())
+        .expect("addendum verbatim");
+    assert!(body.find("## Script libraries").unwrap() < addendum);
+    assert!(addendum < body.find("## Background runs").unwrap());
+    for fact in [
+        "**Project root only**",
+        "takes **no options**",
+        "**`pub fn`**",
+        "`<fn>_with` variant",
+        "never split back out",
+    ] {
+        assert!(SCRIPT_ADDENDUM.contains(fact), "addendum lost: {fact}");
+    }
 }
 
 /// A minimal [`tracing::Subscriber`] that counts WARN-level events whose

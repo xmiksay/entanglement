@@ -37,6 +37,9 @@ struct ForeignSkillFrontmatter {
 /// `allowed_tools` key included, #920); lenient → `Ok(None)` after a `warn!`, so a foreign
 /// file entanglement doesn't own is skipped instead of bricking startup.
 pub(super) fn parse_raw(raw: &RawSkill) -> Result<Option<SkillMeta>> {
+    if let Some(built) = &raw.built {
+        return Ok(Some(built.clone()));
+    }
     match raw.strictness {
         Strictness::Strict => parse_skill(&raw.content, raw.root_dir.clone())
             .map(Some)

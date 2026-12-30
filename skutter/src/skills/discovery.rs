@@ -8,23 +8,37 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
-use super::{SkillLayer, SKILL_FILE};
+use super::{SkillLayer, SkillMeta, SKILL_FILE};
 use crate::layers::{Strictness, UserLayer};
 
-/// Embedded stock skills, parsed through the same loader as user/project files.
-/// `(filename, contents)` — the filename only feeds parse-error messages; the
-/// skill's identity is its frontmatter `name`.
-pub(super) const BUILT_INS: &[(&str, &str)] = &[("script.md", include_str!("script.md"))];
+/// skutter's own section of the scripting guide: its `fs`/`host::`/
+/// `process` modules (#1022).
+pub const SCRIPT_ADDENDUM: &str = include_str!("script_addendum.md");
 
-/// A discovered `SKILL.md` *before* parsing: which layer it came from (#186), a
-/// display label for its origin (`built-in (script.md)` or the file path), the
-/// pre-resolved `root_dir`, and the raw file content.
+/// The built-in `script` skill: the runtime's guide for what skutter binds
+/// — `http` (it always wires an `http_gate`), `process` over `bash`, its
+/// host tools' module bindings, MCP and skill libraries — plus
+/// [`SCRIPT_ADDENDUM`].
+pub fn script_guide() -> SkillMeta {
+    entanglement_runtime::script::ScriptGuide::new()
+        .http(true)
+        .process(true)
+        .tool_bindings(true)
+        .addendum(SCRIPT_ADDENDUM)
+        .skill()
+}
+
+/// A discovered skill *before* parsing: which layer it came from (#186), a
+/// display label for its origin (`built-in (script)` or the file path), the
+/// pre-resolved `root_dir`, and the raw file content — or, for a built-in,
+/// the skill itself.
 pub(super) struct RawSkill {
     pub(super) layer: SkillLayer,
     pub(super) strictness: Strictness,
     pub(super) source: String,
     pub(super) root_dir: Option<PathBuf>,
     pub(super) content: String,
+    pub(super) built: Option<SkillMeta>,
 }
 
 /// Enumerate every `SKILL.md` in precedence order — embedded built-ins, then the
@@ -33,18 +47,15 @@ pub(super) struct RawSkill {
 /// unreadable dir or file is an error. A missing explicit [`UserLayer::Dir`]
 /// is warned by [`crate::layers::load_layers`].
 pub(super) fn discover(root: &Path, user: &UserLayer) -> Result<Vec<RawSkill>> {
-    let built_ins: Vec<RawSkill> = BUILT_INS
-        .iter()
-        .map(|(file, contents)| RawSkill {
-            // Embedded built-ins are guarded by `built_ins_parse`, so a parse
-            // failure downstream is a build-time bug, not a runtime condition.
-            layer: SkillLayer::BuiltIn,
-            strictness: Strictness::Strict,
-            source: format!("built-in ({file})"),
-            root_dir: None,
-            content: (*contents).to_string(),
-        })
-        .collect();
+    let guide = script_guide();
+    let built_ins = vec![RawSkill {
+        layer: SkillLayer::BuiltIn,
+        strictness: Strictness::Strict,
+        source: format!("built-in ({})", guide.name),
+        root_dir: None,
+        content: String::new(),
+        built: Some(guide),
+    }];
     crate::layers::load_layers(root, "skills", user, built_ins, discover_dir)
 }
 
@@ -89,6 +100,7 @@ fn discover_dir(
             source: skill_md.display().to_string(),
             root_dir,
             content,
+            built: None,
         });
     }
     Ok(())

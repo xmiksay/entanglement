@@ -141,10 +141,25 @@ Script bindings (call <module>::<fn>(...).await from a script run; ...):
     kb::slug(title: string).await -> string (pure)
 ```
 
-The `script` tool spec itself never changes per session (prompt cache). To
-generate your own guide text — a skill describing your API — take
-`BindingSets::describe()` (serializable `BindingSetDoc`s) and
-`BindingFnDoc::signature()`.
+The `script` tool spec itself never changes per session (prompt cache).
+The long-form scripting guide is a skill the runtime ships as data — serve
+it, with your sets rendered in full and your own addendum:
+
+```rust,ignore
+use entanglement_runtime::script::ScriptGuide;
+let guide = ScriptGuide::for_tools(&tools.read().unwrap())
+    .http(true) // when you wire an `http_gate`
+    .binding_sets(sets.describe())
+    .addendum("## Our modules\n\n…")
+    .skill(); // `script::guide_skill(&guide)`: a `SkillMeta` named `script`
+registry.insert(guide); // or serve it per session from your skill resolver
+```
+
+Register it only while `script` is on; a same-named skill of yours
+overrides it. What it covers and in which order:
+[the scripting guide skill](../architecture/gates/script-guide.md). For
+other text of your own, `BindingSets::describe()` (serializable
+`BindingSetDoc`s) and `BindingFnDoc::signature()` give the same data.
 
 ## Libraries on top
 

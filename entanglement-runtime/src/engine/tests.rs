@@ -131,17 +131,3 @@ fn request_mode_spec_follows_the_knob_and_the_ladder() {
     let off_first = bare().request_mode(false).mode_ladder(ladder);
     assert!(off_first.request_mode_spec().is_none());
 }
-
-/// #1029: a registered `LoadSkillTool` at its default names `script`, so
-/// `build` warns with the tool off; one built with `script(false)` does not.
-#[test]
-fn a_script_naming_load_skill_is_detected() {
-    use crate::skills::{LoadSkillTool, SkillRegistry};
-    let skills = Arc::new(RwLock::new(Arc::new(SkillRegistry::default())));
-    let mut tools = crate::ToolRegistry::new();
-    assert!(!load_skill_names_script(&tools), "none registered");
-    tools.register(LoadSkillTool::new(skills.clone()));
-    assert!(load_skill_names_script(&tools));
-    tools.register(LoadSkillTool::new(skills).script(false));
-    assert!(!load_skill_names_script(&tools));
-}

@@ -8,8 +8,9 @@ climbing the same dispatch seam as a model call. This page covers the
 language, the modules, the limits and the bindings. Continued in
 [§8 — Script libraries](script-libraries.md),
 [§8 — Embedder script bindings](script-bindings.md),
-[§8 — Script `http` module & credentials](script-http.md) and
-[§8 — Script launch, trust & background runs](script-launch.md).
+[§8 — Script `http` module & credentials](script-http.md),
+[§8 — Script launch, trust & background runs](script-launch.md) and
+[§8 — The scripting guide skill](script-guide.md).
 Why Rune, and why this shape: [ADR-0260](../../adr/0260-native-sandboxed-rhai-scripting.md)
 amended by [ADR-0269](../../adr/0269-rune-script-engine.md) (#1019).
 
@@ -389,8 +390,8 @@ explicit `script_limits`) contradict it: `Engine::build` refuses them with
 `ConfigError::Conflicting`, a bare executor warns and ignores them.
 `script_trusted` is no script-only setting: a write into a trusted folder
 still always asks. A registered `load_skill` the executor does not shadow
-should be built with `LoadSkillTool::script(false)` — `Engine::build` warns
-when it still names `script`. An embedder that preloads skills into an
+should be built with `LoadSkillTool::script(false)` (its refs then name no
+`.rn` run), and no guide skill is registered ([guide](script-guide.md)). An embedder that preloads skills into an
 agent prompt renders them with `SkillRegistry::preload_body_for(name,
 false)`; the TUI tool index takes the flag too (`discover::index_rows`).
 

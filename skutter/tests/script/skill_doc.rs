@@ -1,50 +1,66 @@
-//! #838: the shipped `script` skill's worked example runs verbatim through the
-//! real `script` tool and host tools, so a doc edit that reintroduces the
-//! `for f in host::glob(...)` character-iteration bug (or any other non-running
-//! snippet) fails here instead of silently misleading the model.
+//! #838, #1022: every worked example of skutter's addendum to the `script`
+//! guide skill runs verbatim through the real `script` tool and host tools,
+//! so a doc edit that reintroduces the `for f in host::glob(...)`
+//! character-iteration bug (or any other non-running snippet) fails here
+//! instead of silently misleading the model. The runtime's own sections run
+//! in `entanglement-runtime` against stub tools.
 
 use entanglement_core::{Permission, PermissionProfile, SessionId};
 
-use super::{collect, one_profile, prompt, script_output, spawn_with_script, TempDir};
+use super::{collect, one_profile, prompt, script_output, spawn_with_script_exec, TempDir};
 
-/// The ```rune block under the skill doc's `## Worked example` heading.
-fn worked_example() -> &'static str {
-    let doc = include_str!("../../src/skills/script.md");
-    let (_, section) = doc.split_once("## Worked example").expect(
-        "script.md lost its `## Worked example` heading — update the marker in \
-         skill_worked_example_runs",
-    );
-    // Stop at the next heading so a later section's script block is never the
-    // one silently run in place of the worked example.
-    let section = section.split_once("\n## ").map_or(section, |(s, _)| s);
-    section
-        .split_once("```rune\n")
-        .and_then(|(_, rest)| rest.split_once("```"))
-        .map(|(body, _)| body)
-        .expect(
-            "`## Worked example` has no ```rune fenced block — the `rune` tag \
-             is required for this test to find it",
-        )
+/// Every ```rune block of the addendum, in order.
+fn examples() -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = skutter::skills::SCRIPT_ADDENDUM;
+    while let Some((_, after)) = rest.split_once("```rune\n") {
+        let (body, tail) = after.split_once("```").expect("an unclosed ```rune block");
+        out.push(body.to_string());
+        rest = tail;
+    }
+    out
 }
 
-#[tokio::test]
-async fn skill_worked_example_runs() {
-    let dir = TempDir::new("skill-doc");
+/// Run `script` in a project holding `lib.rs`, `tests.rs` and `old.rs`.
+async fn run(tag: &str, script: &str) -> (String, TempDir) {
+    let dir = TempDir::new(tag);
     std::fs::write(dir.path.join("lib.rs"), "fn a() {}\n").unwrap();
     std::fs::write(dir.path.join("tests.rs"), "fn t() {}\n").unwrap();
-    let holly = spawn_with_script(
-        worked_example(),
+    std::fs::write(dir.path.join("old.rs"), "old_name(1); old_name(2);\n").unwrap();
+    let holly = spawn_with_script_exec(
+        script,
         &dir.path,
         one_profile("build", PermissionProfile::new(Permission::Allow)),
+        true,
     );
     let sid = SessionId::new("s1");
     let sub = holly.subscribe();
     prompt(&holly, &sid, "build").await;
-    let events = collect(sub, &sid).await;
+    let out = script_output(&collect(sub, &sid).await)
+        .unwrap_or_else(|| panic!("example {tag} no longer runs:\n{script}"));
+    (out, dir)
+}
 
-    let out = script_output(&events).expect("script.md `## Worked example` no longer runs");
+#[tokio::test]
+async fn every_addendum_example_runs() {
+    let examples = examples();
+    assert_eq!(examples.len(), 3, "an example went missing");
+
+    let (kept, _dir) = run("guide-glob", &examples[0]).await;
     assert!(
-        out.contains("tests.rs") && !out.contains("lib.rs"),
-        "the worked example keeps only the test file: {out}"
+        kept.contains("tests.rs") && !kept.contains("lib.rs"),
+        "the glob example keeps only the test file: {kept}"
     );
+
+    let (renamed, dir) = run("guide-edit", &examples[1]).await;
+    assert!(renamed.contains("renamed"), "{renamed}");
+    assert_eq!(
+        std::fs::read_to_string(dir.path.join("old.rs")).unwrap(),
+        "new_name(1); new_name(2);\n"
+    );
+
+    let (listed, _dir) = run("guide-process", &examples[2]).await;
+    for file in ["lib.rs", "old.rs", "tests.rs"] {
+        assert!(listed.contains(file), "{file}: {listed}");
+    }
 }

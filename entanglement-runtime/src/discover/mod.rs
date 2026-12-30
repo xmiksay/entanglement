@@ -80,8 +80,8 @@ pub fn list_skills_spec_for(script: bool) -> ToolSpec {
     no_args(
         LIST_SKILLS_TOOL,
         "List the skills you can load with load_skill: name and one-line \
-         description of each — plus the script libraries a script run can \
-         call, with their functions.",
+         description of each — plus the script libraries and bindings a \
+         script run can call, with their signatures.",
     )
 }
 

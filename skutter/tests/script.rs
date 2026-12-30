@@ -354,6 +354,8 @@ fn spawn_with_script_exec_and_base(
     answer_launch_cards(&holly);
     let mut tools = host_tools(root.to_path_buf());
     tools.register(ReadRawTool::new(root.to_path_buf()));
+    tools.register(GlobJsonTool::new(root.to_path_buf()));
+    tools.register(GrepJsonTool::new(root.to_path_buf()));
     if bash_registered {
         tools.register(BashTool::new(root.to_path_buf()));
     }

@@ -21,11 +21,14 @@ use super::{SkillMeta, SkillRegistry};
 pub type SkillResolver = Arc<dyn Fn(&SessionId) -> Option<Arc<SkillRegistry>> + Send + Sync>;
 
 /// Where a session's skills come from: the live registry, overridden per
-/// session by an optional resolver.
+/// session by an optional resolver — and the engine-wide descriptions the
+/// two skill tools are advertised under, when the embedder overrides them.
 #[derive(Clone)]
 pub struct SessionSkills {
     live: Arc<RwLock<Arc<SkillRegistry>>>,
     resolver: Option<SkillResolver>,
+    list_skills_description: Option<String>,
+    load_skill_description: Option<String>,
 }
 
 impl SessionSkills {
@@ -33,6 +36,8 @@ impl SessionSkills {
         Self {
             live,
             resolver: None,
+            list_skills_description: None,
+            load_skill_description: None,
         }
     }
 
@@ -68,8 +73,37 @@ impl SessionSkills {
     /// `script` is whether the executor serves it (#1029).
     pub(crate) fn served_load_skill(&self, script: bool) -> Option<Arc<dyn crate::tools::Tool>> {
         let resolver = self.resolver.clone()?;
-        Some(Arc::new(
-            super::LoadSkillTool::with_resolver(self.live.clone(), resolver).script(script),
+        let mut tool =
+            super::LoadSkillTool::with_resolver(self.live.clone(), resolver).script(script);
+        if let Some(text) = &self.load_skill_description {
+            tool = tool.with_description(text.clone());
+        }
+        Some(Arc::new(tool))
+    }
+
+    pub(crate) fn set_list_skills_description(&mut self, text: String) {
+        self.list_skills_description = Some(text);
+    }
+
+    pub(crate) fn set_load_skill_description(&mut self, text: String) {
+        self.load_skill_description = Some(text);
+    }
+
+    /// Whether `load_skill`'s description is overridden — it applies only
+    /// to the `load_skill` the executor serves.
+    pub(crate) fn load_skill_overridden(&self) -> bool {
+        self.load_skill_description.is_some()
+    }
+
+    /// `list_skills`'s spec under the overridden description, `None`
+    /// without an override (the runtime-owned spec stands).
+    pub(crate) fn list_skills_spec(&self, script: bool) -> Option<entanglement_core::ToolSpec> {
+        let text = self.list_skills_description.as_ref()?;
+        let spec = crate::discover::list_skills_spec_for(script);
+        Some(entanglement_core::ToolSpec::with_schema(
+            spec.name,
+            text.clone(),
+            spec.schema,
         ))
     }
 }

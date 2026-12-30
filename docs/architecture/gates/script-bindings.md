@@ -97,5 +97,5 @@ parameter notes and examples. The advertised `script` spec only names the
 `<module>::<fn>(...).await` shape, so it is the same text in every session
 (`tests/it/advertising_pin.rs`). `BindingSet::describe()` and
 `BindingSets::describe()` give the same as serializable `BindingSetDoc`s;
-`BindingFnDoc::signature()` renders the line — the input a generated guide
-skill (#1022) needs.
+`BindingFnDoc::signature()` renders the line — what the guide skill
+renders for `ScriptGuide::binding_sets` ([guide](script-guide.md)).

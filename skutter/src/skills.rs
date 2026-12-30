@@ -40,7 +40,7 @@ mod libraries;
 // `SKILL.md` frontmatter parsing, strict and lenient (ADR-0074/0228).
 mod parse;
 
-pub use discovery::skill_dirs;
+pub use discovery::{script_guide, skill_dirs, SCRIPT_ADDENDUM};
 pub use libraries::{libraries, library_name, LIB_FILE};
 
 use parse::parse_raw;
@@ -90,7 +90,7 @@ pub struct SkillResolution {
     pub meta: SkillMeta,
     /// Which precedence layer the winner came from.
     pub layer: SkillLayer,
-    /// The winner's origin (`built-in (script.md)` or a file path).
+    /// The winner's origin (`built-in (script)` or a file path).
     pub source: String,
     /// Lower-layer definitions of the same name the winner overrode, in
     /// precedence order — `(layer, source)` each. Empty when nothing was shadowed.

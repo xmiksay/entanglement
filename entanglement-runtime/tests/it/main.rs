@@ -95,6 +95,7 @@ mod script_runs;
 mod session_policy;
 mod session_policy_env;
 mod session_policy_limits;
+mod skill_guide;
 mod spawn_grading;
 mod spawn_grading_park;
 mod spawn_grading_scoped;

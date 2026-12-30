@@ -96,6 +96,18 @@ pub(crate) fn startup_registry() -> ToolRegistry {
 mod tests {
     use super::startup_registry;
 
+    /// #1022: the built-in guide covers exactly what startup registers —
+    /// `process` over `bash`, the host tools' module bindings — plus the
+    /// `http` module the boot always wires.
+    #[test]
+    fn the_script_guide_covers_what_startup_registers() {
+        let guide = entanglement_runtime::script::ScriptGuide::for_tools(&startup_registry())
+            .http(true)
+            .addendum(crate::skills::SCRIPT_ADDENDUM)
+            .skill();
+        assert_eq!(guide, crate::skills::script_guide());
+    }
+
     fn tool_names() -> Vec<String> {
         startup_registry()
             .specs()

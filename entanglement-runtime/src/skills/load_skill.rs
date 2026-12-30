@@ -50,16 +50,26 @@ use crate::tool_names::LOAD_SKILL_TOOL;
 /// `skill_name` against its *current* value deterministically.
 pub struct LoadSkillTool {
     skills: SessionSkills,
-    /// Whether the host serves `script` (#1029): off, neither the
-    /// description nor a loaded skill's refs point at running a `.rn`.
+    /// Whether the host serves `script` (#1029): off, a loaded skill's refs
+    /// never point at running a `.rn`.
     script: bool,
+    /// The embedder's description in place of [`DESCRIPTION`].
+    description: Option<String>,
 }
+
+/// The default description: neutral about the host — it names no script
+/// language, no library file and no tool the embedder may not have.
+const DESCRIPTION: &str = "Load a skill's full instructions by name (list_skills shows them). \
+    Returns the skill body with every file path resolved to an absolute path, plus a \
+    list of its supporting files. Deterministic: the skill_name must match a listed \
+    skill exactly.";
 
 impl LoadSkillTool {
     pub fn new(registry: Arc<RwLock<Arc<SkillRegistry>>>) -> Self {
         Self {
             skills: SessionSkills::new(registry),
             script: true,
+            description: None,
         }
     }
 
@@ -75,6 +85,7 @@ impl LoadSkillTool {
         Self {
             skills: SessionSkills::new(registry).with_resolver(resolver),
             script: true,
+            description: None,
         }
     }
 
@@ -84,6 +95,15 @@ impl LoadSkillTool {
     /// Default: on.
     pub fn script(mut self, enabled: bool) -> Self {
         self.script = enabled;
+        self
+    }
+
+    /// Advertise the tool under `text` instead of the neutral default —
+    /// one engine-wide text, so every session's surface stays identical.
+    /// The executor-served `load_skill` takes it from
+    /// [`load_skill_description`](crate::ToolExecutorBuilder::load_skill_description).
+    pub fn with_description(mut self, text: impl Into<String>) -> Self {
+        self.description = Some(text.into());
         self
     }
 }
@@ -105,19 +125,7 @@ impl Tool for LoadSkillTool {
         true
     }
     fn description(&self) -> &str {
-        if !self.script {
-            return "Load a skill's full instructions by name (list_skills shows them). \
-                    Returns the skill body with every file path \
-                    resolved to an absolute path, plus a list of its supporting reference \
-                    files — read those on demand with the `read` tool. Deterministic: the \
-                    skill_name must match an indexed skill exactly.";
-        }
-        "Load a skill's full instructions by name (list_skills shows them). \
-         Returns the skill body with every file path \
-         resolved to an absolute path, plus a list of its supporting reference \
-         files — read those on demand with the `read` tool, run a .rn one with \
-         `script` `path`. Deterministic: the skill_name must match an indexed skill \
-         exactly."
+        self.description.as_deref().unwrap_or(DESCRIPTION)
     }
     fn schema(&self) -> serde_json::Value {
         serde_json::json!({
@@ -301,12 +309,12 @@ fn render(
         out.push_str("available_refs: none");
     } else if script {
         out.push_str(
-            "available_refs (read on demand with the `read` tool; run a `.rn` script \
+            "available_refs (read on demand; run a `.rn` script \
              with `script` {\"path\": ..., \"args\": {...}}):\n",
         );
         push_refs(&mut out, refs);
     } else {
-        out.push_str("available_refs (read on demand with the `read` tool):\n");
+        out.push_str("available_refs (read on demand):\n");
         push_refs(&mut out, refs);
     }
     out
@@ -465,21 +473,32 @@ mod tests {
         let reg = registry(vec![skill("myskill", Some(skill_dir.clone()), "body")]);
 
         let off = load(&reg, "myskill", false).unwrap();
-        assert!(off.contains("available_refs (read on demand with the `read` tool):\n- "));
+        assert!(off.contains("available_refs (read on demand):\n- "));
         assert!(
             off.contains(&skill_dir.join("x.rn").display().to_string()),
             "{off}"
         );
         assert!(!off.contains("`script`"), "{off}");
         assert!(load(&reg, "myskill", true).unwrap().contains("`script`"));
+    }
 
+    /// #1022: the default description is neutral — no language, no library
+    /// file, no `read` tool, the same with `script` on or off — and an
+    /// embedder's text replaces it.
+    #[test]
+    fn the_description_is_neutral_and_overridable() {
         let live = Arc::new(RwLock::new(Arc::new(SkillRegistry::default())));
-        let tool = LoadSkillTool::new(live.clone()).script(false);
-        assert!(
-            !tool.description().contains("script"),
-            "{}",
-            tool.description()
-        );
-        assert!(LoadSkillTool::new(live).description().contains("`script`"));
+        let on = LoadSkillTool::new(live.clone());
+        let off = LoadSkillTool::new(live.clone()).script(false);
+        assert_eq!(on.description(), off.description());
+        for word in ["script", "Rune", ".rn", "lib.", "`read`"] {
+            assert!(
+                !on.description().contains(word),
+                "{word}: {}",
+                on.description()
+            );
+        }
+        let mine = LoadSkillTool::new(live).with_description("Open a playbook.");
+        assert_eq!(mine.description(), "Open a playbook.");
     }
 }
