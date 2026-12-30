@@ -62,6 +62,9 @@ pub struct BindingFn {
     examples: Vec<String>,
     pure: bool,
     capabilities: &'static [Capability],
+    // Set by `capabilities()`: grading posture declared on a pure binding
+    // would silently never apply, so `check` refuses the combination.
+    capabilities_declared: bool,
     scope_param: Option<String>,
     handler: Handler,
 }
@@ -103,6 +106,7 @@ impl BindingFn {
             examples: Vec::new(),
             pure: false,
             capabilities: &[Capability::Write],
+            capabilities_declared: false,
             scope_param: None,
             handler: Arc::new(move |call| Box::pin(handler(call))),
         }
@@ -142,7 +146,9 @@ impl BindingFn {
     }
 
     /// A pure helper: no I/O, so it is run in the script directly — never
-    /// graded, never parked, no `NestedCall`.
+    /// graded, never parked, no `NestedCall`. It cannot also declare
+    /// [`capabilities`](Self::capabilities) or a
+    /// [`scope_param`](Self::scope_param) — declaring the set refuses that.
     pub fn pure(mut self) -> Self {
         self.pure = true;
         self
@@ -151,6 +157,7 @@ impl BindingFn {
     /// What the mode's class rules (`read`/`write`/`exec`) grade it as.
     pub fn capabilities(mut self, capabilities: &'static [Capability]) -> Self {
         self.capabilities = capabilities;
+        self.capabilities_declared = true;
         self
     }
 
@@ -220,6 +227,9 @@ impl BindingFn {
                     "scope parameter `{scope}` is no `string` parameter"
                 ));
             }
+        }
+        if self.pure && (self.capabilities_declared || self.scope_param.is_some()) {
+            return Err("a pure binding is never graded: no capabilities or scope_param".into());
         }
         let gradable = [Capability::Read, Capability::Write, Capability::Exec];
         if self.capabilities.is_empty() || !self.capabilities.iter().all(|c| gradable.contains(c)) {

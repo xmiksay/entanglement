@@ -64,6 +64,13 @@ fn bad_names_and_signatures_are_refused() {
     assert!(refused(vec![set("kb", vec![scope])]).contains("scope parameter"));
     let control = f("a").capabilities(&[Capability::Control]);
     assert!(refused(vec![set("kb", vec![control])]).contains("capabilities"));
+    let pure_write = f("a").capabilities(&[Capability::Write]).pure();
+    assert!(refused(vec![set("kb", vec![pure_write])]).contains("never graded"));
+    let pure_scoped = f("a")
+        .param("p", BindingType::String, "")
+        .scope_param("p")
+        .pure();
+    assert!(refused(vec![set("kb", vec![pure_scoped])]).contains("never graded"));
     assert!(refused(vec![set("kb", vec![]), set("kb", vec![])]).contains("twice"));
     let clash = vec![set("kb", vec![f("admin")]), set("kb::admin", vec![f("x")])];
     assert!(refused(clash).contains("at or under the function `kb::admin`"));

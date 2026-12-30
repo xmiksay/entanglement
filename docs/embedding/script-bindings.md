@@ -51,7 +51,7 @@ let kb = BindingSet::new("kb", "Knowledge-base pages")
         })
         .param("title", BindingType::String, "")
         .returns(BindingType::String)
-        .pure(),                                      // no I/O: never graded
+        .pure(),       // no I/O: never graded (so no capabilities/scope_param)
     );
 
 let engine = Engine::builder(llm, tools, resolver, sink)
