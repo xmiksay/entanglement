@@ -19,6 +19,7 @@ use entanglement_runtime::path_grading::SessionWorkdirs;
 use entanglement_runtime::policy::{
     GrantStore, InMemoryGrantStore, ModeResolver, PermissionResolver,
 };
+use entanglement_runtime::script_library::{ScriptLibraries, ScriptLibrary};
 use entanglement_runtime::script_trust::TrustedFolders;
 use entanglement_runtime::skills::{LoadSkillTool, SkillRegistry};
 use entanglement_runtime::tool_names::SCRIPT_TOOL;
@@ -87,9 +88,10 @@ pub struct Setup {
     pub scope: ApprovalScope,
     /// The skill layer dirs the write floor protects.
     pub skill_dirs: Vec<PathBuf>,
-    /// The live skill registry: `list_skills`, `load_skill` and the
-    /// scripts' `skill::` namespaces all read it.
+    /// The live skill registry: `list_skills` and `load_skill` read it.
     pub skills: SkillRegistry,
+    /// The script-library prelude (ADR-0271).
+    pub libraries: Vec<ScriptLibrary>,
 }
 
 impl Setup {
@@ -106,6 +108,7 @@ impl Setup {
             scope: ApprovalScope::Once,
             skill_dirs: Vec::new(),
             skills: SkillRegistry::default(),
+            libraries: Vec::new(),
         }
     }
 }
@@ -224,6 +227,7 @@ pub async fn run_calls(root: &Path, calls: &[(&str, &str)], setup: Setup) -> See
         .script_trusted(setup.trusted)
         .skill_dirs(setup.skill_dirs)
         .live_skills(skills)
+        .script_libraries(ScriptLibraries::new(setup.libraries).expect("valid library names"))
         .mode_table(setup.table)
         .root(root.to_path_buf());
     let _executor = builder.spawn();

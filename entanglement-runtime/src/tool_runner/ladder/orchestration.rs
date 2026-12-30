@@ -338,9 +338,16 @@ pub(super) async fn discover(
         )),
         LIST_MODELS_TOOL => Some(discover::models_list(ctx.catalog.as_deref())),
         LIST_MCP_TOOL | MCP_TOOLS_TOOL => None,
-        _ => Some(discover::skills_list(
-            &ctx.skills.for_session(&session).disclosures(),
-        )),
+        _ => {
+            let tools = ctx
+                .tools
+                .read()
+                .expect("tool registry lock poisoned")
+                .clone();
+            let skills = discover::skills_list(&ctx.skills.for_session(&session).disclosures());
+            let libraries = discover::libraries_list(&ctx.script_libraries(&session, &tools));
+            Some(skills + &libraries)
+        }
     };
     if let Some(output) = static_reply {
         tokio::spawn(async move {

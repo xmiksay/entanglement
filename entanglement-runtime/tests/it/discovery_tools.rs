@@ -100,7 +100,6 @@ async fn run_calls(calls: &[(&str, &str)]) -> Vec<OutEvent> {
         description: "commit helpers".into(),
         root_dir: None,
         body: String::new(),
-        lib: None,
     });
     let mut reg = ToolRegistry::new();
     reg.register(EchoRead);

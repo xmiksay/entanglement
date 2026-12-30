@@ -181,12 +181,27 @@ pub(super) struct LadderCtx {
     /// Each session's policy snapshot (#1045): its script limits are read
     /// here; its skills and MCP scope through `skills` and `mcp_scopes`.
     pub policies: crate::session_policy::SessionPolicies,
+    /// The script-library prelude and parse cache (ADR-0271).
+    pub libraries: crate::script_library::Libraries,
     /// Foreground script calls a hibernate or restart cut off (#1019):
     /// answered with an error when re-offered, never run again.
     pub interrupted: crate::script::Interrupted,
 }
 
 impl LadderCtx {
+    /// `session`'s script libraries now (ADR-0271): the prelude plus its
+    /// policy's, less a name `tools`' bindings or a host namespace owns —
+    /// what a launch compiles in and `list_skills` lists alike.
+    pub(super) fn script_libraries(
+        &self,
+        session: &SessionId,
+        tools: &crate::tools::ToolRegistry,
+    ) -> Vec<crate::script_library::Library> {
+        let taken = crate::script::taken_roots(tools, &self.host_namespaces);
+        self.libraries
+            .resolve(&self.policies.script_libraries(session), &taken)
+    }
+
     /// The eager hand-over on a successor's `SessionStarted` (ADR-0231,
     /// ADR-0238): every retired ancestor's jobs, scripts, retained outputs
     /// and detached cards move to `session` — the whole chain back, not one

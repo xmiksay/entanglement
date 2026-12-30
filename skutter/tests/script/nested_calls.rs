@@ -218,8 +218,9 @@ async fn nested_call_events_never_reach_the_session_log() {
     )));
 }
 
-/// A skill's `lib.rn` function is script code: the bindings it makes are
-/// the run's nested calls like any other.
+/// A skill's `lib.rn` is the library named after it (ADR-0271), and its
+/// functions are script code: the bindings they make are the run's nested
+/// calls like any other.
 #[tokio::test]
 async fn a_skill_library_functions_bindings_are_nested_calls() {
     use super::launch_harness::{fixture, run_calls, table, Launch, Setup};
@@ -238,9 +239,10 @@ async fn a_skill_library_functions_bindings_are_nested_calls() {
     .unwrap();
     let mut setup = Setup::new(table(Permission::Allow, &[], &[], 0), Launch::RunAll);
     setup.skills = skutter::skills::load_registry(&root, &super::no_user(&root)).unwrap();
+    setup.libraries = skutter::skills::libraries(&setup.skills);
     let seen = run_calls(
         &root,
-        &[("script", r#"{"script":"skill::peek::peek().await?"}"#)],
+        &[("script", r#"{"script":"peek::peek().await?"}"#)],
         setup,
     )
     .await;

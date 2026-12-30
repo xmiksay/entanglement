@@ -1,14 +1,12 @@
 //! The per-run generated namespaces (ADR-0227, async since #1019):
 //! `mcp::<server>::<tool>(#{…}).await` for every MCP tool the session can
-//! see, host `<ns>::<fn>(#{…}).await` namespaces, and the `skill::<skill>`
-//! modules every skill's `lib.rn` becomes ([`skill_source`]). Generated from
-//! the session's MCP scope
+//! see, and host `<ns>::<fn>(#{…}).await` namespaces. Generated from the
+//! session's MCP scope
 //! at launch — a server's tools are there once it is connected (the launch
 //! connects the servers the script names, [`super::mcp_launch`]; `mcp_tools`
 //! or an `mcp(...)` call connects one too); each MCP call is graded under its
 //! real registered `mcp__<server>__<tool>` name at the seam. Names come from
-//! the shared [`plan_mcp`]/
-//! [`plan_skills`] pass the listings use too, so a colliding (skipped) entry
+//! the shared [`plan_mcp`] pass the listings use too, so a colliding (skipped) entry
 //! is never listed under a name that reaches another tool.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -18,8 +16,7 @@ use rune::runtime::Value;
 use rune::{ContextError, Module};
 
 use crate::host_ns::ScriptBinding;
-use crate::script_ident::{plan_mcp, plan_skills, script_ident, ScriptName};
-use crate::skills::SkillRegistry;
+use crate::script_ident::{plan_mcp, script_ident, ScriptName};
 use crate::tool_runner::Dispatcher;
 
 use super::bridge::Bridge;
@@ -239,52 +236,6 @@ fn call(
     let input = input.and_then(|json| bridge.queue(json));
     let (bridge, tool) = (bridge.clone(), tool.to_string());
     async move { bridge.call(&tool, Some(path), input?, None).await }
-}
-
-/// The skill libs `script` calls as one `skill` module source, appended to
-/// the run's script (#1019): `mod skill { pub mod <ns> { … } }`. Items are
-/// hoisted, so the script's own lines keep their numbers. Only the libs the
-/// script reaches ([`super::mcp_launch::references`]) go in: Rune compiles
-/// every function it is given, so one lib naming an item this run lacks (an
-/// unconnected `mcp::…` server, a head's missing binding) would otherwise
-/// fail every script. A lib that calls another skill gets
-/// `use crate::skill;` — inside `skill::<ns>` a bare `skill::other::f()`
-/// would otherwise resolve relative to the lib.
-pub(super) fn skill_source(skills: &SkillRegistry, called: &BTreeSet<String>) -> String {
-    let with_lib: Vec<String> = skills
-        .iter()
-        .filter(|s| s.lib.is_some())
-        .map(|s| s.name.clone())
-        .collect();
-    if with_lib.is_empty() {
-        return String::new();
-    }
-    let plan = plan_skills(&with_lib);
-    let mut out = String::new();
-    for skill in skills.iter() {
-        let Some(lib) = &skill.lib else { continue };
-        match &plan[&skill.name] {
-            ScriptName::Path(ns) => {
-                let id = ns.trim_start_matches("skill::");
-                if !called.contains(id) && !called.contains(super::mcp_launch::ANY) {
-                    continue;
-                }
-                let uses = if lib.source.contains("skill::") {
-                    "use crate::skill;\n"
-                } else {
-                    ""
-                };
-                out.push_str(&format!("pub mod {id} {{\n{uses}{}\n}}\n", lib.source));
-            }
-            ScriptName::Collides(other) => {
-                tracing::warn!(skill = %skill.name, "no script namespace: collides with {other}")
-            }
-        };
-    }
-    if out.is_empty() {
-        return out;
-    }
-    format!("\nmod skill {{\n{out}}}\n")
 }
 
 #[cfg(test)]

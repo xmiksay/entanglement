@@ -43,6 +43,7 @@ use crate::skills::{SkillRegistry, SkillResolver};
 mod fingerprint;
 pub(crate) mod store;
 
+pub use crate::script_library::ScriptLibrary;
 pub(crate) use store::WeakPolicies;
 pub use store::{PolicySnapshot, SessionPolicies};
 
@@ -66,14 +67,6 @@ pub struct PolicyContext {
     pub model: Option<String>,
 }
 
-/// One named script library as data (#1020 plugs in here): Rune source
-/// text, never a compiled Rune type.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ScriptLibrary {
-    pub name: String,
-    pub source: Arc<str>,
-}
-
 /// Everything one session may reach, as the embedder resolved it. Every
 /// field's empty default leaves the engine's own behavior: `Default` is the
 /// policy of an embedder with no opinion.
@@ -84,7 +77,9 @@ pub struct SessionPolicy {
     /// The session's MCP scope; `None` sees no MCP server. Shared, so every
     /// call hands out the snapshot's own scope rather than a copy.
     pub mcp: Option<Arc<McpScope>>,
-    /// Script libraries for this session (#1020). Carried, not yet read.
+    /// Script libraries for this session (#1020, ADR-0271), on top of the
+    /// engine's prelude — one of the same name replaces the prelude's. A
+    /// badly named one is dropped at resolution, logged.
     pub script_libraries: Vec<ScriptLibrary>,
     /// The embedder skill sets this session gets, by name (#1021). Carried,
     /// not yet read.

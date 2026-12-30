@@ -1,11 +1,13 @@
 //! The skill registry (#114, tier-1 progressive disclosure, epic #111).
 //!
 //! A **skill** is a name + one-line description (tier 1), a markdown body
-//! loaded on demand (tier 2, never preloaded into the prompt), an optional
-//! home directory with supporting files, and an optional `lib.rn` whose
-//! functions every script reaches as `skill::<skill>` (ADR-0227). An embedder
-//! builds [`SkillMeta`]s in code ([`SkillMeta::new`]) or loads them from
-//! disk — `skutter` discovers `SKILL.md` files across its layered dirs (#932).
+//! loaded on demand (tier 2, never preloaded into the prompt) and an
+//! optional home directory with supporting files — a description only:
+//! script code a skill relies on is a [script library](crate::script_library)
+//! (ADR-0271), which a file-based head supplies from the skill's `lib.rn`.
+//! An embedder builds [`SkillMeta`]s in code ([`SkillMeta::new`]) or loads
+//! them from disk — `skutter` discovers `SKILL.md` files across its layered
+//! dirs (#932).
 //!
 //! # Disclosure
 //!
@@ -20,9 +22,6 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 
-// `lib.rn` doc comments for the `load_skill` listing (ADR-0228).
-mod lib_docs;
-pub mod lib_rn;
 pub mod load_skill;
 // The embedder's per-session registries + code-built skills (ADR-0249).
 mod session;
@@ -57,9 +56,6 @@ pub struct SkillMeta {
     pub root_dir: Option<PathBuf>,
     /// The markdown body below the frontmatter (tier-2 content).
     pub body: String,
-    /// The compiled `lib.rn` beside `SKILL.md` (ADR-0227), registered in
-    /// every script as `skill::<skill>`; `None` when absent or refused.
-    pub lib: Option<lib_rn::SkillLib>,
 }
 
 /// Named set of [`SkillMeta`], keyed by `name`. [`insert`][Self::insert]
@@ -100,22 +96,7 @@ impl SkillRegistry {
         let skill = self.get(name).ok_or_else(|| {
             anyhow::anyhow!("unknown preload skill `{name}`: it is not in the skill index")
         })?;
-        Ok(load_skill::render_skill_in(self, skill))
-    }
-
-    /// Why `name`'s `lib.rn` has no `skill::` namespace — the skill that
-    /// claimed the segment first — or `None` (ADR-0227's shared naming pass,
-    /// the one script registration uses).
-    pub fn lib_collision(&self, name: &str) -> Option<String> {
-        let with_lib: Vec<String> = self
-            .iter()
-            .filter(|s| s.lib.is_some())
-            .map(|s| s.name.clone())
-            .collect();
-        match crate::script_ident::plan_skills(&with_lib).remove(name)? {
-            crate::script_ident::ScriptName::Collides(other) => Some(other),
-            crate::script_ident::ScriptName::Path(_) => None,
-        }
+        Ok(load_skill::render_skill(skill))
     }
 
     /// Tier-1 disclosure lines for the `list_skills` roster (ADR-0226; the
@@ -144,7 +125,6 @@ mod tests {
                 description: "d".into(),
                 root_dir: None,
                 body: String::new(),
-                lib: None,
             });
         }
         let d = reg.disclosures();

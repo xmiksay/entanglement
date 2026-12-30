@@ -10,7 +10,7 @@ use super::engine::{start, Ended};
 use super::namespaces::{HostEntry, McpView};
 use super::ScriptLimits;
 use crate::host_ns::{ScriptArg, ScriptBinding};
-use crate::skills::SkillRegistry;
+use crate::script_library::Library;
 
 mod bindings;
 mod host_copies;
@@ -27,7 +27,7 @@ pub(super) struct Harness {
     pub command: Option<(String, crate::host_ns::ScriptCommand)>,
     pub mcp: McpView,
     pub host: Vec<HostEntry>,
-    pub skills: SkillRegistry,
+    pub libraries: Vec<Library>,
     pub limits: ScriptLimits,
     pub args: serde_json::Map<String, serde_json::Value>,
     /// Every call's exit code and streams apart, as a command tool reports
@@ -43,7 +43,7 @@ impl Default for Harness {
             command: None,
             mcp: McpView::for_test(&[], &[]),
             host: Vec::new(),
-            skills: SkillRegistry::default(),
+            libraries: Vec::new(),
             limits: ScriptLimits::default(),
             args: serde_json::Map::new(),
             streams: None,
@@ -74,9 +74,14 @@ impl Harness {
             mcp: &self.mcp,
             host: &self.host,
         };
-        let called = super::mcp_launch::references(script, &self.skills).skills;
-        let skills = super::namespaces::skill_source(&self.skills, &called);
-        let run = match start(caps, self.args.clone(), script, &skills, self.limits) {
+        let called = super::mcp_launch::references(script, &self.libraries).libraries;
+        let libs: Vec<Library> = self
+            .libraries
+            .iter()
+            .filter(|l| called.contains(&l.name))
+            .cloned()
+            .collect();
+        let run = match start(caps, self.args.clone(), script, &libs, self.limits) {
             Ok(run) => run,
             Err(ended) => {
                 return Ran {

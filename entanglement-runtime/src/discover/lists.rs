@@ -41,6 +41,32 @@ pub fn skills_list(disclosures: &[SkillDisclosure]) -> String {
     out
 }
 
+/// The script-library part of `list_skills` (ADR-0271): each library the
+/// session's scripts may call, its description, then every public
+/// function's signature with its doc comment indented below — signature
+/// first, as #826 found that listing shape the most accurate. Empty when
+/// there is none.
+pub(crate) fn libraries_list(libraries: &[crate::script_library::Library]) -> String {
+    if libraries.is_empty() {
+        return String::new();
+    }
+    let mut out =
+        String::from("\n\nScript libraries (call <library>::<fn>(...) from a script run):");
+    for lib in libraries {
+        match &lib.description {
+            Some(d) => out.push_str(&format!("\n  {} — {d}", lib.name)),
+            None => out.push_str(&format!("\n  {}", lib.name)),
+        }
+        for f in lib.functions() {
+            out.push_str(&format!("\n    {}", f.signature));
+            for line in f.doc.lines() {
+                out.push_str(&format!("\n        {line}"));
+            }
+        }
+    }
+    out
+}
+
 /// `list_models`: the active catalog's models, only from *usable* providers
 /// (keyless, or its key env var is set — the same filter
 /// [`crate::permission::resolve_model`] applies to its refusal): a model this
@@ -109,10 +135,24 @@ mod tests {
             description: "commit helpers".to_string(),
             root_dir: None,
             body: String::new(),
-            lib: None,
         });
         assert!(skills_list(&skills.disclosures()).contains("git — commit helpers"));
         assert_eq!(skills_list(&[]), "No skills are available.");
+    }
+
+    #[test]
+    fn libraries_list_names_each_library_and_its_signatures() {
+        assert_eq!(libraries_list(&[]), "");
+        let mut lib = crate::script_library::Library::for_test(
+            "pages",
+            "/// Its length.\npub async fn page_length(path) { path }\nfn helper() { 1 }",
+        );
+        lib.description = Some("page helpers".into());
+        assert_eq!(
+            libraries_list(&[lib]),
+            "\n\nScript libraries (call <library>::<fn>(...) from a script run):\n  \
+             pages — page helpers\n    pages::page_length(path).await\n        Its length."
+        );
     }
 
     fn catalog_with(usable_key_env: &str, unusable_key_env: &str) -> Catalog {

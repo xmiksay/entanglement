@@ -1,11 +1,10 @@
 //! Per-session skills for embedders (ADR-0249): a multi-tenant host serves
-//! each session its own [`SkillRegistry`] — `list_skills`, `load_skill` and
-//! a script's `skill::<name>` namespace all read the session's — through one
-//! [`SkillResolver`]. Without a resolver every session reads the one live
-//! registry, exactly as before.
+//! each session its own [`SkillRegistry`] — `list_skills` and `load_skill`
+//! read the session's — through one [`SkillResolver`]. Without a resolver
+//! every session reads the one live registry, exactly as before.
 //!
 //! An embedder builds skills in code, with no `SKILL.md` on disk:
-//! [`SkillMeta::new`] plus [`SkillMeta::with_lib`].
+//! [`SkillMeta::new`]. Script code goes in a script library (ADR-0271).
 
 use std::sync::{Arc, RwLock};
 
@@ -82,7 +81,7 @@ impl Default for SessionSkills {
 }
 
 impl SkillMeta {
-    /// A skill defined in code: no directory, no payload files, no lib.
+    /// A skill defined in code: no directory, no payload files.
     pub fn new(
         name: impl Into<String>,
         description: impl Into<String>,
@@ -93,16 +92,7 @@ impl SkillMeta {
             description: description.into(),
             root_dir: None,
             body: body.into(),
-            lib: None,
         }
-    }
-
-    /// Attach a `lib.rn` compiled from `source` (registered in scripts as
-    /// `skill::<name>`). `Err` names why it was refused — only `fn`
-    /// definitions are allowed.
-    pub fn with_lib(mut self, source: &str) -> Result<Self, String> {
-        self.lib = Some(super::lib_rn::compile(&self.name, source)?);
-        Ok(self)
     }
 }
 
@@ -151,16 +141,5 @@ mod tests {
             .run_for_session(&sid, "r", r#"{"skill_name":"global"}"#)
             .await
             .is_err());
-    }
-
-    #[test]
-    fn a_code_built_skill_carries_a_compiled_lib() {
-        let skill = SkillMeta::new("inv", "d", "b")
-            .with_lib("/// Twice.\npub fn twice(x) { x * 2 }")
-            .unwrap();
-        let lib = skill.lib.expect("compiled");
-        assert!(lib.functions[0].signature.contains("skill::inv::twice"));
-        let err = SkillMeta::new("inv", "d", "b").with_lib("let x = 1;");
-        assert!(err.is_err());
     }
 }

@@ -1,6 +1,5 @@
 //! `script` — embedded, sandboxed script engine (ADR-0046; Rune since #1019,
-//! amending ADR-0227 (one binding path, namespaces, `http`, skill
-//! libraries), ADR-0228 (`path`/`args`) and #933 (no file or process
+//! amending ADR-0227 (one binding path, namespaces, `http`), ADR-0228 (`path`/`args`) and #933 (no file or process
 //! binding of its own)).
 //!
 //! A runtime-owned tool that runs a [Rune](https://rune-rs.github.io) script
@@ -12,8 +11,9 @@
 //! Rune's std plus the pure `rune-modules` (`time`, `rand`, `base64`) and
 //! our guarded `json`, `toml` and `yaml`. Every capability is a module registered here:
 //! the `http` module, per-run generated `mcp::<server>::<tool>` and host
-//! `<ns>::<fn>` namespaces, each skill's `lib.rn` as `skill::<skill>`, and
-//! each registered tool's [`crate::host_ns::ScriptBinding`]s at their module
+//! `<ns>::<fn>` namespaces, the session's script libraries as
+//! `<library>::<fn>` ([`crate::script_library`], ADR-0271), and each
+//! registered tool's [`crate::host_ns::ScriptBinding`]s at their module
 //! paths (a head's `fs`/`process`/`host` tools). Every binding is an async
 //! function the script `.await`s, and every call climbs the **same dispatch
 //! seam** as a model-issued call ([`crate::tool_runner`]'s `Dispatcher`).
@@ -32,12 +32,11 @@
 //! file: no module loading, no `eval`.
 
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::time::Duration;
 
+use crate::script_library::Library;
 use crate::script_ops::StopSignal;
 use crate::seam;
-use crate::skills::SkillRegistry;
 use crate::tool_runner::Dispatcher;
 
 // Live per-call reports of a run's nested calls (#821, ADR-0233).
@@ -62,7 +61,7 @@ mod http_module;
 mod input;
 // The launch's connect of the MCP servers a script names (#941).
 mod mcp_launch;
-// The per-run `mcp::…`/host namespaces and the `skill::…` source.
+// The per-run `mcp::…`/host namespaces.
 mod namespaces;
 // Return-value/error composition into the tool output.
 mod output;
@@ -86,6 +85,7 @@ pub(crate) mod nesting;
 mod interrupted;
 
 pub(crate) use clock::RunClock;
+pub(crate) use context::LIBRARY_MODULES;
 pub(crate) use interrupted::Interrupted;
 pub use spec::script_spec;
 
@@ -151,8 +151,9 @@ pub(crate) struct Launch {
     /// The project root a relative script `path` resolves under when the
     /// executor has none wired (its own root wins otherwise).
     pub root: PathBuf,
-    /// The skill registry whose `lib.rn` modules this run compiles in.
-    pub skills: Arc<SkillRegistry>,
+    /// The session's script libraries at launch (ADR-0271): the ones the
+    /// script reaches are compiled in.
+    pub libraries: Vec<Library>,
     /// `(project root, session workdir)` when the session works below the
     /// root (#764): a binding's relative path is rewritten onto it before it
     /// is graded, exactly as a direct call's is.
@@ -164,6 +165,23 @@ pub(crate) struct Launch {
     pub limits: ScriptLimits,
     /// Calls a hibernate or restart cut off, answered instead of run.
     pub interrupted: Interrupted,
+}
+
+/// The module roots a session's bindings and host namespaces own: a
+/// script library of one of these names is left out (ADR-0271), so
+/// `<root>::` always means the binding.
+pub(crate) fn taken_roots(
+    tools: &crate::tools::ToolRegistry,
+    host_namespaces: &[crate::host_ns::HostNamespace],
+) -> std::collections::BTreeSet<String> {
+    let bindings = spec::tool_bindings(tools);
+    let roots = bindings
+        .iter()
+        .filter_map(|(_, b)| b.path.split("::").next().map(str::to_string));
+    let hosts = host_namespaces
+        .iter()
+        .map(|ns| crate::script_ident::script_ident(&ns.name));
+    roots.chain(hosts).collect()
 }
 
 /// Orchestrate one `script` call: validate the input, gate the launch
@@ -272,8 +290,8 @@ pub(crate) fn eval_with_modules_for_test(
     for module in modules {
         ctx.install(module).map_err(|e| e.to_string())?;
     }
-    let compiled = source::compile(&ctx, source, "")?;
-    let runtime = Arc::new(ctx.runtime().map_err(|e| e.to_string())?);
+    let compiled = source::compile(&ctx, source, &[])?;
+    let runtime = std::sync::Arc::new(ctx.runtime().map_err(|e| e.to_string())?);
     let mut vm = rune::Vm::new(runtime, compiled.unit.clone());
     let value = vm
         .execute(rune::Hash::EMPTY, ())

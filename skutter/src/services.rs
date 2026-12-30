@@ -70,6 +70,7 @@ pub(crate) fn start(booted: Booted, cwd: &Path) -> Result<(Holly, Head, Services
         attendance,
         hooks,
         live_skills,
+        live_libraries,
         live_profiles,
         live_agent_models,
         live_agent_generation,
@@ -139,6 +140,7 @@ pub(crate) fn start(booted: Booted, cwd: &Path) -> Result<(Holly, Head, Services
         live_agent_models.clone(),
         mcp_capabilities.clone(),
     )
+    .with_libraries(live_libraries)
     .with_file_backups(file_backups);
     let (reload_tx, reload_rx) = tokio::sync::mpsc::unbounded_channel::<watch::ReloadNotice>();
     let watcher_handle = watch::spawn_watcher(cwd.to_path_buf(), live, Some(reload_tx));

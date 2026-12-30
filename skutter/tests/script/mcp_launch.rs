@@ -15,7 +15,7 @@ use axum::routing::post;
 use axum::{Json, Router};
 use entanglement_core::{LlmResponse, OutEvent, Permission, ToolCall};
 use entanglement_runtime::mcp::{McpScopes, McpServerConfig};
-use entanglement_runtime::skills::{lib_rn, SkillMeta, SkillRegistry};
+use entanglement_runtime::script_library::ScriptLibrary;
 use entanglement_runtime::tool_names::SCRIPT_TOOL;
 use serde_json::{json, Value};
 
@@ -107,29 +107,18 @@ async fn run_bounded(script: &str, name: &str, setup: Setup) -> Vec<OutEvent> {
         .expect("the session finishes")
 }
 
-/// A skill lib wrapping `mcp::slow_srv::ping` works in a fresh process: the
-/// launch follows the script's `skill::` call into the lib and connects the
-/// server it names.
+/// A library wrapping `mcp::slow_srv::ping` works in a fresh process: the
+/// launch follows the script's `net_tools::` call into the library and
+/// connects the server it names.
 #[tokio::test]
-async fn a_skill_lib_reaches_an_unconnected_server() {
+async fn a_library_reaches_an_unconnected_server() {
     let url = serve(Arc::default()).await;
     let mut setup = setup(&url);
-    let mut skills = SkillRegistry::default();
-    skills.insert(SkillMeta {
-        name: "net-tools".into(),
-        description: "d".into(),
-        root_dir: None,
-        body: String::new(),
-        lib: Some(
-            lib_rn::compile(
-                "net-tools",
-                "pub async fn ping() { mcp::slow_srv::ping(#{}).await }",
-            )
-            .unwrap(),
-        ),
-    });
-    setup.skills = skills;
-    let events = run_bounded("skill::net_tools::ping().await?", "mcp-launch-skill", setup).await;
+    setup.libraries = vec![ScriptLibrary::new(
+        "net_tools",
+        "pub async fn ping() { mcp::slow_srv::ping(#{}).await }",
+    )];
+    let events = run_bounded("net_tools::ping().await?", "mcp-launch-skill", setup).await;
     let out = script_outputs(&events);
     assert_eq!(out.len(), 1, "{events:?}");
     assert!(out[0].contains("pong"), "{out:?}");

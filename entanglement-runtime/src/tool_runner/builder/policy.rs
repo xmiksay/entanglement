@@ -11,7 +11,7 @@ use crate::skills::SkillResolver;
 
 impl ToolExecutorBuilder {
     /// Resolve each session's whole policy — skills, MCP scope, script
-    /// libraries, skill sets, script limits — in one call, lazily at its
+    /// libraries (on top of [`Self::script_libraries`]), skill sets, script limits — in one call, lazily at its
     /// first round or snapshot read, kept as one snapshot until
     /// [`SessionPolicies::refresh`] marks it stale (it then re-resolves once,
     /// at its next round or call). Must not block or do I/O. It replaces
@@ -26,8 +26,8 @@ impl ToolExecutorBuilder {
         self.serve_session_skills()
     }
 
-    /// Serve each session its own skills (ADR-0249): `list_skills`,
-    /// `load_skill` and a script's `skill::` namespace read the session's
+    /// Serve each session its own skills (ADR-0249): `list_skills` and
+    /// `load_skill` read the session's
     /// snapshot of `resolver(session)` — asked at its first round or read,
     /// and once more after each refresh mark (#1045) —
     /// falling back to the live registry on `None`. The executor then serves
@@ -57,6 +57,15 @@ impl ToolExecutorBuilder {
     /// override it per session.
     pub fn script_limits(mut self, limits: crate::script::ScriptLimits) -> Self {
         self.script_limits = limits;
+        self
+    }
+
+    /// The script-library prelude (#1020, ADR-0271): libraries every
+    /// session's scripts may call, live — a `replace` on the handle is seen
+    /// by the next launch. A session policy's own libraries add to it (one
+    /// of the same name replaces the prelude's). Default: none.
+    pub fn script_libraries(mut self, libraries: crate::script_library::ScriptLibraries) -> Self {
+        self.script_libraries = libraries;
         self
     }
 

@@ -198,7 +198,7 @@ The #560 P8 sources are gone: `config.yml` `endpoints:` and the skill-tool
 then the whole `SKILL.md` `tools:` frontmatter — its preset-script `rhai`
 and `alias` kinds, `AliasTool`, `Tool::alias_rewrite` and the ladder's
 alias-rewrite step ([ADR-0228](../../adr/archive/0228-rhai-path-and-args-skill-tools-frontmatter-removed.md)).
-A skill ships callable behavior as `lib.rn` functions ([script surface](script-surface.md)) and
+A skill ships callable behavior as a `lib.rn` script library ([script surface](script-surface.md)) and
 predefined scripts as `.rn` files run with `script` `path`. A stale `endpoints:` key
 or a native `SKILL.md` still declaring `tools:` fails to load like any unknown
 key (#920). A foreign skill dir's `tools:` is dropped like any unknown key

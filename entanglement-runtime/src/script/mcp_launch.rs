@@ -1,21 +1,20 @@
 //! A script's MCP namespaces at launch (#941): a server's
 //! `mcp::<server>::<tool>` functions exist only once it is connected, so the
-//! launch connects the scope servers the script's text — and the `lib.rn`
-//! of every skill it calls — names, within half the run's budget. A server it
+//! launch connects the scope servers the script's text — and every script
+//! library it calls (ADR-0271) — names, within half the run's budget. A server it
 //! still could not reach turns the script's "missing item" compile error
 //! into a hint naming `mcp_tools`, which connects it and says why.
 
 use std::collections::BTreeSet;
-use std::sync::Arc;
 use std::time::Duration;
 
 use crate::script_ident::script_ident;
-use crate::skills::SkillRegistry;
+use crate::script_library::Library;
 use crate::tool_runner::Dispatcher;
 
 use super::namespaces::McpView;
 
-/// Connect the session's scope servers a script (and the skill libs it
+/// Connect the session's scope servers a script (and the libraries it
 /// calls) reaches through `mcp::<server>` — `wanted`, its
 /// [`References::mcp`] — giving up after `budget`. Best effort: a server
 /// that fails stays unconnected and its calls get [`explain_missing`]'s
@@ -50,33 +49,37 @@ pub(super) const ANY: &str = "*";
 /// What a script's text reaches: segments, not names ([`ANY`] for a glob).
 #[derive(Debug, Default)]
 pub(super) struct References {
-    /// The `skill::<segment>`s it calls, through the libs it calls too.
-    pub skills: BTreeSet<String>,
-    /// The `mcp::<segment>`s it and those libs name.
+    /// The libraries it calls, through the libraries it calls too.
+    pub libraries: BTreeSet<String>,
+    /// The `mcp::<segment>`s it and those libraries name.
     pub mcp: BTreeSet<String>,
 }
 
-/// [`References`] of `script`. A text scan: a match in a comment or string
-/// only connects a server early or compiles a lib in needlessly.
-pub(super) fn references(script: &str, skills: &SkillRegistry) -> References {
+/// [`References`] of `script` among `libs`. A text scan: a match in a
+/// comment or string only connects a server early or compiles a library in
+/// needlessly.
+pub(super) fn references(script: &str, libs: &[Library]) -> References {
     let mut found = References::default();
-    let mut texts: Vec<Arc<str>> = vec![script.into()];
+    let mut texts: Vec<&str> = vec![script];
     while let Some(text) = texts.pop() {
         found
             .mcp
-            .extend(segments(&text, "mcp").into_iter().map(str::to_string));
-        for seg in segments(&text, "skill") {
-            if !found.skills.insert(seg.to_string()) {
-                continue;
+            .extend(segments(text, "mcp").into_iter().map(str::to_string));
+        for lib in libs {
+            if !found.libraries.contains(&lib.name) && mentions(text, &lib.name) {
+                found.libraries.insert(lib.name.clone());
+                texts.push(lib.source());
             }
-            let libs = skills
-                .iter()
-                .filter(|s| seg == ANY || script_ident(&s.name) == seg)
-                .filter_map(|s| s.lib.as_ref());
-            texts.extend(libs.map(|lib| lib.source.clone()));
         }
     }
     found
+}
+
+/// Whether `name` occurs in `text` as a whole identifier.
+pub(super) fn mentions(text: &str, name: &str) -> bool {
+    text.match_indices(name).any(|(at, _)| {
+        !text[..at].ends_with(is_ident) && !text[at + name.len()..].starts_with(is_ident)
+    })
 }
 
 fn is_ident(c: char) -> bool {
@@ -85,7 +88,7 @@ fn is_ident(c: char) -> bool {
 
 /// Every segment following `<ns>::` in `text`, where `ns` (or a name a
 /// `use <ns> as <alias>` gave it) starts a path — a `use` group's members
-/// too (`use skill::{a, b as c}`), and [`ANY`] for a glob (`<ns>::*`).
+/// too (`use mcp::{a, b as c}`), and [`ANY`] for a glob (`<ns>::*`).
 fn segments<'a>(text: &'a str, ns: &str) -> Vec<&'a str> {
     let mut roots = vec![ns.to_string()];
     roots.extend(aliases(text, ns));
@@ -165,9 +168,18 @@ fn aliases(text: &str, ns: &str) -> Vec<String> {
 }
 
 /// `err` with a hint appended when it names a missing `mcp::<segment>`
-/// item with no connected server behind it; any other error comes back
-/// unchanged.
+/// item with no connected server behind it, or the removed `skill::`
+/// namespace; any other error comes back unchanged.
 pub(super) fn explain_missing(err: String, mcp: &McpView) -> String {
+    let removed_skill = err
+        .lines()
+        .any(|l| l.contains("Missing item") && !segments(l, "skill").is_empty());
+    if removed_skill {
+        return format!(
+            "{err}\nthe `skill::<skill>::<fn>` namespace is gone (0.9): call a script library \
+             by its own name, `<library>::<fn>(...)` — list_skills lists the libraries"
+        );
+    }
     let Some(seg) = missing_segment(&err) else {
         return err;
     };
@@ -199,34 +211,26 @@ fn missing_segment(err: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::skills::{lib_rn, SkillMeta};
 
-    fn skill(name: &str, lib: &str) -> SkillMeta {
-        SkillMeta {
-            name: name.into(),
-            description: "d".into(),
-            root_dir: None,
-            body: String::new(),
-            lib: Some(lib_rn::compile(name, lib).unwrap()),
-        }
+    fn lib(name: &str, source: &str) -> Library {
+        crate::script_library::Library::for_test(name, source)
     }
 
     /// #1019: a grouped, aliased or glob `use` reaches what it names.
     #[test]
     fn use_trees_count_as_references() {
-        let text = "use skill::{git_tools, kb as k, nested::{x}};\nuse mcp::{gh};";
-        assert_eq!(segments(text, "skill"), ["git_tools", "kb", "nested"]);
-        assert_eq!(segments(text, "mcp"), ["gh"]);
+        let text = "use mcp::{gh, kb as k, nested::{x}};";
+        assert_eq!(segments(text, "mcp"), ["gh", "kb", "nested"]);
         assert_eq!(segments("use mcp::*;", "mcp"), [ANY]);
-        assert_eq!(segments("use skill::{a, *};", "skill"), ["a", ANY]);
+        assert_eq!(segments("use mcp::{a, *};", "mcp"), ["a", ANY]);
         let aliased = "use mcp as m;\nm::docs::read(#{}).await";
         assert_eq!(segments(aliased, "mcp"), ["docs"]);
-        let mut skills = SkillRegistry::default();
-        skills.insert(skill("kb", "pub fn g() { mcp::docs::read(#{}) }"));
-        let found = references("use skill::{kb};\nkb::g()", &skills);
+        let libs = [lib("kb", "pub fn g() { mcp::docs::read(#{}) }")];
+        let found = references("use kb::g;\ng()", &libs);
         assert!(found.mcp.contains("docs"), "{found:?}");
-        let found = references("use skill::*;", &skills);
-        assert!(found.mcp.contains("docs"), "{found:?}");
+        let found = references("use kb::*;", &libs);
+        assert!(found.libraries.contains("kb"), "{found:?}");
+        assert!(references("kbx::g(); x.kb2", &libs).libraries.is_empty());
     }
 
     #[test]
@@ -235,23 +239,30 @@ mod tests {
         assert_eq!(segments(text, "mcp"), ["gh", "nope", "my_kb"]);
     }
 
-    /// A skill lib's MCP calls count — through a lib calling another lib,
-    /// once each — and an uncalled skill's never do.
+    /// A library's MCP calls count — through a library calling another,
+    /// once each — and an uncalled library's never do.
     #[test]
-    fn referenced_mcp_follows_called_skill_libs() {
-        let mut skills = SkillRegistry::default();
-        skills.insert(skill(
-            "git-tools",
-            "pub fn f() { skill::kb::g() + mcp::gh::search(#{}) }",
-        ));
-        skills.insert(skill(
-            "kb",
-            "pub fn g() { mcp::docs::read(#{}) + skill::git_tools::f() }",
-        ));
-        skills.insert(skill("unused", "pub fn h() { mcp::other::x(#{}) }"));
-        let found = references("skill::git_tools::f() + mcp::a_b::t(#{})", &skills).mcp;
-        let found: Vec<&str> = found.iter().map(String::as_str).collect();
-        assert_eq!(found, ["a_b", "docs", "gh"]);
+    fn referenced_mcp_follows_called_libraries() {
+        let libs = [
+            lib("git_tools", "pub fn f() { kb::g() + mcp::gh::search(#{}) }"),
+            lib("kb", "pub fn g() { mcp::docs::read(#{}) + git_tools::f() }"),
+            lib("unused", "pub fn h() { mcp::other::x(#{}) }"),
+        ];
+        let found = references("git_tools::f() + mcp::a_b::t(#{})", &libs);
+        let mcp: Vec<&str> = found.mcp.iter().map(String::as_str).collect();
+        assert_eq!(mcp, ["a_b", "docs", "gh"]);
+        let libraries: Vec<&str> = found.libraries.iter().map(String::as_str).collect();
+        assert_eq!(libraries, ["git_tools", "kb"]);
+    }
+
+    /// #1020: the 0.8 namespace is refused with a pointer to its successor.
+    #[test]
+    fn the_removed_skill_namespace_gets_its_hint() {
+        let msg = explain_missing(missing("skill::git::log(1)"), &view(&[], &[]));
+        assert!(
+            msg.contains("`skill::<skill>::<fn>` namespace is gone"),
+            "{msg}"
+        );
     }
 
     fn view(servers: &[&str], connected: &[&str]) -> McpView {

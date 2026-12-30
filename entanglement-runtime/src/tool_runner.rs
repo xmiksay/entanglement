@@ -122,6 +122,7 @@ fn spawn_executor(b: ToolExecutorBuilder) -> tokio::task::JoinHandle<()> {
         attendance,
         host_namespaces,
         script_limits,
+        script_libraries,
         session_policy,
         legacy_skills,
         policies,
@@ -198,9 +199,9 @@ fn spawn_executor(b: ToolExecutorBuilder) -> tokio::task::JoinHandle<()> {
             }
         }
     });
-    let policy_resolver = session_policy.unwrap_or_else(|| {
+    let policy_resolver = crate::script_library::sanitizing(session_policy.unwrap_or_else(|| {
         crate::session_policy::from_parts(legacy_skills, mcp_scopes.as_ref().map(|s| s.resolver()))
-    });
+    }));
     policies.bind(crate::session_policy::store::Bound {
         holly: holly.clone(),
         resolver: policy_resolver,
@@ -325,6 +326,7 @@ fn spawn_executor(b: ToolExecutorBuilder) -> tokio::task::JoinHandle<()> {
             trust: Arc::new(crate::script_trust::Trust::new(script_trusted, &skill_dirs)),
             host_namespaces,
             policies,
+            libraries: crate::script_library::Libraries::new(script_libraries),
             interrupted: crate::script::Interrupted::default(),
             request_mode,
             mode_ladder: mode_ladder.into(),

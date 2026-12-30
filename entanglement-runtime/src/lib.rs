@@ -105,6 +105,9 @@ pub mod retained_output;
 pub mod run_limits;
 // Sandboxed `script` tool (#122, ADR-0046), native in every build (#933).
 pub mod script;
+// Named embedder Rune libraries a script calls as `<library>::<fn>`
+// (#1020, ADR-0271): the prelude handle, the parse cache.
+pub mod script_library;
 // Background-script registry (#637, ADR-0185): shared by `script`'s
 // `background: true` launcher and `poll`'s `x-` handle path.
 pub mod script_ops;

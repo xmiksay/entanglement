@@ -19,7 +19,7 @@ decision is verified in practice (adoption or live runs), then `Accepted`.
 ## Format
 
 File `NNNN-kebab-case-title.md`, numbered after the archive (the next is
-`0270`), so `ADR-NNNN` stays unambiguous:
+`0272`), so `ADR-NNNN` stays unambiguous:
 
 ```
 # NNNN. Title
@@ -49,7 +49,7 @@ One line per ADR.
 | [0258](0258-approvals-questions-and-plans.md) | Approval cards, questions and plans are protocol data | Proposed |
 | [0259](0259-sub-agents-and-background-work.md) | Sub-agents and background work: one launcher flag, one join | Proposed |
 | [0260](0260-native-sandboxed-rhai-scripting.md) | Native, sandboxed `rhai` scripting through the dispatch seam | Proposed — Amended by ADR-0268, ADR-0269 |
-| [0261](0261-skills-agents-and-prompts-are-data.md) | Skills, agents and prompts are data the embedder hands in | Proposed — Amended by ADR-0266, ADR-0270 |
+| [0261](0261-skills-agents-and-prompts-are-data.md) | Skills, agents and prompts are data the embedder hands in | Proposed — Amended by ADR-0266, ADR-0270, ADR-0271 |
 | [0262](0262-mcp-through-session-scopes.md) | MCP only through session scopes and the `mcp` envelope | Proposed — Amended by ADR-0270 |
 | [0263](0263-skutter-host-tools-containment-hooks-undo.md) | Host tools, filesystem containment, hooks and undo are `skutter`'s | Proposed — Amended by ADR-0268 |
 | [0264](0264-skutter-heads-config-and-local-trust.md) | `skutter`'s heads, layered config and local trust | Proposed |
@@ -57,8 +57,9 @@ One line per ADR.
 | [0266](0266-executor-served-load-skill.md) | The executor serves `load_skill` when a skill resolver is set | Proposed — Amended by ADR-0270 |
 | [0267](0267-request-mode-knob-and-configured-ladder.md) | `request_mode` is an embedder knob and widens along the configured ladder | Proposed |
 | [0268](0268-http-gate-hop-check-and-body-cap.md) | `HttpGate` takes an embedder hop check and a body cap | Proposed — Amended by ADR-0269 |
-| [0269](0269-rune-script-engine.md) | The script tool runs Rune: async bindings, a paused clock, a budget sandbox | Proposed |
-| [0270](0270-session-policy-snapshot.md) | One `SessionPolicy` snapshot per session, refreshed only on request | Proposed |
+| [0269](0269-rune-script-engine.md) | The script tool runs Rune: async bindings, a paused clock, a budget sandbox | Proposed — Amended by ADR-0271 |
+| [0270](0270-session-policy-snapshot.md) | One `SessionPolicy` snapshot per session, refreshed only on request | Proposed — Amended by ADR-0271 |
+| [0271](0271-named-script-libraries.md) | Named script libraries replace the `skill::` namespace | Proposed |
 
 ## Archive
 

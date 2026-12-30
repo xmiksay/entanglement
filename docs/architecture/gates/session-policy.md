@@ -11,9 +11,9 @@ Everything a session may reach beyond its advertised surface comes from one
 
 | field | read by | `None` / empty means |
 | --- | --- | --- |
-| `skills: Option<Arc<SkillRegistry>>` | `list_skills`, `load_skill`, a script launch's `skill::` libraries | the live (global) registry |
+| `skills: Option<Arc<SkillRegistry>>` | `list_skills`, `load_skill` | the live (global) registry |
 | `mcp: Option<Arc<McpScope>>` | `list_mcp`, `mcp_tools`, the `mcp` dispatch (one read per call), a script's `mcp::` namespaces and calls | no MCP server |
-| `script_libraries: Vec<ScriptLibrary>` | nothing yet — #1020 plugs in here | none |
+| `script_libraries: Vec<ScriptLibrary>` | a script launch's `<library>::` modules and the `list_skills` library listing, on top of the engine's prelude (a same-named one replaces the prelude's; a badly named one is dropped at resolution, logged) — [script surface](script-surface.md#namespaces-and-script-libraries), ADR-0271 | the prelude only |
 | `skill_sets: Vec<String>` | nothing yet — #1021 plugs in here | none |
 | `script_limits: Option<ScriptLimits>` | a script launch (budget, memory, wall-clock ceiling) | the engine default (`script_limits` on the builder) |
 
@@ -80,10 +80,10 @@ session's resolution lock; answer from memory the embedder keeps current.
 
 | re-resolves (from the next round or call) | fixed for the session's lifetime |
 | --- | --- |
-| skills listed/loaded, a script's `skill::` libraries at its next launch | the advertised tool surface (ADR-0202 snapshot) |
+| skills listed/loaded; script libraries listed and compiled into the next launch | the advertised tool surface (ADR-0202 snapshot) |
 | MCP servers listed and callable — a running script's `mcp::` calls included; a removed server is refused as unknown (a tool error) | the system prompt and its `<env>` date |
 | script limits of the next launch (a running script keeps its own) | every past call, result and log record |
-| libraries and skill sets (once #1020/#1021 read them) | the open MCP connections — evicting stays the embedder's `evict_scope`/`evict_server` |
+| skill sets (once #1021 reads them) | the open MCP connections — evicting stays the embedder's `evict_scope`/`evict_server` |
 
 A re-resolve stores its fresh snapshot even when unchanged, and emits a
 persisted `OutEvent::PolicyChanged { session, seq, fingerprint }` on the

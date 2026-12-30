@@ -195,7 +195,7 @@ tools declare theirs as async script functions (`fs::read_to_string`,
 `fs::write`, `host::read`/`glob`/`grep`/`edit`/`bash`, `process::Command`).
 Every call a script makes goes through the
 same permission path as a direct one, a connected MCP server's tools are
-callable as `mcp::<server>::<tool>(#{…}).await`, a skill can ship a `lib.rn`, and the `http` module can
+callable as `mcp::<server>::<tool>(#{…}).await`, named script libraries (a skill's `lib.rn`, or an embedder's) are callable as `<library>::<fn>(…)`, and the `http` module can
 attach credentials the user maps per host in `config.yml` `http_auth:` (never
 visible to the model; the first use per host is always approved,
 [ADR-0227](docs/adr/archive/0227-one-binding-path-namespaces-http-skill-libraries.md)). `web_fetch` reads a public http(s) page as

@@ -3,7 +3,8 @@
 //!
 //! A skill on disk is a directory holding a `SKILL.md` (YAML frontmatter +
 //! markdown body) plus optional supporting files (`references/*.md`,
-//! `scripts/*`, a `lib.rn`). Discovery mirrors the file-based agent loader
+//! `scripts/*`, a `lib.rn` — supplied as the script library named after
+//! the skill, [`libraries`], ADR-0271). Discovery mirrors the file-based agent loader
 //! (#112) and the provider catalog (#118): embedded stock skills, then user,
 //! then project — later layers replace earlier ones on a `name` collision
 //! (**project > user > built-in**). A stock skill is edited by dropping a
@@ -34,10 +35,13 @@ use entanglement_runtime::skills::*;
 use crate::layers::UserLayer;
 
 mod discovery;
+// A skill's `lib.rn` as a script library (#1020, ADR-0271).
+mod libraries;
 // `SKILL.md` frontmatter parsing, strict and lenient (ADR-0074/0228).
 mod parse;
 
 pub use discovery::skill_dirs;
+pub use libraries::{libraries, library_name, LIB_FILE};
 
 use parse::parse_raw;
 

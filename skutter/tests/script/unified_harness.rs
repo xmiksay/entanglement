@@ -2,7 +2,7 @@
 //! whose scripted model calls `script`, against a configurable executor.
 
 use std::collections::HashMap;
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use entanglement_core::{
@@ -12,7 +12,7 @@ use entanglement_core::{
 use entanglement_runtime::http_gate::HttpGate;
 use entanglement_runtime::mcp::{McpScope, McpScopes, McpServerConfig};
 use entanglement_runtime::mode::{Limits, Mode, ModeTable, Rules};
-use entanglement_runtime::skills::SkillRegistry;
+use entanglement_runtime::script_library::{ScriptLibraries, ScriptLibrary};
 use entanglement_runtime::tool_names::SCRIPT_TOOL;
 use entanglement_runtime::tool_runner::{DiscoverySurface, ToolExecutor};
 use skutter::host::{host_tools, BashTool};
@@ -50,8 +50,8 @@ pub(super) struct Setup {
     pub(super) prewarm: bool,
     /// Filled with the session's MCP scopes once built.
     pub(super) scopes: Arc<OnceLock<Arc<McpScopes>>>,
-    /// The skills whose `lib.rn` the script can call.
-    pub(super) skills: SkillRegistry,
+    /// The script libraries the script can call (ADR-0271).
+    pub(super) libraries: Vec<ScriptLibrary>,
     /// Register the host `bash` tool too.
     pub(super) bash: bool,
     /// Replace `grep` with one that takes 30 s, to trip the bridge clock.
@@ -84,7 +84,7 @@ impl Setup {
             mcp: HashMap::new(),
             prewarm: false,
             scopes: Arc::default(),
-            skills: SkillRegistry::default(),
+            libraries: Vec::new(),
             bash: false,
             slow_grep: false,
             slow_grep_entered: Arc::default(),
@@ -173,7 +173,7 @@ pub(super) async fn start(
         .mode_table(table)
         .http_gate(setup.gate)
         .mcp_scopes(scopes)
-        .live_skills(Arc::new(RwLock::new(Arc::new(setup.skills))))
+        .script_libraries(ScriptLibraries::new(setup.libraries).expect("valid library names"))
         .discovery(DiscoverySurface::default())
         .spawn();
     if let Some(sink) = setup.sink {

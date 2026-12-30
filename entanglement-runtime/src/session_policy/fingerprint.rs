@@ -66,7 +66,7 @@ impl Encoder {
 
 pub(super) fn of(policy: &SessionPolicy, key: &[u8]) -> String {
     let mut h = Encoder(Hmac::new(key));
-    h.put("session-policy/3");
+    h.put("session-policy/4");
     match &policy.skills {
         None => h.put("skills:live"),
         Some(registry) => {
@@ -80,7 +80,6 @@ pub(super) fn of(policy: &SessionPolicy, key: &[u8]) -> String {
                     None => h.put("root:none"),
                     Some(dir) => h.put(dir.as_os_str().as_encoded_bytes()),
                 }
-                h.put(skill.lib.as_ref().map_or("", |lib| &*lib.source));
             }
         }
     }
@@ -123,6 +122,13 @@ pub(super) fn of(policy: &SessionPolicy, key: &[u8]) -> String {
     for lib in &policy.script_libraries {
         h.put(&lib.name);
         h.put(&*lib.source);
+        match &lib.description {
+            None => h.put("desc:none"),
+            Some(d) => {
+                h.put("desc");
+                h.put(d);
+            }
+        }
     }
     h.put("skill-sets");
     h.count(policy.skill_sets.len());

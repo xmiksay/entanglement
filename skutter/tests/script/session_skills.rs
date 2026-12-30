@@ -1,8 +1,9 @@
-//! Per-session skills (ADR-0249): `SkillResolver` + `SessionSkills` +
-//! `SkillMeta::new`/`with_lib` through the real executor — `list_skills`,
-//! `load_skill` and a script's `skill::<name>::<fn>()` read the session's
-//! registry. The executor serves `load_skill` itself (#998), ahead of the
-//! global `LoadSkillTool::new` skutter registers.
+//! Per-session skills and script libraries (ADR-0249, ADR-0271): a
+//! session policy + `SkillMeta::new` + `ScriptLibrary` through the real
+//! executor — `list_skills`, `load_skill` and a script's `inv::who()` read
+//! the session's skills and libraries over the prelude. The executor serves
+//! `load_skill` itself (#998), ahead of the global `LoadSkillTool::new`
+//! skutter registers.
 
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
@@ -11,7 +12,9 @@ use entanglement_core::{
     EngineConfig, Holly, InMsg, LlmResponse, OutEvent, Permission, PermissionProfile, SessionId,
     ToolCall,
 };
-use entanglement_runtime::skills::{LoadSkillTool, SkillMeta, SkillRegistry, SkillResolver};
+use entanglement_runtime::script_library::{ScriptLibraries, ScriptLibrary};
+use entanglement_runtime::session_policy::{PolicyContext, SessionPolicy, SessionPolicyResolver};
+use entanglement_runtime::skills::{LoadSkillTool, SkillMeta, SkillRegistry};
 use entanglement_runtime::tool_names::SCRIPT_TOOL;
 use entanglement_runtime::tool_runner::ToolExecutor;
 use skutter::host::host_tools;
@@ -20,12 +23,16 @@ use super::{allow_all_table, collect_auto_approving, ScriptedLlm, TempDir};
 
 fn skills(description: &str, who: &str) -> Arc<SkillRegistry> {
     let mut reg = SkillRegistry::default();
-    reg.insert(
-        SkillMeta::new("inv", description, format!("Invoice steps for {who}."))
-            .with_lib(&format!(r#"pub fn who() {{ "{who}" }}"#))
-            .unwrap(),
-    );
+    reg.insert(SkillMeta::new(
+        "inv",
+        description,
+        format!("Invoice steps for {who}."),
+    ));
     Arc::new(reg)
+}
+
+fn library(who: &str) -> ScriptLibrary {
+    ScriptLibrary::new("inv", format!(r#"pub fn who() {{ "{who}" }}"#))
 }
 
 fn call(id: &str, name: &str, input: serde_json::Value) -> ToolCall {
@@ -42,7 +49,7 @@ fn scripted() -> Vec<LlmResponse> {
         call(
             "t0",
             SCRIPT_TOOL,
-            serde_json::json!({"script": r#"skill::inv::who()"#}),
+            serde_json::json!({"script": r#"inv::who()"#}),
         ),
         call("t1", "list_skills", serde_json::json!({})),
         call("t2", "load_skill", serde_json::json!({"skill_name": "inv"})),
@@ -63,8 +70,16 @@ fn scripted() -> Vec<LlmResponse> {
 
 fn engine(dir: &TempDir) -> Holly {
     let tenant_a = skills("tenant a", "a");
-    let resolver: SkillResolver =
-        Arc::new(move |s: &SessionId| s.to_string().starts_with("a:").then(|| tenant_a.clone()));
+    let resolver: SessionPolicyResolver = Arc::new(move |ctx: &PolicyContext| {
+        if !ctx.session.to_string().starts_with("a:") {
+            return SessionPolicy::default();
+        }
+        SessionPolicy {
+            skills: Some(tenant_a.clone()),
+            script_libraries: vec![library("a")],
+            ..SessionPolicy::default()
+        }
+    });
     let live = Arc::new(RwLock::new(skills("global", "global")));
     let mut tools = host_tools(dir.path.clone());
     tools.register(LoadSkillTool::new(live.clone()));
@@ -83,7 +98,8 @@ fn engine(dir: &TempDir) -> Holly {
         .base(PermissionProfile::new(Permission::Allow))
         .mode_table(allow_all_table())
         .live_skills(live)
-        .skill_resolver(resolver)
+        .script_libraries(ScriptLibraries::new(vec![library("global")]).unwrap())
+        .session_policy(resolver)
         .spawn();
     holly
 }
@@ -134,11 +150,12 @@ async fn each_session_sees_its_own_skills() {
                 .cloned()
                 .unwrap_or_else(|| panic!("{sid}: no {id}: {out:?}"))
         };
-        // The script calls skill::inv::who() — resolved per session.
+        // The script calls inv::who() — the session's library, else the
+        // prelude's.
         let who = get("t0");
         assert!(
             who.contains(tenant),
-            "{sid}: skill::inv::who() should return {tenant}, got {who}"
+            "{sid}: inv::who() should return {tenant}, got {who}"
         );
         // list_skills sees the per-session description.
         let listed = get("t1");

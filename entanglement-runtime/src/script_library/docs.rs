@@ -1,4 +1,4 @@
-//! Doc comments of a `lib.rn`'s public functions, read with a small text
+//! Doc comments of a script library's public functions, read with a small text
 //! pass (ADR-0228). The listing only needs the comment run above each
 //! `pub fn`, which plain text gives without decoding Rune's synthesized
 //! `#[doc]` attribute tokens.

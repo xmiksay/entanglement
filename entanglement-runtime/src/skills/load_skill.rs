@@ -93,8 +93,7 @@ impl Tool for LoadSkillTool {
     fn description(&self) -> &str {
         "Load a skill's full instructions by name (list_skills shows them). \
          Returns the skill body with every file path \
-         resolved to an absolute path, the script functions its lib.rn adds \
-         (signatures with their docs), plus a list of its supporting reference \
+         resolved to an absolute path, plus a list of its supporting reference \
          files — read those on demand with the `read` tool, run a .rn one with \
          `script` `path`. Deterministic: the skill_name must match an indexed skill \
          exactly."
@@ -152,65 +151,23 @@ fn load(registry: &SkillRegistry, skill_name: &str) -> Result<String> {
     let skill = registry
         .get(skill_name)
         .ok_or_else(|| anyhow!("unknown skill `{skill_name}`: it is not in the skill index"))?;
-    Ok(render_skill_in(registry, skill))
+    Ok(render_skill(skill))
 }
 
 /// Render one skill's full instructions the way `load_skill` returns them
-/// (ADR-0228): under a `skill_id` header, the path-substituted body, its
-/// `lib.rn` function signatures with their doc comments, then the
-/// `available_refs` listing.
+/// (ADR-0228): under a `skill_id` header, the path-substituted body, then
+/// the `available_refs` listing. A skill is a description only — script
+/// code is a script library, listed by `list_skills` (ADR-0271).
 /// Shared by the model-facing [`load`] and the agent-definition **preload**
 /// (#117), so a preloaded skill reads identically to one the model loads itself.
 pub fn render_skill(skill: &super::SkillMeta) -> String {
-    render_skill_with(skill, None)
-}
-
-/// [`render_skill`] with `registry`'s naming pass applied: a lib whose
-/// `skill::` segment another skill claimed first is listed without callable
-/// signatures — the same pass script namespaces are registered with.
-pub(crate) fn render_skill_in(registry: &SkillRegistry, skill: &super::SkillMeta) -> String {
-    render_skill_with(skill, registry.lib_collision(&skill.name))
-}
-
-fn render_skill_with(skill: &super::SkillMeta, collision: Option<String>) -> String {
     // Built-ins have no on-disk home (`root_dir == None`): they are single-file,
     // so there are no relative payload paths to resolve and no refs to list.
     let (content, refs) = match skill.root_dir.as_deref() {
         Some(dir) => (substitute_paths(&skill.body, dir), list_refs(dir)),
         None => (skill.body.clone(), Vec::new()),
     };
-    let functions = skill
-        .lib
-        .as_ref()
-        .filter(|l| !l.functions.is_empty())
-        .map(|lib| lib_listing(&lib.functions, collision));
-    render(
-        &skill.name,
-        skill.root_dir.as_deref(),
-        &content,
-        functions.as_deref(),
-        &refs,
-    )
-}
-
-/// The `script functions` block: one signature per line, its doc comment
-/// indented below it — signature first, as #826 found that listing shape
-/// the most accurate. A lib whose `skill::` segment another skill claimed
-/// first lists nothing callable.
-fn lib_listing(functions: &[super::lib_rn::LibFn], collision: Option<String>) -> String {
-    if let Some(other) = collision {
-        return format!(
-            "script functions: no script name (collides with {other}) — not callable from a script"
-        );
-    }
-    let mut out = String::from("script functions (call from a `script` run):");
-    for f in functions {
-        out.push_str(&format!("\n  {}", f.signature));
-        for line in f.doc.lines() {
-            out.push_str(&format!("\n      {line}"));
-        }
-    }
-    out
+    render(&skill.name, skill.root_dir.as_deref(), &content, &refs)
 }
 
 /// Rewrite relative payload paths in `body` to absolute paths under `skill_dir`.
@@ -287,15 +244,8 @@ fn collect_refs(root: &Path, dir: &Path, refs: &mut Vec<PathBuf>) {
 }
 
 /// Render the tool result: `skill_id` + skill dir header, the path-substituted
-/// body, the lib's script functions, then the (loaded-on-demand) reference
-/// listing.
-fn render(
-    name: &str,
-    skill_dir: Option<&Path>,
-    content: &str,
-    functions: Option<&str>,
-    refs: &[PathBuf],
-) -> String {
+/// body, then the (loaded-on-demand) reference listing.
+fn render(name: &str, skill_dir: Option<&Path>, content: &str, refs: &[PathBuf]) -> String {
     let mut out = String::new();
     out.push_str(&format!("skill_id: {name}\n"));
     if let Some(dir) = skill_dir {
@@ -304,10 +254,6 @@ fn render(
     out.push('\n');
     out.push_str(content.trim_end());
     out.push_str("\n\n");
-    if let Some(functions) = functions {
-        out.push_str(functions);
-        out.push_str("\n\n");
-    }
     if refs.is_empty() {
         out.push_str("available_refs: none");
     } else {
@@ -329,44 +275,12 @@ mod tests {
     use super::*;
     use crate::skills::SkillMeta;
 
-    /// ADR-0227/0228: a skill's `lib.rn` functions are listed after its
-    /// body, each with its doc comment, before the refs.
-    #[test]
-    fn a_loaded_skill_lists_its_lib_signatures() {
-        let mut s = skill("git", None, "Body.");
-        s.lib = Some(
-            crate::skills::lib_rn::compile("git", "/// Last n commits.\npub fn log(n) { n }")
-                .unwrap(),
-        );
-        let out = render_skill(&s);
-        assert!(
-            out.contains(
-                "Body.\n\nscript functions (call from a `script` run):\n  skill::git::log(n)\n      \
-                 Last n commits.\n\navailable_refs: none"
-            ),
-            "{out}"
-        );
-        assert!(!render_skill(&skill("git", None, "Body.")).contains("script functions"));
-        // A lib that lost its `skill::` segment lists no callable names.
-        let mut reg = SkillRegistry::default();
-        let mut other = skill("git-x", None, "B.");
-        other.lib = Some(crate::skills::lib_rn::compile("git-x", "pub fn a() { 1 }").unwrap());
-        let mut loser = skill("git.x", None, "B.");
-        loser.lib = Some(crate::skills::lib_rn::compile("git.x", "pub fn b() { 1 }").unwrap());
-        reg.insert(other);
-        reg.insert(loser.clone());
-        let out = render_skill_in(&reg, &loser);
-        assert!(out.contains("collides with skill `git-x`"), "{out}");
-        assert!(!out.contains("skill::git_x::b()"), "{out}");
-    }
-
     fn skill(name: &str, root_dir: Option<PathBuf>, body: &str) -> SkillMeta {
         SkillMeta {
             name: name.into(),
             description: "d".into(),
             root_dir,
             body: body.into(),
-            lib: None,
         }
     }
 

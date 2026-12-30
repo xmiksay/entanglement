@@ -1,51 +1,38 @@
-//! #1019 round 2: one bad input — a skill lib, a colliding host function, a
+//! #1019 round 2: one bad input — a script library, a colliding host function, a
 //! print loop, a half-valid argument list — stays the problem of the script
 //! that touches it.
 
 use super::{binding, Harness};
 use crate::host_ns::{ScriptArg, ScriptCommand};
-use crate::script::namespaces::{skill_source, HostEntry};
-use crate::skills::{lib_rn, SkillMeta, SkillRegistry};
+use crate::script::namespaces::HostEntry;
+use crate::script_library::Library;
 
-fn skill(name: &str, source: &str) -> SkillMeta {
-    SkillMeta {
-        name: name.into(),
-        description: "d".into(),
-        root_dir: None,
-        body: String::new(),
-        lib: Some(lib_rn::compile(name, source).unwrap()),
-    }
-}
-
-/// A lib naming an MCP server this run has not connected compiles in only
-/// for a script that calls it: an unrelated script, and one calling a
-/// sound lib, still run.
+/// #1020: a library that does not compile in this run (it names an MCP
+/// server the run has not connected) is left out alone: an unrelated
+/// script, and one that reaches it but calls a sound library, still run;
+/// a script calling it gets the missing item, why the library was left
+/// out, and the `mcp_tools` hint.
 #[tokio::test]
-async fn a_lib_naming_a_missing_server_breaks_only_its_callers() {
-    let mut skills = SkillRegistry::default();
-    skills.insert(skill(
-        "jira",
-        "pub async fn issue() { mcp::jira::get(#{}).await }",
-    ));
-    skills.insert(skill("num", "pub fn dbl(n) { n * 2 }"));
-    // The lib really is broken in this run: compiled in, it fails.
-    let called = |s: &str| crate::script::mcp_launch::references(s, &skills).skills;
-    let both = skill_source(&skills, &called("skill::jira skill::num"));
-    assert!(
-        both.contains("mcp::jira") && both.contains("fn dbl"),
-        "{both}"
-    );
-    assert!(!skill_source(&skills, &called("1 + 1")).contains("mod skill"));
+async fn a_failing_library_is_dropped_alone() {
     let h = Harness {
-        skills,
+        libraries: vec![
+            Library::for_test("jira", "pub async fn issue() { mcp::jira::get(#{}).await }"),
+            Library::for_test("num", "pub fn dbl(n) { n * 2 }"),
+        ],
+        mcp: crate::script::namespaces::McpView::for_test(&["jira"], &[]),
         ..Harness::default()
     };
     let h = &h;
     let ok = move |s: &'static str| async move { h.run(s, |_, _| Ok(String::new())).await.result };
     assert_eq!(ok("1 + 1").await.unwrap(), "2");
-    assert_eq!(ok("skill::num::dbl(21)").await.unwrap(), "42");
-    let err = ok("skill::jira::issue().await").await.unwrap_err();
+    // `jira` is reached (named in a string) and compiled in, then dropped.
+    assert_eq!(ok(r#"let _ = "jira"; num::dbl(21)"#).await.unwrap(), "42");
+    let err = ok("jira::issue().await").await.unwrap_err();
     assert!(err.contains("Missing item"), "{err}");
+    assert!(
+        err.contains("script library `jira` does not compile in this run"),
+        "{err}"
+    );
 }
 
 /// Two host functions meeting at one identifier, or one landing on a tool

@@ -61,12 +61,7 @@ fn the_hmac_matches_the_rfc_4231_vectors() {
 fn list_boundaries_are_encoded() {
     let sets = |sets: &[&str], libs: usize| SessionPolicy {
         skill_sets: sets.iter().map(|s| s.to_string()).collect(),
-        script_libraries: (0..libs)
-            .map(|_| ScriptLibrary {
-                name: "x".into(),
-                source: "x".into(),
-            })
-            .collect(),
+        script_libraries: (0..libs).map(|_| ScriptLibrary::new("x", "x")).collect(),
         ..SessionPolicy::default()
     };
     assert_ne!(
@@ -104,10 +99,13 @@ fn equal_policies_share_a_fingerprint_and_every_part_moves_it() {
             ..base()
         },
         SessionPolicy {
-            script_libraries: vec![ScriptLibrary {
-                name: "kb".into(),
-                source: "pub fn f() {}".into(),
-            }],
+            script_libraries: vec![ScriptLibrary::new("kb", "pub fn f() {}")],
+            ..base()
+        },
+        SessionPolicy {
+            script_libraries: vec![
+                ScriptLibrary::new("kb", "pub fn f() {}").with_description("KB helpers")
+            ],
             ..base()
         },
         SessionPolicy {

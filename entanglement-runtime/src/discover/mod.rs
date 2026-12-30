@@ -15,6 +15,7 @@ mod mcp_lists;
 mod pending;
 mod sections;
 
+pub(crate) use lists::libraries_list;
 pub use lists::{agents_list, models_list, skills_list};
 pub use mcp_lists::{list_mcp, mcp_tools, McpSources};
 pub(crate) use pending::subtree_sessions;
@@ -66,7 +67,8 @@ pub fn list_skills_spec() -> ToolSpec {
     no_args(
         LIST_SKILLS_TOOL,
         "List the skills you can load with load_skill: name and one-line \
-         description of each.",
+         description of each — plus the script libraries a script run can \
+         call, with their functions.",
     )
 }
 

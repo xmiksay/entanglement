@@ -250,14 +250,22 @@ impl EngineBuilder {
         self
     }
 
-    /// Each session's own skills (ADR-0249): `list_skills`, a script's
-    /// `skill::` namespace and `load_skill` all read the session's snapshot
+    /// Each session's own skills (ADR-0249): `list_skills` and `load_skill`
+    /// read the session's snapshot
     /// of `resolver(session)`, falling back to [`Self::live_skills`]. The
     /// executor serves that `load_skill` ahead of any registered one and
     /// `build` advertises it; the registry is never written (#998).
     /// Default: none.
     pub fn skill_resolver(mut self, resolver: SkillResolver) -> Self {
         self.executor = self.executor.skill_resolver(resolver);
+        self
+    }
+
+    /// The script-library prelude (#1020, ADR-0271): named Rune libraries
+    /// every session's scripts call as `<library>::<fn>`, live through the
+    /// handle; a session policy's own libraries add to it. Default: none.
+    pub fn script_libraries(mut self, libraries: crate::script_library::ScriptLibraries) -> Self {
+        self.executor = self.executor.script_libraries(libraries);
         self
     }
 

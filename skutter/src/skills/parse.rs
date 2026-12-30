@@ -9,7 +9,8 @@ use serde::Deserialize;
 use crate::layers::Strictness;
 
 use super::discovery::RawSkill;
-use super::{lib_rn, SkillMeta};
+use super::libraries::LIB_FILE;
+use super::SkillMeta;
 
 /// Skill frontmatter: `name` + `description` required, the rest optional.
 /// `deny_unknown_fields` makes a typo'd key a loud error, not a silent drop.
@@ -64,11 +65,9 @@ pub(super) fn parse_skill(content: &str, root_dir: Option<PathBuf>) -> Result<Sk
         bail!("skill frontmatter `name` must not be empty");
     }
     refuse_rhai_lib(root_dir.as_deref())?;
-    let lib = load_lib(&fm.name, root_dir.as_deref());
     Ok(SkillMeta {
         name: fm.name,
         description: fm.description,
-        lib,
         root_dir,
         body,
     })
@@ -84,35 +83,12 @@ fn parse_foreign_skill(content: &str, root_dir: Option<PathBuf>) -> Result<Skill
         bail!("skill frontmatter `name` must not be empty");
     }
     refuse_rhai_lib(root_dir.as_deref())?;
-    let lib = load_lib(&fm.name, root_dir.as_deref());
     Ok(SkillMeta {
         name: fm.name,
         description: fm.description,
-        lib,
         root_dir,
         body,
     })
-}
-
-/// Load and compile `<root_dir>/lib.rn`, or `None` when there is none, it
-/// fails to compile, or it carries a top-level statement (each warned).
-fn load_lib(skill: &str, root_dir: Option<&Path>) -> Option<lib_rn::SkillLib> {
-    let path = root_dir?.join(lib_rn::LIB_FILE);
-    let source = match std::fs::read_to_string(&path) {
-        Ok(source) => source,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
-        Err(e) => {
-            tracing::warn!(skill, path = %path.display(), "skipping unreadable skill lib.rn: {e}");
-            return None;
-        }
-    };
-    match lib_rn::compile(skill, &source) {
-        Ok(lib) => Some(lib),
-        Err(why) => {
-            tracing::warn!(skill, path = %path.display(), "skipping skill lib.rn: {why}");
-            None
-        }
-    }
 }
 
 /// A 0.8 `lib.rhai` left in the skill's directory (#1019) is an error, like
@@ -125,34 +101,13 @@ fn refuse_rhai_lib(root_dir: Option<&Path>) -> Result<()> {
     bail!(
         "{} is a 0.8 Rhai skill library: skill libraries are Rune `{}` since 0.9 — port it",
         old.display(),
-        lib_rn::LIB_FILE
+        LIB_FILE
     )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn signatures(lib: &lib_rn::SkillLib) -> Vec<&str> {
-        lib.functions.iter().map(|f| f.signature.as_str()).collect()
-    }
-
-    #[test]
-    fn load_reads_lib_rn_beside_skill_md_and_skips_a_bad_one() {
-        let dir = tempfile::tempdir().unwrap();
-        assert!(
-            load_lib("s", Some(dir.path())).is_none(),
-            "no lib.rn, no lib"
-        );
-        std::fs::write(dir.path().join(lib_rn::LIB_FILE), "pub fn hi() { \"hi\" }").unwrap();
-        assert_eq!(
-            signatures(&load_lib("s", Some(dir.path())).unwrap()),
-            vec!["skill::s::hi()"]
-        );
-        std::fs::write(dir.path().join(lib_rn::LIB_FILE), "print(1);").unwrap();
-        assert!(load_lib("s", Some(dir.path())).is_none());
-        assert!(load_lib("s", None).is_none(), "a built-in has no directory");
-    }
 
     /// #1019: a leftover `lib.rhai` fails the skill's parse, strict or
     /// foreign alike, naming the file and the new name.

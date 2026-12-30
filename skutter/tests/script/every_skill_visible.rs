@@ -1,9 +1,9 @@
 //! ADR-0229: every skill is model-visible. Through the real executor, the
-//! model lists a project skill, loads it, and calls its `lib.rn` from a
-//! script.
+//! model lists a project skill (and its `lib.rn` as the library named
+//! after it, ADR-0271), loads it, and calls the library from a script.
 
 use entanglement_core::Permission;
-use skutter::skills::load_registry;
+use skutter::skills::{libraries, load_registry};
 
 use super::launch_harness::{fixture, run_calls, table, Launch, Setup};
 use super::no_user;
@@ -21,13 +21,14 @@ async fn a_skill_is_listed_loaded_and_scriptable() {
     std::fs::write(dir.join("lib.rn"), r#"pub fn ship() { "shipped" }"#).unwrap();
     let mut setup = Setup::new(table(Permission::Allow, &[], &[], 0), Launch::RunAll);
     setup.skills = load_registry(&root, &no_user(&root)).unwrap();
+    setup.libraries = libraries(&setup.skills);
 
     let seen = run_calls(
         &root,
         &[
             ("list_skills", "{}"),
             ("load_skill", r#"{"skill_name":"deploy"}"#),
-            ("script", r#"{"script":"skill::deploy::ship()"}"#),
+            ("script", r#"{"script":"deploy::ship()"}"#),
         ],
         setup,
     )
@@ -35,17 +36,12 @@ async fn a_skill_is_listed_loaded_and_scriptable() {
 
     assert_eq!(seen.outputs.len(), 3, "{:?}", seen.outputs);
     assert!(
-        seen.outputs[0].contains("deploy — ship it"),
+        seen.outputs[0].contains("deploy — ship it") && seen.outputs[0].contains("deploy::ship()"),
         "{:?}",
         seen.outputs
     );
     assert!(
         seen.outputs[1].contains("skill_id: deploy"),
-        "{:?}",
-        seen.outputs
-    );
-    assert!(
-        seen.outputs[1].contains("skill::deploy::ship()"),
         "{:?}",
         seen.outputs
     );

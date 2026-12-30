@@ -11,7 +11,7 @@ language, the modules, the limits and the bindings. Continued in
 Why Rune, and why this shape: [ADR-0260](../../adr/0260-native-sandboxed-rhai-scripting.md)
 amended by [ADR-0269](../../adr/0269-rune-script-engine.md) (#1019).
 
-### Script surface — namespaces, `http`, skill libraries — [ADR-0227](../../adr/archive/0227-one-binding-path-namespaces-http-skill-libraries.md) (#819), Rune since [ADR-0269](../../adr/0269-rune-script-engine.md) (#1019)
+### Script surface — namespaces, `http`, script libraries — [ADR-0227](../../adr/archive/0227-one-binding-path-namespaces-http-skill-libraries.md) (#819), Rune since [ADR-0269](../../adr/0269-rune-script-engine.md) (#1019)
 
 **The dispatch seam.** `tool_runner::dispatch` splits the old
 `run_and_reply` into `Dispatcher::run` (grade + execute → `Outcome::Refused`
@@ -124,12 +124,12 @@ rejects an attribute on any statement, prefix or not).
 | wall clock (`timeout`) | 5 s, max 30; `background: true` 120 s, max 600 | the call's `timeout`, under an optional lower `ScriptLimits::wall_clock` ceiling | `script exceeded the Ns time limit` |
 | host copy of a value (arguments, `to_string`, a body, the result) | 64 MiB of text, 2^20 nodes, 128 deep | fixed (`script::value::MAX_*`) | `Err(too_large)` / `is too large` |
 | input held by calls not yet awaited | 64 MiB | fixed | `Err(too_large)` |
-| source size (inline `script`, a `path` file, a `lib.rn`) | 256 KiB | fixed (`script::nesting::MAX_SOURCE_BYTES`) | declined before the launch card / lib refused |
+| source size (inline `script`, a `path` file, a script library) | 256 KiB | fixed (`script::nesting::MAX_SOURCE_BYTES`) | declined before the launch card / library left out |
 | source depth (open brackets plus operators chained in one expression) | 128 | fixed (`script::nesting::MAX_DEPTH`) | declined before the launch card / lib refused |
 | background kill (`poll` `kill`) | — | the model | `script error: script stopped` |
 
 `ScriptLimits` is a plain struct (`Default` = the values above, no wall-clock ceiling);
-a launch reads its session's limits and skills once, so a refresh reaches the next run, never a running one (its `mcp::` calls do read the current scope: a revoked server stops answering at once);
+a launch reads its session's limits, skills and libraries once, so a refresh reaches the next run, never a running one (its `mcp::` calls do read the current scope: a revoked server stops answering at once);
 no Rune type is in the public API
 ([ADR-0269](../../adr/0269-rune-script-engine.md) §10). There are no
 per-value caps (string/array/map) inside a run. The budget is Rune's
@@ -141,7 +141,7 @@ Rune 0.14's parser and compiler recurse on the host's stack once per
 bracket and once per operator of a chain (`1 + 1 + …`, `!!…x`, `a.b.c…`,
 `a[0][0]…`, `a = b = …`), and a few hundred levels overflow a 2 MiB
 thread — an abort, not an error. A cheap lexical scan of every source a run
-compiles (an inline `script`, a `path` file, each skill's `lib.rn` at load,
+compiles (an inline `script`, a `path` file, each script library's check,
 and the run's assembled source) refuses one over 256 KiB or deeper than
 128 levels: the open brackets plus, per bracket, the operators its current
 expression has chained (a `;`/`,` ends the chain, a `{…}` block ends a
@@ -224,7 +224,7 @@ in full.
 | `http` | ours over the `http` tool and `HttpGate` — [script `http`](script-http.md) | through the seam |
 | `process` | ours: `process::Command` over the one tool declaring a `ScriptCommand` (absent when none) | through the seam |
 | `mcp::<server>::<tool>` | generated per run from the session's MCP scope | through the seam |
-| `skill::<skill>::<fn>` | each skill's `lib.rn` | whatever it calls |
+| `<library>::<fn>` | the session's script libraries (ADR-0271) | whatever it calls |
 | `<ns>::<fn>` | an embedder's host namespaces (ADR-0249) | through the seam |
 | `fs::…`, `host::…`, any other path | a registered tool's `ScriptBinding`s (`skutter`'s below) | through the seam |
 
@@ -295,7 +295,7 @@ positional (`host::bash_in`). Host namespaces (`<ns>::<fn>`, ADR-0249)
 cannot carry a binding: they take one argument map and dispatch to a single
 backing tool.
 
-### Namespaces and skill libraries
+### Namespaces and script libraries
 
 **Namespaces** (`script::namespaces`), generated per run:
 `mcp::<server>::<tool>(#{…}).await` (always one map — `#{}` for none) for
@@ -303,10 +303,10 @@ every tool of a server of the session's MCP scope connected at launch
 (ADR-0188, #941) — graded and executed under the real
 `mcp__<server>__<tool>` name. The launch (`script::mcp_launch`) first
 connects, concurrently and within half the run's budget, the scope servers
-whose `mcp::<segment>` the script's text names, following its
-`skill::<skill>` calls into those skills' `lib.rn` (a text scan; a match in
-a comment only connects early) — so a skill library wrapping an MCP tool
-works in a fresh process. A server still unconnected has no module: the
+whose `mcp::<segment>` the script's text names, following its calls into
+the script libraries it names (a text scan; a match in a comment only
+connects early) — so a library wrapping an MCP tool works in a fresh
+process. A server still unconnected has no module: the
 "missing item" error for an `mcp::<segment>` path becomes a runtime error
 naming `mcp_tools {"name": "<server>"}` (or `list_mcp`, for a segment no
 server maps to). An embedder's host namespace is `<ns>::<fn>(#{…}).await`;
@@ -319,37 +319,55 @@ warning, never a context that fails every script.
 result with no letter before its first digit (or no letter at all) gets a
 `t_` prefix, a Rune keyword a `_` suffix (`match` → `match_`, `self` →
 `self_`; `call`/`print` are plain names). One shared pass
-(`script_ident::plan_mcp`/`plan_skills`) drives registration and the
-`mcp_tools`/`load_skill` listings, so a collision logs, skips the later
+(`script_ident::plan_mcp`) drives registration and the `mcp_tools`
+listing, so a collision logs, skips the later
 entry and lists it as `no script name (collides with <winner>)`.
 `mcp_tools` renders each tool signature-first — `in a script:
 mcp::…(#{…}).await`, the `mcp {…}` call line, then the schema; arguments in
 examples are `script_ident::script_literal` (Rune syntax: `\u{..}` escapes,
 `()` for null).
 
-**Skill libraries** (`skills::lib_rn`): a `lib.rn` beside `SKILL.md` (any
-layer, foreign dirs included) is checked once at discovery and compiled
-into a run as `skill::<skill>` when the run's script reaches it — its text
-names `skill::<skill>`, directly or through another called lib (the same
-text scan as the MCP connect) — so a lib naming something this run lacks
-(an unconnected server, a head's missing binding) fails only the scripts
-that call it. Every skill is model-visible
-([ADR-0229](../../adr/archive/0229-every-skill-is-model-visible-user-only-removed.md)).
-A lib is **fn-only**: any other item (`use`, `const`, `mod`, `struct`,
-`impl`, a macro call, a top-level statement) rejects the whole lib with a
-warning. Only a `pub fn` is callable and listed; a private `fn` is a helper.
-A lib may call `mcp::…`, bindings and `skill::<other>::…`. An `async fn` is
-called (and listed) with `.await`. Live-reloaded with the skill registry;
-`load_skill` lists the public signatures after the body, each with its
-`///`/`/** */` doc comment (read by a text pass, `skills::lib_docs`). A doc
-comment on a statement rather than an item is a Rune compile error. A
-leftover 0.8 `lib.rhai` fails the skill's discovery in `skutter` (an old
-name is an error, never silently ignored).
+**Script libraries** (`script_library`, #1020,
+[ADR-0271](../../adr/0271-named-script-libraries.md)): named Rune source an
+embedder hands the engine as data (`ScriptLibrary { name, source,
+description }` — no Rune type in the API). A library's `pub fn`s are called
+under its name, `pages::page_length("/x").await`, so two libraries'
+same-named functions never meet. A session's libraries are the engine's
+**prelude** (`ScriptLibraries`, a live handle on both builders — a
+`replace` is seen by the next launch) plus its policy snapshot's
+`script_libraries` ([session policy](session-policy.md)); a session
+library replaces the prelude's of the same name. A name is a lowercase
+identifier, no Rune keyword and no built-in module (`std json toml time
+rand base64 yaml http process mcp skill script fs host args` and Rune's
+lowercase prelude names) — refused when the prelude is built
+(`ScriptLibraries::new`/`replace` return `Err`) and dropped, logged, when a
+policy answer carries one; a name a run's tool binding or host namespace
+owns is left out of that run. A source is **fn-only**: any other item
+(`use`, `const`, `mod`, `struct`, `impl`, a macro call, a top-level
+statement) refuses the whole library; only a `pub fn` is callable and
+listed, an `async fn` with `.await`. The check is cached per executor by
+the SHA-256 of the source (bounded, LRU, 256 entries), so tenants sharing
+a source check it once and a refused one is logged once. Rune links no
+units, so a library is compiled with each run that reaches it — its name
+appears in the script's text, directly or through another called library
+(the MCP connect's text scan) — as `mod <library> { use crate::<other>; …
+}`; an error pointing into a library drops that library alone (logged with
+its name) and the run compiles again, so a library naming something this
+run lacks fails only the scripts that call it, whose error notes why. A
+library calls its own functions bare or as `self::f()`. Only the bindings a
+library function makes reach the seam — the call into the library is
+never graded. `list_skills` lists the libraries after the skills, each
+public signature with its doc comment; the `script` spec only names the
+`<library>::<fn>` shape, identical for every session. Skills are
+descriptions only: `skutter` supplies each skill's `lib.rn` as the library
+named after the skill (`git-tools` → `git_tools`), re-derived on reload
+(a leftover 0.8 `lib.rhai` fails discovery). The 0.8 `skill::<skill>::<fn>`
+namespace is gone, no alias: its missing item gets a hint.
 
 ### Live nested-call reports — [ADR-0233](../../adr/archive/0233-live-only-nested-call-events-for-rhai-scripts.md) (#821, `script::activity`)
 
 The service loop is the one place every binding of every run passes,
-skill-library and `mcp::` calls included. It times each `Dispatcher::run`
+script-library and `mcp::` calls included. It times each `Dispatcher::run`
 and reports it as a live-only `OutEvent::NestedCall`: `parent_request_id`
 (the `script` call's id), a 1-based `index`, the tool, an args summary,
 wall-clock `duration_ms` including any approval wait, and `is_error` for a

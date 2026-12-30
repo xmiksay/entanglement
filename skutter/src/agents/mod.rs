@@ -323,7 +323,6 @@ mod tests {
             description: "d".into(),
             root_dir: None,
             body: body.into(),
-            lib: None,
         });
         reg
     }

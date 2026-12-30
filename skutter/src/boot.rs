@@ -43,6 +43,9 @@ pub(crate) struct Booted {
     pub(crate) attendance: entanglement_runtime::attendance::Attendance,
     pub(crate) hooks: Option<JoinHandle<()>>,
     pub(crate) live_skills: Arc<RwLock<Arc<entanglement_runtime::skills::SkillRegistry>>>,
+    /// The skills' `lib.rn` files as the engine's script-library prelude
+    /// (ADR-0271), swapped with the skills on a reload.
+    pub(crate) live_libraries: entanglement_runtime::script_library::ScriptLibraries,
     pub(crate) live_profiles: Arc<RwLock<AgentCatalog>>,
     pub(crate) live_agent_models: Arc<Mutex<config::agent_models::AgentModelStore>>,
     pub(crate) live_agent_generation: Arc<Mutex<config::agent_generation::AgentGenerationStore>>,
@@ -68,6 +71,10 @@ pub(crate) async fn boot(
     );
     // The live mirror a definitions watcher swaps (#329, ADR-0084).
     let live_skills = Arc::new(RwLock::new(skill_registry.clone()));
+    let live_libraries = entanglement_runtime::script_library::ScriptLibraries::new(
+        skills::libraries(&skill_registry),
+    )
+    .context("loading skill script libraries")?;
     let prompt_ctx = crate::system_prompt::PromptContext::load_with(
         cwd,
         crate::user_dirs::session_store(cwd).scratch_dir().ok(),
@@ -155,6 +162,7 @@ pub(crate) async fn boot(
         mcp: &mcp,
         file_backups: &file_backups,
         live_skills: &live_skills,
+        live_libraries: &live_libraries,
         live_profiles: &live_profiles,
         live_agent_generation: &live_agent_generation,
         aux_registry: &aux_registry,
@@ -174,6 +182,7 @@ pub(crate) async fn boot(
         attendance: wired.attendance,
         hooks,
         live_skills,
+        live_libraries,
         live_profiles,
         live_agent_models,
         live_agent_generation,
@@ -194,6 +203,7 @@ struct WireInputs<'a> {
     mcp: &'a mcp::LocalMcp,
     file_backups: &'a file_backup::FileBackups,
     live_skills: &'a Arc<RwLock<Arc<entanglement_runtime::skills::SkillRegistry>>>,
+    live_libraries: &'a entanglement_runtime::script_library::ScriptLibraries,
     live_profiles: &'a Arc<RwLock<AgentCatalog>>,
     live_agent_generation: &'a Arc<Mutex<config::agent_generation::AgentGenerationStore>>,
     aux_registry: &'a crate::aux_llm::AuxLlmRegistry,
@@ -224,6 +234,7 @@ fn wire_engine(inputs: WireInputs<'_>) -> Result<Wired> {
         mcp,
         file_backups,
         live_skills,
+        live_libraries,
         live_profiles,
         live_agent_generation,
         aux_registry,
@@ -318,6 +329,7 @@ fn wire_engine(inputs: WireInputs<'_>) -> Result<Wired> {
     .scripts(scripts.clone())
     .workdirs(workdirs)
     .live_skills(live_skills.clone())
+    .script_libraries(live_libraries.clone())
     .base(user_config.permissions.clone())
     .perm_modes(perm_modes)
     // `Always` grants in the managed `grants.yml` (#966).

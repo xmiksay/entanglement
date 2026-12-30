@@ -75,6 +75,7 @@ impl ToolExecutorBuilder {
             attendance: crate::attendance::Attendance::new(),
             host_namespaces: Vec::new(),
             script_limits: Default::default(),
+            script_libraries: Default::default(),
             session_policy: None,
             legacy_skills: None,
             policies: Default::default(),
@@ -128,6 +129,7 @@ pub struct ToolExecutorBuilder {
     pub(super) attendance: crate::attendance::Attendance,
     pub(super) host_namespaces: Vec<crate::host_ns::HostNamespace>,
     pub(super) script_limits: crate::script::ScriptLimits,
+    pub(super) script_libraries: crate::script_library::ScriptLibraries,
     pub(super) session_policy: Option<crate::session_policy::SessionPolicyResolver>,
     /// A `skill_resolver`, kept for the default policy (#1045).
     pub(super) legacy_skills: Option<SkillResolver>,

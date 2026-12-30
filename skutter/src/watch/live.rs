@@ -42,6 +42,9 @@ pub struct LiveDefinitions {
     /// Per-write file backups (#787): unlike the ceiling, `config.yml`'s
     /// `undo:` block *is* re-applied on every reload.
     pub file_backups: Option<crate::file_backup::FileBackups>,
+    /// The script-library prelude a reload re-derives from the skills'
+    /// `lib.rn` files (ADR-0271); `None`: no engine reads one.
+    pub libraries: Option<entanglement_runtime::script_library::ScriptLibraries>,
     /// The session store whose scratch dir a reload's prompt context names;
     /// `None` resolves the default one for the project root. Injected so a
     /// test never creates a scratch dir under the real data dir (#747).
@@ -64,8 +67,18 @@ impl LiveDefinitions {
             agent_models,
             mcp_capabilities,
             file_backups: None,
+            libraries: None,
             sessions: None,
         }
+    }
+
+    /// Re-derive `libraries` from the skills on each reload.
+    pub fn with_libraries(
+        mut self,
+        libraries: entanglement_runtime::script_library::ScriptLibraries,
+    ) -> Self {
+        self.libraries = Some(libraries);
+        self
     }
 
     /// Re-apply `config.yml`'s `undo:` block onto `backups` on each reload.
@@ -114,6 +127,9 @@ pub(super) fn reload(cwd: &Path, live: &LiveDefinitions) -> anyhow::Result<Strin
         agent_models.apply(&mut new_profiles);
     }
 
+    if let Some(libraries) = &live.libraries {
+        libraries.replace(crate::skills::libraries(&new_skills))?;
+    }
     let agent_count = new_profiles.iter().count();
     let skill_count = new_skills.disclosures().len();
     *live.skills.write().unwrap() = Arc::new(new_skills);

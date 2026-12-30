@@ -210,7 +210,9 @@ doc, never here**:
   ([gates §undo](../docs/architecture/gates/web-fetch-and-undo.md), [ADR-0212](../docs/adr/archive/0212-undo-rewind-via-per-write-file-backups.md)/[ADR-0236](../docs/adr/archive/0236-rewind-follows-adopted-sub-agents.md)).
 - **`script` is a sandboxed Rune tool whose every binding is an async
   call (one in flight) through the executor's dispatch seam** —
-  `mcp::<server>::<tool>`/`skill::<skill>::<fn>` namespaces, the `http`
+  `mcp::<server>::<tool>` namespaces, named embedder script libraries
+  `<library>::<fn>` (prelude + session policy; a skill's `lib.rn` is
+  `skutter`'s way to supply one, the `skill::` namespace is gone), the `http`
   module with user-layer-only `http_auth` credentials, `process::Command`;
   the library binds no file or process function — a registered tool
   declares its own at module paths (`Tool::script_bindings`/`script_command`;
@@ -224,7 +226,7 @@ doc, never here**:
   folder's script runs force-allowed with no card; no module loading or
   `eval` (a script is one file); writes of trusted scripts and skill files
   always ask, in every mode
-  ([gates §script surface](../docs/architecture/gates/script-surface.md), [ADR-0260](../docs/adr/0260-native-sandboxed-rhai-scripting.md)/[ADR-0269](../docs/adr/0269-rune-script-engine.md)/[ADR-0046](../docs/adr/archive/0046-rhai-sandboxed-script-tool.md)/[ADR-0185](../docs/adr/archive/0185-rhai-joins-background-and-poll.md)/[ADR-0227](../docs/adr/archive/0227-one-binding-path-namespaces-http-skill-libraries.md)/[ADR-0228](../docs/adr/archive/0228-rhai-path-and-args-skill-tools-frontmatter-removed.md)).
+  ([gates §script surface](../docs/architecture/gates/script-surface.md), [ADR-0260](../docs/adr/0260-native-sandboxed-rhai-scripting.md)/[ADR-0269](../docs/adr/0269-rune-script-engine.md)/[ADR-0271](../docs/adr/0271-named-script-libraries.md)/[ADR-0046](../docs/adr/archive/0046-rhai-sandboxed-script-tool.md)/[ADR-0185](../docs/adr/archive/0185-rhai-joins-background-and-poll.md)/[ADR-0227](../docs/adr/archive/0227-one-binding-path-namespaces-http-skill-libraries.md)/[ADR-0228](../docs/adr/archive/0228-rhai-path-and-args-skill-tools-frontmatter-removed.md)).
 - **MCP** — called only through `mcp(server, tool, args)` (core unwraps to
   `mcp__<server>__<tool>`), schemas never advertised; registered = available
   (`disabled: true` the one opt-out), lazy connect; attached only through a
@@ -250,8 +252,8 @@ doc, never here**:
   graded like any tool
   ([gates §one surface](../docs/architecture/gates/one-surface.md), [ADR-0226](../docs/adr/archive/0226-one-advertised-surface-mcp-envelope-registered-is-available.md)/[ADR-0232](../docs/adr/archive/0232-spawning-is-graded-bookkeeping-control-tools-non-maskable.md)).
 - **Skills are additive-only and all model-visible; slash commands are
-  head-side templates** — a skill ships `lib.rn` functions and script
-  files; `tools:`/`user_only` frontmatter removed (a parse error, #920)
+  head-side templates** — a skill is a description (plus script files;
+  `skutter` supplies its `lib.rn` as a script library); `tools:`/`user_only` frontmatter removed (a parse error, #920)
   ([agents & permissions](../docs/architecture/agents-and-permissions.md), [ADR-0194](../docs/adr/archive/0194-skills-are-additive-only.md)/[ADR-0221](../docs/adr/archive/0221-user-slash-commands-are-head-side-prompt-templates.md)/[ADR-0228](../docs/adr/archive/0228-rhai-path-and-args-skill-tools-frontmatter-removed.md)/[ADR-0229](../docs/adr/archive/0229-every-skill-is-model-visible-user-only-removed.md)).
 - **Definitions are data, layered** embedded < user < project (project
   trusted); `skutter` discovers agent and skill files (#932) — the library

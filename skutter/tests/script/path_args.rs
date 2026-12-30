@@ -1,7 +1,7 @@
 //! ADR-0228: `script` runs a predefined script by `path` and binds `args` as
 //! a fresh copy per run for both run kinds (#1019); `script` XOR `path` is validated before
 //! the launch; the launch card shows the source read once. Plus the skill
-//! side: `load_skill` lists `lib.rn` signatures with their doc comments.
+//! side: a skill's `lib.rn` is the library named after it (ADR-0271).
 
 use std::path::Path;
 use std::sync::Arc;
@@ -123,10 +123,11 @@ fn write_skill(dir: &Path, name: &str, front: &str) -> std::path::PathBuf {
     skill
 }
 
-/// `load_skill` = body, the lib's signatures with their doc comments, then
-/// the refs (the lib itself among them, runnable by `path`).
+/// `load_skill` = body then the refs (the `lib.rn` among them, runnable by
+/// `path`); a skill is a description only — its `lib.rn` is the library
+/// `list_skills` lists, signatures with their doc comments (ADR-0271).
 #[tokio::test]
-async fn load_skill_lists_lib_signatures_with_doc_comments() {
+async fn a_skill_lib_is_listed_as_its_library() {
     let tmp = tempfile::tempdir().unwrap();
     let skills = tmp.path().join(".entanglement/skills");
     let dir = write_skill(&skills, "git-tools", "");
@@ -137,12 +138,26 @@ async fn load_skill_lists_lib_signatures_with_doc_comments() {
     )
     .unwrap();
     let reg = load_registry(tmp.path(), &no_user(tmp.path())).unwrap();
+    let libs = skutter::skills::libraries(&reg);
+    assert_eq!(libs.len(), 1);
+    let listed: Vec<String> = libs[0]
+        .check()
+        .unwrap()
+        .into_iter()
+        .map(|f| format!("{} — {}", f.signature, f.doc.replace('\n', " ")))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            "git_tools::changed(rev) — Files changed since `rev`. One path per entry.",
+            "git_tools::count() — Count commits."
+        ]
+    );
     let tool = LoadSkillTool::new(Arc::new(std::sync::RwLock::new(Arc::new(reg))));
     let out = tool.run(r#"{"skill_name":"git-tools"}"#).await.unwrap();
-    let expected = "Body of git-tools.\n\nscript functions (call from a `script` run):\n  \
-         skill::git_tools::changed(rev)\n      Files changed since `rev`.\n      One path per \
-         entry.\n  skill::git_tools::count()\n      Count commits.\n\navailable_refs";
-    assert!(out.contains(expected), "{out}");
-    assert!(!out.contains("hidden"), "{out}");
+    assert!(
+        out.contains("Body of git-tools.\n\navailable_refs"),
+        "{out}"
+    );
     assert!(out.contains(&dir.join("lib.rn").display().to_string()));
 }

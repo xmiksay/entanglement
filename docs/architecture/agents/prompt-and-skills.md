@@ -77,7 +77,7 @@
   are gone: a native `SKILL.md` still carrying one fails to parse like any
   unknown key and aborts the registry load (#920); a foreign dir drops them
   like any unknown key. **Every skill is model-visible** — listed, loadable,
-  its `lib.rn` callable from any script. A skill the model must not run is a permission-mode question (rules on
+  its `lib.rn` library callable from any script. A skill the model must not run is a permission-mode question (rules on
   the commands it performs), not a visibility one. Each `SkillMeta` resolves its
   `root_dir` **once** at discovery. **Disclosure is tier-1 only**: `SkillRegistry::disclosures`
   yields one `name: description` row per skill, which `list_skills`
@@ -109,27 +109,23 @@
   ref that does not resolve under the skill dir (a project-root path) is left
   untouched; no implicit CWD fallback; a `${SKILL_DIR}` placeholder is the
   author's explicit escape hatch. The result is an ordinary `tool_result` carrying
-  `skill_id` + `skill_dir`, the substituted body, then — when the skill ships
-  one — its `lib.rn` public function signatures, each followed by its
-  `///`/`/** */` doc comment ([ADR-0228](../../adr/archive/0228-rhai-path-and-args-skill-tools-frontmatter-removed.md)),
-  then `available_refs` (supporting files listed as absolute paths, **not**
+  `skill_id` + `skill_dir`, the substituted body, then `available_refs` (supporting files listed as absolute paths, **not**
   loaded; a `.rn` file among them runs via `script` `path`) — never a spoofed
   user message, so the authorship trail stays honest.
-- **Skill libraries — `lib.rn` (✅ #819, [ADR-0227](../../adr/archive/0227-one-binding-path-namespaces-http-skill-libraries.md), Rune since #1019):**
-  a `lib.rn` beside `SKILL.md` — any layer, foreign skill dirs included
-  (`root_dir` is pre-resolved by both parsers) — is checked once at discovery
-  (`skills::lib_rn`) and compiled into every `script` run as the module
-  `skill::<skill>` (name mapped like an MCP segment: non-identifier
-  → `_`, no letter before the first digit → `t_` prefix, Rune keyword
-  `_`-suffixed; a colliding
-  later skill is logged, skipped, and listed by `load_skill` as not callable — the same naming pass registration uses). Only `fn` items: any
-  other item (`use`, `const`, `mod`, a macro call) or a top-level statement
-  rejects the whole lib with a warning; only a `pub fn` is callable and
-  listed, an `async fn` with `.await`. A lib function calls every binding a script can —
-  including the `http` module with the user's `http_auth` credentials, which is why a
-  credentialed call still forces a per-host approval. Live-reloaded with the
-  skill registry; `load_skill` lists the public signatures with their doc
-  comments (signature-first, #826). A skill's predefined *scripts* (the
+- **Skill libraries — `lib.rn` (✅ #819, Rune since #1019, a script library since #1020 — [ADR-0271](../../adr/0271-named-script-libraries.md)):**
+  a skill is a description only. A `lib.rn` beside `SKILL.md` — any layer,
+  foreign skill dirs included — is how `skutter` supplies the **script
+  library** named after the skill (lowercased, non-identifier → `_`:
+  `git-tools` → `git_tools::changed()`), described by the skill's
+  description, checked at discovery (a refused one is warned and skipped,
+  a second skill mapping to a taken name too) and re-derived on a
+  definitions reload. Its rules — fn-only, `pub fn` callable, compiled into
+  a run only when reached, dropped alone when it does not compile, listed by
+  `list_skills` — are the [script surface](../gates/script-surface.md#namespaces-and-script-libraries)'s.
+  A library function calls every binding a script can — including the
+  `http` module with the user's `http_auth` credentials, which is why a
+  credentialed call still forces a per-host approval. The 0.8
+  `skill::<skill>::<fn>` namespace is gone. A skill's predefined *scripts* (the
   retired `tools:` `rhai` kind) are plain files run with
   `script {"path": "<skill_dir>/x.rn", "args": {…}}` — a launch graded
   like any tool on that path (an `Ask` grade shows the launch card: Run all
@@ -142,8 +138,7 @@
 - **Per-session skills (✅ [ADR-0249](../../adr/archive/0249-in-process-mcp-servers-and-per-session-skills.md)):**
   an embedder's `SkillResolver` picks each session's `SkillRegistry`
   (`skills::SessionSkills`: the live registry plus the resolver) for
-  `list_skills`, `load_skill`, a script's `skill::` namespaces and the
-  `SkillActive` bookkeeping; `None` is the live registry. With a resolver
+  `list_skills`, `load_skill` and the `SkillActive` bookkeeping; `None` is the live registry. With a resolver
   set the executor serves `load_skill` itself (✅
   [ADR-0266](../../adr/0266-executor-served-load-skill.md), #998), built once
   per spawn and laid over each call's registry snapshot — ahead of any
@@ -151,14 +146,14 @@
   surface dedup). The shared registry is never written, so executors sharing
   it keep their own resolvers; `Engine::build`'s default surface advertises
   it. Grading is unchanged: the same `Control` bypass.
-  `SkillMeta::new`/`with_lib` build a skill in code, its lib compiled under
-  the discovery rules.
+  `SkillMeta::new` builds a skill in code; its code is a script library
+  (the session policy's `script_libraries`).
 - **Skills are additive-only — the `allowed_tools` mask is removed (✅ ADR-0194,
   [0194](../../adr/archive/0194-skills-are-additive-only.md), superseding
   [ADR-0106](../../adr/archive/0106-skill-scoped-allowed-tools-enforcement.md) and retiring
   [ADR-0129](../../adr/archive/0129-thread-the-skill-mask-into-rhai-binding-resolution.md)):**
-  a skill adds capabilities (its body, its `lib.rn` functions, its script
-  files) and **never restricts** the session's tool set. The session-keyed
+  a skill adds capabilities (its body, its script files, the library its
+  `lib.rn` supplies) and **never restricts** the session's tool set. The session-keyed
   `ActiveSkill` map, `permission::skill_masked`, the `load_skill`
   result-header activation parse, and the script binding policy's skill-mask
   snapshot are deleted; the dispatch ladder loses its skill arm. WHY: the mask's

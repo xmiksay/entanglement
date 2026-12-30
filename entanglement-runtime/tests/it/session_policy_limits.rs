@@ -10,7 +10,9 @@ use std::time::Duration;
 
 use entanglement_core::SessionId;
 use entanglement_runtime::script::ScriptLimits;
-use entanglement_runtime::session_policy::{PolicyContext, SessionPolicy, SessionPolicyResolver};
+use entanglement_runtime::session_policy::{
+    PolicyContext, ScriptLibrary, SessionPolicy, SessionPolicyResolver,
+};
 use entanglement_runtime::skills::{SkillMeta, SkillRegistry};
 use entanglement_runtime::Engine;
 use serde_json::json;
@@ -119,26 +121,29 @@ async fn the_provider_picks_the_limits() {
     }
 }
 
-/// A one-skill registry whose `lib.rn` answers the skill's own name.
+/// A one-skill registry.
 fn skills(name: &str) -> Arc<SkillRegistry> {
     let mut reg = SkillRegistry::default();
-    let skill = SkillMeta::new(name, format!("{name} skill"), "body")
-        .with_lib(&format!(r#"pub fn tag() {{ "{name}" }}"#))
-        .expect("a fn-only lib compiles");
-    reg.insert(skill);
+    reg.insert(SkillMeta::new(name, format!("{name} skill"), "body"));
     Arc::new(reg)
 }
 
-/// A resolver answering every session with `version`'s skills, counting
-/// its calls per session.
+/// A resolver answering every session with `version`'s skills and a
+/// library of the same name whose `tag()` answers it, counting its calls
+/// per session.
 fn versioned(
     version: Arc<Mutex<&'static str>>,
     calls: Arc<Mutex<Vec<String>>>,
 ) -> SessionPolicyResolver {
     Arc::new(move |ctx: &PolicyContext| {
         calls.lock().unwrap().push(ctx.session.to_string());
+        let version = *version.lock().unwrap();
         SessionPolicy {
-            skills: Some(skills(*version.lock().unwrap())),
+            skills: Some(skills(version)),
+            script_libraries: vec![ScriptLibrary::new(
+                version,
+                format!(r#"pub fn tag() {{ "{version}" }}"#),
+            )],
             ..SessionPolicy::default()
         }
     })
@@ -151,7 +156,7 @@ async fn list_skills_load_skill_and_a_script_read_one_snapshot() {
     let steps = vec![
         ("l", "list_skills", "{}".to_string()),
         ("k", "load_skill", json!({"skill_name": "v1"}).to_string()),
-        script("s", "skill::v1::tag()", 5),
+        script("s", "v1::tag()", 5),
     ];
     let scripted = Scripted::new(vec![("go", steps)]);
     let engine = engine(

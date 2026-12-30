@@ -228,13 +228,27 @@ seam implementations over it. Per seam:
   `EngineBuilder::script_limits(ScriptLimits { instructions, memory })`
   (default 10M / 64 MiB). Details:
   [script surface](../architecture/gates/script-surface.md).
+- **Script libraries** (ADR-0271) — named Rune code as data:
+  `ScriptLibrary::new("pages", source).with_description(..)`, `source`
+  holding only `fn` items. Its `pub fn`s are called as
+  `pages::page_length(path).await` and compose your bindings
+  (`kb::page_read(path).await?.text.len()`); only those binding calls are
+  graded. The prelude every session gets is
+  `Engine::builder(..).script_libraries(ScriptLibraries::new(vec![..])?)` —
+  `new`/`replace` refuse a name that is no lowercase identifier or is a
+  built-in module (`http`, `mcp`, `json`, `fs`, `process`, `host`, `skill`,
+  …), and a `replace` reaches the next launch. Per session, return them in
+  `SessionPolicy::script_libraries` (they add to the prelude, a same-named
+  one replacing it). A source is checked once per hash; one that is refused
+  or does not compile in a run drops only itself, logged with its name.
+  `list_skills` lists them with their functions.
 - **Per-session skills** — build skills in code with
-  `SkillMeta::new(name, description, body)` (and `.with_lib(source)` for a
-  `lib.rn`, Rune, `pub fn` items only), collect them in a `SkillRegistry`, and serve each session its
-  own through one `SkillResolver`:
+  `SkillMeta::new(name, description, body)` (a skill is a description
+  only — its code is a script library), collect them in a `SkillRegistry`,
+  and serve each session its own through one `SkillResolver`:
   `Engine::builder(..).skill_resolver(r)` (or a bare
-  `ToolExecutor::builder(..).skill_resolver(r)`) serves `list_skills`, the
-  `skill::` namespaces and `load_skill`. The executor serves `load_skill`
+  `ToolExecutor::builder(..).skill_resolver(r)`) serves `list_skills` and
+  `load_skill`. The executor serves `load_skill`
   itself, ahead of any `load_skill` in the registry, so the two never
   disagree; the registry is never written, so engines sharing one
   `SharedRegistry` each keep their own resolver

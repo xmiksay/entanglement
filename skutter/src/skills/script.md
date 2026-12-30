@@ -4,7 +4,7 @@ description: >-
   Long-form guide to the `script` tool (Rune): worked examples plus the detail
   behind the signature list the tool spec already carries — permission
   grading, escape-root gating, running a `.rn` file by `path` with `args`, the
-  `fs`/`host`/`process`/`http` modules, the `mcp::`/`skill::` namespaces,
+  `fs`/`host`/`process`/`http` modules, the `mcp::` namespace, script libraries,
   chaining calls, background runs, output and limits. Load it when a script
   needs more than the signatures.
 ---
@@ -130,7 +130,7 @@ a process it starts, never sent to another host on a redirect. Setting
 `user@` in the URL, is refused. The first authenticated call to a host in a
 session always asks the user (the card says `authenticated for <host>`).
 
-## Namespaces: `mcp::<server>::<tool>` and `skill::<skill>::<fn>`
+## Namespaces: `mcp::<server>::<tool>` and script libraries
 
 Every MCP tool the session can see is callable as
 `mcp::<server>::<tool>(#{arg: value}).await` (`#{}` with no arguments), graded
@@ -139,16 +139,24 @@ as the `mcp__<server>__<tool>` tool it is; it resolves to the text result
 characters become `_`, a name starting with a digit gets a `t_` prefix
 (`2fa` → `t_2fa`), a keyword a `_` suffix (`match` → `match_`) — `mcp_tools`
 shows each tool's script name. A server's `mcp::` functions exist only once it
-is connected: a script's launch connects the servers its text (and the
-`lib.rn` of each skill it calls) names, and `mcp_tools {"name": "<server>"}`
+is connected: a script's launch connects the servers its text (and each
+library it calls) names, and `mcp_tools {"name": "<server>"}`
 or an `mcp(...)` call connects one too. A server the launch could not connect
 has no module — the script's error says so and names the `mcp_tools` call
 that connects it (or says why it cannot).
 
-A skill that ships a `lib.rn` next to its `SKILL.md` adds its `pub fn`s as
-`skill::<skill>::<fn>(...)` (`.await` an `async fn`); `load_skill` lists their
-signatures with the `///` doc comments written above them. A `lib.rn` holds
-only functions. A lib function can call every binding and namespace above.
+A **script library** is named Rune code the session gets: its `pub fn`s are
+called under the library's name, `<library>::<fn>(...)` (`.await` an
+`async fn`), so two libraries' same-named functions never meet. `list_skills`
+lists the session's libraries with each function's signature and the `///`
+doc comment written above it. A skill that ships a `lib.rn` next to its
+`SKILL.md` supplies the library named after the skill — lowercased, other
+characters as `_` (`git-tools` → `git_tools::changed(rev)`). A library holds
+only functions (it calls its own bare or as `self::f()`) and can call every
+binding, namespace and other library above; only those calls are graded, never the library function itself. A
+library that does not compile in a run is left out of it alone — a script
+calling it gets the compile error. The 0.8 `skill::<skill>::<fn>` namespace
+is gone.
 
 A nested `script`, the `mcp` envelope and the session tools (`agent`,
 `agent_send`, `poll`, `ask_user`, `propose_plan`, `request_mode`,

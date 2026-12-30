@@ -70,12 +70,11 @@ pub(super) async fn run_engine(
         posture,
     } = spec;
     let clock = Arc::new(RunClock::start(timeout));
-    let skills = launch.skills.clone();
     // Inside the budget, and only half of it: a server too slow to connect
     // must leave the script the time to run and report the `mcp_tools`
     // hint, not time out before its first statement.
-    // One scan of the script (and the libs it reaches) serves both.
-    let refs = mcp_launch::references(&script, &skills);
+    // One scan of the script (and the libraries it reaches) serves both.
+    let refs = mcp_launch::references(&script, &launch.libraries);
     mcp_launch::connect_referenced(dispatcher, &refs.mcp, timeout / 2).await;
     let mcp = namespaces::mcp_entries(dispatcher);
     let host: Vec<namespaces::HostEntry> = launch
@@ -99,8 +98,16 @@ pub(super) async fn run_engine(
         mcp: &mcp,
         host: &host,
     };
-    let skill_src = namespaces::skill_source(&skills, &refs.skills);
-    let vm_run = match start(caps, args, &script, &skill_src, launch.limits) {
+    // Only the libraries the script reaches: Rune compiles every function
+    // it is given, so an unrelated library naming an item this run lacks
+    // (an unconnected server) would cost a needless compile and drop.
+    let called: Vec<_> = launch
+        .libraries
+        .iter()
+        .filter(|l| refs.libraries.contains(&l.name))
+        .cloned()
+        .collect();
+    let vm_run = match start(caps, args, &script, &called, launch.limits) {
         Ok(run) => run,
         Err(ended) => return ended,
     };
@@ -127,8 +134,8 @@ pub(super) async fn run_engine(
     }
 }
 
-/// Build a run's context over `caps`, compile `script` (plus the `skill`
-/// module source) and start its VM under `limits`: the future ends with
+/// Build a run's context over `caps`, compile `script` (plus `libs`, each
+/// as its `mod`) and start its VM under `limits`: the future ends with
 /// the run's value or error, rendered. `Err` is how a run that never
 /// started ended. Its binding calls arrive on the receiver paired with
 /// `caps.bridge`, for the caller to serve.
@@ -136,7 +143,7 @@ pub(super) fn start(
     caps: Capabilities<'_>,
     args: serde_json::Map<String, serde_json::Value>,
     script: &str,
-    skills: &str,
+    libs: &[crate::script_library::Library],
     limits: ScriptLimits,
 ) -> Result<impl Future<Output = Ended> + Send, Ended> {
     let ctx = match context::build(args, &caps) {
@@ -144,7 +151,7 @@ pub(super) fn start(
         Err(e) => return Err(error(format!("the script context failed to build: {e}"))),
     };
     let mcp: &McpView = caps.mcp;
-    let compiled = match source::compile(&ctx, script, skills) {
+    let compiled = match source::compile(&ctx, script, libs) {
         Ok(c) => c,
         Err(e) => {
             let names = unknown_name(&e);

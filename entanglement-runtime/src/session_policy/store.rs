@@ -312,6 +312,11 @@ impl SessionPolicies {
         self.snapshot(session).policy.mcp.clone()
     }
 
+    /// The session's own script libraries (the prelude is the caller's).
+    pub(crate) fn script_libraries(&self, session: &SessionId) -> Vec<super::ScriptLibrary> {
+        self.snapshot(session).policy.script_libraries.clone()
+    }
+
     /// The limits a script launched now runs under: the session's, else the
     /// engine default.
     pub(crate) fn script_limits(&self, session: &SessionId) -> ScriptLimits {

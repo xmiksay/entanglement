@@ -296,7 +296,7 @@ fn a_native_pre_0_8_key_aborts_the_load() {
     }
 }
 
-/// ADR-0227: a foreign (cross-vendor) skill dir's `lib.rn` loads too.
+/// ADR-0271: a foreign (cross-vendor) skill dir's `lib.rn` is a library too.
 #[test]
 fn a_foreign_skill_dir_lib_rn_is_loaded() {
     let dir = tempfile::tempdir().unwrap();
@@ -306,15 +306,11 @@ fn a_foreign_skill_dir_lib_rn_is_loaded() {
         "foreign",
         "---\nname: foreign\ndescription: d\n---\nbody",
     );
-    std::fs::write(skill_dir.join(lib_rn::LIB_FILE), "pub fn hi() { 1 }").unwrap();
+    std::fs::write(skill_dir.join(LIB_FILE), "pub fn hi() { 1 }").unwrap();
     let reg = load_registry(root, &no_user(root)).unwrap();
-    let lib = reg
-        .get("foreign")
-        .unwrap()
-        .lib
-        .as_ref()
-        .expect("lib loaded");
-    assert_eq!(lib.functions[0].signature, "skill::foreign::hi()");
+    let libs = libraries(&reg);
+    assert_eq!(libs.len(), 1, "lib loaded");
+    assert_eq!(libs[0].check().unwrap()[0].signature, "foreign::hi()");
 }
 
 /// ADR-0229: a foreign `disable-model-invocation` is an ignored unknown

@@ -288,7 +288,8 @@ serialized as JSON, or one error message — never `print`/`println` output
 (#1019) — bounded to the §8 32 KiB cap.
 
 Every capability is a module whose async functions the script `.await`s —
-`http`, `process`, the generated `mcp::`/`skill::`/host namespaces and each
+`http`, `process`, the generated `mcp::`/host namespaces, the session's
+script libraries (ADR-0271) and each
 registered tool's `ScriptBinding`s (`skutter`'s `fs::read_to_string`,
 `fs::write`, `host::…`). Each call **climbs the dispatch seam** exactly like
 a direct `ToolExec`: a `Deny` resolves to an `Err` the script can handle;

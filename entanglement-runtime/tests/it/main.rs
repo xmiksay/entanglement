@@ -84,6 +84,7 @@ mod script_budget_cache;
 mod script_errors;
 mod script_interrupted;
 mod script_kill;
+mod script_libraries;
 mod script_parks;
 mod script_runs;
 mod session_policy;

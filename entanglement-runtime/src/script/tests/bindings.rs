@@ -3,7 +3,7 @@
 use super::{binding, Harness};
 use crate::host_ns::ScriptArg;
 use crate::script::namespaces::{HostEntry, McpView};
-use crate::skills::{lib_rn, SkillMeta, SkillRegistry};
+use crate::script_library::Library;
 
 const RUN_PARAMS: &[(&str, ScriptArg)] = &[
     ("command", ScriptArg::Str),
@@ -252,63 +252,79 @@ async fn a_host_namespace_wraps_its_call() {
     assert_eq!(ran.calls[0].2.as_deref(), Some("infra::page_edit"));
 }
 
-fn skill(name: &str, source: &str) -> SkillMeta {
-    SkillMeta {
-        name: name.into(),
-        description: "d".into(),
-        root_dir: None,
-        body: String::new(),
-        lib: Some(lib_rn::compile(name, source).unwrap()),
-    }
+fn lib(name: &str, source: &str) -> Library {
+    Library::for_test(name, source)
 }
 
-/// A skill lib is the `skill::<skill>` module: its `pub fn`s call the
-/// bindings and each other's libs; a private `fn` stays private.
+/// #1020: a library is the `<library>` module: its `pub fn`s compose the
+/// bindings and each other; a private `fn` stays private. Only the binding
+/// calls inside reach the seam — the library call itself is no call.
 #[tokio::test]
-async fn skill_libs_are_modules_calling_the_bindings() {
-    let mut skills = SkillRegistry::default();
-    skills.insert(skill(
-        "git-tools",
-        "pub async fn search(q) { helper(q).await }\n\
-         async fn helper(q) { mcp::gh::find(#{q}).await }\n\
-         pub fn twice(n) { skill::num::dbl(n) }",
-    ));
-    skills.insert(skill("num", "pub fn dbl(n) { n * 2 }"));
+async fn libraries_are_modules_composing_the_bindings() {
     let h = Harness {
         mcp: mcp(&[("gh", "find")]),
-        skills,
+        libraries: vec![
+            lib(
+                "git_tools",
+                "pub async fn search(q) { helper(q).await }\n\
+                 async fn helper(q) { mcp::gh::find(#{q}).await }\n\
+                 pub fn twice(n) { num::dbl(n) }\n\
+                 pub fn again(n) { self::twice(n) }",
+            ),
+            lib("num", "pub fn dbl(n) { n * 2 }"),
+        ],
         ..Harness::default()
     };
     let ran = h
         .run(
-            r#"[skill::git_tools::search("bug").await?, skill::git_tools::twice(21)]"#,
+            r#"[git_tools::search("bug").await?, git_tools::twice(21), git_tools::again(1)]"#,
             |tool, input| Ok(format!("{tool} {input}")),
         )
         .await;
     assert_eq!(
         ran.result.unwrap(),
-        r#"["mcp__gh__find {\"q\":\"bug\"}",42]"#
+        r#"["mcp__gh__find {\"q\":\"bug\"}",42,2]"#
     );
+    assert_eq!(ran.calls.len(), 1, "only the binding call is dispatched");
+    assert_eq!(ran.calls[0].0, "mcp__gh__find");
+    assert_eq!(ran.calls[0].2.as_deref(), Some("mcp::gh::find"));
     let err = h
-        .run(r#"skill::git_tools::helper(1)"#, |_, _| Ok(String::new()))
+        .run(r#"git_tools::helper(1)"#, |_, _| Ok(String::new()))
         .await
         .result
         .unwrap_err();
     assert!(err.contains("private"), "{err}");
 }
 
+/// #1020: two libraries' same-named functions never meet.
 #[tokio::test]
-async fn colliding_skill_namespaces_keep_the_first() {
-    let mut skills = SkillRegistry::default();
-    skills.insert(skill("a-b", r#"pub fn who() { "dash" }"#));
-    skills.insert(skill("a.b", r#"pub fn who() { "dot" }"#));
+async fn same_named_functions_of_two_libraries_stay_apart() {
     let h = Harness {
-        skills,
+        libraries: vec![
+            lib("a", r#"pub fn who() { "a" }"#),
+            lib("b", r#"pub fn who() { "b" }"#),
+        ],
         ..Harness::default()
     };
-    // Name-sorted: `a-b` claims `skill::a_b` first.
-    let ran = h.run("skill::a_b::who()", |_, _| Ok(String::new())).await;
-    assert_eq!(ran.result.unwrap(), r#""dash""#);
+    let ran = h
+        .run("[a::who(), b::who()]", |_, _| Ok(String::new()))
+        .await;
+    assert_eq!(ran.result.unwrap(), r#"["a","b"]"#);
+}
+
+/// #1020: the 0.8 `skill::<skill>::<fn>` namespace is gone — no alias.
+#[tokio::test]
+async fn the_old_skill_namespace_is_refused() {
+    let h = Harness {
+        libraries: vec![lib("git", "pub fn log(n) { n }")],
+        ..Harness::default()
+    };
+    let err = h
+        .run("skill::git::log(1)", |_, _| Ok(String::new()))
+        .await
+        .result
+        .unwrap_err();
+    assert!(err.contains("Missing item"), "{err}");
 }
 
 /// #1019: `process::Command` runs the command tool once, its words

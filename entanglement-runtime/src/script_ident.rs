@@ -47,10 +47,10 @@ pub fn mcp_path(server: &str, tool: &str) -> String {
     format!("mcp::{}::{}", script_ident(server), script_ident(tool))
 }
 
-/// A tool's or skill's script name, or why it has none.
+/// An MCP tool's script name, or why it has none.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ScriptName {
-    /// The call path (`mcp::gh::search`, `skill::git`).
+    /// The call path (`mcp::gh::search`).
     Path(String),
     /// Mapped onto a name another entry claimed first — it names that one.
     Collides(String),
@@ -105,26 +105,6 @@ pub fn plan_mcp(
             }
         };
         out.insert((server.clone(), tool.clone()), name);
-    }
-    out
-}
-
-/// [`plan_mcp`] for skill libraries: `skill::<skill>` per skill name, the
-/// first in name order winning a shared segment.
-pub fn plan_skills(skills: &[String]) -> std::collections::HashMap<String, ScriptName> {
-    use std::collections::{BTreeSet, HashMap};
-    let mut taken: HashMap<String, &str> = HashMap::new();
-    let mut out = HashMap::new();
-    for skill in skills.iter().collect::<BTreeSet<_>>() {
-        let ns = format!("skill::{}", script_ident(skill));
-        let name = match taken.get(&ns) {
-            Some(first) => ScriptName::Collides(format!("skill `{first}`")),
-            None => {
-                taken.insert(ns.clone(), skill);
-                ScriptName::Path(ns)
-            }
-        };
-        out.insert(skill.clone(), name);
     }
     out
 }
@@ -224,11 +204,6 @@ mod tests {
             get("a.b", "x"),
             ScriptName::Collides("MCP server `a-b`".into())
         );
-        let skills = plan_skills(&["x.y".to_string(), "x-y".to_string()]);
-        assert_eq!(skills["x-y"], ScriptName::Path("skill::x_y".into()));
-        assert!(skills["x.y"]
-            .listing("load_skill")
-            .contains("collides with skill `x-y`"));
     }
 
     #[test]
