@@ -234,9 +234,10 @@ doc, never here**:
   ([gates §10](../docs/architecture/gates/mcp.md), [ADR-0067](../docs/adr/archive/0067-mcp-client-as-runtime-tool-provider.md)/[ADR-0226](../docs/adr/archive/0226-one-advertised-surface-mcp-envelope-registered-is-available.md)/[ADR-0153](../docs/adr/archive/0153-mcp-server-oauth.md)/[ADR-0188](../docs/adr/archive/0188-session-keyed-per-user-mcp-scopes.md)).
 - **One policy snapshot per session** — skills, MCP scope, script
   libraries/skill sets and limits come from one `SessionPolicy`, resolved
-  at the session's start and changed only by a trusted refresh, forward
-  only; the surface and system prompt never change, a changed fingerprint
-  is a persisted `PolicyChanged`
+  at the session's start; a trusted refresh only marks it stale, and it
+  re-resolves once at its next round or call, forward only; the surface and
+  system prompt never change, a changed (keyed) fingerprint is a persisted
+  `PolicyChanged`
   ([gates §session policy](../docs/architecture/gates/session-policy.md), [ADR-0270](../docs/adr/0270-session-policy-snapshot.md)).
 - **Discovery is six `Control` tools** — `list_agents`/`list_models`/
   `list_skills`/`load_skill`/`list_mcp`/`mcp_tools`, no arg or one `name`;

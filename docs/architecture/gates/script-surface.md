@@ -129,7 +129,7 @@ rejects an attribute on any statement, prefix or not).
 | background kill (`poll` `kill`) | — | the model | `script error: script stopped` |
 
 `ScriptLimits` is a plain struct (`Default` = the values above, no wall-clock ceiling);
-a launch reads its session's limits once, so a refresh reaches the next run, never a running one;
+a launch reads its session's limits and skills once, so a refresh reaches the next run, never a running one (its `mcp::` calls do read the current scope: a revoked server stops answering at once);
 no Rune type is in the public API
 ([ADR-0269](../../adr/0269-rune-script-engine.md) §10). There are no
 per-value caps (string/array/map) inside a run. The budget is Rune's

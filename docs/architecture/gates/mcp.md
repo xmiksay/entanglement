@@ -206,7 +206,7 @@ graded by the same permission modes as `read`/`bash`. Their schemas are **never 
   user; a session the resolver leaves out (`None`, or no `McpScopes` wired at
   all) sees **no** MCP server. Under an executor the scope is read from the
   session's policy snapshot — the resolver asked once at its start, or a
-  `session_policy`'s `mcp` field — until a refresh
+  `session_policy`'s `mcp` field — until a refresh marks it stale
   ([session policy](session-policy.md), #1045). There is no process-global roster, no
   hand-registered `McpTool`, no public client to build (#941). A session's
   `mcp__*` namespace is entirely scope-owned — `list_mcp`/`mcp_tools` resolve

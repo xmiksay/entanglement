@@ -78,7 +78,16 @@ impl EngineBuilder {
         self
     }
 
-    /// The default backend's model id, for pricing. Default: none.
+    /// The default backend's provider name — only what a session policy's
+    /// `PolicyContext::provider` says for an unpinned session. Default:
+    /// none.
+    pub fn default_provider(mut self, provider: Option<String>) -> Self {
+        self.default_provider = provider;
+        self
+    }
+
+    /// The default backend's model id, for pricing and an unpinned
+    /// session's `PolicyContext::model`. Default: none.
     pub fn default_model(mut self, model: Option<String>) -> Self {
         self.config.default_model = model;
         self
@@ -253,13 +262,23 @@ impl EngineBuilder {
     }
 
     /// One resolver for a session's whole policy (#1045, ADR-0270), asked
-    /// once at its start and kept as one snapshot until
-    /// [`Engine::policies`][crate::Engine::policies] refreshes it. It
+    /// at its start and kept as one snapshot until
+    /// [`Engine::policies`][crate::Engine::policies] marks it stale — it
+    /// then re-resolves at its next round or call. Must not block or do
+    /// I/O. It
     /// replaces [`Self::skill_resolver`] and the [`Self::mcp_scopes`]
     /// resolver, and overrides [`Self::script_limits`] per session.
     /// Default: the policy those setters describe.
     pub fn session_policy(mut self, resolver: SessionPolicyResolver) -> Self {
         self.executor = self.executor.session_policy(resolver);
+        self
+    }
+
+    /// The HMAC key of every policy fingerprint. Default: random per
+    /// engine — fingerprints compare only within its lifetime; set a stable
+    /// secret to compare them across restarts and resumes.
+    pub fn policy_fingerprint_key(mut self, key: impl Into<Vec<u8>>) -> Self {
+        self.executor = self.executor.policy_fingerprint_key(key);
         self
     }
 

@@ -30,10 +30,15 @@ impl Dispatcher {
     async fn resolve(&self, tool: &str) -> Result<ToolRegistry, String> {
         let tools = match &self.mcp_scopes {
             Some(scopes) => {
+                // One read of the session's scope for both: a re-resolve in
+                // between must not overlay one scope and decline by another.
+                let scope = scopes.scope_of(&self.session);
                 let tools = scopes
-                    .overlay_registry_for_call(&self.session, self.tools.clone(), tool)
+                    .overlay_for_scope(scope.as_ref(), self.tools.clone(), tool)
                     .await?;
-                if let Some(decline) = scopes.scope_decline(&self.session, &tools, tool) {
+                if let Some(decline) =
+                    crate::mcp::McpScopes::decline_for_scope(scope.as_ref(), &tools, tool)
+                {
                     return Err(decline);
                 }
                 tools

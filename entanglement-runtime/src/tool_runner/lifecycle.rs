@@ -56,7 +56,10 @@ pub(super) async fn run(
             biased;
             msg = resumes.recv(), if resumes_open => {
                 match msg {
-                    Ok(InMsg::Resume { records, .. }) => ctx.interrupted.learn(&records),
+                    Ok(InMsg::Resume { session, records }) => {
+                        ctx.interrupted.learn(&records);
+                        ctx.policies.learn_resume(&session, &records);
+                    }
                     Ok(_) => {}
                     Err(RecvError::Lagged(n)) => {
                         tracing::warn!(skipped = n, "tool executor lagged on inbound; a resume may re-run an interrupted script");

@@ -87,9 +87,10 @@ pub struct McpScopes {
     /// Scope key → eviction counts; a connect caches its entry only if
     /// neither its scope's nor its server's count changed since it started.
     generations: Mutex<HashMap<String, Generations>>,
-    /// The executor's policy snapshots, once it spawns (#1045): from then
-    /// on a session's scope is its snapshot's, not `resolver`'s answer.
-    policies: std::sync::OnceLock<crate::session_policy::SessionPolicies>,
+    /// The policy snapshots of every executor over these scopes (#1045):
+    /// from the first on, a session's scope is its own engine's snapshot's,
+    /// not `resolver`'s answer.
+    policies: Mutex<Vec<crate::session_policy::SessionPolicies>>,
 }
 
 /// One scope's eviction counts: the whole scope's and each server's.
@@ -117,16 +118,35 @@ impl McpScopes {
             cache: Mutex::new(HashMap::new()),
             connecting: Mutex::new(HashMap::new()),
             generations: Mutex::new(HashMap::new()),
-            policies: std::sync::OnceLock::new(),
+            policies: Mutex::new(Vec::new()),
         })
     }
 
     /// The session's scope: its policy snapshot's once an executor runs
     /// over these scopes, else the resolver's answer.
+    ///
+    /// Shared by several engines, a session reads the store of the one
+    /// engine that knows it; an id two engines know, or none of several,
+    /// sees no MCP server — never another engine's servers.
     pub fn scope_of(&self, session: &SessionId) -> Option<McpScope> {
-        match self.policies.get() {
-            Some(policies) => policies.mcp_scope(session),
-            None => (self.resolver)(session),
+        let stores = self
+            .policies
+            .lock()
+            .expect("scope policies lock poisoned")
+            .clone();
+        match stores.as_slice() {
+            [] => (self.resolver)(session),
+            [only] => only.mcp_scope(session),
+            many => {
+                let mut owners = many.iter().filter(|p| p.owns(session));
+                match (owners.next(), owners.next()) {
+                    (Some(store), None) => store.mcp_scope(session),
+                    _ => {
+                        tracing::warn!(%session, "MCP scopes shared by several engines: no single owner, no MCP server");
+                        None
+                    }
+                }
+            }
         }
     }
 
@@ -137,9 +157,10 @@ impl McpScopes {
 
     /// Read every session's scope from `policies` from now on.
     pub(crate) fn attach(&self, policies: crate::session_policy::SessionPolicies) {
-        if self.policies.set(policies).is_err() {
-            tracing::warn!("McpScopes shared by two executors; keeping the first's snapshots");
-        }
+        self.policies
+            .lock()
+            .expect("scope policies lock poisoned")
+            .push(policies);
     }
 
     /// Connect `server` in `scope` now (or return its cached connection) and
@@ -167,15 +188,27 @@ impl McpScopes {
         base: ToolRegistry,
         tool: &str,
     ) -> Result<ToolRegistry, String> {
-        let Some(scope) = self.scope_of(session) else {
+        self.overlay_for_scope(self.scope_of(session).as_ref(), base, tool)
+            .await
+    }
+
+    /// [`Self::overlay_registry_for_call`] over a scope already read — a
+    /// dispatch reads the session's once for the overlay and the decline.
+    pub(crate) async fn overlay_for_scope(
+        &self,
+        scope: Option<&McpScope>,
+        base: ToolRegistry,
+        tool: &str,
+    ) -> Result<ToolRegistry, String> {
+        let Some(scope) = scope else {
             return Ok(base);
         };
-        if let Some(name) = owning_server(&scope, tool) {
-            self.ensure_server(&scope, &name)
+        if let Some(name) = owning_server(scope, tool) {
+            self.ensure_server(scope, &name)
                 .await
                 .map_err(|e| render_scope_error(&name, &e))?;
         }
-        Ok(self.replace_mcp_tools(&scope, base))
+        Ok(self.replace_mcp_tools(scope, base))
     }
 
     /// Drop a scope's cached connections (logout, a changed server set —

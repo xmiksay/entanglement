@@ -107,9 +107,19 @@ impl McpScopes {
         if !tool.starts_with("mcp__") || registry.contains(tool) {
             return None;
         }
-        let owner = self
-            .scope_of(session)
-            .and_then(|scope| owning_server(&scope, tool));
+        Self::decline_for_scope(self.scope_of(session).as_ref(), registry, tool)
+    }
+
+    /// [`Self::scope_decline`] over a scope already read.
+    pub(crate) fn decline_for_scope(
+        scope: Option<&McpScope>,
+        registry: &ToolRegistry,
+        tool: &str,
+    ) -> Option<String> {
+        if !tool.starts_with("mcp__") || registry.contains(tool) {
+            return None;
+        }
+        let owner = scope.and_then(|scope| owning_server(scope, tool));
         Some(match owner {
             Some(server) => missing_tool_decline(&server, tool),
             None => unknown_server_decline(server_name_of(tool).unwrap_or(tool)),

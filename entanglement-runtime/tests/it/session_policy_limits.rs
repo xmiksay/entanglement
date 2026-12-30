@@ -1,9 +1,9 @@
-//! #1045 (absorbing #1043): per-session script limits chosen by the policy,
-//! with the builder's `script_limits` as the engine default; one resolver
-//! call per session start shared by every consumer; a tenant-wide refresh
-//! that re-resolves only that tenant's sessions.
+//! #1045 (absorbing #1043): per-session script limits chosen by the policy
+//! by tenant or provider, with the builder's `script_limits` as the engine
+//! default; one resolver call per session start shared by every consumer; a
+//! tenant-wide refresh that only marks, so only the sessions that run again
+//! re-resolve.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -14,7 +14,9 @@ use entanglement_runtime::skills::{SkillMeta, SkillRegistry};
 use entanglement_runtime::Engine;
 use serde_json::json;
 
-use crate::session_policy::{changes_within, engine, output, turn, Recorded, Scripted, Step};
+use crate::session_policy::{
+    changes_within, engine, engine_with, output, turn, Outputs, Recorded, Scripted, Step,
+};
 
 /// About 100k loop iterations: over a 50k-instruction budget, well under
 /// the 10M default.
@@ -96,63 +98,124 @@ async fn each_session_runs_under_its_own_limits_or_the_engine_default() {
     engine.shutdown().await;
 }
 
+#[tokio::test]
+async fn the_provider_picks_the_limits() {
+    let policy: SessionPolicyResolver = Arc::new(|ctx: &PolicyContext| SessionPolicy {
+        script_limits: (ctx.provider.as_deref() == Some("cheap")).then(|| ScriptLimits {
+            instructions: 50_000,
+            ..ScriptLimits::default()
+        }),
+        ..SessionPolicy::default()
+    });
+    for (provider, fails) in [("cheap", true), ("premium", false)] {
+        let scripted = Scripted::new(vec![("count", vec![script("c", COUNT, 10)])]);
+        let engine = engine_with(scripted, policy.clone(), Recorded::default(), None, |b| {
+            b.default_provider(Some(provider.into()))
+        });
+        let (out, is_error) = one(&engine, &SessionId::new("t:1"), "count", "c").await;
+        assert_eq!(is_error, fails, "{provider}: {out}");
+        engine.shutdown().await;
+    }
+}
+
+/// A one-skill registry whose `lib.rn` answers the skill's own name.
 fn skills(name: &str) -> Arc<SkillRegistry> {
     let mut reg = SkillRegistry::default();
-    reg.insert(SkillMeta::new(name, format!("{name} skill"), "body"));
+    let skill = SkillMeta::new(name, format!("{name} skill"), "body")
+        .with_lib(&format!(r#"pub fn tag() {{ "{name}" }}"#))
+        .expect("a fn-only lib compiles");
+    reg.insert(skill);
     Arc::new(reg)
 }
 
+/// A resolver answering every session with `version`'s skills, counting
+/// its calls per session.
+fn versioned(
+    version: Arc<Mutex<&'static str>>,
+    calls: Arc<Mutex<Vec<String>>>,
+) -> SessionPolicyResolver {
+    Arc::new(move |ctx: &PolicyContext| {
+        calls.lock().unwrap().push(ctx.session.to_string());
+        SessionPolicy {
+            skills: Some(skills(*version.lock().unwrap())),
+            ..SessionPolicy::default()
+        }
+    })
+}
+
 #[tokio::test]
-async fn one_resolution_per_start_and_a_tenant_refresh_reaches_only_its_sessions() {
-    let calls = Arc::new(AtomicUsize::new(0));
+async fn list_skills_load_skill_and_a_script_read_one_snapshot() {
+    let calls = Arc::new(Mutex::new(Vec::new()));
     let version = Arc::new(Mutex::new("v1"));
-    let policy: SessionPolicyResolver = {
-        let (calls, version) = (calls.clone(), version.clone());
-        Arc::new(move |_: &PolicyContext| {
-            calls.fetch_add(1, Ordering::SeqCst);
-            SessionPolicy {
-                skills: Some(skills(*version.lock().unwrap())),
-                ..SessionPolicy::default()
-            }
-        })
-    };
-    // Every consumer of one round reads the same snapshot: skills listed,
-    // a skill loaded and a script run, three reads, one resolution.
     let steps = vec![
         ("l", "list_skills", "{}".to_string()),
         ("k", "load_skill", json!({"skill_name": "v1"}).to_string()),
-        script("s", "1", 5),
+        script("s", "skill::v1::tag()", 5),
     ];
-    let scripted = Scripted::new(vec![
-        ("go", steps),
-        ("list", vec![("l", "list_skills", "{}".into())]),
-    ]);
-    let engine = engine(scripted, policy, Recorded::default(), None);
-    let ids = ["a:1", "a:2", "b:1"].map(SessionId::new);
-    for sid in &ids {
-        let outs = turn(&engine, sid, "go").await;
-        assert!(output(&outs, "l").0.contains("v1"));
-        assert!(!output(&outs, "k").1, "the listed skill loads");
+    let scripted = Scripted::new(vec![("go", steps)]);
+    let engine = engine(
+        scripted,
+        versioned(version, calls.clone()),
+        Recorded::default(),
+        None,
+    );
+    let outs = turn(&engine, &SessionId::new("a:1"), "go").await;
+    assert!(output(&outs, "l").0.contains("v1"));
+    assert!(!output(&outs, "k").1, "the listed skill loads");
+    let (tagged, is_error) = output(&outs, "s");
+    assert!(!is_error && tagged.contains("v1"), "its lib runs: {tagged}");
+    assert_eq!(
+        calls.lock().unwrap().len(),
+        1,
+        "three readers, one resolution"
+    );
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_tenant_refresh_only_marks_and_only_sessions_that_run_again_re_resolve() {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let version = Arc::new(Mutex::new("v1"));
+    let scripted = Scripted::new(vec![("list", vec![("l", "list_skills", "{}".into())])]);
+    let engine = engine(
+        scripted,
+        versioned(version.clone(), calls.clone()),
+        Recorded::default(),
+        None,
+    );
+    let tenant: Vec<SessionId> = (0..12).map(|i| SessionId::new(format!("a:{i}"))).collect();
+    let others: Vec<SessionId> = (0..3).map(|i| SessionId::new(format!("b:{i}"))).collect();
+    for sid in tenant.iter().chain(&others) {
+        turn(&engine, sid, "list").await;
     }
-    assert_eq!(calls.load(Ordering::SeqCst), 3, "once per session start");
+    assert_eq!(calls.lock().unwrap().len(), 15, "once per session start");
 
     *version.lock().unwrap() = "v2";
     let mut events = engine.holly().subscribe();
-    assert_eq!(engine.policies().refresh_tenant("a:"), 2);
-    assert_eq!(calls.load(Ordering::SeqCst), 5, "b:1 was not asked");
+    assert_eq!(engine.policies().refresh_tenant("a"), 12);
+    assert_eq!(calls.lock().unwrap().len(), 15, "marking asks nobody");
+
+    let listed = |outs: Outputs| output(&outs, "l").0.to_string();
+    for sid in &tenant[..3] {
+        assert!(listed(turn(&engine, sid, "list").await).contains("v2"));
+    }
+    assert!(listed(turn(&engine, &others[0], "list").await).contains("v1"));
+    let asked: Vec<String> = calls.lock().unwrap()[15..].to_vec();
+    assert_eq!(
+        asked,
+        ["a:0", "a:1", "a:2"],
+        "only the sessions that ran again"
+    );
+
     let mut changed: Vec<String> = changes_within(&mut events, Duration::from_millis(300))
         .await
         .into_iter()
         .map(|(sid, print)| {
-            assert_eq!(print, engine.policies().snapshot(&sid).fingerprint);
+            assert_eq!(print, engine.policies().snapshot(&sid).fingerprint());
             sid.to_string()
         })
         .collect();
     changed.sort();
-    assert_eq!(changed, ["a:1", "a:2"]);
-
-    let listed = |outs: crate::session_policy::Outputs| output(&outs, "l").0.to_string();
-    assert!(listed(turn(&engine, &ids[0], "list").await).contains("v2"));
-    assert!(listed(turn(&engine, &ids[2], "list").await).contains("v1"));
+    assert_eq!(changed, ["a:0", "a:1", "a:2"]);
     engine.shutdown().await;
 }

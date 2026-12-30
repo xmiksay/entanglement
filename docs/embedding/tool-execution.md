@@ -150,7 +150,8 @@ chain; the positional `spawn_tool_executor{,_with_policy}` are gone — see
 One `SessionPolicyResolver` answers everything a session may reach — its
 skills, MCP scope, script libraries (#1020), skill sets (#1021) and script
 limits — in one call at the session's start; the executor keeps the answer
-as one snapshot every consumer reads ([ADR-0270](../adr/0270-session-policy-snapshot.md),
+as one snapshot every consumer reads. The resolver must not block and must
+do no I/O ([ADR-0270](../adr/0270-session-policy-snapshot.md),
 call order and refresh points in
 [session policy](../architecture/gates/session-policy.md)):
 
@@ -158,31 +159,41 @@ call order and refresh points in
 use entanglement_runtime::session_policy::{PolicyContext, SessionPolicy};
 
 let engine = Engine::builder(llm, tools, resolver, sink)
-    .mcp_scopes(McpScopes::new(Arc::new(|_| None), http, secret_env)) // connection cache only
+    .mcp_scopes(McpScopes::new(Arc::new(|_| None), http, secret_env)) // connection cache only (optional)
     .script_limits(ScriptLimits::default())                           // the engine default
+    .default_provider(Some("zai".into()))                             // ctx.provider when unpinned
+    .policy_fingerprint_key(secret_bytes)                             // optional: stable across restarts
     .session_policy(Arc::new(move |ctx: &PolicyContext| {
         let tenant = tenants.of(&ctx.session);                        // the `{tenant}:` prefix
         SessionPolicy {
             skills: Some(tenant.skills.clone()),
             mcp: Some(tenant.mcp_scope()),
-            script_limits: tenant.limits_for(&ctx.agent, ctx.model.as_deref()),
+            script_limits: tenant.limits_for(&ctx.agent, ctx.provider.as_deref()),
             ..SessionPolicy::default()
         }
     }))
     .build()?;
 
 // After a tenant's policy changed (trusted only — there is no wire frame):
-engine.policies().refresh_tenant("acme:");   // or refresh(&session), refresh_all()
+let marked = engine.policies().refresh_tenant("acme");   // or refresh(&session), refresh_all()
 ```
 
-A refresh applies from the next call: a new MCP server is listed and
-callable, a removed one is refused as unknown, the next script launch takes
-the new skills and limits. The advertised surface and the system prompt
-never change mid-session. A refresh that changed the snapshot's fingerprint
-emits a persisted `OutEvent::PolicyChanged { fingerprint }` (a digest, no
-content); an unchanged one emits nothing. Without a `session_policy`,
-`skill_resolver` and the `McpScopes` resolver form the default policy — each
-asked once per start, so an answer that changes later needs a refresh too.
+A refresh only marks the matching live sessions stale and returns how many
+it marked — no resolver call. Each stale session re-resolves once, at its
+next round or tool call; an idle one never does. From then a new MCP server
+is listed and callable (a running script's `mcp::` calls included), a
+removed one is refused as unknown, the next script launch takes the new
+skills and limits. The advertised surface and the system prompt never
+change mid-session. A re-resolve whose fingerprint changed emits a persisted
+`OutEvent::PolicyChanged { fingerprint }` (a keyed HMAC digest, no
+content); an unchanged one emits nothing. The default key is random per
+engine, so fingerprints compare only within one engine's lifetime; set
+`policy_fingerprint_key` to compare them across restarts. Without a
+`session_policy`, `skill_resolver` and the `McpScopes` resolver form the
+default policy — each asked at a start, so an answer that changes later
+needs a refresh too. Without `mcp_scopes`, a session policy gets a private
+connection cache that scrubs no env var from stdio servers — wire your own
+to pass `secret_env`.
 
 ### Tightening `http` — hop check and body cap
 

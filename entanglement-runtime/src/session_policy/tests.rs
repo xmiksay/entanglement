@@ -1,13 +1,16 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Condvar, Mutex, RwLock};
 use std::time::Duration;
 
-use entanglement_core::{EngineConfig, Holly, OutEvent};
+use entanglement_core::{AgentCatalog, EngineConfig, Holly, InMsg, OutEvent};
 
+use super::store::Bound;
 use super::*;
-use crate::mcp::McpServerConfig;
+use crate::mcp::{InMemoryTokenStore, McpServerConfig};
 use crate::skills::SkillMeta;
+
+const KEY: &[u8] = b"test key";
 
 fn skills(name: &str) -> Arc<SkillRegistry> {
     let mut reg = SkillRegistry::default();
@@ -30,6 +33,17 @@ fn scope(servers: &[&str]) -> McpScope {
     }
 }
 
+/// RFC 4231 test case 2: the HMAC is the standard one.
+#[test]
+fn the_hmac_matches_the_rfc_4231_vector() {
+    let mut mac = fingerprint::Hmac::new(b"Jefe");
+    mac.update(b"what do ya want for nothing?");
+    assert_eq!(
+        mac.hex(),
+        "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+    );
+}
+
 #[test]
 fn equal_policies_share_a_fingerprint_and_every_part_moves_it() {
     let base = || SessionPolicy {
@@ -37,10 +51,14 @@ fn equal_policies_share_a_fingerprint_and_every_part_moves_it() {
         mcp: Some(scope(&["kb", "gh"])),
         ..SessionPolicy::default()
     };
-    let print = base().fingerprint();
-    assert_eq!(print, base().fingerprint(), "stable across builds of it");
-    assert_eq!(print.len(), 64, "a hex SHA-256");
-    assert_ne!(print, SessionPolicy::default().fingerprint());
+    let print = base().fingerprint(KEY);
+    assert_eq!(print, base().fingerprint(KEY), "stable across builds of it");
+    assert_eq!(print.len(), 64, "a hex HMAC-SHA256");
+    assert_ne!(print, SessionPolicy::default().fingerprint(KEY));
+    let limits = |wall| ScriptLimits {
+        wall_clock: wall,
+        ..ScriptLimits::default()
+    };
     let changed = [
         SessionPolicy {
             skills: Some(skills("b")),
@@ -62,28 +80,51 @@ fn equal_policies_share_a_fingerprint_and_every_part_moves_it() {
             ..base()
         },
         SessionPolicy {
-            script_limits: Some(ScriptLimits::default()),
+            script_limits: Some(limits(None)),
+            ..base()
+        },
+        SessionPolicy {
+            script_limits: Some(limits(Some(Duration::from_millis(1500)))),
             ..base()
         },
     ];
-    for policy in changed {
-        assert_ne!(policy.fingerprint(), print);
+    let prints: Vec<String> = changed.iter().map(|p| p.fingerprint(KEY)).collect();
+    for (i, p) in prints.iter().enumerate() {
+        assert_ne!(*p, print);
+        assert!(prints[i + 1..].iter().all(|q| q != p), "part {i} collides");
     }
 }
 
 #[test]
-fn the_fingerprint_never_carries_a_secret() {
-    let mut cfg = server("http://kb/mcp?token=hunter2");
+fn the_digest_is_keyed_and_follows_a_swapped_token_store() {
+    let mut cfg = server("http://kb/mcp");
     cfg.headers
-        .insert("Authorization".into(), "Bearer hunter2".into());
-    let policy = SessionPolicy {
+        .insert("Authorization".into(), "Bearer weak".into());
+    let with_store = |store: Arc<InMemoryTokenStore>| SessionPolicy {
         mcp: Some(McpScope {
-            servers: HashMap::from([("kb".to_string(), cfg)]),
+            servers: HashMap::from([("kb".to_string(), cfg.clone())]),
+            token_store: Some(store),
             ..scope(&[])
         }),
         ..SessionPolicy::default()
     };
-    assert!(!policy.fingerprint().contains("hunter2"));
+    let store = Arc::new(InMemoryTokenStore::default());
+    let policy = with_store(store.clone());
+    // Without the key, a guess at the header cannot be checked offline.
+    assert_ne!(
+        policy.fingerprint(b"engine a"),
+        policy.fingerprint(b"engine b")
+    );
+    assert_eq!(
+        policy.fingerprint(KEY),
+        with_store(store).fingerprint(KEY),
+        "the same store keeps it"
+    );
+    assert_ne!(
+        policy.fingerprint(KEY),
+        with_store(Arc::default()).fingerprint(KEY),
+        "a swapped store changes it"
+    );
 }
 
 #[test]
@@ -98,6 +139,7 @@ fn the_parts_policy_asks_each_setter_for_its_part() {
         session: SessionId::new(id),
         parent: None,
         agent: "general".into(),
+        provider: None,
         model: None,
     };
     let a = resolve(&ctx("a:1"));
@@ -107,33 +149,81 @@ fn the_parts_policy_asks_each_setter_for_its_part() {
     assert!(from_parts(None, None)(&ctx("a:1")).mcp.is_none());
 }
 
-/// A store bound to a fresh engine whose resolver counts its calls and
-/// answers each session with the current `limits` value.
-fn bound(limits: Arc<Mutex<usize>>) -> (Holly, SessionPolicies, Arc<AtomicUsize>) {
-    let holly = Holly::spawn(EngineConfig::default());
-    let calls = Arc::new(AtomicUsize::new(0));
-    let counted = calls.clone();
-    let policies = SessionPolicies::default();
-    policies.bind(
-        holly.clone(),
-        Arc::new(move |_: &PolicyContext| {
-            counted.fetch_add(1, Ordering::SeqCst);
+/// The resolver's state in these tests: each answer's instruction budget is
+/// `version`; `seen` records every context it was asked with.
+#[derive(Clone, Default)]
+struct Probe {
+    version: Arc<AtomicUsize>,
+    calls: Arc<AtomicUsize>,
+    seen: Arc<Mutex<Vec<PolicyContext>>>,
+    /// When set, the call with this index blocks until released.
+    hold: Arc<(Mutex<Option<usize>>, Condvar)>,
+}
+
+impl Probe {
+    fn resolver(&self) -> SessionPolicyResolver {
+        let probe = self.clone();
+        Arc::new(move |ctx: &PolicyContext| {
+            let call = probe.calls.fetch_add(1, Ordering::SeqCst) + 1;
+            let version = probe.version.load(Ordering::SeqCst);
+            probe.seen.lock().unwrap().push(ctx.clone());
+            let (held, released) = &*probe.hold;
+            let mut held = held.lock().unwrap();
+            while *held == Some(call) {
+                held = released.wait(held).unwrap();
+            }
             SessionPolicy {
                 script_limits: Some(ScriptLimits {
-                    instructions: *limits.lock().unwrap(),
+                    instructions: version,
                     ..ScriptLimits::default()
                 }),
                 ..SessionPolicy::default()
             }
-        }),
-        ScriptLimits::default(),
-    );
-    (holly, policies, calls)
+        })
+    }
+
+    fn calls(&self) -> usize {
+        self.calls.load(Ordering::SeqCst)
+    }
+
+    fn release(&self) {
+        *self.hold.0.lock().unwrap() = None;
+        self.hold.1.notify_all();
+    }
 }
 
-fn started(id: &str) -> OutEvent {
+fn bound(probe: &Probe) -> (Holly, SessionPolicies) {
+    let holly = Holly::spawn(EngineConfig::default());
+    let policies = SessionPolicies::default();
+    policies.bind(Bound {
+        holly: holly.clone(),
+        resolver: probe.resolver(),
+        default_limits: ScriptLimits::default(),
+        key: Arc::from(KEY),
+        agents: Arc::new(RwLock::new(AgentCatalog::new())),
+        default_provider: Some("default-provider".into()),
+        default_model: None,
+    });
+    (holly, policies)
+}
+
+/// A session live in `holly`, its start folded into `policies`.
+async fn started(holly: &Holly, policies: &SessionPolicies, id: &str) -> SessionId {
+    let sid = SessionId::new(id);
+    holly.send(InMsg::prompt(sid.clone(), "hi")).await.unwrap();
+    for _ in 0..500 {
+        if holly.is_live(&sid) {
+            policies.fold(&start_event(&sid));
+            return sid;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("{id} never went live");
+}
+
+fn start_event(sid: &SessionId) -> OutEvent {
     OutEvent::SessionStarted {
-        session: SessionId::new(id),
+        session: sid.clone(),
         parent: None,
         predecessor: None,
         agent: "general".into(),
@@ -144,65 +234,239 @@ fn started(id: &str) -> OutEvent {
     }
 }
 
+/// Every `PolicyChanged` broadcast within a short window.
+async fn changes(
+    events: &mut tokio::sync::broadcast::Receiver<OutEvent>,
+) -> Vec<(SessionId, String)> {
+    let mut seen = Vec::new();
+    while let Ok(Ok(ev)) = tokio::time::timeout(Duration::from_millis(100), events.recv()).await {
+        if let OutEvent::PolicyChanged {
+            session,
+            fingerprint,
+            ..
+        } = ev
+        {
+            seen.push((session, fingerprint));
+        }
+    }
+    seen
+}
+
 #[tokio::test]
-async fn a_start_resolves_once_and_every_read_shares_it() {
-    let (_holly, policies, calls) = bound(Arc::new(Mutex::new(7)));
-    let sid = SessionId::new("t:1");
-    policies.fold(&started("t:1"));
-    policies.fold(&started("t:1"));
-    assert_eq!(
-        calls.load(Ordering::SeqCst),
-        1,
-        "a re-emitted start keeps it"
-    );
+async fn a_start_resolves_once_and_a_refresh_only_marks() {
+    let probe = Probe::default();
+    probe.version.store(7, Ordering::SeqCst);
+    let (_holly, policies) = bound(&probe);
+    let sid = started(&_holly, &policies, "t:1").await;
+    policies.fold(&start_event(&sid));
+    assert_eq!(probe.calls(), 1, "a re-emitted start keeps it");
     assert!(Arc::ptr_eq(
         &policies.snapshot(&sid),
         &policies.snapshot(&sid)
     ));
-    assert_eq!(policies.script_limits(&sid).instructions, 7);
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        probe.seen.lock().unwrap()[0].provider.as_deref(),
+        Some("default-provider")
+    );
+
+    probe.version.store(9, Ordering::SeqCst);
+    assert!(policies.refresh(&sid));
+    assert!(policies.refresh(&sid));
+    assert_eq!(probe.calls(), 1, "marking never asks the resolver");
+    assert_eq!(policies.script_limits(&sid).instructions, 9);
+    assert_eq!(policies.script_limits(&sid).instructions, 9);
+    assert_eq!(probe.calls(), 2, "two marks, one lazy re-resolve");
     policies.fold(&OutEvent::SessionEnded {
         session: sid.clone(),
         ts: 0,
     });
     assert!(
         !policies.refresh(&sid),
-        "an ended session has nothing to refresh"
+        "an ended session has nothing to mark"
     );
 }
 
 #[tokio::test]
-async fn an_unchanged_refresh_is_silent_and_a_changed_one_is_reported() {
-    let limits = Arc::new(Mutex::new(7));
-    let (holly, policies, _) = bound(limits.clone());
-    policies.fold(&started("t:1"));
-    policies.fold(&started("u:1"));
-    let sid = SessionId::new("t:1");
-    let before = policies.snapshot(&sid).fingerprint.clone();
-    assert!(!policies.refresh(&sid));
-    *limits.lock().unwrap() = 9;
+async fn a_tenant_refresh_matches_whole_segments_and_idle_sessions_never_ask() {
+    let probe = Probe::default();
+    let (holly, policies) = bound(&probe);
+    let acme = started(&holly, &policies, "acme:1").await;
+    started(&holly, &policies, "acme2:1").await;
+    started(&holly, &policies, "b:1").await;
+    assert_eq!(policies.refresh_tenant("acme"), 1, "not acme2:");
+    assert_eq!(policies.refresh_tenant("acme:"), 1);
+    assert_eq!(policies.refresh_all(), 3);
+    assert_eq!(probe.calls(), 3, "only the starts");
+    policies.snapshot(&acme);
+    assert_eq!(probe.calls(), 4, "only the session that ran again");
+}
+
+#[tokio::test]
+async fn only_a_changed_re_resolve_reports_and_in_order() {
+    let probe = Probe::default();
+    let (holly, policies) = bound(&probe);
+    let sid = started(&holly, &policies, "t:1").await;
+    let mut events = holly.subscribe();
+    policies.refresh(&sid);
+    policies.snapshot(&sid);
+    assert!(changes(&mut events).await.is_empty(), "unchanged: silent");
+    for version in [1, 2] {
+        probe.version.store(version, Ordering::SeqCst);
+        policies.refresh(&sid);
+        policies.snapshot(&sid);
+    }
+    let seen = changes(&mut events).await;
+    let expect = |v| {
+        SessionPolicy {
+            script_limits: Some(ScriptLimits {
+                instructions: v,
+                ..ScriptLimits::default()
+            }),
+            ..SessionPolicy::default()
+        }
+        .fingerprint(KEY)
+    };
+    assert_eq!(seen, vec![(sid.clone(), expect(1)), (sid, expect(2))]);
+}
+
+#[tokio::test]
+async fn concurrent_readers_of_a_stale_snapshot_resolve_it_once() {
+    let probe = Probe::default();
+    let (holly, policies) = bound(&probe);
+    let sid = started(&holly, &policies, "t:1").await;
+    probe.version.store(5, Ordering::SeqCst);
+    *probe.hold.0.lock().unwrap() = Some(2);
+    policies.refresh(&sid);
+    let readers: Vec<_> = (0..8)
+        .map(|_| {
+            let (policies, sid) = (policies.clone(), sid.clone());
+            std::thread::spawn(move || policies.script_limits(&sid).instructions)
+        })
+        .collect();
+    std::thread::sleep(Duration::from_millis(50));
+    probe.release();
+    for reader in readers {
+        assert_eq!(reader.join().unwrap(), 5);
+    }
+    assert_eq!(probe.calls(), 2, "one start, one re-resolve");
+}
+
+#[tokio::test]
+async fn a_re_resolve_overtaken_by_a_resume_never_lands() {
+    let probe = Probe::default();
+    let (holly, policies) = bound(&probe);
+    let sid = started(&holly, &policies, "t:1").await;
+    let mut events = holly.subscribe();
+    probe.version.store(1, Ordering::SeqCst);
+    *probe.hold.0.lock().unwrap() = Some(2);
+    policies.refresh(&sid);
+    let slow = {
+        let (policies, sid) = (policies.clone(), sid.clone());
+        std::thread::spawn(move || policies.snapshot(&sid))
+    };
+    while probe.calls() < 2 {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // Hibernated and resumed while the re-resolve (version 1) is held.
+    policies.fold(&OutEvent::SessionHibernated {
+        session: sid.clone(),
+        ts: 0,
+    });
+    probe.version.store(2, Ordering::SeqCst);
+    policies.fold(&start_event(&sid));
+    probe.release();
+    slow.join().unwrap();
     assert_eq!(
         policies.script_limits(&sid).instructions,
-        7,
-        "until refreshed"
+        2,
+        "the newer start wins"
     );
-    assert_eq!(
-        policies.refresh_tenant("t:"),
-        1,
-        "only the tenant's session"
-    );
-    assert_eq!(policies.script_limits(&sid).instructions, 9);
-    assert_ne!(policies.snapshot(&sid).fingerprint, before);
-    let other = SessionId::new("u:1");
-    assert_eq!(policies.script_limits(&other).instructions, 7);
-    assert_eq!(policies.refresh_all(), 1, "t:1 is current already");
-    // None of these sessions is live in `holly`, so nothing was emitted.
-    let mut events = holly.subscribe();
     assert!(
-        tokio::time::timeout(Duration::from_millis(50), events.recv())
-            .await
-            .is_err()
+        changes(&mut events).await.is_empty(),
+        "the stale answer is not reported"
     );
+}
+
+#[tokio::test]
+async fn context_changes_reach_the_next_re_resolve() {
+    let probe = Probe::default();
+    let (holly, policies) = bound(&probe);
+    let sid = started(&holly, &policies, "t:1").await;
+    policies.fold(&OutEvent::ModelChanged {
+        session: sid.clone(),
+        provider: "acme".into(),
+        model: "m1".into(),
+        context_window: None,
+    });
+    policies.fold(&OutEvent::ParentChanged {
+        session: sid.clone(),
+        parent: SessionId::new("t:p"),
+    });
+    policies.fold(&OutEvent::AgentChanged {
+        session: sid.clone(),
+        agent: "debug".into(),
+    });
+    assert_eq!(probe.calls(), 1, "a context change never re-resolves");
+    policies.refresh(&sid);
+    policies.snapshot(&sid);
+    let last = probe.seen.lock().unwrap().last().cloned().unwrap();
+    assert_eq!(last.provider.as_deref(), Some("acme"));
+    assert_eq!(last.model.as_deref(), Some("m1"));
+    assert_eq!(last.parent, Some(SessionId::new("t:p")));
+    assert_eq!(last.agent, "debug");
+}
+
+#[tokio::test]
+async fn a_resume_reports_a_policy_that_changed_while_it_slept() {
+    let probe = Probe::default();
+    let (holly, policies) = bound(&probe);
+    let sid = SessionId::new("t:1");
+    let logged = |fingerprint: &str| {
+        vec![
+            (
+                None,
+                OutEvent::ModelChanged {
+                    session: sid.clone(),
+                    provider: "acme".into(),
+                    model: "m1".into(),
+                    context_window: None,
+                },
+            ),
+            (
+                None,
+                OutEvent::PolicyChanged {
+                    session: sid.clone(),
+                    seq: 3,
+                    fingerprint: fingerprint.into(),
+                },
+            ),
+        ]
+    };
+    let mut events = holly.subscribe();
+    policies.learn_resume(&sid, &logged("an older one"));
+    started(&holly, &policies, "t:1").await;
+    let seen = changes(&mut events).await;
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(seen[0].1, policies.snapshot(&sid).fingerprint());
+    assert_eq!(
+        probe.seen.lock().unwrap()[0].provider.as_deref(),
+        Some("acme")
+    );
+
+    // The same fingerprint as logged: nothing to report.
+    policies.fold(&OutEvent::SessionHibernated {
+        session: sid.clone(),
+        ts: 0,
+    });
+    let current = policies_fingerprint(&policies, &sid);
+    policies.learn_resume(&sid, &logged(&current));
+    policies.fold(&start_event(&sid));
+    assert!(changes(&mut events).await.is_empty());
+}
+
+/// What the session's current resolver answer fingerprints to.
+fn policies_fingerprint(policies: &SessionPolicies, sid: &SessionId) -> String {
+    policies.snapshot(sid).fingerprint().to_string()
 }
 
 #[tokio::test]

@@ -125,6 +125,8 @@ fn spawn_executor(b: ToolExecutorBuilder) -> tokio::task::JoinHandle<()> {
         session_policy,
         legacy_skills,
         policies,
+        policy_key,
+        default_backend,
         request_mode: _,
         mode_ladder,
     } = b;
@@ -174,10 +176,39 @@ fn spawn_executor(b: ToolExecutorBuilder) -> tokio::task::JoinHandle<()> {
     let http_gate = http_gate.unwrap_or_default();
     // The one policy resolver (#1045): the embedder's, else the one the
     // per-part setters describe; every MCP read goes through its snapshots.
+    // A policy that hands out MCP scopes needs a connection cache even when
+    // the embedder wired none: one that scrubs no env and shares no
+    // endpoint state across processes.
+    let mcp_scopes = mcp_scopes.or_else(|| {
+        session_policy.as_ref()?;
+        let http = entanglement_core::HttpClient::with_shared_state(
+            entanglement_core::SharedStateLocation::Disabled,
+            entanglement_core::RetryConfig::default(),
+        );
+        match http {
+            Ok(http) => Some(crate::mcp::McpScopes::new(
+                Arc::new(|_| None),
+                http,
+                Vec::new(),
+            )),
+            Err(e) => {
+                tracing::warn!("no MCP connection cache for the session policy: {e:#}");
+                None
+            }
+        }
+    });
     let policy_resolver = session_policy.unwrap_or_else(|| {
         crate::session_policy::from_parts(legacy_skills, mcp_scopes.as_ref().map(|s| s.resolver()))
     });
-    policies.bind(holly.clone(), policy_resolver, script_limits);
+    policies.bind(crate::session_policy::store::Bound {
+        holly: holly.clone(),
+        resolver: policy_resolver,
+        default_limits: script_limits,
+        key: policy_key.unwrap_or_else(crate::session_policy::random_key),
+        agents: agents.clone(),
+        default_provider: default_backend.0,
+        default_model: default_backend.1,
+    });
     if let Some(scopes) = &mcp_scopes {
         scopes.attach(policies.clone());
     }

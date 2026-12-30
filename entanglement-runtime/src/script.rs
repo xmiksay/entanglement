@@ -118,8 +118,9 @@ pub struct ScriptLimits {
     /// Bytes the run's script values may hold at once.
     pub memory: usize,
     /// A ceiling on the run's wall clock under the tool's own `timeout`
-    /// clamp (max 30 s, 600 s in the background) — only ever lower, so the
-    /// advertised spec stays true. `None` keeps the clamp alone.
+    /// clamp (max 30 s, 600 s in the background) — only ever lower, and
+    /// never below its 1 s floor, so the advertised spec stays true. `None`
+    /// keeps the clamp alone.
     pub wall_clock: Option<Duration>,
 }
 
@@ -205,7 +206,9 @@ pub(crate) async fn run_script(
     let timeout = launch
         .limits
         .wall_clock
-        .map_or(timeout, |cap| timeout.min(cap));
+        // Never under the tool's own 1 s floor: the advertised spec
+        // promises it.
+        .map_or(timeout, |cap| timeout.min(cap.max(Duration::from_secs(1))));
     // The launch gate runs inside the live turn even for a background
     // script (the turn is parked on this very ToolExec).
     let (script, posture) =

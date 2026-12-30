@@ -63,8 +63,8 @@ next call with no engine restart and nothing to re-register.
   (every *configured* server, including a `disabled` one — the full set a
   persist write must round-trip), which its scope resolver reads at each
   session's start; after a successful add or remove `skutter` calls
-  `SessionPolicies::refresh_all()`, so running sessions see the change on
-  their next call (#1045). `mcp_add` refuses a `disabled` server and a name that clashes with a
+  `SessionPolicies::refresh_all()` — which only marks every session stale —
+  so running sessions see the change on their next round or call (#1045). `mcp_add` refuses a `disabled` server and a name that clashes with a
   configured one (`mcp::names_clash`), then evicts that server
   (`McpScopes::evict_server`) and connects it in a candidate scope
   (`McpScopes::connect`) — only a successful connect records it, so a failed

@@ -6,28 +6,29 @@
 //!
 //! # When it is resolved
 //!
-//! Once, at the session's start: the executor's fold of its
-//! `SessionStarted` (a resume re-emits it, so a resumed session resolves
-//! afresh). A consumer that reads a session before that fold — an
-//! embedder's `McpScopes::prewarm` right after a `Spawn` — gets a
-//! provisional answer from the engine's directory, replaced (silently) by
-//! the start's. After that only an explicit
-//! [`SessionPolicies::refresh`] or [`SessionPolicies::refresh_tenant`]
-//! re-resolves it; the snapshot is dropped when the session ends or
-//! hibernates.
+//! At the session's start: the executor's fold of its `SessionStarted` (a
+//! resume re-emits it, so a resumed session resolves afresh). A consumer
+//! that reads a session before that fold — an embedder's
+//! `McpScopes::prewarm` right after a `Spawn` — gets a provisional answer,
+//! replaced (silently) by the start's. After that a
+//! [`SessionPolicies::refresh`] / [`refresh_tenant`][SessionPolicies::refresh_tenant]
+//! / [`refresh_all`][SessionPolicies::refresh_all] only **marks** a snapshot
+//! stale — no resolver call, no I/O — and a stale session re-resolves once,
+//! lazily, at its next round or tool call. An idle session never asks. The
+//! snapshot is dropped when the session ends or hibernates.
 //!
-//! # What a refresh changes
+//! # What a re-resolve changes
 //!
 //! Only what is read per call: the next `list_skills`/`load_skill`/script
-//! launch sees the new skills, the next `list_mcp`/`mcp_tools`/`mcp` call
-//! the new scope (a removed server is refused like any unknown one), the
-//! next script launch the new limits. A running script keeps what it
-//! launched with, and history is never rewritten. The advertised tool
-//! surface and the system prompt are not part of the snapshot: they stay
-//! fixed for the session's lifetime (the prompt cache, ADR-0202). A refresh
-//! that changes the [fingerprint][SessionPolicy::fingerprint] emits a
-//! persisted `OutEvent::PolicyChanged` carrying it; an unchanged one emits
-//! nothing.
+//! launch sees the new skills, the next `list_mcp`/`mcp_tools`/`mcp` call —
+//! a running script's `mcp::` calls included — the new scope (a removed
+//! server is refused like any unknown one), the next script launch the new
+//! limits. A running script keeps the skills and limits it launched with,
+//! and history is never rewritten. The advertised tool surface and the
+//! system prompt are not part of the snapshot: they stay fixed for the
+//! session's lifetime (the prompt cache, ADR-0202). A re-resolve whose
+//! [fingerprint][SessionPolicy::fingerprint] differs emits a persisted
+//! `OutEvent::PolicyChanged` carrying it; an unchanged one emits nothing.
 
 use std::sync::Arc;
 
@@ -38,7 +39,7 @@ use crate::script::ScriptLimits;
 use crate::skills::{SkillRegistry, SkillResolver};
 
 mod fingerprint;
-mod store;
+pub(crate) mod store;
 
 pub use store::{PolicySnapshot, SessionPolicies};
 
@@ -48,13 +49,17 @@ pub use store::{PolicySnapshot, SessionPolicies};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PolicyContext {
     pub session: SessionId,
-    /// The spawning session, for a sub-agent.
+    /// The spawning session, for a sub-agent (its latest `ParentChanged`).
     pub parent: Option<SessionId>,
     /// The agent the session runs as — at its start, or its latest
-    /// `AgentChanged` when a refresh re-resolves it.
+    /// `AgentChanged` when a stale snapshot re-resolves.
     pub agent: String,
-    /// The session's model, when known (its start pin or latest
-    /// `ModelChanged`).
+    /// The session's provider: its latest `ModelChanged`, else its agent's
+    /// pin, else the engine's `default_provider` — `None` when none is known.
+    pub provider: Option<String>,
+    /// The session's model: its latest `ModelChanged`, else its start's
+    /// model (a pin or a resumed binding), else the engine's
+    /// `default_model`.
     pub model: Option<String>,
 }
 
@@ -86,17 +91,21 @@ pub struct SessionPolicy {
 }
 
 impl SessionPolicy {
-    /// A stable hex digest of the whole policy — what `PolicyChanged`
-    /// carries. One-way: it tells two snapshots apart, never what is in
-    /// them. Equal policies always give equal fingerprints, across runs.
-    pub fn fingerprint(&self) -> String {
-        fingerprint::of(self)
+    /// A hex HMAC-SHA256 of the whole policy under `key` — what
+    /// `PolicyChanged` carries. One-way and keyed: it tells two snapshots
+    /// apart, never what is in them, and is comparable only between
+    /// digests made under the same key. An MCP scope's token store counts
+    /// by identity (its address), so a scope with one is comparable only
+    /// within one process.
+    pub fn fingerprint(&self, key: &[u8]) -> String {
+        fingerprint::of(self, key)
     }
 }
 
-/// The embedder seam: a session → its whole policy. Called once per session
-/// start (and per refresh), so it may do more than a map lookup — but it
-/// runs on the executor's event loop: keep it non-blocking.
+/// The embedder seam: a session → its whole policy. Called at a session's
+/// start and at the first round or call after a refresh marked it stale,
+/// on the executor's event loop or a call's task: it **must not block and
+/// must do no I/O** — answer from memory the embedder keeps current.
 pub type SessionPolicyResolver = Arc<dyn Fn(&PolicyContext) -> SessionPolicy + Send + Sync>;
 
 /// The policy the pre-#1045 setters describe: a `skill_resolver` and an
@@ -110,6 +119,29 @@ pub(crate) fn from_parts(
         mcp: mcp.as_ref().and_then(|resolve| resolve(&ctx.session)),
         ..SessionPolicy::default()
     })
+}
+
+/// A fresh fingerprint key from the OS CSPRNG — the per-engine default, so
+/// a default-keyed fingerprint is comparable only within one engine's
+/// lifetime.
+pub(crate) fn random_key() -> Arc<[u8]> {
+    let mut key = [0u8; 32];
+    if let Err(e) = getrandom::fill(&mut key) {
+        // Still unique per process and unguessable to a log reader without
+        // it; only its strength degrades.
+        tracing::warn!(
+            "policy fingerprint key: OS randomness unavailable ({e}); using a weaker one"
+        );
+        use std::hash::{BuildHasher, RandomState};
+        let state = RandomState::new();
+        for (i, chunk) in key.chunks_mut(8).enumerate() {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos());
+            chunk.copy_from_slice(&state.hash_one((i, nanos)).to_le_bytes());
+        }
+    }
+    Arc::from(key.as_slice())
 }
 
 #[cfg(test)]

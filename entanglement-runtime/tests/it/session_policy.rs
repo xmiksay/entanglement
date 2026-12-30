@@ -22,9 +22,11 @@ use entanglement_core::{
 use entanglement_runtime::mcp::{McpScope, McpScopes, McpServerConfig};
 use entanglement_runtime::persistence::RecordSink;
 use entanglement_runtime::policy::{Grade, PermissionResolver, ResolveCtx};
+use entanglement_runtime::script::ScriptLimits;
 use entanglement_runtime::session_policy::{PolicyContext, SessionPolicy, SessionPolicyResolver};
+use entanglement_runtime::session_store::pair_records;
 use entanglement_runtime::session_store::{LogPayload, LogRecord};
-use entanglement_runtime::{Engine, ToolRegistry};
+use entanglement_runtime::{Engine, EngineBuilder, ToolRegistry};
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
 
@@ -163,6 +165,17 @@ pub fn engine(
     sink: Recorded,
     scopes: Option<Arc<McpScopes>>,
 ) -> Engine {
+    engine_with(script, policy, sink, scopes, |b| b)
+}
+
+/// [`engine`] with `tweak` applied to the builder last.
+pub fn engine_with(
+    script: Scripted,
+    policy: SessionPolicyResolver,
+    sink: Recorded,
+    scopes: Option<Arc<McpScopes>>,
+    tweak: impl FnOnce(EngineBuilder) -> EngineBuilder,
+) -> Engine {
     let mut builder = Engine::builder(
         Arc::new(move || Box::new(script.clone()) as Box<dyn Llm>),
         ToolRegistry::new().shared(),
@@ -173,7 +186,7 @@ pub fn engine(
     if let Some(scopes) = scopes {
         builder = builder.mcp_scopes(scopes);
     }
-    builder.build().expect("the default config is valid")
+    tweak(builder).build().expect("the default config is valid")
 }
 
 pub type Outputs = Vec<(String, String, bool)>;
@@ -262,15 +275,6 @@ async fn spawn_ping_server() -> String {
     format!("http://127.0.0.1:{port}/mcp")
 }
 
-fn test_http_client() -> entanglement_core::HttpClient {
-    // Never write real shared endpoint state from tests.
-    entanglement_core::HttpClient::with_shared_state(
-        entanglement_core::SharedStateLocation::Disabled,
-        entanglement_core::RetryConfig::default(),
-    )
-    .unwrap()
-}
-
 fn http_server(url: &str) -> McpServerConfig {
     serde_json::from_value(json!({ "url": url })).expect("a url-only server parses")
 }
@@ -318,9 +322,9 @@ async fn a_refresh_adds_and_removes_an_mcp_server_going_forward_only() {
         ),
     ]);
     let sink = Recorded::default();
-    // A session policy makes the scopes only the connection cache.
-    let scopes = McpScopes::new(Arc::new(|_| None), test_http_client(), Vec::new());
-    let engine = engine(script.clone(), policy, sink.clone(), Some(scopes));
+    // No `mcp_scopes` wired: a session policy gets a default connection
+    // cache.
+    let engine = engine(script.clone(), policy, sink.clone(), None);
     let sid = SessionId::new("t:1");
 
     let one = turn(&engine, &sid, "one").await;
@@ -335,12 +339,11 @@ async fn a_refresh_adds_and_removes_an_mcp_server_going_forward_only() {
     let mut events = engine.holly().subscribe();
     assert!(engine.policies().refresh(&sid));
     assert!(
-        !engine.policies().refresh(&sid),
-        "unchanged: no second change"
+        changes_within(&mut events, Duration::from_millis(100))
+            .await
+            .is_empty(),
+        "a refresh only marks; the next round re-resolves"
     );
-    let changes = changes_within(&mut events, Duration::from_millis(300)).await;
-    let now = engine.policies().snapshot(&sid).fingerprint.clone();
-    assert_eq!(changes, vec![(sid.clone(), now.clone())], "one event, ours");
 
     let two = turn(&engine, &sid, "two").await;
     let (listed, _) = output(&two, "l2");
@@ -358,6 +361,10 @@ async fn a_refresh_adds_and_removes_an_mcp_server_going_forward_only() {
         is_error && refused.contains("no MCP server named `kb`"),
         "the removed one is refused cleanly: {refused}"
     );
+
+    let now = engine.policies().snapshot(&sid).fingerprint().to_string();
+    let changes = changes_within(&mut events, Duration::from_millis(300)).await;
+    assert_eq!(changes, vec![(sid.clone(), now.clone())], "one event, ours");
 
     let requests = script.requests("t:1");
     let (first_of_one, last_of_one) = (&requests[0], &requests[2]);
@@ -377,4 +384,104 @@ async fn a_refresh_adds_and_removes_an_mcp_server_going_forward_only() {
     );
     assert!(crate::eventually(|| sink.policy_changes(&sid) == vec![now.clone()]).await);
     engine.shutdown().await;
+}
+
+/// The fingerprint key both engines of the resume test share, so a resume
+/// can tell an unchanged policy from a changed one.
+const KEY: &[u8] = b"shared key";
+
+#[tokio::test]
+async fn a_session_refreshed_mid_life_resumes_to_the_same_history() {
+    let budget = Arc::new(Mutex::new(1_000_000));
+    let policy: SessionPolicyResolver = {
+        let budget = budget.clone();
+        Arc::new(move |_: &PolicyContext| SessionPolicy {
+            script_limits: Some(ScriptLimits {
+                instructions: *budget.lock().unwrap(),
+                ..ScriptLimits::default()
+            }),
+            ..SessionPolicy::default()
+        })
+    };
+    let turns = || {
+        Scripted::new(vec![
+            ("one", vec![("a", "list_skills", "{}".into())]),
+            ("two", vec![("b", "list_skills", "{}".into())]),
+            ("three", vec![("c", "list_skills", "{}".into())]),
+        ])
+    };
+    let keyed = |b: EngineBuilder| b.policy_fingerprint_key(KEY);
+    let (live_script, sink) = (turns(), Recorded::default());
+    let live = engine_with(
+        live_script.clone(),
+        policy.clone(),
+        sink.clone(),
+        None,
+        keyed,
+    );
+    let sid = SessionId::new("t:1");
+    turn(&live, &sid, "one").await;
+    *budget.lock().unwrap() = 2_000_000;
+    live.policies().refresh(&sid);
+    turn(&live, &sid, "two").await;
+    let print = live.policies().snapshot(&sid).fingerprint().to_string();
+    assert!(
+        crate::eventually(|| sink.policy_changes(&sid) == vec![print.clone()]).await,
+        "the refresh is logged"
+    );
+    // Wait for turn two's `Done` to land, then copy the log as it stands.
+    assert!(
+        crate::eventually(|| sink
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|r| matches!(&r.payload, LogPayload::Out(OutEvent::Done { .. })))
+            .count()
+            >= 2)
+        .await
+    );
+    let records = sink.0.lock().unwrap().clone();
+
+    let resumed_script = turns();
+    let resumed = engine_with(
+        resumed_script.clone(),
+        policy,
+        Recorded::default(),
+        None,
+        keyed,
+    );
+    let mut events = resumed.holly().subscribe();
+    resumed
+        .holly()
+        .resume(sid.clone(), pair_records(&records))
+        .await
+        .unwrap();
+    turn(&resumed, &sid, "three").await;
+    turn(&live, &sid, "three").await;
+    let first_of_three = |script: &Scripted| {
+        script
+            .requests("t:1")
+            .into_iter()
+            .find(|r| {
+                r.messages
+                    .last()
+                    .is_some_and(|m| content_text(&m.content) == "three")
+            })
+            .expect("turn three was asked")
+            .messages
+    };
+    assert_eq!(
+        first_of_three(&resumed_script),
+        first_of_three(&live_script),
+        "the PolicyChanged record replays into nothing"
+    );
+    assert!(
+        changes_within(&mut events, Duration::from_millis(100))
+            .await
+            .is_empty(),
+        "same key, same policy: the resume reports no change"
+    );
+    live.shutdown().await;
+    resumed.shutdown().await;
 }

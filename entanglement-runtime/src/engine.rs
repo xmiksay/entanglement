@@ -58,6 +58,8 @@ pub struct EngineBuilder {
     /// The custom table [`Self::mode_table`] forwarded, kept to check the
     /// engine-side ladder and preamble against it at [`Self::build`].
     mode_table: Option<Arc<ModeTable>>,
+    /// The default backend's provider, for the session policy's context.
+    default_provider: Option<String>,
 }
 
 impl Engine {
@@ -96,6 +98,7 @@ impl Engine {
             agents: Arc::new(RwLock::new(AgentCatalog::new())),
             advertising: Arc::new(AdvertisingState::new()),
             mode_table: None,
+            default_provider: None,
         }
     }
 
@@ -157,6 +160,7 @@ impl EngineBuilder {
             advertising,
             executor,
             mode_table,
+            default_provider,
         } = self;
         if let Some(why) = mode_table.as_deref().and_then(|table| {
             mode_mismatch(table, &config.mode_ladder, config.modes_preamble.as_deref())
@@ -189,7 +193,9 @@ impl EngineBuilder {
         // widens nothing, as in core — so its schema names that ladder's
         // targets; off, or with none, it is not advertised and the default
         // preamble stops pointing at it (ADR-0267).
-        let executor = executor.mode_ladder(config.mode_ladder.clone());
+        let executor = executor
+            .mode_ladder(config.mode_ladder.clone())
+            .default_backend(default_provider, config.default_model.clone());
         if request_mode.is_none()
             && config.modes_preamble.as_deref() == Some(mode::describe::modes_preamble().as_str())
         {

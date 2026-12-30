@@ -78,6 +78,8 @@ impl ToolExecutorBuilder {
             session_policy: None,
             legacy_skills: None,
             policies: Default::default(),
+            policy_key: None,
+            default_backend: (None, None),
             request_mode: true,
             mode_ladder: None,
         }
@@ -130,6 +132,9 @@ pub struct ToolExecutorBuilder {
     /// A `skill_resolver`, kept for the default policy (#1045).
     pub(super) legacy_skills: Option<SkillResolver>,
     pub(super) policies: crate::session_policy::SessionPolicies,
+    pub(super) policy_key: Option<Arc<[u8]>>,
+    /// `(provider, model)` a session runs on when nothing pins it.
+    pub(super) default_backend: (Option<String>, Option<String>),
     pub(super) request_mode: bool,
     pub(super) mode_ladder: Option<Vec<String>>,
 }

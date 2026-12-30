@@ -676,6 +676,7 @@ dependencies = [
  "entanglement-core",
  "entanglement-provider",
  "futures",
+ "getrandom 0.4.3",
  "libc",
  "notify",
  "notify-debouncer-mini",

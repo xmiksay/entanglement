@@ -1,24 +1,67 @@
-//! [`SessionPolicy::fingerprint`]: SHA-256 over a canonical, length-prefixed
-//! encoding of every field, so neither map iteration order nor a field
-//! boundary can make two different policies hash alike.
+//! [`SessionPolicy::fingerprint`]: HMAC-SHA256 under the engine's key over a
+//! canonical, length-prefixed encoding of every field, so neither map
+//! iteration order nor a field boundary can make two different policies
+//! hash alike. Keyed because the digest is persisted and broadcast while the
+//! encoding holds MCP headers and tokens: without the key, a weak secret
+//! could be guessed offline against it. HMAC is written out over `sha2`
+//! (RFC 2104) rather than pulling in another crate for twenty lines.
+
+use std::sync::Arc;
 
 use sha2::{Digest, Sha256};
 
 use super::SessionPolicy;
 
-struct Hasher(Sha256);
+/// SHA-256's block size, the HMAC pad length.
+const BLOCK: usize = 64;
 
-impl Hasher {
+/// An HMAC-SHA256 computation fed incrementally.
+pub(super) struct Hmac {
+    inner: Sha256,
+    outer_key: [u8; BLOCK],
+}
+
+impl Hmac {
+    pub(super) fn new(key: &[u8]) -> Self {
+        let mut padded = [0u8; BLOCK];
+        if key.len() > BLOCK {
+            padded[..32].copy_from_slice(&Sha256::digest(key));
+        } else {
+            padded[..key.len()].copy_from_slice(key);
+        }
+        let mut inner = Sha256::new();
+        inner.update(padded.map(|b| b ^ 0x36));
+        Self {
+            inner,
+            outer_key: padded.map(|b| b ^ 0x5c),
+        }
+    }
+
+    pub(super) fn update(&mut self, bytes: &[u8]) {
+        self.inner.update(bytes);
+    }
+
+    pub(super) fn hex(self) -> String {
+        let mut outer = Sha256::new();
+        outer.update(self.outer_key);
+        outer.update(self.inner.finalize());
+        format!("{:x}", outer.finalize())
+    }
+}
+
+struct Encoder(Hmac);
+
+impl Encoder {
     fn put(&mut self, bytes: impl AsRef<[u8]>) {
         let bytes = bytes.as_ref();
-        self.0.update((bytes.len() as u64).to_le_bytes());
+        self.0.update(&(bytes.len() as u64).to_le_bytes());
         self.0.update(bytes);
     }
 }
 
-pub(super) fn of(policy: &SessionPolicy) -> String {
-    let mut h = Hasher(Sha256::new());
-    h.put("session-policy/1");
+pub(super) fn of(policy: &SessionPolicy, key: &[u8]) -> String {
+    let mut h = Encoder(Hmac::new(key));
+    h.put("session-policy/2");
     match &policy.skills {
         None => h.put("skills:live"),
         Some(registry) => {
@@ -27,12 +70,10 @@ pub(super) fn of(policy: &SessionPolicy) -> String {
                 h.put(&skill.name);
                 h.put(&skill.description);
                 h.put(&skill.body);
-                h.put(
-                    skill
-                        .root_dir
-                        .as_ref()
-                        .map_or(String::new(), |d| d.to_string_lossy().into_owned()),
-                );
+                match &skill.root_dir {
+                    None => h.put("root:none"),
+                    Some(dir) => h.put(dir.as_os_str().as_encoded_bytes()),
+                }
                 h.put(skill.lib.as_ref().map_or("", |lib| &*lib.source));
             }
         }
@@ -42,21 +83,21 @@ pub(super) fn of(policy: &SessionPolicy) -> String {
         Some(scope) => {
             h.put("mcp");
             h.put(&scope.key);
-            h.put(if scope.token_store.is_some() {
-                "store"
-            } else {
-                ""
-            });
+            // The store's identity, not its content (reading it would be
+            // I/O): a swapped store is a changed policy. An address is only
+            // stable within one process.
+            match &scope.token_store {
+                None => h.put("store:none"),
+                Some(store) => h.put((Arc::as_ptr(store) as *const () as usize).to_le_bytes()),
+            }
             let mut names: Vec<&String> = scope.servers.keys().collect();
             names.sort();
             for name in names {
                 h.put(name);
-                // Secrets go into the digest only: a changed credential is a
-                // changed policy, and SHA-256 does not give it back.
-                let config = serde_json::to_value(&scope.servers[name])
-                    .map(|v| canonical(&v))
-                    .unwrap_or_default();
-                h.put(config);
+                match serde_json::to_value(&scope.servers[name]) {
+                    Ok(config) => h.put(canonical(&config)),
+                    Err(e) => h.put(format!("config:unserializable:{e}")),
+                }
             }
         }
     }
@@ -71,12 +112,17 @@ pub(super) fn of(policy: &SessionPolicy) -> String {
     }
     match &policy.script_limits {
         None => h.put("limits:default"),
-        Some(l) => h.put(format!(
-            "limits:{}:{}:{:?}",
-            l.instructions, l.memory, l.wall_clock
-        )),
+        Some(l) => {
+            h.put("limits");
+            h.put((l.instructions as u64).to_le_bytes());
+            h.put((l.memory as u64).to_le_bytes());
+            match l.wall_clock {
+                None => h.put("wall:none"),
+                Some(d) => h.put(d.as_nanos().to_le_bytes()),
+            }
+        }
     }
-    format!("{:x}", h.0.finalize())
+    h.0.hex()
 }
 
 /// `value` as JSON with every object's keys sorted, whatever map type

@@ -12,7 +12,9 @@ use crate::skills::SkillResolver;
 impl ToolExecutorBuilder {
     /// Resolve each session's whole policy — skills, MCP scope, script
     /// libraries, skill sets, script limits — in one call at its start, kept
-    /// as one snapshot until [`SessionPolicies::refresh`]. It replaces what
+    /// as one snapshot until [`SessionPolicies::refresh`] marks it stale (it
+    /// then re-resolves at its next round or call). Must not block or do
+    /// I/O. It replaces what
     /// [`Self::skill_resolver`] and the [`Self::mcp_scopes`] resolver would
     /// answer (the scopes stay the connection cache), and its limits
     /// override [`Self::script_limits`] per session. The executor serves
@@ -37,7 +39,9 @@ impl ToolExecutorBuilder {
 
     /// Session-keyed per-user MCP scopes (#684, ADR-0188): their resolver,
     /// asked once per session start, is the default policy's MCP part.
-    /// Default: none — no session sees an MCP server.
+    /// Default: none — no session sees an MCP server; with a
+    /// [`Self::session_policy`], a private cache that scrubs no env var from
+    /// a stdio server and shares no endpoint state across processes.
     pub fn mcp_scopes(mut self, scopes: Arc<McpScopes>) -> Self {
         self.mcp_scopes = Some(scopes);
         self
@@ -48,6 +52,26 @@ impl ToolExecutorBuilder {
     /// override it per session.
     pub fn script_limits(mut self, limits: crate::script::ScriptLimits) -> Self {
         self.script_limits = limits;
+        self
+    }
+
+    /// The key every policy fingerprint is an HMAC under. Default: random
+    /// per executor, so `PolicyChanged` fingerprints compare only within one
+    /// engine's lifetime; set a stable secret to compare them across
+    /// restarts (and resumes). Keep it secret: it guards the digest of
+    /// credentials.
+    pub fn policy_fingerprint_key(mut self, key: impl Into<Vec<u8>>) -> Self {
+        self.policy_key = Some(Arc::from(key.into()));
+        self
+    }
+
+    /// The `(provider, model)` an unpinned session runs on — what its
+    /// [`PolicyContext`](crate::session_policy::PolicyContext) says when no
+    /// agent pin or `ModelChanged` does. [`crate::Engine::builder`] fills
+    /// the model from `default_model` and the provider from
+    /// `default_provider`. Default: neither known.
+    pub fn default_backend(mut self, provider: Option<String>, model: Option<String>) -> Self {
+        self.default_backend = (provider, model);
         self
     }
 

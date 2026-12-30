@@ -170,8 +170,12 @@ seam implementations over it. Per seam:
 
   The resolver is asked once per session start (the MCP part of the default
   session policy, #1045) and the session keeps that scope until
-  `engine.policies().refresh(&session)` / `refresh_tenant("acme:")` — call
-  one after a user's server set changes; keep it non-blocking. A
+  `engine.policies().refresh(&session)` / `refresh_tenant("acme")` marks it
+  stale (it re-resolves at its next round or call) — call one after a
+  user's server set changes; keep the resolver non-blocking and free of
+  I/O. Build each user's `user_scoped(..)` slice once and clone the `Arc`:
+  the store counts by identity in the policy fingerprint, so a fresh one
+  per call makes every re-resolve report a change. A
   `session_policy(..)` returns the scope in its `mcp` field instead, and
   the `McpScopes` (built over `|_| None`) are then only the connection
   cache ([tool execution](tool-execution.md#session-policy)). Optionally await `scopes.prewarm(&session)`

@@ -52,6 +52,9 @@ libc = { workspace = true }
 async-trait = { workspace = true }
 # `FileChange` audit content hash (#202). Pure Rust — rides in the lean library.
 sha2 = { workspace = true }
+# The session-policy fingerprint's per-engine random key (#1045); already in
+# the tree through the provider's PKCE and Rune's `rand`.
+getrandom = "0.4"
 # The `script` tool's engine (#1019): Rune's async VM, native, no feature
 # gate — pure Rust, so it stays lean-build/cross-compile clean. The safe
 # `rune-modules` (time, rand, base64) are the script std extras; their

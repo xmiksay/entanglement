@@ -20,79 +20,111 @@ whose MCP servers changed between a `list_mcp` and the next `mcp` call saw
 two different worlds in one turn, and nothing in the log said a session's
 reach had changed. A multi-tenant host also needs to push a policy change
 into running sessions (a revoked server, a new skill) without restarting
-them, and to see afterwards when that happened.
+them — cheaply, with dozens of sessions per tenant — and to see afterwards
+when that happened.
 
 ## Decision
 
 1. **One resolver, one snapshot.** `entanglement-runtime::session_policy`
    defines `SessionPolicyResolver = Fn(&PolicyContext) -> SessionPolicy`.
    `PolicyContext` carries the session id (its tenant prefix, ADR-0211),
-   parent, agent and model; `SessionPolicy` carries skills, the MCP scope,
-   script libraries (`ScriptLibrary { name, source }`, source text only),
-   skill-set names and `Option<ScriptLimits>`. No Rune type is in it. The
-   executor keeps the answer as one `PolicySnapshot` per session in
-   `SessionPolicies`, and every consumer — `list_skills`, `load_skill`, a
-   script launch's skills and limits, `list_mcp`, `mcp_tools`, the `mcp`
-   dispatch — reads that snapshot.
-2. **Resolved once, at the session's start.** The executor's fold of
-   `SessionStarted` is the one call point; a re-emitted start keeps the
+   parent, agent, provider and model; `SessionPolicy` carries skills, the
+   MCP scope, script libraries (`ScriptLibrary { name, source }`, source
+   text only), skill-set names and `Option<ScriptLimits>`. No Rune type is
+   in it. The executor keeps the answer as one `PolicySnapshot` per session
+   in `SessionPolicies`, and every consumer — `list_skills`, `load_skill`,
+   a script launch's skills and limits, `list_mcp`, `mcp_tools`, the `mcp`
+   dispatch (one read per call, for both the overlay and the decline) —
+   reads that snapshot. The resolver must not block and must do no I/O: it
+   runs on the executor's event loop and on call tasks.
+2. **Resolved at the session's start.** The executor's fold of
+   `SessionStarted` is the call point; a re-emitted start keeps the
    snapshot, a resume (which re-emits it after a hibernate dropped the
    snapshot) resolves afresh. A read that beats the fold (an embedder's
-   `prewarm` right after a `Spawn`) resolves provisionally from the
-   engine's directory and is replaced, silently, by the start's.
-   `AgentChanged`/`ModelChanged` update the context a later refresh uses;
-   they never re-resolve. The snapshot is dropped on `SessionEnded` and
-   `SessionHibernated`.
+   `prewarm` right after a `Spawn`) resolves provisionally and is
+   replaced, silently, by the start's; an id that is not live is answered
+   once and never cached, and an entry whose session is no longer live
+   (an end the executor missed to broadcast lag) is dropped on its next
+   access or sweep. The context's provider and model come from the last
+   `ModelChanged` (a resume's replayed log included), else the agent's pin
+   and the start's model, else the engine's `default_provider`/
+   `default_model`. `AgentChanged`/`ModelChanged`/`ParentChanged` update
+   the context a later re-resolve uses; they never re-resolve. The snapshot
+   is dropped on `SessionEnded` and `SessionHibernated`.
 3. **The old setters describe the default policy.** `skill_resolver` and
    the `McpScopes` resolver become the skills and MCP parts of the policy
-   used when no `session_policy` is set — asked once per start, not per
-   call. `script_limits` is the engine default a policy's `script_limits`
+   used when no `session_policy` is set — asked at a start, not per call.
+   `script_limits` is the engine default a policy's `script_limits`
    overrides per session. With a `session_policy`, the `McpScopes` are
-   only the connection cache; their resolver is not consulted. Either
-   resolver set makes the executor serve `load_skill` (ADR-0266).
-4. **Refresh is trusted, explicit and forward-only.**
-   `SessionPolicies::refresh(session)`, `refresh_tenant(prefix)` (every
-   snapshot whose id starts with `prefix`) and `refresh_all()` re-resolve
-   with the stored context; the handle comes from `Engine::policies()` (or
-   `ToolExecutorBuilder::policies()`). There is no wire frame for it: a
-   policy change is the embedder's decision, never a head's. A refresh
-   changes only what is read per call: the next `list_mcp` lists an added
-   server and the next `mcp` call reaches it; a removed one is refused
-   like any unknown server (a tool error); the next launch uses the new
-   skills and limits. A running script keeps what it launched with, and
-   history is never rewritten.
+   only the connection cache (a private default one when none is wired);
+   their resolver is not consulted. Either resolver set makes the executor
+   serve `load_skill` (ADR-0266). One `McpScopes` shared by several engines
+   reads each session from the store of the one engine that knows it; an
+   id no single engine owns sees no MCP server (fail closed).
+4. **Refresh marks; the next use re-resolves.** `SessionPolicies::refresh(session)`,
+   `refresh_tenant(tenant)` (ids starting `"<tenant>:"`, a whole segment)
+   and `refresh_all()` only mark snapshots stale — a flag flip each, no
+   resolver call, no I/O — and return how many live sessions they marked.
+   A stale session re-resolves exactly once, lazily, when its next round
+   starts (`Status::Thinking`) or its next call reads the snapshot; an idle
+   session never asks. Re-resolves of one session are serialized and
+   stored in mark order, and one whose entry was replaced meanwhile (a
+   hibernate and resume) is discarded, so an older answer never overwrites
+   a newer one. The handle comes from `Engine::policies()` (or
+   `ToolExecutorBuilder::policies()`); there is no wire frame — a policy
+   change is the embedder's decision, never a head's. A re-resolve changes
+   only what is read per call: the next `list_mcp` lists an added server
+   and the next `mcp` call reaches it; a removed one is refused like any
+   unknown server (a tool error); the next launch uses the new skills and
+   limits. A running script keeps the skills and limits it launched with;
+   its `mcp::` calls are dispatched like a model's and read the current
+   scope, so a revoked server is refused at once. History is never
+   rewritten.
 5. **What a refresh never changes.** The advertised tool surface and the
    system prompt are not part of the snapshot: both stay fixed for the
    session's lifetime (ADR-0202, the prompt cache), whatever the policy
    says. Connections are not evicted by a refresh — `evict_scope`/
    `evict_server` stay the embedder's call for a changed endpoint or
    credential under an unchanged scope key.
-6. **`PolicyChanged` records when, never what.** A refresh whose new
-   snapshot has a different fingerprint emits
-   `OutEvent::PolicyChanged { session, seq, fingerprint }` on that live
-   session — a persisted content event, so replay, resume and audits see
-   when the policy changed. The fingerprint is a hex SHA-256 over a
-   canonical encoding of the whole policy (secrets included only in the
-   digest); the event never carries content. An unchanged refresh emits
-   nothing. Replay folds it into nothing: the context it rebuilds is the
-   same with or without it.
-7. **Wall-clock limits only tighten.** `ScriptLimits` gains
+6. **`PolicyChanged` records when, never what.** A re-resolve whose
+   fingerprint differs emits `OutEvent::PolicyChanged { session, seq,
+   fingerprint }` on that live session, under the store's lock so it never
+   follows the session's end — a persisted content event, so replay,
+   resume and audits see when the policy changed. An unchanged re-resolve
+   emits nothing (its fresh snapshot is still stored). A resume whose
+   fresh fingerprint differs from the last `PolicyChanged` its replayed
+   log holds emits one too. Replay folds the record into nothing: the
+   context it rebuilds is the same with or without it.
+7. **The fingerprint is a keyed digest.** HMAC-SHA256 (written over
+   `sha2`, no new crate) under a per-engine key over a canonical,
+   length-prefixed encoding of the whole policy, MCP headers and tokens
+   included. The key is random per engine by default — fingerprints then
+   compare only within that engine's lifetime, and a cold resume compares a
+   logged fingerprint made under another key (it reports a change) — or
+   set with `policy_fingerprint_key` to compare across restarts. An MCP
+   token store counts by identity (its address), so a swapped store
+   changes the fingerprint; that identity holds only within a process.
+8. **Wall-clock limits only tighten.** `ScriptLimits` gains
    `wall_clock: Option<Duration>`, a ceiling under the tool's own
-   `timeout` clamp, so the advertised `script` spec (default 5 s, max 30 s;
-   background 120/600 s) stays true for every session.
+   `timeout` clamp and never under its 1 s floor, so the advertised
+   `script` spec (default 5 s, max 30 s; background 120/600 s) stays true
+   for every session.
 
 ## Consequences
 
 - An embedder answers one question per session and gets one consistent
   view; adding #1020's libraries and #1021's skill sets is a field read
   from the snapshot, not another resolver with its own timing.
+- A tenant-wide refresh costs a flag per session; only sessions that run
+  again pay a resolver call.
 - **Migration:** a `skill_resolver` or MCP scope resolver whose answer
   changes over time no longer reaches a running session by itself — call
   `refresh`/`refresh_tenant` after the change. `skutter` refreshes every
   session after a live `/mcp add`/`remove`.
-- The starting snapshot is not logged, and a resume resolves afresh without
-  a `PolicyChanged` even when its fingerprint differs from before the
-  hibernate: the log records refreshes of live sessions only.
+- A resolver that builds a new token-store `Arc` per call makes every
+  re-resolve look changed; build the slice once per user and clone it.
+- The starting snapshot is not logged; a resume reports a change only
+  against a `PolicyChanged` already in its log.
 - Prompt inputs are not in the policy: the system prompt is resolved by
   core's `SystemPromptResolver` per turn and pinned for the prompt cache,
   and a refreshable snapshot feeding it would invite exactly the
@@ -101,14 +133,16 @@ them, and to see afterwards when that happened.
 ## Alternatives considered
 
 - **Re-resolve every round or on every call.** Rejected: it is today's
-  inconsistency at a finer grain, and a resolver that does I/O would run on
-  every dispatch.
-- **Invalidate and re-resolve lazily at the next call.** Rejected for an
-  explicit refresh: the `PolicyChanged` record would land at an arbitrary
-  later point instead of when the embedder changed the policy.
+  inconsistency at a finer grain, and a resolver would run on every
+  dispatch.
+- **Re-resolve eagerly inside `refresh`.** Rejected: a tenant-wide refresh
+  would call the resolver for every idle session of the tenant.
 - **A wire `InMsg::RefreshPolicy`.** Rejected: an untrusted head must not be
   able to widen a session's reach; the embedder already holds the handle.
-- **Carry the policy content in the event.** Rejected: scopes hold
-  credentials and URLs; a digest answers "did it change" without leaking.
-- **Emit on every refresh, changed or not.** Rejected: periodic refreshes
-  would fill the log with records that say nothing.
+- **Carry the policy content in the event, or an unkeyed digest.**
+  Rejected: scopes hold credentials and URLs; an unkeyed hash of a weak
+  secret can be guessed offline against the persisted log.
+- **Emit on every re-resolve, changed or not.** Rejected: it fills the log
+  with records that say nothing.
+- **Capture a script's MCP scope at launch.** Rejected: a revoked server
+  must stop answering a running script too.
