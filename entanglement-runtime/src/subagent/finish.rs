@@ -133,10 +133,16 @@ impl Finisher {
                 },
             ),
         };
-        // Keyed by the handle the parent sends to: the lineage's head.
-        let _order = self.order(&holly.lineage_head(session)).await;
         // The entry may still name the compacted-away id the successor
         // replaced (ADR-0234).
+        registry.heal_from(holly);
+        // Keyed by the handle the parent sends to, as `agent_send` keys it;
+        // an untracked session is nobody's sub-agent to retire.
+        let Some(handle) = registry.handle_of(session) else {
+            return;
+        };
+        let _order = self.order(&handle).await;
+        // A compaction may have moved the entry while the gate was awaited.
         registry.heal_from(holly);
         if self.busy_under(registry, session) {
             tracing::debug!(%session, "finished sub-agent kept: work still runs under it");
@@ -178,6 +184,11 @@ impl Finisher {
         };
         if tokio::time::timeout(TEARDOWN_WAIT, teardown).await.is_err() {
             tracing::warn!(%session, "finished sub-agent's teardown never arrived");
+            // Still running: the mark would refuse or resume a child that
+            // never went, so the directory rules its liveness again.
+            if holly.is_live(session) {
+                registry.unretire(session);
+            }
         }
     }
 

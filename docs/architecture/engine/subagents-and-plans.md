@@ -128,7 +128,9 @@ by `subagent::Finisher::settle` after the answer is recorded and *before*
 it is replied, so the registry's `Hibernated`/`Closed` mark is set before the
 parent can follow up. "Finished" is narrow: the wait must end on a turn's
 `Done` carrying an answer and no turn error (`collect_child_turn`'s
-`settled`) — a parked child (a card or question pending) has emitted none,
+`settled`; the "still waiting" notice a grandchild's watch emits onto the
+child is not its turn error) — a parked child (a card or question pending)
+has emitted none,
 a failed or empty turn keeps the child for its parent to steer (#562), and
 a wait that ended on a hibernate, an end or a lagged watcher settles
 nothing; and nothing may
@@ -146,12 +148,18 @@ other). The retire's mark holds until a real start: `heal` does not revive
 it while the engine's directory still lists the child, so a follow-up sent
 before the teardown landed (a lagged or timed-out wait) still takes the
 resume or refusal path, its prompt queued behind the teardown; a teardown
-that cannot be queued undoes the mark. With `Hibernate`, `agent_send` to the hibernated child resumes it:
+that cannot be queued, or that does not land within 10 s while the child
+still runs, undoes the mark. Once the directory no longer lists the child
+the teardown landed and the mark clears, so a later out-of-band revival (a
+head's resume) heals it live. The gate's key is the handle the registry
+maps the settled session to — the one `agent_send` locks. With `Hibernate`, `agent_send` to the hibernated child resumes it:
 `begin_send` answers `SendOutcome::Resume`, the prompt goes out, the
 engine's lazy resume rebuilds the child from the embedder's
 `SessionLoader` (resume by its own id, #1025), and the reply waits for its
-next answer — a refused or failed load (or one that does not answer within
-30 s) is a tool error, and the child's last answer stays pollable. `build` therefore
+next answer — a refused or failed load is a tool error, and the child's
+last answer stays pollable; a load with no word within 30 s is a tool error
+too, but the prompt stays queued: the child is tracked `Running` and its
+answer recorded for `poll` once it arrives. `build` therefore
 refuses `Hibernate` without `UnknownSession::Resume`
 (`ConfigError::Conflicting`). With `Close`, `agent_send` refuses the closed
 child; `poll` still reads its recorded answer either way. A hibernated
@@ -160,9 +168,12 @@ child's log survives `Holly::shutdown` resumable by id (an embedder's own
 parent's `agent_send`/`poll` do not reach it yet: a root's resume does not
 revive a hibernated child, so the parent's registry never learns it
 (#1098). A sub-agent a root's resume does revive is tracked from that
-resume's log: `Running` only when its turn is in flight (a tool call past
-its last `Done`, which the engine re-offers), else complete with its last
-answer, so an idle one keeps no ancestor busy. A head or wire `Prompt` sent
+resume's log: `Running` only when its turn is in flight (a committed tool
+batch its turn has not ended, which the engine re-offers — folded by the
+rules core's replay uses, so a `Stop`-cancelled turn, ended by a resting
+`Status`, is over), else complete with its last answer, so an idle one keeps
+no ancestor busy and gets no watcher until an `agent_send` starts its next
+turn. A learned status no start claims expires after 60 s. A head or wire `Prompt` sent
 straight to the child between its `Done` and the retire is not ordered by
 the gate: reaching the engine before the teardown, the turn it starts is cut
 off by it (under `Close` the child is then gone for good); behind it, under

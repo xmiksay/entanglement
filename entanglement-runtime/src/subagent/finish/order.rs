@@ -16,18 +16,39 @@ pub(super) struct Gates(Arc<Mutex<HashMap<SessionId, Gate>>>);
 
 /// A held gate; dropping it releases the gate and prunes it if unused.
 pub(crate) struct Order {
-    guard: Option<OwnedMutexGuard<()>>,
+    // Fields drop in declaration order: the gate is released, then pruned.
+    _guard: OwnedMutexGuard<()>,
+    _prune: Prune,
+}
+
+/// Prunes its handle's gate on drop when nobody else holds or awaits it.
+struct Prune {
     handle: SessionId,
     gates: Gates,
+}
+
+/// A pending lock: dropped as one value whether the await completes or is
+/// cancelled, so the future's gate clone always goes before the prune check
+/// — a cancelled waiter that was the last one on a gate still prunes it.
+struct Waiting<F> {
+    lock: F,
+    prune: Prune,
 }
 
 impl Gates {
     pub(super) async fn lock(&self, handle: &SessionId) -> Order {
         let gate = self.map().entry(handle.clone()).or_default().clone();
+        let mut waiting = Waiting {
+            lock: Box::pin(gate.lock_owned()),
+            prune: Prune {
+                handle: handle.clone(),
+                gates: self.clone(),
+            },
+        };
+        let guard = waiting.lock.as_mut().await;
         Order {
-            guard: Some(gate.lock_owned().await),
-            handle: handle.clone(),
-            gates: self.clone(),
+            _guard: guard,
+            _prune: waiting.prune,
         }
     }
 
@@ -42,9 +63,8 @@ impl Gates {
     }
 }
 
-impl Drop for Order {
+impl Drop for Prune {
     fn drop(&mut self) {
-        drop(self.guard.take());
         let mut map = self.gates.map();
         // Clones are only taken under this lock, so a count of one (the
         // map's own) means nobody holds or awaits it.

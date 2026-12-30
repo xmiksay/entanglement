@@ -149,6 +149,9 @@ pub async fn collect_child_turn(
             // drop the partial text so the final answer is the recovered round's
             // alone, not the discarded round concatenated onto it.
             Ok(OutEvent::AmbiguousRetry { .. }) => text.clear(),
+            // A wait notice another watch emitted onto this child about
+            // its own sub-agent is not this child's turn failing.
+            Ok(OutEvent::Error { message, .. }) if is_wait_notice(&message) => {}
             Ok(OutEvent::Error { message, .. }) => {
                 last_error = Some(message.clone());
                 error = Some(message);
@@ -163,11 +166,7 @@ pub async fn collect_child_turn(
                         holly.emit_for_session(&parent, |seq| OutEvent::Error {
                             session: parent.clone(),
                             seq,
-                            message: format!(
-                                "sub-agent `{child}` ended its turn in error with no answer \
-                                 ({message}); it is still alive — steer it (e.g. prompt it to \
-                                 continue) to resolve this wait."
-                            ),
+                            message: wait_notice(&child, &message),
                         });
                         continue;
                     }
@@ -212,6 +211,25 @@ pub async fn collect_child_turn(
         (true, None) => "sub-agent produced no output".to_string(),
     };
     ChildTurn { answer, settled }
+}
+
+/// Opens every notice [`wait_notice`] writes — how a watch tells one apart
+/// from a turn's own `Error` on the same session (the wire `Error` carries no
+/// origin).
+const WAIT_NOTICE: &str = "still waiting: ";
+
+/// The `Error` a parent gets when its child's turn failed with no answer
+/// and the wait goes on (#562).
+fn wait_notice(child: &SessionId, message: &str) -> String {
+    format!(
+        "{WAIT_NOTICE}sub-agent `{child}` ended its turn in error with no answer \
+         ({message}); it is still alive — steer it (e.g. prompt it to \
+         continue) to resolve this wait."
+    )
+}
+
+fn is_wait_notice(message: &str) -> bool {
+    message.starts_with(WAIT_NOTICE)
 }
 
 #[cfg(test)]
@@ -611,5 +629,49 @@ mod tests {
         let turn = collect_child_turn(&holly, &parent, &mut rx, &child).await;
         assert_eq!(turn.answer, "sub-agent produced no output");
         assert_eq!(turn.settled, None, "an empty turn keeps the child");
+    }
+
+    /// #1026 review: the notice a grandchild's watch emits onto the child
+    /// is not the child's own turn failing — its clean answer still
+    /// settles it, and the notice is no fallback error either.
+    #[tokio::test]
+    async fn a_grandchild_s_wait_notice_does_not_unsettle_the_child() {
+        let holly = empty_engine();
+        let parent = SessionId::new("parent7");
+        let child = SessionId::new("child7");
+        let (tx, mut rx) = tokio::sync::broadcast::channel::<OutEvent>(16);
+        let send = |ev: OutEvent| tx.send(ev).unwrap();
+        let notice = wait_notice(&SessionId::new("grand7"), "budget");
+        assert!(is_wait_notice(&notice));
+        assert!(!is_wait_notice("budget"));
+        send(OutEvent::Error {
+            session: child.clone(),
+            seq: 1,
+            message: notice.clone(),
+        });
+        send(OutEvent::TextDelta {
+            session: child.clone(),
+            seq: 2,
+            text: "answer".into(),
+        });
+        send(OutEvent::Done {
+            session: child.clone(),
+            seq: 3,
+        });
+        let turn = collect_child_turn(&holly, &parent, &mut rx, &child).await;
+        assert_eq!(turn.answer, "answer");
+        assert_eq!(turn.settled, Some(child.clone()));
+
+        send(OutEvent::Error {
+            session: child.clone(),
+            seq: 4,
+            message: notice,
+        });
+        send(OutEvent::SessionEnded {
+            session: child.clone(),
+            ts: 0,
+        });
+        let turn = collect_child_turn(&holly, &parent, &mut rx, &child).await;
+        assert_eq!(turn.answer, "sub-agent produced no output");
     }
 }

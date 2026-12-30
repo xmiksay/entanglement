@@ -93,3 +93,22 @@ async fn gates_are_per_child_and_pruned() {
     drop(f.order(&a).await);
     assert_eq!(f.gates.len(), 0);
 }
+
+/// #1026 review: a waiter whose await is cancelled after the holder left
+/// is the last one on the gate, and still prunes it.
+#[tokio::test]
+async fn a_cancelled_waiter_prunes_its_gate() {
+    use std::future::Future;
+    use std::task::{Context, Waker};
+
+    let f = Finisher::keep();
+    let a = SessionId::new("a");
+    let held = f.order(&a).await;
+    let mut waiter = Box::pin(f.order(&a));
+    let mut cx = Context::from_waker(Waker::noop());
+    assert!(waiter.as_mut().poll(&mut cx).is_pending(), "a is held");
+    drop(held);
+    assert_eq!(f.gates.len(), 1, "the waiter still awaits it");
+    drop(waiter);
+    assert_eq!(f.gates.len(), 0, "the cancelled waiter pruned it");
+}

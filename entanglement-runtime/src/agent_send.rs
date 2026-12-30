@@ -188,17 +188,36 @@ pub async fn run_agent_send(
         return;
     }
 
+    // Whether the call already has its reply: then the answer is only
+    // recorded, for `poll`.
+    let mut replied = false;
     if let Some(prior) = prior {
-        if let Err(why) = await_resumed(&holly, &mut events, &target).await {
-            // Not an answer of the child's: its last one stays pollable.
-            let _ = status_tx.send(prior);
-            let refusal = format!("agent_send: could not resume sub-agent `{child}`: {why}");
-            reply(&holly, parent, request_id, refusal, true).await;
-            return;
+        match await_resumed(&holly, &mut events, &target).await {
+            Resumed::Yes => {}
+            Resumed::Failed(why) => {
+                // Not an answer of the child's: its last one stays pollable.
+                let _ = status_tx.send(prior);
+                let refusal = format!("agent_send: could not resume sub-agent `{child}`: {why}");
+                reply(&holly, parent, request_id, refusal, true).await;
+                return;
+            }
+            // The prompt stays queued behind the load: the child is
+            // running from here, watched below, its answer left to `poll`.
+            Resumed::Pending => {
+                let pending = format!(
+                    "agent_send: sub-agent `{child}` is still resuming after {}s; \
+                     the prompt stays queued — call poll with this agent_id to \
+                     collect its answer.",
+                    RESUME_WAIT.as_secs()
+                );
+                reply(&holly, parent.clone(), request_id.clone(), pending, true).await;
+                replied = true;
+            }
         }
     }
 
-    if parsed.background {
+    if !replied && parsed.background {
+        replied = true;
         reply(
             &holly,
             parent.clone(),
@@ -210,7 +229,7 @@ pub async fn run_agent_send(
             false,
         )
         .await;
-    } else {
+    } else if !replied {
         holly.emit_status(&parent, AgentState::WaitingAgent);
     }
 
@@ -223,7 +242,7 @@ pub async fn run_agent_send(
     });
     finish.settle(&holly, &registry, settled.as_ref()).await;
 
-    if !parsed.background {
+    if !replied {
         reply(
             &holly,
             parent.clone(),
@@ -289,6 +308,16 @@ fn closed_message(agent_id: &str) -> String {
 /// a loader that never answers, not a budget a working one comes near.
 const RESUME_WAIT: Duration = Duration::from_secs(30);
 
+/// How [`await_resumed`] ended.
+enum Resumed {
+    Yes,
+    /// The load was refused or failed: the prompt never runs.
+    Failed(String),
+    /// No word within [`RESUME_WAIT`]: the load may still land, and the
+    /// prompt queued behind it run.
+    Pending,
+}
+
 /// Wait for the prompt to resume `target` (#1026): its `SessionStarted`,
 /// or the `Error` a refused or failed load answers the prompt with (core's
 /// `refuse_queued` gives a refused `Prompt` only that `Error`, no `Done`).
@@ -296,32 +325,31 @@ async fn await_resumed(
     holly: &Holly,
     events: &mut Receiver<OutEvent>,
     target: &SessionId,
-) -> Result<(), String> {
+) -> Resumed {
     // Registered once its replay succeeded, so a failed load never is.
     let resumed = || holly.session_info(target).is_some() && holly.is_live(target);
     let wait = async {
         loop {
             match events.recv().await {
-                Ok(OutEvent::SessionStarted { session, .. }) if &session == target => return Ok(()),
+                Ok(OutEvent::SessionStarted { session, .. }) if &session == target => {
+                    return Resumed::Yes
+                }
                 Ok(OutEvent::Error {
                     session, message, ..
-                }) if &session == target => return Err(message),
+                }) if &session == target => return Resumed::Failed(message),
                 Ok(_) => {}
                 // The start or the refusal may be among the missed events:
                 // the directory says which, or the wait goes on.
-                Err(RecvError::Lagged(_)) if resumed() => return Ok(()),
+                Err(RecvError::Lagged(_)) if resumed() => return Resumed::Yes,
                 Err(RecvError::Lagged(_)) => {}
-                Err(RecvError::Closed) => return Err("engine closed".to_string()),
+                Err(RecvError::Closed) => return Resumed::Failed("engine closed".to_string()),
             }
         }
     };
     match tokio::time::timeout(RESUME_WAIT, wait).await {
         Ok(outcome) => outcome,
-        Err(_) if resumed() => Ok(()),
-        Err(_) => Err(format!(
-            "it did not resume within {}s",
-            RESUME_WAIT.as_secs()
-        )),
+        Err(_) if resumed() => Resumed::Yes,
+        Err(_) => Resumed::Pending,
     }
 }
 

@@ -136,7 +136,7 @@ pub struct AgentRegistry {
     inner: Arc<Mutex<HashMap<SessionId, Entry>>>,
     /// Each sub-agent a resume's log revives, by the status of its last
     /// turn: what [`Self::track_resumed`] registers it with.
-    resumed: Arc<Mutex<HashMap<SessionId, AgentStatus>>>,
+    resumed: Arc<Mutex<HashMap<SessionId, (Instant, AgentStatus)>>>,
 }
 
 impl AgentRegistry {
@@ -184,11 +184,12 @@ impl AgentRegistry {
         parent: SessionId,
         agent: String,
     ) -> Option<watch::Sender<AgentStatus>> {
+        let status = self.resumed_status(&session);
         let mut map = self.lock();
         if map.contains_key(&handle) || map.values().any(|e| e.session == session) {
             return None;
         }
-        let (tx, rx) = watch::channel(self.resumed_status(&session));
+        let (tx, rx) = watch::channel(status);
         map.insert(
             handle,
             Entry {
@@ -740,6 +741,54 @@ mod tests {
         ));
     }
 
+    /// #1026 review: once the directory lost a retired child its teardown
+    /// landed — it reads hibernated until an out-of-band revival, which
+    /// then heals it live.
+    #[tokio::test]
+    async fn a_landed_retire_heals_live_on_a_later_revival() {
+        let reg = AgentRegistry::default();
+        let (parent, child) = (SessionId::new("p36"), SessionId::new("c36"));
+        let (tx, _) = reg.register(child.clone(), parent.clone(), "build".to_string());
+        tx.send(AgentStatus::Complete {
+            answer: "a".into(),
+            elapsed: Duration::ZERO,
+        })
+        .unwrap();
+        assert!(reg.retire(&child, ChildLifecycle::Hibernated));
+        reg.heal(|_| None);
+        assert!(matches!(
+            reg.begin_send(&parent, &child, false),
+            SendOutcome::Hibernated
+        ));
+        reg.heal(|s| {
+            Some(Placement {
+                session: s.clone(),
+                parent: None,
+            })
+        });
+        assert!(matches!(
+            reg.begin_send(&parent, &child, false),
+            SendOutcome::Ok(..)
+        ));
+    }
+
+    /// The handle a live session answers for: itself, or the head a
+    /// compaction successor took over (ADR-0234).
+    #[tokio::test]
+    async fn handle_of_maps_the_live_session_to_its_handle() {
+        let reg = AgentRegistry::default();
+        let (parent, child, succ) = (
+            SessionId::new("p37"),
+            SessionId::new("c37"),
+            SessionId::new("c37-succ"),
+        );
+        reg.register(child.clone(), parent, "build".to_string());
+        assert_eq!(reg.handle_of(&child), Some(child.clone()));
+        reg.follow_successor(&child, &succ);
+        assert_eq!(reg.handle_of(&succ), Some(child.clone()));
+        assert_eq!(reg.handle_of(&child), None);
+    }
+
     /// #1026: a sub-agent a cold resume revived idle is registered with its
     /// last answer, so it keeps no ancestor busy; one in flight still runs.
     #[tokio::test]
@@ -752,10 +801,13 @@ mod tests {
         );
         reg.resumed.lock().unwrap().insert(
             idle.clone(),
-            AgentStatus::Complete {
-                answer: "last".into(),
-                elapsed: Duration::ZERO,
-            },
+            (
+                Instant::now(),
+                AgentStatus::Complete {
+                    answer: "last".into(),
+                    elapsed: Duration::ZERO,
+                },
+            ),
         );
         reg.track_resumed(idle.clone(), idle.clone(), parent.clone(), "general".into())
             .expect("tracked");

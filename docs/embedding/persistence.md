@@ -301,8 +301,10 @@ Engine::builder(llm, tools, resolver, sink)
   `SessionHibernated { session: child }` (persist it like any record) and
   its memory is freed. The parent's `agent_send` to it resumes it through
   your `SessionLoader` — resume by its own id from the root's log (above) —
-  with its whole context; a load you refuse (or that does not answer within
-  30 s) is the call's tool error, and its last answer stays pollable. Its
+  with its whole context; a load you refuse is the call's tool error, and
+  its last answer stays pollable (one with no word within 30 s is a tool
+  error too, but the prompt stays queued and the answer is recorded for
+  `poll` once the child runs). Its
   log survives a clean shutdown resumable by id, so your own
   `Holly::resume` (or a prompt to its id) reaches it in a later process —
   but its parent's `agent_send`/`poll` there do not know it yet (#1098).

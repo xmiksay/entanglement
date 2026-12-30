@@ -66,6 +66,15 @@ impl AgentRegistry {
         }
     }
 
+    /// The handle the parent knows the sub-agent whose live session is
+    /// `session` by — the key `agent_send` orders its follow-ups under.
+    pub fn handle_of(&self, session: &SessionId) -> Option<SessionId> {
+        self.lock()
+            .iter()
+            .find(|(_, e)| &e.session == session)
+            .map(|(handle, _)| handle.clone())
+    }
+
     /// The agent profile the sub-agent whose live session is `session` was
     /// launched (or resumed) under. Recorded at spawn, not from the lossy
     /// broadcast, so agent narrowing (#936) can still bind an ancestor whose
@@ -85,10 +94,13 @@ impl AgentRegistry {
     /// the finished-sub-agent policy retired keeps its mark while the
     /// engine still holds it (#1026): its teardown is already queued ahead
     /// of anything sent now, so reviving it would aim a follow-up at a
-    /// session about to go.
+    /// session about to go. Once the directory no longer holds it, the
+    /// teardown landed and the mark has done its job: a later revival the
+    /// directory shows (a head's resume) heals it live again.
     pub fn heal(&self, locate: impl Fn(&SessionId) -> Option<Placement>) {
         for e in self.lock().values_mut() {
             let Some(place) = locate(&e.session) else {
+                e.retired = false;
                 continue;
             };
             e.session = place.session;

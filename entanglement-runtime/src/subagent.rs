@@ -266,9 +266,14 @@ pub(crate) fn track_resumed(
     finish: &Finisher,
 ) {
     let handle = holly.lineage_head(session);
-    if let Some(tx) =
+    let Some(tx) =
         registry.track_resumed(handle, session.clone(), parent.clone(), agent.to_string())
-    {
+    else {
+        return;
+    };
+    // An idle child has no turn to wait for; the `agent_send` that starts
+    // its next one watches it (#1026).
+    if *tx.borrow() == crate::agent_registry::AgentStatus::Running {
         let watch = (registry.clone(), finish.clone());
         watch_resumed(holly, parent.clone(), session.clone(), tx, watch);
     }

@@ -14,6 +14,10 @@ One change applies without opting in: with `UnknownSession::Resume`,
 under every `finished_subagents` value, `Keep` included (see the last
 bullet). The `agent_send` tool description changed with it, so the
 advertised surface differs from 0.8 once (the same text on every engine).
+And a sub-agent a cold resume revives idle (its log shows no turn in
+flight, a `Stop`-cancelled one included) is now tracked `Complete` with its
+last answer instead of `Running`, under `Keep` too: its ancestors' `poll`
+and `ListOperations` show it done, and it keeps no ancestor busy.
 
 - **New knob `EngineBuilder::finished_subagents(FinishedSubagent)`** (also
   on `ToolExecutorBuilder`): `Keep` (default), `Hibernate` or `Close`. A
@@ -34,9 +38,10 @@ advertised surface differs from 0.8 once (the same text on every engine).
 - **`agent_send` to a hibernated child now resumes it** when the engine was
   built with `UnknownSession::Resume` (any hibernated child, whoever
   hibernated it — the `idle_ttl` sweep too, under `Keep`); before, it was
-  always refused. A load your loader refuses (or that does not answer
-  within 30 s) is the call's tool error, and the child's last answer stays
-  pollable. To a closed child it is still refused; the message now points
+  always refused. A load your loader refuses is the call's tool error, and
+  the child's last answer stays pollable; one with no word within 30 s is a
+  tool error too, but the prompt stays queued and its answer is recorded
+  for `poll`. To a closed child it is still refused; the message now points
   at `poll` and a fresh `agent`.
 
 Changed public API (`entanglement-runtime`):
@@ -45,4 +50,4 @@ Changed public API (`entanglement-runtime`):
 | --- | --- |
 | `subagent::launch_subagent(..)` / `run_agent(..)` / `agent_send::run_agent_send(..)` | each takes a trailing `finish: subagent::Finisher` (`Finisher::keep()` for the old behaviour) |
 | `AgentRegistry::begin_send(poller, child)` | `begin_send(poller, child, resume: bool)`; new `SendOutcome::Resume(tx, started, target, prior)` when `resume` and the child is hibernated (`prior`: the status the send replaced) — a `match` adds an arm |
-| — | `AgentRegistry::retire(session, ChildLifecycle) -> bool` / `unretire(session)`; `AgentRegistry::learn_resume(records)` (a revived idle sub-agent is tracked complete, not `Running`); `subagent::collect_child_turn` returning `ChildTurn { answer, settled }` beside `collect_child_answer` |
+| — | `AgentRegistry::retire(session, ChildLifecycle) -> bool` / `unretire(session)` / `handle_of(session)`; `AgentRegistry::learn_resume(records)` (a revived idle sub-agent is tracked complete, not `Running`); `subagent::collect_child_turn` returning `ChildTurn { answer, settled }` beside `collect_child_answer` |
