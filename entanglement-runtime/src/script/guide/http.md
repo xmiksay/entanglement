@@ -9,8 +9,10 @@ application/json` unless you set one), and `.body_bytes(bytes)` takes
 `Bytes` that must be UTF-8 text — a body is always text. A `GET`/`HEAD`
 takes no body.
 
-Each request is graded as `http` with the argument `"{METHOD} {url}"`, so a
-rule can allow reads only: `http(GET https://api.github.com/*)`. Every
+Each request is graded as `http` with the argument `"{METHOD} {url}"`;
+`GET`/`HEAD` grade as reads, every other method as a write (so a read-only
+mode refuses a `post`), and a rule can allow reads only:
+`http(GET https://api.github.com/*)`. Every
 redirect hop is graded the same way and stops the request if it would need
 approval. Private and loopback addresses are refused.
 
@@ -19,7 +21,9 @@ or cookies in their own configuration, and the runtime adds them at send
 time over https — never visible to the script, never sent to another host
 on a redirect. Setting `Authorization`/`Cookie`/`Host`/`X-Forwarded-Host`
 yourself, or putting `user@` in the URL, is refused. The first authenticated
-call to a host in a session always asks the user.
+call to a host in a session always asks the user; in an unattended session
+it is refused (no repeat parks a card) unless an explicit `http(...)`
+allow rule permits it.
 
 Deviations from `rune-modules`' `http`: a non-2xx status is an `Err` from
 `send()` (its message carries the status and body), so a response has no

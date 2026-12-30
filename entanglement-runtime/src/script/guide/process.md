@@ -1,7 +1,7 @@
 ## `process`
 
-`process::Command` has `rune-modules`' shape, backed by one of this host's
-tools: `let c = process::Command::new(program);` then `c.arg(a)`,
+`process::Command` follows `rune-modules`' builder, backed by one of this
+host's tools: `let c = process::Command::new(program);` then `c.arg(a)`,
 `c.args([..])`, `c.current_dir(dir)`, then `c.output().await` (or
 `c.spawn()?.wait_with_output().await`) → `Ok(Output)` with `.status`,
 `.stdout` and `.stderr`; `c.status().await` (or `c.spawn()?.wait().await`)
@@ -13,7 +13,8 @@ data — and is graded exactly like that call. A non-zero exit is still `Ok`.
 Deviations from `rune-modules`' `process`: nothing runs until
 `output`/`status`/`wait*` is awaited (`spawn` only snapshots the command);
 `stdout`/`stderr` are strings; stdio piping and `kill` do not exist;
-`current_dir` is added — and it is what a working-directory-scoped
+`c.output()`/`c.status()` (directly on the command) and `current_dir` are
+added — and it is what a working-directory-scoped
 permission rule matches.
 
 ```rune
