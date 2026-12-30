@@ -74,7 +74,7 @@ ancestor's, the chain its calls are graded across
 (`Dispatcher::chain_read_grades`) — read-grades loses its Run all /
 trusted posture for the rest of the run (`ScriptCall::demote`, checked in
 `follow_session` before every call); a mode change also forgets its
-per-run approvals and refusals. A read-graded launch is **read-confined**
+per-run approvals (its refusals stay, so its own retry still never parks). A read-graded launch is **read-confined**
 for its whole run: while no mode on the chain read-grades any more, a
 nested call graded as anything but `Read` is refused before grading
 (`Dispatcher::script_refusal`) — it never passed the new mode's launch

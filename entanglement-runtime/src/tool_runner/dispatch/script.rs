@@ -117,16 +117,14 @@ impl ScriptCall {
             .is_ok_and(|set| set.contains(&cache_key(tool, input)))
     }
 
-    /// Forget this run's approvals and refusals: the session's mode
-    /// changed, and each answered a call graded by the old mode (ADR-0243).
+    /// Forget this run's approvals: the session's mode changed, and each
+    /// answered a call graded by the old mode (ADR-0243). Its refusals
+    /// stay — they only keep a script's own retry from paging a person
+    /// (#1048), never block a call the new mode allows.
     pub(crate) fn forget_decisions(&self) {
         if let Ok(mut set) = self.approved.lock() {
             set.clear();
         }
-        self.denied
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clear();
     }
 
     /// `input` with `key` set to the whole seconds left of the run, at
@@ -143,19 +141,22 @@ impl ScriptCall {
 
     /// Whether this run was already refused exactly this call (graded
     /// name + input) unattended — a retry, which never escalates (#1048).
-    pub(super) fn was_refused(&self, graded: &str, input: &str) -> bool {
+    /// Keyed like the session tracker's call repeat (graded name + the
+    /// permission argument), so a retry varying only an unscoped field
+    /// (a `timeout`) is still a retry.
+    pub(super) fn was_refused(&self, graded: &str, arg: Option<&str>) -> bool {
         self.denied
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .contains(&cache_key(graded, input))
+            .contains(&cache_key(graded, arg.unwrap_or("")))
     }
 
-    /// Record that this run was refused exactly this call unattended.
-    pub(super) fn refused(&self, graded: &str, input: &str) {
+    /// Record that this run was refused this call unattended.
+    pub(super) fn refused(&self, graded: &str, arg: Option<&str>) {
         self.denied
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(cache_key(graded, input));
+            .insert(cache_key(graded, arg.unwrap_or("")));
     }
 
     pub(super) fn approve(&self, tool: &str, input: &str) {
@@ -411,10 +412,7 @@ mod tests {
     #[tokio::test]
     async fn a_retry_is_the_exact_call_refused() {
         let sc = ScriptCall::new(false, Posture::AskPerCommand, clock(5));
-        let (build, dist) = (
-            r#"{"command":"rm -r build"}"#,
-            r#"{"command":"rm -r dist"}"#,
-        );
+        let (build, dist) = (Some("rm -r build"), Some("rm -r dist"));
         assert!(!sc.was_refused("bash", build));
         sc.refused("bash", build);
         assert!(sc.was_refused("bash", build));
@@ -422,9 +420,13 @@ mod tests {
         assert!(!sc.was_refused("read", build), "another graded name");
         let fresh = ScriptCall::new(false, Posture::AskPerCommand, clock(5));
         assert!(!fresh.was_refused("bash", build), "a new run starts clean");
-        sc.approve("bash", dist);
+        sc.approve("bash", r#"{"command":"rm -r dist"}"#);
         sc.forget_decisions();
-        assert!(!sc.was_refused("bash", build) && !sc.was_approved("bash", dist));
+        assert!(!sc.was_approved("bash", r#"{"command":"rm -r dist"}"#));
+        assert!(
+            sc.was_refused("bash", build),
+            "a mode change keeps refusals"
+        );
     }
 
     #[tokio::test]

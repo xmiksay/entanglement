@@ -308,10 +308,11 @@ below realize one model:
   (`run_limits::Repeat`, `Mode::deciding_rule`). **Only the model repeats**
   ([ADR-0273](../../adr/0273-read-graded-script-launch-and-model-only-repeat.md)):
   its direct call, or a relaunched script (a new run) making the call; a
-  script retrying the exact call (graded name + input) its run was refused
+  script retrying a call (graded name + permission argument) its run was refused
   is refused again and never parks — still recorded in the turn, so a
   relaunch escalates — while another call under the same rule follows the
-  turn's record like any call. A run forgets its refusals on a mode change.
+  turn's record like any call. A run keeps its refusals across a mode change
+  (they only stop its own retries from parking).
   A script-only tool (`http`) has no direct repeat, so its refusal names
   only the relaunch. The turn's refusals are shared, so one run's refusal
   lets a concurrent run's same call escalate (accepted).

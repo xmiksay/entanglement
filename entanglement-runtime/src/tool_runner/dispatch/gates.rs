@@ -152,12 +152,12 @@ impl Dispatcher {
             // ADR-0207 §11: unattended, a first `Ask` collapses to a denial;
             // a repeat of the same call — graded by the same rule, ADR-0247
             // — parks (bounded by the timeout). A script never repeats
-            // (#1048): retrying the exact call its run was refused is
+            // (#1048): retrying a call (same argument) its run was refused is
             // refused again, while the model's direct repeat or a relaunch
             // (a new run) making it escalates.
             if unattended && !self.escalates(call, &graded, arg.as_deref(), via) {
                 if let Via::Script(sc) = via {
-                    sc.refused(&graded, &call.input);
+                    sc.refused(&graded, arg.as_deref());
                 }
                 return Some(Cleared::Refused(
                     Declined::Denied,
@@ -258,7 +258,7 @@ impl Dispatcher {
     /// Whether an unattended `Ask` of `call` parks: the session saw the
     /// same call (ADR-0247: the same rule, else the exact argument) refused
     /// earlier this turn — and, from a script, it is not a retry of the
-    /// exact call (graded name + input) its run was refused (#1048). The
+    /// call (graded name + permission argument) its run was refused (#1048). The
     /// session tracker records the call either way, a script's retry
     /// included, so a relaunch — in a later turn too, after a background
     /// run's retry — escalates as its refusal said.
@@ -268,7 +268,7 @@ impl Dispatcher {
             .record_repeat(&self.session, self.repeat_of(call, arg));
         match via {
             Via::Model => repeated,
-            Via::Script(sc) => repeated && !sc.was_refused(graded, &call.input),
+            Via::Script(sc) => repeated && !sc.was_refused(graded, arg),
         }
     }
 

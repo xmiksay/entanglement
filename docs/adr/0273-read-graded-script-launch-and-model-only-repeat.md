@@ -54,8 +54,9 @@ again", not that doing so asks a person.
    authority. Reads are still graded by the current mode; back in a
    read-grading mode, calls are graded by its rules again.
 3. **Only the model escalates.** Unattended, a call's first `Ask` refusal
-   says that repeating it asks the user. A run remembers the exact calls
-   (graded name + input) it was refused, until its session's mode changes:
+   says that repeating it asks the user. A run remembers the calls (graded
+   name + permission argument, the session tracker's call key) it was
+   refused, for its whole life, a mode change included:
    the script retrying one is refused again and never parks — though the
    retry is still recorded in the session's turn, so the relaunch its
    refusal promises escalates even in a later turn (a background run). A
