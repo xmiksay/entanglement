@@ -18,12 +18,16 @@
 //!   silence never approves.
 //!
 //! In a mode with a rule denying the write or exec class (`research`,
-//! `plan`) the launch is **read-graded** (#1048, [`read_graded`]): graded
-//! on its read capability alone and always run Ask per command — a trusted
-//! folder and **Run all** grant nothing there (a mid-run switch into such a
-//! mode drops them too, `follow_session`). Every nested call is graded by
-//! the mode's rules: a write tool is a catchable `Err(denied)`, and an exec
-//! the mode's own allow list admits runs as it would directly.
+//! `plan`) the launch is **read-graded** (#1048, `Dispatcher::read_grades`):
+//! graded on its read capability alone and run Ask per command,
+//! **read-confined** ([`Posture::ReadConfined`]) — a trusted folder and
+//! **Run all** grant nothing there (a mid-run switch into such a mode, the
+//! session's or an ancestor's, drops them too, `follow_session`). Every
+//! nested call is graded by the mode's rules: a write tool is a catchable
+//! `Err(denied)`, and an exec the mode's own allow list admits runs as it
+//! would directly. After a switch to a mode that does not read-grade, the
+//! run stays read-only: every call but a read is refused, and the script
+//! must be relaunched to act with the new mode's authority.
 //!
 //! The grade needs only the raw input, so it runs before the file is
 //! touched: a denied launch never opens it. A `path` script is then read
@@ -71,7 +75,7 @@ pub(super) async fn gate(
     let d = dispatcher;
     let root = launch_root(d, launch);
     let graded = graded_input(root, input);
-    let read_graded = read_graded(&d.mode_table, &d.mode);
+    let read_graded = d.read_grades(&d.mode);
     let caps: Option<&[Capability]> = read_graded.then_some(&[Capability::Read]);
     let (grade, arg) = d.grade_as(&d.tools, SCRIPT_TOOL, &graded, caps).await;
     let why = match grade {
@@ -89,6 +93,12 @@ pub(super) async fn gate(
             Err(e) => (Err(e), false),
         },
     };
+    // A read-graded launch never passed a card of a mode that lets it act.
+    let per_command = if read_graded {
+        Posture::ReadConfined
+    } else {
+        Posture::AskPerCommand
+    };
     let run = |posture| match &source {
         Ok(script) => Verdict::Run {
             script: script.clone(),
@@ -101,7 +111,7 @@ pub(super) async fn gate(
     }
     // Allow: no card. Ask: the resolver's reason, if it gave one.
     let Some(why) = why else {
-        return run(Posture::AskPerCommand);
+        return run(per_command);
     };
     let reason = why.as_ref().map_or_else(
         || format!("mode `{}` grades `{SCRIPT_TOOL}` Ask", d.mode),
@@ -128,7 +138,7 @@ pub(super) async fn gate(
                 "tool `{SCRIPT_TOOL}` refused: no response within {}s — {} (mode `{}`)",
                 d.limits.question_timeout, w.text, d.mode
             )),
-            None => run(Posture::AskPerCommand),
+            None => run(per_command),
         },
         Some(ApprovalDecision::Approve { scope, run_all, .. }) => {
             // A script that could not be read never ran: nothing to grant.
@@ -139,7 +149,7 @@ pub(super) async fn gate(
             run(if run_all && !read_graded {
                 Posture::RunAll
             } else {
-                Posture::AskPerCommand
+                per_command
             })
         }
         Some(ApprovalDecision::Reject { reason }) => Verdict::Refuse(format!(
@@ -148,19 +158,6 @@ pub(super) async fn gate(
         )),
         Some(ApprovalDecision::Stop) => Verdict::Stopped,
     }
-}
-
-/// Whether the session's mode read-grades the launch
-/// ([`crate::mode::Mode::read_grades_scripts`], #1048: a rule of the mode
-/// denies the write or the exec class — the built-in `research`, `plan`):
-/// it is then graded on its read capability alone, runs Ask per command
-/// and is never force-allowed. The mode's own class rules decide, so an
-/// agent's `disallowed_tools` or the ceiling denying `write` still refuses
-/// a launch in a mode that lets scripts write (a script carries write).
-fn read_graded(mode_table: &crate::mode::ModeTable, mode: &str) -> bool {
-    mode_table
-        .get(mode)
-        .is_some_and(crate::mode::Mode::read_grades_scripts)
 }
 
 /// What a wider approval earns: the launch grant for the exact script path,

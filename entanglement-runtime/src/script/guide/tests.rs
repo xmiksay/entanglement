@@ -337,7 +337,9 @@ o.stdout"#,
 fn the_launch_section_says_only_the_model_escalates() {
     let launch = LAUNCH.split_whitespace().collect::<Vec<_>>().join(" ");
     for needle in [
-        "retrying the call inside the same script run fails the same way and asks nobody",
+        "retrying the exact same call inside the same script run fails the same way and asks nobody",
+        "stays read-only for its whole run",
+        "launch it again to act with the new mode's authority",
         "calling the tool directly, or launching the script again",
         "the script continues with that `Err`",
         "such as `research` or `plan`) you can still launch scripts",

@@ -254,7 +254,12 @@ below realize one model:
   ([ADR-0273](../../adr/0273-read-graded-script-launch-and-model-only-repeat.md), #1048):
   graded on `Read` alone and run Ask per command, never force-allowed (a
   trusted folder and **Run all** grant nothing there, and a run's Run all
-  or trusted posture lapses when its session switches into such a mode).
+  or trusted posture lapses when its session's or an ancestor's mode
+  switches into such a mode). The run is **read-confined** for life
+  (`Posture::ReadConfined`): after a switch to a mode that does not
+  read-grade (a `propose_plan` approval into `build`), its every call but
+  a read is refused `denied` — relaunch it to act with that mode's
+  authority.
   Each nested call is graded by the mode's rules: a write tool is a
   catchable `Err(denied)`, while an exec the mode's own allow list admits
   (`research`'s curated `bash(sed*)`, `bash(find*)`, `process::Command`
@@ -303,7 +308,10 @@ below realize one model:
   (`run_limits::Repeat`, `Mode::deciding_rule`). **Only the model repeats**
   ([ADR-0273](../../adr/0273-read-graded-script-launch-and-model-only-repeat.md)):
   its direct call, or a relaunched script (a new run) making the call; a
-  script retrying a call within one run is refused again and never parks.
+  script retrying the exact call (graded name + input) its run was refused
+  is refused again and never parks — still recorded in the turn, so a
+  relaunch escalates — while another call under the same rule follows the
+  turn's record like any call. A run forgets its refusals on a mode change.
   A script-only tool (`http`) has no direct repeat, so its refusal names
   only the relaunch. The turn's refusals are shared, so one run's refusal
   lets a concurrent run's same call escalate (accepted).

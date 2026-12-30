@@ -3,7 +3,10 @@
 //! same run is refused again, while the model's direct repeat or a
 //! relaunched script (a new run) parks it. The first refusal says so.
 
+use std::sync::Arc;
+
 use entanglement_core::Permission;
+use entanglement_runtime::mode::ModeTable;
 
 use super::launch_harness::{fixture, run, run_calls, table, Launch, Setup};
 
@@ -62,6 +65,37 @@ async fn relaunching_the_script_escalates() {
     );
     assert!(seen.outputs[1].contains("ran"), "{:?}", seen.outputs);
     assert!(root.join("made.txt").exists());
+}
+
+/// A run's refusals key on the exact call, not its rule: in unattended
+/// `auto`, relaunched after `rm -r build` was refused, a script making
+/// `rm -r build; rm -r dist` escalates both — the second, under the same
+/// `bash(rm -r*)` rule, retries nothing this run was refused.
+#[tokio::test]
+async fn a_relaunch_escalates_each_call_under_the_refused_rule() {
+    let (_tmp, root) = fixture();
+    for dir in ["build", "dist"] {
+        std::fs::create_dir_all(root.join(dir)).unwrap();
+    }
+    let rm = |dir: &str| {
+        format!(r#"match host::bash("rm -r {dir}").await {{ Ok(_) => "ran", Err(e) => e.code }}"#)
+    };
+    let first = inline(&rm("build"));
+    let both = inline(&format!(
+        "let a = {}; let b = {}; `${{a}}|${{b}}`",
+        rm("build"),
+        rm("dist")
+    ));
+    let mut setup = Setup::new(
+        Arc::new(ModeTable::builtin().expect("built-in modes")),
+        Launch::AskPerCommand,
+    );
+    setup.mode = Some("auto");
+    let seen = run(&root, &[&first, &both], setup).await;
+    assert!(seen.outputs[0].contains("denied"), "{:?}", seen.outputs);
+    assert_eq!(seen.nested_cards.len(), 2, "{:?}", seen.nested_cards);
+    assert!(seen.outputs[1].contains("ran|ran"), "{:?}", seen.outputs);
+    assert!(!root.join("build").exists() && !root.join("dist").exists());
 }
 
 /// The model repeating directly what its script was refused escalates

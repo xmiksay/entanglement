@@ -25,7 +25,7 @@ use entanglement_runtime::skills::{LoadSkillTool, SkillRegistry};
 use entanglement_runtime::tool_names::SCRIPT_TOOL;
 use entanglement_runtime::tool_runner::ToolExecutor;
 use skutter::host::{
-    host_tools_with, workdir, EscapeResolver, HostToolOptions, ReadRawTool, WebFetchTool,
+    host_tools_with, workdir, BashTool, EscapeResolver, HostToolOptions, ReadRawTool, WebFetchTool,
 };
 use skutter::state::ExtraRootStore;
 
@@ -202,6 +202,7 @@ pub async fn run_calls(root: &Path, calls: &[(&str, &str)], setup: Setup) -> See
     // `fs::read_to_string`'s tool, and the model's direct fetch.
     tools.register(ReadRawTool::new(root.to_path_buf()));
     tools.register(WebFetchTool::new().expect("web_fetch client builds"));
+    tools.register(BashTool::new(root.to_path_buf()));
     let tools = tools.shared();
     let base = setup.ceiling.clone();
     let modes = Arc::new(Mutex::new(HashMap::new()));

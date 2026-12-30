@@ -92,7 +92,8 @@ let engine = Engine::builder(llm, tools, resolver, sink)
   run, and the `script` launch grades as `read` + `write` + `exec` — except
   in a mode whose own rules deny the `write` or `exec` class (the built-in
   `research` and `plan`), where it is read-graded: graded as `read`, run
-  Ask per command, never force-allowed
+  Ask per command, never force-allowed, and read-confined for the run (after
+  a switch to a mode that does not read-grade, only a `Read` binding runs)
   ([ADR-0273](../adr/0273-read-graded-script-launch-and-model-only-repeat.md)).
   There a `Read` binding runs and a `Write` one is a catchable
   `Err(denied)`. An agent with `disallowed_tools: [write]` (or `exec`)

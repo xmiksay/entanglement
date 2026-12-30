@@ -12,7 +12,7 @@ use std::time::Duration;
 use entanglement_core::SessionId;
 
 use crate::capability::{self, Capability};
-use crate::run_limits::Repeat;
+use crate::mode::ModeTable;
 use crate::tool_names::{MCP_TOOL, SCRIPT_TOOL};
 use crate::tool_runner::lock_modes;
 use crate::tools::ToolRegistry;
@@ -24,9 +24,11 @@ pub(crate) struct ScriptCall {
     /// Calls the user approved this run, keyed on tool + full input — an
     /// approved `edit` of one file never clears an edit of another.
     approved: Mutex<HashSet<String>>,
-    /// Calls an unattended mode already refused in this run (#1048): the
-    /// script retrying one is no repeat — only the model escalates.
-    denied: Mutex<HashSet<Repeat>>,
+    /// Exact calls (graded name + full input) an unattended mode refused
+    /// in this run (#1048): the script retrying one is refused again, never
+    /// escalated — a different call, even under the same rule, is not a
+    /// retry. Recorded only on a refusal, forgotten on a mode change.
+    denied: Mutex<HashSet<String>>,
     /// A `background: true` run (#637): no session state transitions.
     pub detached: bool,
     posture: Posture,
@@ -53,6 +55,13 @@ pub(crate) enum Posture {
     /// live — then graded like a direct call, but an `Ask` is refused: it
     /// parks no card, records no grant and no denial.
     Test,
+    /// Launched read-graded (#1048: in a mode that read-grades scripts):
+    /// Ask per command, and **read-confined** for life — while neither the
+    /// session's mode nor an ancestor's read-grades scripts, a call graded
+    /// as anything but a read is refused: the launch never passed the new
+    /// mode's card, so the script must be relaunched to act with its
+    /// authority.
+    ReadConfined,
 }
 
 impl ScriptCall {
@@ -81,6 +90,11 @@ impl ScriptCall {
         self.posture == Posture::Test
     }
 
+    /// Launched read-graded ([`Posture::ReadConfined`]).
+    pub(crate) fn read_confined(&self) -> bool {
+        self.posture == Posture::ReadConfined
+    }
+
     pub(crate) fn trusted(&self) -> bool {
         self.posture == Posture::Trusted && !self.is_demoted()
     }
@@ -103,12 +117,16 @@ impl ScriptCall {
             .is_ok_and(|set| set.contains(&cache_key(tool, input)))
     }
 
-    /// Forget this run's approvals: the session's mode changed, and an
-    /// approval answered a card of the old mode (ADR-0243).
-    pub(crate) fn forget_approvals(&self) {
+    /// Forget this run's approvals and refusals: the session's mode
+    /// changed, and each answered a call graded by the old mode (ADR-0243).
+    pub(crate) fn forget_decisions(&self) {
         if let Ok(mut set) = self.approved.lock() {
             set.clear();
         }
+        self.denied
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
     }
 
     /// `input` with `key` set to the whole seconds left of the run, at
@@ -123,14 +141,21 @@ impl ScriptCall {
         serde_json::Value::Object(obj).to_string()
     }
 
-    /// Record that this run was refused `repeat` unattended; `true` the
-    /// first time — a retry in the same run is `false` and never escalates
-    /// (#1048).
-    pub(super) fn first_denial(&self, repeat: &Repeat) -> bool {
+    /// Whether this run was already refused exactly this call (graded
+    /// name + input) unattended — a retry, which never escalates (#1048).
+    pub(super) fn was_refused(&self, graded: &str, input: &str) -> bool {
         self.denied
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(repeat.clone())
+            .contains(&cache_key(graded, input))
+    }
+
+    /// Record that this run was refused exactly this call unattended.
+    pub(super) fn refused(&self, graded: &str, input: &str) {
+        self.denied
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(cache_key(graded, input));
     }
 
     pub(super) fn approve(&self, tool: &str, input: &str) {
@@ -147,9 +172,10 @@ impl Dispatcher {
     /// script's turn is parked on its own session, which can't compact under
     /// it, so only a detached run switches. Every run then follows its
     /// ancestors' compactions as the executor's chain does, re-reads its
-    /// session's mode and limits, and forgets the run's approvals on a mode
-    /// change (ADR-0243) — and its Run all / trusted posture when the new
-    /// mode read-grades a launch (#1048). Between calls, never mid-call, so a call
+    /// session's mode and limits, and forgets the run's approvals and
+    /// refusals on a mode change (ADR-0243) — and drops its Run all /
+    /// trusted posture once the session's mode or an ancestor's read-grades
+    /// scripts (#1048). Between calls, never mid-call, so a call
     /// already graded or parked as the predecessor finishes as it began
     /// (ADR-0238 moves its card).
     pub(crate) fn follow_session(&mut self, script: &ScriptCall) -> Option<SessionId> {
@@ -186,16 +212,8 @@ impl Dispatcher {
         }
         if let Some(mode) = mode {
             if mode != self.mode {
-                // Approved under the old mode; the new one grades afresh.
-                script.forget_approvals();
-                // A read-graded mode never force-allows a run (#1048).
-                let table = &self.mode_table;
-                if table
-                    .get(&mode)
-                    .is_some_and(crate::mode::Mode::read_grades_scripts)
-                {
-                    script.demote();
-                }
+                // Decided under the old mode; the new one grades afresh.
+                script.forget_decisions();
                 self.limits = self
                     .mode_table
                     .get(&mode)
@@ -204,7 +222,40 @@ impl Dispatcher {
                 self.mode = mode;
             }
         }
+        // A read-grading mode never force-allows a run (#1048) — checked per
+        // call, as an ancestor's switch changes no mode of this session.
+        if self.chain_read_grades() {
+            script.demote();
+        }
         switched
+    }
+
+    /// Whether `mode` read-grades a script launch
+    /// ([`crate::mode::Mode::read_grades_scripts`], #1048: a rule of the mode
+    /// denies the write or the exec class — the built-in `research`,
+    /// `plan`): a launch is then graded on its read capability alone, runs
+    /// read-confined and is never force-allowed. The mode's own class rules
+    /// decide, so an agent's `disallowed_tools` or the ceiling denying
+    /// `write` still refuses a launch in a mode that lets scripts write (a
+    /// script carries write).
+    pub(crate) fn read_grades(&self, mode: &str) -> bool {
+        any_read_grades(&self.mode_table, [mode])
+    }
+
+    /// Whether the session's mode or any ancestor's — the chain the
+    /// resolver grades every call across — read-grades scripts: what drops
+    /// a running script's Run all / trusted posture and what a read-confined
+    /// run must stay under to act beyond reads. An ancestor with no folded
+    /// mode does not count; the resolver fails closed on it anyway.
+    pub(crate) fn chain_read_grades(&self) -> bool {
+        let ancestors: Vec<String> = self
+            .chain
+            .iter()
+            .skip(1)
+            .filter_map(|s| self.mode_of(s))
+            .collect();
+        let modes = std::iter::once(self.mode.as_str()).chain(ancestors.iter().map(String::as_str));
+        any_read_grades(&self.mode_table, modes)
     }
 
     /// The session an approval's session grant and `http` host unlock are
@@ -256,6 +307,15 @@ impl Dispatcher {
     fn mode_of(&self, session: &SessionId) -> Option<String> {
         lock_modes(&self.perm_modes).get(session).cloned()
     }
+}
+
+/// Whether any of `modes` read-grades scripts; a name not in `table` does not.
+fn any_read_grades<'a>(table: &ModeTable, modes: impl IntoIterator<Item = &'a str>) -> bool {
+    modes.into_iter().any(|m| {
+        table
+            .get(m)
+            .is_some_and(crate::mode::Mode::read_grades_scripts)
+    })
 }
 
 /// A session's live compaction successor, for a run that follows it.
@@ -346,15 +406,34 @@ mod tests {
         assert!(test.testing() && !test.run_all());
     }
 
-    /// #1048: only a run's first refusal of a call may escalate.
+    /// #1048: a retry is the exact call refused — another call under the
+    /// same rule is not one; a mode change or a new run starts clean.
     #[tokio::test]
-    async fn a_retry_in_the_same_run_is_no_first_denial() {
+    async fn a_retry_is_the_exact_call_refused() {
         let sc = ScriptCall::new(false, Posture::AskPerCommand, clock(5));
-        let rule = Repeat::Rule("bash(rm -r*)".into());
-        assert!(sc.first_denial(&rule));
-        assert!(!sc.first_denial(&rule));
+        let (build, dist) = (
+            r#"{"command":"rm -r build"}"#,
+            r#"{"command":"rm -r dist"}"#,
+        );
+        assert!(!sc.was_refused("bash", build));
+        sc.refused("bash", build);
+        assert!(sc.was_refused("bash", build));
+        assert!(!sc.was_refused("bash", dist), "same rule, another call");
+        assert!(!sc.was_refused("read", build), "another graded name");
         let fresh = ScriptCall::new(false, Posture::AskPerCommand, clock(5));
-        assert!(fresh.first_denial(&rule), "a new run starts clean");
+        assert!(!fresh.was_refused("bash", build), "a new run starts clean");
+        sc.approve("bash", dist);
+        sc.forget_decisions();
+        assert!(!sc.was_refused("bash", build) && !sc.was_approved("bash", dist));
+    }
+
+    #[tokio::test]
+    async fn only_a_read_graded_launch_is_read_confined() {
+        let confined = ScriptCall::new(false, Posture::ReadConfined, clock(5));
+        assert!(confined.read_confined() && !confined.run_all() && !confined.testing());
+        for posture in [Posture::AskPerCommand, Posture::RunAll, Posture::Test] {
+            assert!(!ScriptCall::new(false, posture, clock(5)).read_confined());
+        }
     }
 
     #[tokio::test]
@@ -367,6 +446,18 @@ mod tests {
             .as_u64()
             .is_some_and(|t| (1..=5).contains(&t)));
         assert_eq!(sc.with_budget("[1]", "timeout"), "[1]");
+    }
+
+    /// #1048: one read-grading mode anywhere on the chain is enough — the
+    /// session's own or an ancestor's.
+    #[test]
+    fn any_mode_on_the_chain_read_grades() {
+        let table = ModeTable::builtin().expect("built-in modes");
+        assert!(any_read_grades(&table, ["build", "research"]));
+        assert!(any_read_grades(&table, ["plan"]));
+        assert!(!any_read_grades(&table, ["build", "auto"]));
+        assert!(!any_read_grades(&table, ["unknown"]));
+        assert!(!any_read_grades(&table, []));
     }
 
     #[test]

@@ -138,6 +138,10 @@ mod read_only_modes;
 // #1048: unattended, only the model's repeat escalates a refusal.
 #[path = "script/model_repeat.rs"]
 mod model_repeat;
+// ...and a script launched read-graded stays read-only after a switch to
+// `build` (#1048).
+#[path = "script/read_confined.rs"]
+mod read_confined;
 
 /// `script`'s own permission grading resolves through the same session-mode
 /// route as any other tool (ADR-0207 stage 4b), and every binding through the

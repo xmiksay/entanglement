@@ -230,7 +230,8 @@ doc, never here**:
   Ask → one Run all / Ask per command / Reject card); a `script.trusted`
   folder's script runs force-allowed with no card; in a mode denying the
   write/exec class (`research`/`plan`) the launch is read-graded, Ask per
-  command, never force-allowed; no module loading or
+  command, never force-allowed, and the run stays read-only after a switch
+  to `build` (relaunch to act); no module loading or
   `eval` (a script is one file); writes of trusted scripts and skill files
   always ask, in every mode; an embedder's check/test run
   ([script check](../docs/architecture/gates/script-check.md)) is

@@ -12,7 +12,7 @@ use crate::{mode, run_limits};
 
 use super::decision::Prompt;
 use super::grade::{grade_call, graded_name, GradeInputs};
-use super::{script, Call, Declined, Dispatcher, Outcome, Via};
+use super::{script, Call, Declined, Dispatcher, Outcome, ScriptCall, Via};
 
 /// What [`Dispatcher::clear`] decided: run, or refuse with the reason.
 pub(super) enum Cleared {
@@ -64,10 +64,11 @@ impl Dispatcher {
     /// the credentialed-`http` gate, the unattended collapse and the
     /// approval park. `None` when a `Stop` unwound the park.
     async fn clear(&self, tools: &ToolRegistry, call: &Call, via: Via<'_>) -> Option<Cleared> {
-        // A test run (#1042) refuses before grading — a pluggable resolver
-        // is never asked about a call that cannot run.
-        if matches!(via, Via::Script(sc) if sc.testing()) {
-            if let Some(why) = self.test_refusal(tools, call) {
+        // A test run (#1042) or a read-confined run (#1048) refuses before
+        // grading — a pluggable resolver is never asked about a call that
+        // cannot run.
+        if let Via::Script(sc) = via {
+            if let Some(why) = self.script_refusal(tools, call, sc) {
                 return Some(Cleared::Refused(Declined::Denied, why));
             }
         }
@@ -150,11 +151,14 @@ impl Dispatcher {
             }
             // ADR-0207 §11: unattended, a first `Ask` collapses to a denial;
             // a repeat of the same call — graded by the same rule, ADR-0247
-            // — parks (bounded by the timeout). Only the model repeats
-            // (#1048): a script retrying a call its run was refused is
+            // — parks (bounded by the timeout). A script never repeats
+            // (#1048): retrying the exact call its run was refused is
             // refused again, while the model's direct repeat or a relaunch
             // (a new run) making it escalates.
-            if unattended && !self.escalates(call, arg.as_deref(), via) {
+            if unattended && !self.escalates(call, &graded, arg.as_deref(), via) {
+                if let Via::Script(sc) = via {
+                    sc.refused(&graded, &call.input);
+                }
                 return Some(Cleared::Refused(
                     Declined::Denied,
                     self.unattended_refusal(&graded, reason.as_ref(), via),
@@ -215,32 +219,33 @@ impl Dispatcher {
         grade_call(&inputs, tool, input).await
     }
 
-    /// Why a test run's call (#1042) is refused before grading: its session
-    /// is not live (no folded mode to grade under — fail closed, whatever
-    /// the resolver), or what it is graded as may write or execute (a test
-    /// run is read-only). `None`: grade it.
-    fn test_refusal(&self, tools: &ToolRegistry, call: &Call) -> Option<String> {
-        if !self.holly.is_live(&self.session) {
-            return Some(format!(
-                "session `{}` is not live — a test run against it runs no graded call",
-                self.session
-            ));
+    /// Why a script's call is refused before grading, `None`: grade it.
+    /// A test run (#1042): its session is not live (no folded mode to grade
+    /// under — fail closed, whatever the resolver), or what it is graded as
+    /// may write or execute (a test run is read-only). A read-confined run
+    /// (#1048): the call is not a read and no mode on the chain read-grades
+    /// scripts any more — its launch never passed the new mode's card.
+    fn script_refusal(&self, tools: &ToolRegistry, call: &Call, sc: &ScriptCall) -> Option<String> {
+        if sc.testing() {
+            if !self.holly.is_live(&self.session) {
+                return Some(format!(
+                    "session `{}` is not live — a test run against it runs no graded call",
+                    self.session
+                ));
+            }
+            return not_a_read(tools, call)
+                .map(|graded| format!("tool `{graded}` refused — a test run is read-only"));
         }
-        let call_grade = tools
-            .get(&call.tool)
-            .and_then(|t| t.call_grading(&call.input));
-        let capabilities = match &call_grade {
-            Some(cg) => Some(cg.capabilities),
-            None => capability::capability_of(&call.tool, tools),
-        };
-        // Every capability must be a read: an unknown or future class is
-        // not one, so it is refused rather than run.
-        let reads = capabilities.is_some_and(|caps| {
-            !caps.is_empty() && caps.iter().all(|c| matches!(c, Capability::Read))
-        });
-        (!reads).then(|| {
-            let graded = call_grade.map_or_else(|| call.tool.clone(), |cg| cg.name);
-            format!("tool `{graded}` refused — a test run is read-only")
+        if !sc.read_confined() || self.chain_read_grades() {
+            return None;
+        }
+        not_a_read(tools, call).map(|graded| {
+            format!(
+                "tool `{graded}` denied — this script was launched in a read-only mode, and \
+                 stays read-only for its whole run; relaunch it to act with mode `{}`'s \
+                 authority",
+                self.mode
+            )
         })
     }
 
@@ -251,15 +256,19 @@ impl Dispatcher {
     }
 
     /// Whether an unattended `Ask` of `call` parks: the session saw the
-    /// same call refused earlier this turn — and, from a script, this run
-    /// has not been refused it yet (#1048). Records the refusal either way.
-    fn escalates(&self, call: &Call, arg: Option<&str>, via: Via<'_>) -> bool {
-        let repeat = self.repeat_of(call, arg);
+    /// same call (ADR-0247: the same rule, else the exact argument) refused
+    /// earlier this turn — and, from a script, it is not a retry of the
+    /// exact call (graded name + input) its run was refused (#1048). The
+    /// session tracker records the call either way, a script's retry
+    /// included, so a relaunch — in a later turn too, after a background
+    /// run's retry — escalates as its refusal said.
+    fn escalates(&self, call: &Call, graded: &str, arg: Option<&str>, via: Via<'_>) -> bool {
+        let repeated = self
+            .denials
+            .record_repeat(&self.session, self.repeat_of(call, arg));
         match via {
-            Via::Model => self.denials.record_repeat(&self.session, repeat),
-            Via::Script(sc) => {
-                sc.first_denial(&repeat) && self.denials.record_repeat(&self.session, repeat)
-            }
+            Via::Model => repeated,
+            Via::Script(sc) => repeated && !sc.was_refused(graded, &call.input),
         }
     }
 
@@ -276,11 +285,11 @@ impl Dispatcher {
         let next = match via {
             Via::Model => format!("repeating this call in this turn will {ask}"),
             Via::Script(_) if script_only(&self.tools, graded) => format!(
-                "a retry inside this script is refused the same way; relaunching the script \
+                "a retry of this exact call inside this script is refused the same way; relaunching the script \
                  in this turn will {ask}"
             ),
             Via::Script(_) => format!(
-                "a retry inside this script is refused the same way; the model repeating the \
+                "a retry of this exact call inside this script is refused the same way; the model repeating the \
                  call, or relaunching the script, in this turn will {ask}"
             ),
         };
@@ -330,6 +339,22 @@ impl Dispatcher {
             untrusted,
         ) == Some(Permission::Allow)
     }
+}
+
+/// The name `call` is graded as when it is not a read — some capability
+/// it is graded under is not [`Capability::Read`]; `None` for a read. An
+/// unknown or future class is not a read, so it is refused rather than run.
+fn not_a_read(tools: &ToolRegistry, call: &Call) -> Option<String> {
+    let call_grade = tools
+        .get(&call.tool)
+        .and_then(|t| t.call_grading(&call.input));
+    let capabilities = match &call_grade {
+        Some(cg) => Some(cg.capabilities),
+        None => capability::capability_of(&call.tool, tools),
+    };
+    let reads = capabilities
+        .is_some_and(|caps| !caps.is_empty() && caps.iter().all(|c| matches!(c, Capability::Read)));
+    (!reads).then(|| call_grade.map_or_else(|| call.tool.clone(), |cg| cg.name))
 }
 
 /// Whether the model cannot make a call graded as `graded` itself: a

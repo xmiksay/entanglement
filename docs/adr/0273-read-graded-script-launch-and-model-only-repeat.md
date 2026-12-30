@@ -33,8 +33,9 @@ again", not that doing so asks a person.
    mode's `default` — the launch
    is graded on `Read` alone and runs Ask per command, never force-allowed:
    a `script.trusted` path is not trusted and an approved card's `run_all`
-   is ignored (its reason says so). A running script whose session switches
-   into such a mode loses its Run all / trusted posture for the rest of the
+   is ignored (its reason says so). A running script whose session — or
+   any ancestor on the chain its calls are graded across — switches into
+   such a mode loses its Run all / trusted posture for the rest of the
    run. A `script` tuning rule is judged on that read grade, so
    `research: prompt: [script]` takes effect. Each nested call is graded by the mode,
    so a write is a catchable `Err(denied)`; only what the mode grades `Ask`
@@ -43,16 +44,30 @@ again", not that doing so asks a person.
    call — so an agent's `disallowed_tools: [write]` or a `write` ceiling deny
    still refuses a launch in a mode that lets scripts write (`build`,
    `auto`), whose behaviour is unchanged.
-2. **Only the model escalates.** Unattended, a call's first `Ask` refusal
-   says that repeating it asks the user. A run remembers the calls it was
-   refused: the script retrying one is refused again and never parks. The
+2. **A read-graded run is read-confined.** It never passed the launch
+   card of a mode that lets it act, so it stays read-only for its whole
+   life: while neither its session's mode nor an ancestor's read-grades
+   scripts (after a `propose_plan` approval into `build`, a `/mode`
+   switch), every nested call graded as anything but `Read` is refused
+   `denied` before grading, its message saying the script was launched in
+   a read-only mode and must be relaunched to act with the new mode's
+   authority. Reads are still graded by the current mode; back in a
+   read-grading mode, calls are graded by its rules again.
+3. **Only the model escalates.** Unattended, a call's first `Ask` refusal
+   says that repeating it asks the user. A run remembers the exact calls
+   (graded name + input) it was refused, until its session's mode changes:
+   the script retrying one is refused again and never parks — though the
+   retry is still recorded in the session's turn, so the relaunch its
+   refusal promises escalates even in a later turn (a background run). A
+   different call under the same rule is no retry: it is its own first
+   refusal or, when the turn already saw that rule refuse, an escalation. The
    model's repeat in the same turn — the direct call (matched on the graded
    name, so a script's `read_raw` and a direct `read` are one call), or a
    relaunched script (a new run) making the same call — parks a card
    bounded by `question_timeout`; no answer is a refusal, and a script
    continues with that `Err`. A script-only tool (`http`) has no direct
    repeat; its refusal names only the relaunch.
-3. **A script `GET` is a fetch.** A script's `http` `GET`/`HEAD` is graded
+4. **A script `GET` is a fetch.** A script's `http` `GET`/`HEAD` is graded
    with the direct `web_fetch` tool's capabilities (`exec`,
    `http_tool::FETCH_CAPABILITIES`) instead of as a read; other methods
    stay `write`. Whatever a mode does to `web_fetch` it does to a script's
@@ -76,7 +91,15 @@ again", not that doing so asks a person.
   refusal lets a concurrent run (a background script) making the same
   call escalate. Accepted — the model launched both.
 - A script loop retrying a refused call cannot page a person; escalation is
-  a deliberate act of the model.
+  a deliberate act of the model. A script making several calls under one
+  `Ask` rule (`rm -r build; rm -r dist`) escalates the second within its
+  run, as the model's own second call would (ADR-0247's rule-keyed repeat).
+- Moving a session from `plan` or `research` to `build` does not widen a
+  script already running: it must be relaunched, and its `build` launch is
+  graded (and carded) as any other.
+- Read-grading at launch looks at the session's own mode only, while the
+  `Read` grade reaches every ancestor's resolver; a custom ladder can put a
+  read-grading ancestor over a session that does not read-grade (#1082).
 - The modes preamble's `research`, `plan` and `auto` lines change (a cached
   prompt prefix).
 - A head still shows **Run all** on a read-graded launch card (the card
@@ -93,3 +116,9 @@ again", not that doing so asks a person.
   mode's rules already say.
 - **Keep counting script retries.** A run could escalate without the model
   ever deciding to insist.
+- **Key a run's refusals on the rule.** A retry is then any call under the
+  refused rule, so a relaunched script whose first call escalated refused
+  every later call under that rule without asking.
+- **Let a read-graded run follow the new mode** (as a `build` run follows
+  any mode change, ADR-0243). A plan approval would then hand a script
+  launched with no card `build`'s authority it was never approved for.

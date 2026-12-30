@@ -51,7 +51,7 @@ graded. An inline script matches only a bare `script` rule. Then:
 | grade / script | launch | nested calls |
 | --- | --- | --- |
 | Deny (mode, ceiling, a resolver veto such as `skutter`'s `pre_tool_use` hook) | refused, a tool error — a trusted path too | — |
-| read-graded: a rule of the mode denies the `write` or `exec` class (`research`, `plan`; `Mode::read_grades_scripts`) | graded on `Read` alone: Allow → no card; Ask → one card whose **Run all** is not honored (its reason says so; a wider scope still grants the path); a trusted path is not trusted | graded like direct calls by the mode's rules (`Posture::AskPerCommand`) — a write tool is a catchable `Err(denied)`, an exec the mode allows runs |
+| read-graded: a rule of the mode denies the `write` or `exec` class (`research`, `plan`; `Mode::read_grades_scripts`) | graded on `Read` alone: Allow → no card; Ask → one card whose **Run all** is not honored (its reason says so; a wider scope still grants the path); a trusted path is not trusted | graded like direct calls by the mode's rules (`Posture::ReadConfined`) — a write tool is a catchable `Err(denied)`, an exec the mode allows runs; after a switch to a mode that does not read-grade, every call but a read is refused `denied` (relaunch to act with that mode's authority) |
 | `path` inside a trusted folder (`TrustedFolders::runs_trusted`) | no card | force-allowed (`Posture::Trusted`) |
 | Allow (mode rule, grant) | no card | graded like direct calls (`Posture::AskPerCommand`) |
 | Ask | one card (`ApprovalKind::Script`, tool `script`): **Run all** · **Ask per command** · **Reject** (`InMsg::Approve.run_all`) + scope | Run all → force-allowed (`Posture::RunAll`); Ask per command → graded like direct calls |
@@ -62,17 +62,24 @@ launch grades Allow — no card, Ask per command; an inline script's approval
 is once only, and `run_all` is never recorded. Built-in grades: `build`
 asks (`prompt: [script]` — a prompt wins over the class allows,
 [agents & permissions](../agents-and-permissions.md)), `research`/`plan`
-read-grade it (their class `write` deny; `script::gate::read_graded`,
+read-grade it (their class `write` deny; `Dispatcher::read_grades`,
 [ADR-0273](../../adr/0273-read-graded-script-launch-and-model-only-repeat.md),
 #1048 — they used to refuse every launch) and allow it on their `read`
 class allow (a tuned `prompt: [script]` cards it), `auto` allows. Only a
 class rule of the session's mode decides read-grading — not its `default`,
 a bare `script` rule or a scoped write deny: an agent's
 `disallowed_tools: [write]` or a `write` ceiling deny refuses a launch in
-`build`/`auto` as before. A running script whose session switches into a
-read-grading mode loses its Run all / trusted posture for the rest of the
-run (`ScriptCall::demote`, in `follow_session`), alongside its per-run
-approvals. A 0.8 `rhai`/`rhai(...)` rule
+`build`/`auto` as before. A running script whose session's mode — or any
+ancestor's, the chain its calls are graded across
+(`Dispatcher::chain_read_grades`) — read-grades loses its Run all /
+trusted posture for the rest of the run (`ScriptCall::demote`, checked in
+`follow_session` before every call); a mode change also forgets its
+per-run approvals and refusals. A read-graded launch is **read-confined**
+for its whole run: while no mode on the chain read-grades any more, a
+nested call graded as anything but `Read` is refused before grading
+(`Dispatcher::script_refusal`) — it never passed the new mode's launch
+card. The leaf-only launch decision vs the chain-wide `Read` grade is
+#1082. A 0.8 `rhai`/`rhai(...)` rule
 in `skutter`'s `modes:` or `permissions:` fails the config load — a
 `deny: [rhai]` must not silently stop denying. **No
 answerer**: an `Ask` card waits for the head unless the mode has

@@ -19,7 +19,10 @@ a read, and every call inside is checked exactly as if you made it, by that
 mode's rules — a write tool fails with code `denied` (catch it like any
 error), a command the mode allows runs as it would directly, and a trusted
 folder or "run all" allows nothing extra there (switching into such a mode
-mid-run drops "run all" too).
+mid-run drops "run all" too). A script launched there stays read-only for
+its whole run: if the session then moves to a mode that lets you write
+(`build`, say, once a plan is approved), its writes and commands fail with
+`denied` — launch it again to act with the new mode's authority.
 
 A call inside a running script that needs approval **parks** the script on
 a card naming the call (`<tool> (script)`): nothing of that call has
@@ -32,8 +35,8 @@ mid-run forgets the run's approvals.
 In an **unattended** session (nobody watching to answer a card) a call that
 needs approval is not carded the first time: it fails at once with code
 `denied` and a message saying that repeating it in this turn will ask the
-user. Only **you** repeat: retrying the call inside the same script run
-fails the same way and asks nobody. Repeating that call yourself in the
+user. Only **you** repeat: retrying the exact same call inside the same
+script run fails the same way and asks nobody. Repeating that call yourself in the
 same turn — calling the tool directly, or launching the script again —
 parks a card that waits at most the session's question timeout; no answer
 by then is `denied` too, and the script continues with that `Err`. In a
