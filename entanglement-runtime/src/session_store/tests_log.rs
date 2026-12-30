@@ -131,3 +131,94 @@ fn pair_records_keeps_prompts_queued_behind_other_inbound() {
     assert!(matches!(paired[1].0, Some(InMsg::Stop { .. })));
     assert!(paired[2].0.is_none());
 }
+
+/// A root log interleaves its spawn tree (#1025): each `Out` takes the oldest
+/// queued prompt of its **own** session, so a root prompt is never claimed
+/// by a sub-agent's event and a sub-agent's prompt never slips behind the
+/// reply it caused.
+#[test]
+fn pair_records_pairs_within_each_session_of_an_interleaved_tree() {
+    let (root, kid, grand) = (
+        SessionId::new("root"),
+        SessionId::new("kid"),
+        SessionId::new("grand"),
+    );
+    let prompt = |sid: &SessionId, t: &str| {
+        LogRecord::new(
+            sid.clone(),
+            LogPayload::In(InMsg::prompt(sid.clone(), t.to_string())),
+        )
+    };
+    let text = |sid: &SessionId, t: &str| {
+        LogRecord::new(
+            sid.clone(),
+            LogPayload::Out(OutEvent::TextDelta {
+                session: sid.clone(),
+                seq: 1,
+                text: t.to_string(),
+            }),
+        )
+    };
+    // The kid's and grandchild's prompts are logged first, but the root
+    // answers first: one shared queue handed the root the kid's prompt.
+    let records = vec![
+        prompt(&kid, "kid q"),
+        prompt(&root, "root q"),
+        prompt(&grand, "grand q"),
+        text(&root, "root a"),
+        text(&grand, "grand a"),
+        text(&kid, "kid a"),
+        text(&root, "root more"),
+    ];
+    let paired = pair_records(&records);
+    let shape: Vec<(Option<String>, String)> = paired
+        .iter()
+        .map(|(inbound, ev)| {
+            let asked = inbound.as_ref().map(|m| match m {
+                InMsg::Prompt {
+                    session, content, ..
+                } => {
+                    format!("{}:{}", session.0, entanglement_core::content_text(content))
+                }
+                other => panic!("unexpected inbound {other:?}"),
+            });
+            (asked, ev.session().expect("session event").0.clone())
+        })
+        .collect();
+    let want = |q: Option<&str>, s: &str| (q.map(String::from), s.to_string());
+    assert_eq!(
+        shape,
+        vec![
+            want(Some("root:root q"), "root"),
+            want(Some("grand:grand q"), "grand"),
+            want(Some("kid:kid q"), "kid"),
+            want(None, "root"),
+        ]
+    );
+}
+
+/// A session's prompt with no later event of its own is dropped, even when
+/// other sessions' events follow it.
+#[test]
+fn pair_records_drops_a_prompt_only_other_sessions_answered() {
+    let (root, kid) = (SessionId::new("root"), SessionId::new("kid"));
+    let records = vec![
+        LogRecord::new(
+            root.clone(),
+            LogPayload::In(InMsg::prompt(root.clone(), "unanswered".to_string())),
+        ),
+        LogRecord::new(
+            kid.clone(),
+            LogPayload::Out(OutEvent::Done {
+                session: kid.clone(),
+                seq: 1,
+            }),
+        ),
+    ];
+    let paired = pair_records(&records);
+    assert_eq!(paired.len(), 1);
+    assert!(
+        paired[0].0.is_none(),
+        "the kid's event claims no root prompt"
+    );
+}

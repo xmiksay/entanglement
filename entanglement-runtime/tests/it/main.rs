@@ -82,6 +82,7 @@ mod reparent_subagents;
 mod request_mode;
 mod request_mode_knobs;
 mod resumable_prefix;
+mod resume_child_by_id;
 mod script_binding_grading;
 mod script_binding_sets;
 mod script_bindings;

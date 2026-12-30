@@ -3,7 +3,7 @@
 
 use tokio::sync::mpsc;
 
-use super::Supervisor;
+use super::{unknown, Supervisor};
 use crate::holly::routing::{emit_supervisor_error, resume_meta};
 use crate::holly::SESSION_CMD_CAPACITY;
 use crate::protocol::{InMsg, OutEvent, SessionId};
@@ -55,6 +55,14 @@ impl Supervisor {
             );
             return;
         }
+        // A log that never starts `session` is someone else's (#1025): a
+        // loader that keyed a sub-agent's id to its own (empty) rows, or
+        // handed another root's file. Replaying it would cache a blank
+        // session — or fold a foreign one into this id — under a live id.
+        if !self.is_its_log(session_id, records) {
+            emit_supervisor_error(&self.events, &self.seqs, session_id, unknown::NOT_ITS_LOG);
+            return;
+        }
         self.learn_lineages(records);
         let Some(children) = self.spawn_resumed(session_id, records) else {
             // A failure already emitted an `Error`; leave the id unclaimed
@@ -93,6 +101,28 @@ impl Supervisor {
                 queue.extend(grandchildren);
             }
         }
+    }
+
+    /// Whether `records` can be `session`'s log: it starts `session`, or it
+    /// starts nobody (a bare single-session log, which replay folds whole)
+    /// and `session` is not a sub-agent this engine knows — a sub-agent's
+    /// history only ever lives in its root's log, beside its `SessionStarted`.
+    pub(super) fn is_its_log(
+        &self,
+        session: &SessionId,
+        records: &[(Option<InMsg>, OutEvent)],
+    ) -> bool {
+        let mut starts_any = false;
+        for (_, ev) in records {
+            if let OutEvent::SessionStarted { session: s, .. } = ev {
+                if s == session {
+                    return true;
+                }
+                starts_any = true;
+            }
+        }
+        let known_child = self.parent_links.get(session).is_some_and(Option::is_some);
+        !starts_any && !known_child
     }
 
     /// Re-learn the compaction lineages `records` hold, so a fresh process

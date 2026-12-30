@@ -35,6 +35,10 @@ pub(super) const HIBERNATED_WHILE_LOADING: &str =
 pub(super) const PARENT_CLOSED: &str =
     "an ancestor of this session is closed; its sub-tree cannot be resumed";
 
+/// A log that never starts the session it is resumed as (#1025).
+pub(super) const NOT_ITS_LOG: &str = "cannot resume: the log never starts this session; resume a \
+     sub-agent from the whole log of the root it started under";
+
 /// One in-flight load: the messages queued behind it, and every id an
 /// ancestor hibernate evicted meanwhile.
 #[derive(Default)]
@@ -103,6 +107,10 @@ impl Supervisor {
         if !self.sessions.contains_key(&session_id) {
             match result {
                 Ok(Some(records)) => {
+                    if !self.is_its_log(&session_id, &records) {
+                        self.refuse_queued(&session_id, &queued, NOT_ITS_LOG);
+                        return;
+                    }
                     if let Some(reason) = self.down_ancestor(&session_id, &records, &hibernated) {
                         self.refuse_queued(&session_id, &queued, reason);
                         return;

@@ -145,7 +145,13 @@ impl SessionLoader for DbLoader {
     async fn load(&self, id: &SessionId)
         -> anyhow::Result<Option<Vec<(Option<InMsg>, OutEvent)>>> {
         // Bound your I/O: every message for `id` queues behind this call.
-        let rows = tokio::time::timeout(Duration::from_secs(5), self.db.log_for(id)).await??;
+        let rows = tokio::time::timeout(Duration::from_secs(5), async {
+            // `id` may be a sub-agent: its rows went to its root's log, so
+            // find that root by the row's own `session`, then read it whole.
+            let Some(root) = self.db.root_of(id).await? else { return Ok(None) };
+            self.db.log_of_root(&root).await.map(Some)
+        })
+        .await??;
         Ok(rows.map(|rows| pair_records(&rows)))  // None = no such session
     }
 }
@@ -155,6 +161,22 @@ let engine = Engine::builder(llm, tools, resolver, sink)
     /* … */
     .build()?;
 ```
+
+**Store the `root` beside each row.** `RecordSink::append(root, record)`
+gets the root a record belongs to; `record.session` is the session that
+emitted it (the root itself or one of its sub-agents). A message can name a
+sub-agent's id directly (a head that lets a user talk to a sub-agent, or
+one whose tree was hibernated), so `load` must map that id to its root
+(`SELECT root … WHERE session = $id LIMIT 1`) and return the **root's whole
+log**: the sub-agent's own rows lack the ancestors its mode is clamped by
+(ADR-0246). `pair_records` pairs each `In` with the next `Out` of its own
+session (#1025), so the interleaved tree replays every session in its own
+order. Core rebuilds just the requested id and its live sub-tree; its
+ancestors stay down until something addresses them. A log that never
+starts the id (another root's, or an empty one for a sub-agent the engine
+knows) is refused with an `Error` per queued message rather than cached as a
+blank session — see the
+[0.8 → 0.9 notes](migrations/0.8-to-0.9.md).
 
 `Some(records)` resumes the session (its spawn sub-tree too, ADR-0112, with
 its `user` intact) and then delivers the message; `None` refuses with an

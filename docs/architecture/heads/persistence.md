@@ -30,8 +30,11 @@ assistant/tool messages and the model appears to forget the conversation.
 
 - **Inbound is biased ahead of outbound** so a prompt lands on disk before the
   events it produces (`pair_records`, the library's `session_store/pairing.rs`, queues the
-  `Prompt`/`Stop` records replay reads first-in first-out and pairs each with a
-  following `Out`, so a prompt logged just before a `ToolResult` is not lost).
+  `Prompt`/`Stop` records replay reads first-in first-out **per session**
+  (`LogRecord::session`) and pairs each with that session's next `Out`, so a
+  prompt logged just before a `ToolResult` is not lost, and in a root log
+  interleaving its spawn tree no session's prompt is claimed by another's
+  event or replayed behind the reply it caused, #1025).
   `InMsg::Resume` is skipped (it carries the whole prior log → recursion/bloat).
   `InMsg::Spawn` is still never persisted verbatim (`roots` can't resolve the
   child to its parent's root file until the child's own `SessionStarted`

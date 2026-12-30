@@ -70,8 +70,12 @@ addressed to an id with no live task goes through
 `SpawnBlank` (default) lazily creates a blank root under the default agent —
 the single-user convenience, still refusing a closed id and a known
 hibernated sub-agent child (#639); `Resume(Arc<dyn SessionLoader>)` asks the
-embedder's async loader for the records `Holly::resume` consumes and runs the
-ordinary resume path (sub-tree cascade included) before delivering, `None`
+embedder's async loader for the records `Holly::resume` consumes — for a
+sub-agent's id, the whole log of the root it started under (#1025) — and runs the
+ordinary resume path (sub-tree cascade included) before delivering; a log that
+never starts the id (another root's, or an empty one for a sub-agent the
+supervisor knows) is refused per queued message, as is an explicit `Resume`
+of one, never cached as a blank session; `None`
 emitting an `Error` naming the session (seq `0` for an id that never started;
 a retired id's continues its retired counter, ADR-0239) and spawning nothing,
 `Err` erroring. There is no refuse-only policy (#927): refusing ids it does

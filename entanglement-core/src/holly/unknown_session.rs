@@ -16,9 +16,20 @@ use crate::protocol::{InMsg, OutEvent, SessionId};
 #[async_trait]
 pub trait SessionLoader: Send + Sync {
     /// Load the replay records for `session`, in exactly the shape
-    /// [`Holly::resume`][crate::Holly::resume] consumes — the root's whole log
-    /// (a spawned child's records fold into its root's, ADR-0020), paired
-    /// `(inbound, outbound)` the way the runtime's `pair_records` does.
+    /// [`Holly::resume`][crate::Holly::resume] consumes — the whole log of
+    /// the root `session` started under (a spawned child's records fold into
+    /// its root's, ADR-0020), paired `(inbound, outbound)` the way the
+    /// runtime's `pair_records` does.
+    ///
+    /// `session` may be a sub-agent's id (#1025): look up the root its
+    /// records were appended under (the runtime's `RecordSink::append` gets
+    /// that root beside each record, whose own `session` is the sub-agent)
+    /// and return that root's log. Core rebuilds just `session` and its
+    /// live sub-tree from it, its mode clamped by the ancestors the log
+    /// names (ADR-0246); the ancestors themselves stay down. A log that
+    /// never starts `session` — its own (empty) rows, another root's file —
+    /// is refused with an [`OutEvent::Error`] per queued message instead of
+    /// caching a blank session under the id.
     ///
     /// `Ok(None)` means "no such session": spawn nothing, answer each queued
     /// message with an [`OutEvent::Error`] naming the session and drop it. Its
