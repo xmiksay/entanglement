@@ -1,20 +1,19 @@
 //! The sandbox, the bindings and the converters, driven without an executor:
-//! [`Harness`] builds a run's context, compiles, and serves its binding
-//! calls with a canned responder.
-
-use std::sync::{Arc, Mutex};
-
-use rune::alloc::limit;
-use rune::runtime::budget;
+//! [`Harness`] starts a run through the production path
+//! ([`super::engine::start`] — context, compile, limits, the rendered value
+//! or error the user sees) and serves its binding calls with a canned
+//! responder instead of the dispatch seam.
 
 use super::bridge::Bridge;
-use super::context::{self, Capabilities};
+use super::context::Capabilities;
+use super::engine::{start, Ended};
 use super::namespaces::{HostEntry, McpView};
-use super::{source, value, ScriptLimits};
+use super::ScriptLimits;
 use crate::host_ns::{ScriptArg, ScriptBinding};
 use crate::skills::SkillRegistry;
 
 mod bindings;
+mod host_copies;
 mod isolation;
 mod sandbox;
 
@@ -52,12 +51,11 @@ impl Default for Harness {
     }
 }
 
-/// A run's outcome: its rendered value or error text, every binding call,
-/// and its print output.
+/// A run's outcome: its rendered value or error text, and every binding
+/// call.
 pub(super) struct Ran {
     pub result: Result<String, String>,
     pub calls: Vec<Seen>,
-    pub prints: String,
 }
 
 impl Harness {
@@ -67,9 +65,6 @@ impl Harness {
         script: &str,
         reply: impl Fn(&str, &serde_json::Value) -> Result<String, String>,
     ) -> Ran {
-        let prints = Arc::new(Mutex::new(String::new()));
-        let sink = prints.clone();
-        let on_print = Arc::new(move |t: &str| sink.lock().unwrap().push_str(t));
         let (bridge, mut rx) = Bridge::new();
         let caps = Capabilities {
             bridge,
@@ -79,39 +74,26 @@ impl Harness {
             mcp: &self.mcp,
             host: &self.host,
         };
-        let ctx = context::build(on_print, self.args.clone(), &caps).unwrap();
-        drop(caps);
         let called = super::mcp_launch::references(script, &self.skills).skills;
         let skills = super::namespaces::skill_source(&self.skills, &called);
-        let compiled = match source::compile(&ctx, script, &skills) {
-            Ok(c) => c,
-            Err(e) => {
+        let run = match start(caps, self.args.clone(), script, &skills, self.limits) {
+            Ok(run) => run,
+            Err(ended) => {
                 return Ran {
-                    result: Err(e),
+                    result: outcome(ended),
                     calls: Vec::new(),
-                    prints: String::new(),
                 }
             }
         };
-        let runtime = Arc::new(ctx.runtime().unwrap());
-        let vm = rune::Vm::new(runtime.clone(), compiled.unit.clone());
-        let run = vm
-            .send_execute(rune::Hash::EMPTY, ())
-            .unwrap()
-            .async_complete();
-        let run = limit::with(
-            self.limits.memory,
-            budget::with(self.limits.instructions, run),
-        );
         tokio::pin!(run);
         let mut calls = Vec::new();
-        let result = loop {
+        let ended = loop {
             tokio::select! {
                 biased;
-                done = &mut run => break done.into_result(),
-                Some(call) = rx.recv() => {
-                    let mut input = call.input;
-                    // What `Service::serve` fills from the run's clock.
+                done = &mut run => break done,
+                Some(mut call) = rx.recv() => {
+                    let mut input = std::mem::take(&mut call.input.json);
+                    // What the dispatch seam fills from the run's clock.
                     if let (Some(key), Some(obj)) = (call.budget_key, input.as_object_mut()) {
                         obj.insert(key.into(), 5.into());
                     }
@@ -131,19 +113,19 @@ impl Harness {
                 }
             }
         };
-        let debug = |v: &rune::Value| {
-            rune::Vm::new(runtime.clone(), compiled.unit.clone()).with(|| format!("{v:?}"))
-        };
-        let result = match result {
-            Ok(v) => value::render_return(v, debug),
-            Err(e) => Err(e.to_string()),
-        };
-        let prints = prints.lock().unwrap().clone();
         Ran {
-            result,
+            result: outcome(ended),
             calls,
-            prints,
         }
+    }
+}
+
+/// A run's end as the user reads it: the value, or the error text.
+fn outcome(ended: Ended) -> Result<String, String> {
+    match ended {
+        Ended::Value(v) => Ok(v),
+        Ended::Error { text, .. } | Ended::TimedOut(text) => Err(text),
+        Ended::Stopped => Err("stopped".into()),
     }
 }
 

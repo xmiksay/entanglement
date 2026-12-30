@@ -1,13 +1,12 @@
 //! The Rune context one run compiles against (#1019): Rune's std with its
-//! `std::io` print functions routed to the run's output instead of the
-//! process's stdout, the pure `rune-modules` (`time`, `rand`, `base64`),
+//! `std::io` print functions discarding their text (a run's result is its
+//! value or its error, never what it printed — a print channel is #1042),
+//! the pure `rune-modules` (`time`, `rand`, `base64`),
 //! our guarded `json`/`toml`/`yaml` ([`super::formats`]), the hidden `args`
 //! source, and — per run —
 //! every capability module ([`build`]). Nothing here touches the
 //! filesystem, the network, a process or the environment: those exist only
 //! as seam-routed bindings.
-
-use std::sync::Arc;
 
 use rune::runtime::VmResult;
 use rune::{Context, ContextError, Module};
@@ -15,15 +14,6 @@ use rune::{Context, ContextError, Module};
 use super::bridge::Bridge;
 use super::namespaces::{HostEntry, McpView};
 use crate::host_ns::{ScriptBinding, ScriptCommand};
-
-/// Where a run's `print`/`println` text goes.
-pub(super) type PrintSink = Arc<dyn Fn(&str) + Send + Sync>;
-
-/// A sink that drops `print`/`println` text: a run's result is its value
-/// or its error, never what it printed (#1019).
-pub(super) fn discard_prints() -> PrintSink {
-    Arc::new(|_: &str| {})
-}
 
 /// The hidden function the run's source prefix reads `args` from.
 pub(super) const ARGS_FN: &str = "__script_args";
@@ -37,18 +27,17 @@ pub(crate) const LIBRARY_MODULES: &[&str] = &[
 
 /// Std + the safe modules, no `args` — the test oracle's context.
 #[cfg(test)]
-pub(super) fn base(on_print: PrintSink) -> Result<Context, ContextError> {
-    base_with_args(on_print, serde_json::Map::new())
+pub(super) fn base() -> Result<Context, ContextError> {
+    base_with_args(serde_json::Map::new())
 }
 
 /// [`base`] with the run's `args` object behind [`ARGS_FN`].
 pub(super) fn base_with_args(
-    on_print: PrintSink,
     args: serde_json::Map<String, serde_json::Value>,
 ) -> Result<Context, ContextError> {
     // `false`: no stdio — `print`/`println` come from `io` below.
     let mut ctx = Context::with_config(false)?;
-    ctx.install(io(on_print)?)?;
+    ctx.install(io()?)?;
     ctx.install(rune_modules::time::module(false)?)?;
     ctx.install(rune_modules::rand::module(false)?)?;
     ctx.install(rune_modules::base64::module(false)?)?;
@@ -68,19 +57,12 @@ pub(super) fn base_with_args(
     Ok(ctx)
 }
 
-/// `std::io`'s print functions, captured.
-fn io(on_print: PrintSink) -> Result<Module, ContextError> {
+/// `std::io`'s print functions, discarding: a script may keep its
+/// `println!` lines, they just go nowhere.
+fn io() -> Result<Module, ContextError> {
     let mut module = Module::with_crate_item("std", ["io"])?;
-    let sink = on_print.clone();
-    module
-        .function("print", move |text: &str| sink(text))
-        .build()?;
-    module
-        .function("println", move |text: &str| {
-            on_print(text);
-            on_print("\n");
-        })
-        .build()?;
+    module.function("print", |_: &str| {}).build()?;
+    module.function("println", |_: &str| {}).build()?;
     Ok(module)
 }
 
@@ -97,11 +79,10 @@ pub(super) struct Capabilities<'a> {
 
 /// The whole context of one run.
 pub(super) fn build(
-    on_print: PrintSink,
     args: serde_json::Map<String, serde_json::Value>,
     caps: &Capabilities<'_>,
 ) -> Result<Context, ContextError> {
-    let mut ctx = base_with_args(on_print, args)?;
+    let mut ctx = base_with_args(args)?;
     if caps.http {
         ctx.install(super::http_module::module(caps.bridge.clone())?)?;
     }

@@ -13,7 +13,7 @@ use rune::{ContextError, Module};
 
 use super::bridge::Bridge;
 use super::failure::{Code, Error};
-use super::value::{from_json, to_json};
+use super::value::{checked, from_json, to_json};
 use crate::host_ns::{ScriptArg, ScriptBinding};
 
 /// The most parameters a binding may declare.
@@ -83,14 +83,16 @@ fn register(
     Ok(())
 }
 
-/// One call: marshal now (the arguments are the VM's), send when awaited.
+/// One call: marshal now (the arguments are the VM's, which never leave
+/// its task) and count the copy as queued ([`Bridge::queue`]); send when
+/// awaited.
 fn call(
     bridge: &Bridge,
     tool: &str,
     binding: ScriptBinding,
     args: &[Value],
 ) -> impl Future<Output = Result<Value, Error>> {
-    let input = marshal(binding, args).map_err(Error::invalid);
+    let input = marshal(binding, args).and_then(|json| bridge.queue(json));
     let (bridge, tool) = (bridge.clone(), tool.to_string());
     async move {
         let text = bridge.call(&tool, None, input?, binding.budget_key).await?;
@@ -109,11 +111,16 @@ fn call(
 }
 
 /// The tool's JSON input for `args`, keyed by the binding's parameters
-/// (its `budget_key` is filled when the call is served).
-pub(super) fn marshal(binding: ScriptBinding, args: &[Value]) -> Result<serde_json::Value, String> {
+/// (its `budget_key` is filled when the call is served). Every argument is
+/// walked under [`super::value`]'s bounds first: a string shared many
+/// times over is refused `too_large`, never copied out.
+pub(super) fn marshal(binding: ScriptBinding, args: &[Value]) -> Result<serde_json::Value, Error> {
     let mut input = serde_json::Map::new();
     for ((key, kind), value) in binding.params.iter().zip(args) {
-        let wrong = |what: &str| format!("`{}`: `{key}` must be {what}", binding.path);
+        let wrong =
+            |what: &str| Error::invalid(format!("`{}`: `{key}` must be {what}", binding.path));
+        let context = format!("`{}`: `{key}`: ", binding.path);
+        checked(value).map_err(|e| e.into_error(&context))?;
         match kind {
             ScriptArg::Str => {
                 let s: String = rune::from_value(value.clone()).map_err(|_| wrong("a string"))?;
@@ -131,7 +138,7 @@ pub(super) fn marshal(binding: ScriptBinding, args: &[Value]) -> Result<serde_js
                 let items = match to_json(value) {
                     Ok(serde_json::Value::Array(items)) => items,
                     Ok(_) => return Err(wrong("an array")),
-                    Err(e) => return Err(format!("`{}`: `{key}`: {e}", binding.path)),
+                    Err(e) => return Err(e.into_error(&context)),
                 };
                 let items: Vec<serde_json::Value> = items
                     .into_iter()
@@ -146,11 +153,14 @@ pub(super) fn marshal(binding: ScriptBinding, args: &[Value]) -> Result<serde_js
                 let map = match to_json(value) {
                     Ok(serde_json::Value::Object(map)) => map,
                     Ok(_) => return Err(wrong("an object (#{...})")),
-                    Err(e) => return Err(format!("`{}`: `{key}`: {e}", binding.path)),
+                    Err(e) => return Err(e.into_error(&context)),
                 };
                 for (k, v) in map {
                     if input.contains_key(&k) {
-                        return Err(format!("`{}`: `{k}` is set twice", binding.path));
+                        return Err(Error::invalid(format!(
+                            "`{}`: `{k}` is set twice",
+                            binding.path
+                        )));
                     }
                     input.insert(k, v);
                 }

@@ -25,6 +25,7 @@ impl Dispatcher {
             input,
             envelope,
             script_path,
+            budget_key,
         } = call;
         let session = &self.session;
         // `update_tasks` carries no host resource (#231, ADR-0049): emit its
@@ -76,6 +77,12 @@ impl Dispatcher {
                 return Outcome::text(output, true);
             }
         }
+        // Graded and cleared on the input as the script made it; the
+        // budget the call may still spend goes in only now.
+        let input = match (budget_key, via) {
+            (Some(key), Via::Script(sc)) => sc.with_budget(&input, key),
+            _ => input,
+        };
         // The call's own grading context, reachable mid-run for targets it
         // reaches beyond its argument (redirect hops, #808/ADR-0225).
         let grader = CallGrader {

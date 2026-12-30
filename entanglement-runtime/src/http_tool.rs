@@ -169,6 +169,11 @@ impl HttpTool {
         // Hop 0 meets the embedder's check only once the SSRF guard passed
         // it (the dispatcher already graded it), as every redirect hop does.
         let method = parse_method(&input.method).map_err(|e| anyhow::anyhow!("http: {e}"))?;
+        // Graded as a read (`call_grading`), a GET/HEAD must not carry data
+        // out in a body.
+        if input.body.is_some() && matches!(method.as_str(), "GET" | "HEAD") {
+            bail!("http: a {method} request takes no body — send it with POST/PUT/PATCH");
+        }
         let url = validate_target(&input.url).map_err(|e| anyhow::anyhow!("http: {e:#}"))?;
         embedder_check(&self.gate, &HttpHop::new(&method, &url, 0, session))?;
         // Everything past the guard keys on the URL it vetted, not the raw one.
@@ -407,6 +412,24 @@ mod grading_tests {
             .call_grading(r#"{"method":"BREW","url":"https://a.io"}"#)
             .is_none());
         assert!(t.call_grading("not json").is_none());
+    }
+
+    /// #1019: graded as a read, a GET/HEAD may carry no body — the tool
+    /// refuses it before anything is sent.
+    #[tokio::test]
+    async fn a_get_or_head_with_a_body_is_refused() {
+        for method in ["GET", "head"] {
+            let input = serde_json::json!({
+                "method": method,
+                "url": "https://example.com/",
+                "body": "data",
+            });
+            let err = tool().run(&input.to_string()).await.unwrap_err();
+            assert!(
+                format!("{err}").contains("takes no body"),
+                "{method}: {err}"
+            );
+        }
     }
 
     fn tool() -> HttpTool {

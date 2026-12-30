@@ -180,6 +180,9 @@ pub(super) struct LadderCtx {
     pub host_namespaces: Vec<crate::host_ns::HostNamespace>,
     /// A script run's instruction budget and memory limit (#1019).
     pub script_limits: crate::script::ScriptLimits,
+    /// Foreground script calls a hibernate or restart cut off (#1019):
+    /// answered with an error when re-offered, never run again.
+    pub interrupted: crate::script::Interrupted,
 }
 
 impl LadderCtx {

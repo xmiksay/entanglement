@@ -3,8 +3,9 @@
 //! `from_bytes` / `to_bytes`), each a `Result` whose `Err` is the message.
 //! Pure: no IO, no permission check. Ours rather than `rune-modules`'
 //! (`yaml` has none): theirs serialize a value unguarded, so a cyclic or
-//! over-deep one would overflow the host's stack — every `to_*` here walks
-//! [`super::value::check`]'s bounds first.
+//! over-deep one would overflow the host's stack, and a widely shared one
+//! would expand outside the run's memory limit — every `to_*` here walks
+//! [`super::value::checked`]'s bounds first.
 
 use rune::runtime::{Bytes, Value};
 use rune::{ContextError, Module};
@@ -29,13 +30,13 @@ fn json() -> Result<Module, ContextError> {
         .build()?;
     module
         .function("to_string", |value: Value| {
-            checked(&value)?;
+            checked(&value).map_err(String::from)?;
             serde_json::to_string(&value).map_err(|e| format!("not JSON-representable: {e}"))
         })
         .build()?;
     module
         .function("to_bytes", |value: Value| {
-            checked(&value)?;
+            checked(&value).map_err(String::from)?;
             let bytes =
                 serde_json::to_vec(&value).map_err(|e| format!("not JSON-representable: {e}"))?;
             Bytes::from_slice(bytes).map_err(|e| e.to_string())
@@ -59,13 +60,13 @@ fn toml() -> Result<Module, ContextError> {
         .build()?;
     module
         .function("to_string", |value: Value| {
-            checked(&value)?;
+            checked(&value).map_err(String::from)?;
             toml::to_string(&value).map_err(|e| format!("not TOML-representable: {e}"))
         })
         .build()?;
     module
         .function("to_bytes", |value: Value| {
-            checked(&value)?;
+            checked(&value).map_err(String::from)?;
             let text =
                 toml::to_string(&value).map_err(|e| format!("not TOML-representable: {e}"))?;
             Bytes::from_slice(text.into_bytes()).map_err(|e| e.to_string())

@@ -24,7 +24,9 @@ Every binding is **async** — call it with `.await` — and resolves to
 `Ok(value)` or `Err(e)`: handle it with `?` (a top-level `?` on an `Err`
 ends the script with that error) or `match`. `e.code` is one of `denied`,
 `rejected` (a human said no), `invalid` (bad arguments), `timeout` (cut at
-the script's budget), `tool_error`; `e.message` (or `${e}`) says why. There
+the script's budget), `tool_error`, `too_large` (arguments over 64 MiB of
+text, or too many un-awaited calls holding big arguments — await calls as
+you make them); `e.message` (or `${e}`) says why. There
 is no try/catch. Running out of instructions, memory or time ends the
 script — no `match` catches that. Calls run one at a time.
 
@@ -189,7 +191,12 @@ The last expression's value is returned (as JSON), or the error. Nothing
 else: `print`/`println` output is not part of the result — return what you
 want to see. Bounded by an instruction budget, a memory limit and a
 wall-clock timeout (`timeout` argument, default 5s, max 30s) — time parked on
-an approval card does not count.
+an approval card does not count. A source (inline or file) is at most 256 KiB
+and nested at most 128 levels — each open bracket, and each operator chained
+in one expression (`a + b + …`, `x.f().g()…`), is a level: split a long chain
+into `let` steps. An `http` `GET`/`HEAD` takes no body. A script cut off by a
+hibernate or restart is not run again on resume: its result is an error
+saying so — check what it already did before re-running it.
 
 ## Background scripts
 

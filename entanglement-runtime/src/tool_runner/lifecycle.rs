@@ -7,7 +7,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
-use entanglement_core::{Agent, AgentState, Holly, OutEvent, SessionId};
+use entanglement_core::{Agent, AgentState, Holly, InMsg, OutEvent, SessionId};
 use tokio::sync::broadcast::{self, error::RecvError};
 
 use super::ladder::{self, Intercept, LadderCtx};
@@ -16,6 +16,7 @@ use super::ladder::{self, Intercept, LadderCtx};
 /// shared per-session agent map this loop is the sole writer of.
 pub(super) async fn run(
     mut sub: broadcast::Receiver<OutEvent>,
+    mut resumes: broadcast::Receiver<InMsg>,
     ctx: &LadderCtx,
     active: &Mutex<HashMap<SessionId, Agent>>,
 ) {
@@ -46,8 +47,27 @@ pub(super) async fn run(
     // and per-root running sub-agent counts. Lives in this single-threaded loop, so the
     // spawn decision below is race-free.
     let mut spawn_guard = crate::subagent::SpawnGuard::new();
+    let mut resumes_open = true;
     loop {
-        match sub.recv().await {
+        // A `Resume` is fanned out before the supervisor replays it, so
+        // its records are here before any `ToolExec` it re-offers: biased,
+        // they are always read first (#1019).
+        let event = tokio::select! {
+            biased;
+            msg = resumes.recv(), if resumes_open => {
+                match msg {
+                    Ok(InMsg::Resume { records, .. }) => ctx.interrupted.learn(&records),
+                    Ok(_) => {}
+                    Err(RecvError::Lagged(n)) => {
+                        tracing::warn!(skipped = n, "tool executor lagged on inbound; a resume may re-run an interrupted script");
+                    }
+                    Err(RecvError::Closed) => resumes_open = false,
+                }
+                continue;
+            }
+            event = sub.recv() => event,
+        };
+        match event {
             Ok(OutEvent::SessionStarted {
                 session,
                 parent,
@@ -145,6 +165,7 @@ pub(super) async fn run(
                 } else {
                     ctx.registry.mark_closed(&session);
                     ctx.attendance.forget_session(&session);
+                    ctx.interrupted.forget_session(&session);
                 }
                 // Drop the closed session's in-memory grants (#174); persisted
                 // "always" grants survive.

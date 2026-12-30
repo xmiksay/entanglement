@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
-/// The largest script file `path` may name.
-const MAX_SCRIPT_BYTES: u64 = 256 * 1024;
+/// The largest script, inline or a file `path` names.
+const MAX_SCRIPT_BYTES: u64 = super::nesting::MAX_SOURCE_BYTES as u64;
 
 /// Where a run's source comes from.
 #[derive(Debug, PartialEq, Eq)]
@@ -45,7 +45,12 @@ pub(super) fn parse(input: &str) -> Result<ScriptInput, String> {
         Some(_) => Err(decline(&format!("`{key}` must be a string"))),
     };
     let source = match (string("script")?, string("path")?) {
-        (Some(script), None) => Source::Inline(script),
+        (Some(script), None) => {
+            // Before the launch card: a source Rune cannot parse safely is
+            // declined, never shown for approval.
+            super::nesting::check(&script).map_err(|e| decline(&format!("`script`: {e}")))?;
+            Source::Inline(script)
+        }
         (None, Some(path)) if path.trim().is_empty() => {
             return Err(decline("`path` must not be empty"));
         }
@@ -162,6 +167,7 @@ fn read_capped(shown: &str, abs: &Path) -> Result<ScriptFile, String> {
     }
     let text =
         String::from_utf8(bytes).map_err(|_| format!("script: {shown} is not UTF-8 text"))?;
+    super::nesting::check(&text).map_err(|e| format!("script: {shown}: {e}"))?;
     Ok(ScriptFile { canon, text })
 }
 
@@ -239,6 +245,18 @@ mod tests {
         assert!(err("{").contains(USAGE));
     }
 
+    /// #1019: an inline source gets the file cap and the nesting bound,
+    /// declined before any card.
+    #[test]
+    fn an_inline_script_past_the_cap_or_too_deep_is_declined() {
+        let long = "1;".repeat(MAX_SCRIPT_BYTES as usize / 2 + 1);
+        let input = serde_json::json!({ "script": long }).to_string();
+        assert!(err(&input).contains("-byte cap"), "the size cap");
+        let deep = format!("{}1{}", "[".repeat(5000), "]".repeat(5000));
+        let input = serde_json::json!({ "script": deep }).to_string();
+        assert!(err(&input).contains("deeper than"), "the nesting bound");
+    }
+
     #[test]
     fn unknown_keys_are_declined_with_the_usage() {
         let e = err(r#"{"path":"x.rn","arguments":{"n":1}}"#);
@@ -270,6 +288,11 @@ mod tests {
         let upper = dir.path().join("UP.RN");
         std::fs::write(&upper, "1").unwrap();
         assert_eq!(read_capped("up", &upper).unwrap().text, "1");
+        let deep = dir.path().join("deep.rn");
+        std::fs::write(&deep, "(".repeat(5000)).unwrap();
+        assert!(read_capped("deep", &deep)
+            .unwrap_err()
+            .contains("deeper than"));
         let bin = dir.path().join("bin.rn");
         std::fs::write(&bin, [0xff, 0xfe]).unwrap();
         assert!(read_capped("bin", &bin).unwrap_err().contains("UTF-8"));

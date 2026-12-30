@@ -279,3 +279,22 @@ async fn a_dropped_waiter_reports_stopped_and_leaves_nothing() {
     let _ = pending.resolve(&s, "k", approve());
     assert!(drained(&mut sub).is_empty());
 }
+
+/// #1019: a background script's card a compaction moved to the successor
+/// (ADR-0238) keeps its map key — only its home moves — so a kill that
+/// drops the waiting script after the move still takes the card, reported
+/// `Stopped` on its new home.
+#[tokio::test]
+async fn a_dropped_waiter_takes_its_card_after_a_move() {
+    let (pending, _holly, mut sub) = announcing();
+    let (p, s) = (SessionId::new("p"), SessionId::new("s"));
+    let rx = pending.register_approval(detached_card(&p, "k"), "edit");
+    let mut wait =
+        Box::pin(pending.await_timed(&p, "k", rx, crate::attendance::Expiry::after(None)));
+    let parked = tokio::time::timeout(Duration::from_millis(20), &mut wait).await;
+    assert!(parked.is_err(), "nothing answered the card");
+    pending.reassign_detached(std::slice::from_ref(&p), &s, |_, _| {});
+    drop(wait);
+    assert_eq!(drained(&mut sub), [resolved("s", "k", "Stopped")]);
+    assert!(pending.lock().waiters.is_empty());
+}

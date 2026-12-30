@@ -12,20 +12,38 @@
 //! command), `stdout`/`stderr` are strings (as the tool bounds them), stdio
 //! piping and `kill` do not exist, and `current_dir` is added.
 
-use rune::runtime::Value;
-use rune::{Any, ContextError, Module};
+use rune::alloc::prelude::{TryClone, TryExtend};
+use rune::alloc::{String as RuneString, Vec as RuneVec};
+use rune::runtime::{Value, VmResult};
+use rune::{vm_try, Any, ContextError, Module};
 
 use super::bridge::Bridge;
 use super::failure::Error;
 use crate::host_ns::ScriptCommand;
 use crate::tools::Streams;
 
-#[derive(Any, Debug, Clone)]
+/// A command being built. Its words are Rune-allocated, under the run's
+/// memory limit: copied out only when it runs, so a command kept (or
+/// `spawn`ed many times) costs the host nothing.
+#[derive(Any, Debug)]
 #[rune(item = ::process)]
 struct Command {
-    program: String,
-    args: Vec<String>,
-    dir: Option<String>,
+    program: RuneString,
+    args: RuneVec<RuneString>,
+    dir: Option<RuneString>,
+}
+
+impl Command {
+    fn try_clone(&self) -> VmResult<Self> {
+        VmResult::Ok(Self {
+            program: vm_try!(self.program.try_clone()),
+            args: vm_try!(self.args.try_clone()),
+            dir: match &self.dir {
+                Some(d) => Some(vm_try!(d.try_clone())),
+                None => None,
+            },
+        })
+    }
 }
 
 /// A spawned command — it runs when waited on.
@@ -72,38 +90,48 @@ pub(super) fn module(
     module.ty::<ExitStatus>()?;
     module.ty::<Output>()?;
     module
-        .function("new", |program: &str| Command {
-            program: program.to_string(),
-            args: Vec::new(),
-            dir: None,
+        .function("new", |program: &str| {
+            VmResult::Ok(Command {
+                program: vm_try!(RuneString::try_from(program)),
+                args: RuneVec::new(),
+                dir: None,
+            })
         })
         .build_associated::<Command>()?;
     module
         .function("arg", |c: &mut Command, arg: &str| {
-            c.args.push(arg.to_string())
+            let arg = vm_try!(RuneString::try_from(arg));
+            vm_try!(c.args.try_push(arg));
+            VmResult::Ok(())
         })
         .build_associated::<Command>()?;
     module
         .function("args", |c: &mut Command, args: Vec<Value>| {
             // All or nothing: a bad word must not leave the earlier ones
             // pushed onto a command the script may still run.
-            let args = args
-                .into_iter()
-                .map(rune::from_value::<String>)
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|_| Error::invalid("process: every argument must be a string"))?;
-            c.args.extend(args);
-            Ok::<(), Error>(())
+            let mut words = RuneVec::new();
+            for arg in args {
+                let Ok(word) = arg.borrow_ref::<RuneString>() else {
+                    let e = Error::invalid("process: every argument must be a string");
+                    return VmResult::Ok(Err(e));
+                };
+                vm_try!(words.try_push(vm_try!(word.try_clone())));
+            }
+            vm_try!(c.args.try_extend(words));
+            VmResult::Ok(Ok::<(), Error>(()))
         })
         .build_associated::<Command>()?;
     module
         .function("current_dir", |c: &mut Command, dir: &str| {
-            c.dir = Some(dir.to_string())
+            c.dir = Some(vm_try!(RuneString::try_from(dir)));
+            VmResult::Ok(())
         })
         .build_associated::<Command>()?;
     module
         .function("spawn", |c: &Command| {
-            Ok::<_, Error>(Child { command: c.clone() })
+            VmResult::Ok(Ok::<_, Error>(Child {
+                command: vm_try!(c.try_clone()),
+            }))
         })
         .build_associated::<Command>()?;
     let run = Runner {
@@ -154,10 +182,10 @@ impl Runner {
     fn output(self, command: Command) -> impl std::future::Future<Output = Result<Output, Error>> {
         let mut input = serde_json::Map::new();
         input.insert(self.shape.command_key.into(), command_line(&command).into());
-        if let Some(dir) = command.dir {
+        if let Some(dir) = &command.dir {
             match self.shape.workdir_key {
                 Some(key) => {
-                    input.insert(key.into(), dir.into());
+                    input.insert(key.into(), dir.as_str().into());
                 }
                 None => {
                     let err = Err(Error::invalid(
@@ -167,15 +195,11 @@ impl Runner {
                 }
             }
         }
+        let input = self.bridge.queue(serde_json::Value::Object(input));
         futures_boxed(async move {
             let ran = self
                 .bridge
-                .run(
-                    &self.tool,
-                    None,
-                    serde_json::Value::Object(input),
-                    self.shape.budget_key,
-                )
+                .run(&self.tool, None, input?, self.shape.budget_key)
                 .await?;
             // The streams apart when the tool reports them; else its one
             // text is all `stdout`.
@@ -225,7 +249,7 @@ fn command_line(command: &Command) -> String {
         quote(&command.program)
     };
     std::iter::once(program)
-        .chain(command.args.iter().map(|w| quote(w)))
+        .chain(command.args.iter().map(|w| quote(w.as_str())))
         .collect::<Vec<_>>()
         .join(" ")
 }
@@ -258,18 +282,21 @@ mod tests {
         assert!(!success(true, Some(0)));
     }
 
+    fn command(program: &str, args: &[&str]) -> Command {
+        let mut words = RuneVec::new();
+        for a in args {
+            words.try_push(RuneString::try_from(*a).unwrap()).unwrap();
+        }
+        Command {
+            program: RuneString::try_from(program).unwrap(),
+            args: words,
+            dir: None,
+        }
+    }
+
     #[test]
     fn words_are_quoted_only_when_they_need_it() {
-        let c = Command {
-            program: "git".into(),
-            args: vec![
-                "log".into(),
-                "--format=%h %s".into(),
-                "it's".into(),
-                String::new(),
-            ],
-            dir: None,
-        };
+        let c = command("git", &["log", "--format=%h %s", "it's", ""]);
         assert_eq!(command_line(&c), r#"git log '--format=%h %s' 'it'\''s' ''"#);
     }
 
@@ -278,11 +305,7 @@ mod tests {
     /// `=` needs no quote).
     #[test]
     fn a_program_word_with_an_equals_sign_is_quoted() {
-        let c = Command {
-            program: "FOO=x".into(),
-            args: vec!["rm".into(), "--opt=1".into()],
-            dir: None,
-        };
+        let c = command("FOO=x", &["rm", "--opt=1"]);
         assert_eq!(command_line(&c), "'FOO=x' rm --opt=1");
     }
 }

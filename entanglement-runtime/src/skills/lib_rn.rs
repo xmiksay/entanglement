@@ -63,6 +63,8 @@ pub fn namespace(skill: &str) -> String {
 
 /// Check `source` as a lib for `skill`. `Err` names why it was refused.
 pub fn compile(skill: &str, source: &str) -> Result<SkillLib, String> {
+    // Before the parser: a lib Rune cannot parse safely never reaches it.
+    crate::script::nesting::check(source)?;
     let file = rune::parse::parse_all::<ast::File>(source, SourceId::empty(), false)
         .map_err(|e| format!("does not parse: {e}"))?;
     let ns = namespace(skill);
@@ -193,5 +195,19 @@ mod tests {
     #[test]
     fn a_syntax_error_is_reported_not_panicked() {
         assert!(compile("x", "fn broken( {").is_err());
+    }
+
+    /// #1019: a lib too deep for Rune's recursive parser, or too long, is
+    /// refused before it is parsed.
+    #[test]
+    fn a_deeply_nested_or_oversized_lib_is_refused_before_parsing() {
+        let deep = format!(
+            "pub fn f() {{ {}1{} }}",
+            "[".repeat(100_000),
+            "]".repeat(100_000)
+        );
+        assert!(compile("x", &deep).unwrap_err().contains("deeper than"));
+        let long = format!("pub fn f() {{ 1 }}\n{}", "// pad\n".repeat(50_000));
+        assert!(compile("x", &long).unwrap_err().contains("-byte cap"));
     }
 }

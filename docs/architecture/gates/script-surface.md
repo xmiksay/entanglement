@@ -45,9 +45,12 @@ rendered to text inside the VM future. A script is **one file**: no
 every load), no `use` of crates, no `eval`. A binding future the script
 drops after its first poll (a `select` arm that lost) has queued its call;
 the server skips a call nobody waits on, so it never runs. A binding's
-`budget_key` is filled when the call is **served**, from the clock's
-remaining time then — a future awaited late cannot carry a budget the
-clock has since spent.
+`budget_key` is filled as the call **runs**, after its grading
+(`ScriptCall::with_budget` in the dispatcher's execute step), from the
+clock's remaining time then — a future awaited late cannot carry a budget
+the clock has since spent, and the grading, the card and the run's
+approval cache see the input as the script made it (an approved call
+repeated after the clock ticked is not asked again).
 
 **Errors are values.** Every binding is an `async` function the script
 `.await`s; it resolves to `Ok(value)` or `Err(e)`, where `e` is a
@@ -62,10 +65,11 @@ an `Err` ends the script with `script error: <message>`. The codes:
 | `invalid` | bad arguments (a wrong type, input the tool's schema declines), a tool this run cannot reach, a request builder misuse, a response that is not the JSON asked for |
 | `timeout` | cut at the script's time budget (300 ms before it) mid-call — it may or may not have taken effect |
 | `tool_error` | the tool ran and reported an error — an `http` non-2xx status among them |
+| `too_large` | the arguments are past the host-copy cap (below), or the calls made and not yet awaited already hold too much input |
 
-No `busy` or `too_large` code exists: calls are serialized, so none is
-ever busy, and the `http` tool cuts an oversized body with a note
-(ADR-0268 §4) rather than failing. A **run limit** — instruction budget,
+No `busy` code exists: calls are serialized, so none is ever busy; the
+`http` tool cuts an oversized response body with a note (ADR-0268 §4)
+rather than failing. A **run limit** — instruction budget,
 memory, wall clock — or a `Stop`/`kill` is no `Err`: it ends the run and no
 script code runs after it. There is no `try`/`catch`; `panic!` is
 uncatchable. A compile error carries Rune's rendered diagnostics with
@@ -81,11 +85,23 @@ or background (`poll`); Rune's stdio is not installed and `dbg` is not
 provided. A print channel is #1042.
 
 **Value walks are bounded** (`script::value`). Every host-side walk of a
-script value — the result line, a binding's arguments, an `http` JSON body,
+script value — the result line, a binding's arguments, an `http` body,
 `json`/`toml`/`yaml` `to_*` — first proves it acyclic, at most 128 levels
-deep and at most 2^20 nodes (a shared value counted each time it appears);
-otherwise it is an `Err` (`is cyclic`, `is nested deeper than 128 levels`,
-`has more than … elements`), never an unguarded recursion. Rune's own
+deep, at most 2^20 nodes and at most 64 MiB of string/bytes data (object
+keys included), a shared value counted each time it appears — a 1 MiB
+string in `[v, v]` nested 7 deep is 128 MiB once copied out, though it
+costs the run 1 MiB; otherwise it is an `Err` (`is cyclic`, `is nested
+deeper than 128 levels`, `is too large`; `too_large` from a binding),
+never an unguarded recursion or an unbounded host copy.
+**Host copies are bounded** (`script::bridge::Queued`): a binding copies
+its arguments into host JSON when the script calls it (VM values never
+leave the run's task), and every copy held by a call made but not yet
+served counts against one 64 MiB cap per run — a call past it resolves
+`Err(too_large)` — so a loop of un-awaited `fs::write(p, s)` futures
+cannot make thousands of host copies of `s`. A native value a script
+keeps (an `http` request builder, a `process::Command`) holds its words
+and body as Rune-allocated script values, under the memory limit, and
+copies them out only at `send()`/`output()`. Rune's own
 `{:?}` formatting, `==`, ordering and hashing of a cyclic value still
 recurse without bound inside the VM (upstream Rune 0.14) and abort the
 process; and a cyclic value is reference-counted, so it outlives its run
@@ -106,13 +122,30 @@ rejects an attribute on any statement, prefix or not).
 | instruction budget | 10 000 000 | `script_limits(ScriptLimits { instructions, .. })` on `ToolExecutorBuilder` or `EngineBuilder` | `script exceeded its instruction budget (N instructions)` |
 | memory (heap a run's values hold at once) | 64 MiB | `script_limits(ScriptLimits { memory, .. })` | `script exceeded its memory limit (N bytes)` |
 | wall clock (`timeout`) | 5 s, max 30; `background: true` 120 s, max 600 | the call's `timeout` | `script exceeded the Ns time limit` |
+| host copy of a value (arguments, `to_string`, a body, the result) | 64 MiB of text, 2^20 nodes, 128 deep | fixed (`script::value::MAX_*`) | `Err(too_large)` / `is too large` |
+| input held by calls not yet awaited | 64 MiB | fixed | `Err(too_large)` |
+| source size (inline `script`, a `path` file, a `lib.rn`) | 256 KiB | fixed (`script::nesting::MAX_SOURCE_BYTES`) | declined before the launch card / lib refused |
+| source depth (open brackets plus operators chained in one expression) | 128 | fixed (`script::nesting::MAX_DEPTH`) | declined before the launch card / lib refused |
 | background kill (`poll` `kill`) | — | the model | `script error: script stopped` |
 
 `ScriptLimits` is a plain struct of `usize`s (`Default` = the values above);
 no Rune type is in the public API
 ([ADR-0269](../../adr/0269-rune-script-engine.md) §10). There are no
-per-value caps (string/array/map). The budget is Rune's `runtime::budget`,
-the memory limit its `alloc::limit`, both wrapped around the VM future.
+per-value caps (string/array/map) inside a run. The budget is Rune's
+`runtime::budget`, the memory limit its `alloc::limit`, both wrapped around
+the VM future.
+
+**The source is bounded before Rune parses it** (`script::nesting`):
+Rune 0.14's parser and compiler recurse on the host's stack once per
+bracket and once per operator of a chain (`1 + 1 + …`, `!!…x`, `a.b.c…`,
+`a[0][0]…`, `a = b = …`), and a few hundred levels overflow a 2 MiB
+thread — an abort, not an error. A cheap lexical scan of every source a run
+compiles (an inline `script`, a `path` file, each skill's `lib.rn` at load,
+and the run's assembled source) refuses one over 256 KiB or deeper than
+128 levels: the open brackets plus, per bracket, the operators its current
+expression has chained (a `;`/`,` ends the chain, a `{…}` block ends a
+statement unless an operator follows; literals and comments do not count).
+Rune overflows between 400 and 600 such levels in a debug build.
 
 **The clock pauses on a park** (`script::clock::RunClock`). While a nested
 call's approval card waits (`Dispatcher::park` for a `Via::Script` call),
@@ -141,8 +174,28 @@ wait (`PendingDecisions::await_timed`) holds a drop guard that takes the
 card from the pending registry and emits `ApprovalResolved { Stopped }`
 when the waiting future is dropped — a `kill`, an aborted run — so no card
 is left with no end. A hibernate unwinds the turn's cards the same way
-(`Stopped`, ADR-0232) and drops the foreground run; the parked `script`
-call is re-offered on resume (at-least-once, like any parked `ToolExec`).
+(`Stopped`, ADR-0232) and drops the foreground run.
+
+**An interrupted run is answered, not re-run** (`script::interrupted`). A
+hibernate or a process restart leaves the foreground `script` call
+pending, and a resume re-offers it — running it from the start would
+repeat every side effect it already had. The executor answers such a
+re-offer with an error result instead (`script error: the script was
+interrupted … not run again; side effects from before the interruption …
+may already have happened`), so the log ends the call like any other and
+replay matches. It knows a call was started two ways: a foreground run
+dropped while its session is not live (a hibernate) is marked in process;
+and on every `InMsg::Resume` (read off the inbound fan-out, biased ahead of
+the outbox, before core re-offers anything) it scans the replayed records
+for a pending `script` call with a nested card (`{id}:script:{tool}`)
+logged after it — a restart — and ends any such card the log left without
+an `ApprovalResolved` (`Stopped`). A call cut before any nested card (on
+its launch card, or in an allowed call when the process died) leaves no
+mark and is re-offered as any parked `ToolExec` is. A session an embedder
+revives through a lazy `SessionLoader` (`UnknownSession::Resume`) replays
+no `Resume` the executor sees: after a hibernate in the same process the
+in-process mark still answers it, but after a restart nothing does and the
+call re-runs (the restart gap; `skutter` always resumes explicitly).
 One exception keeps undo whole (ADR-0212): a `script_unbounded` tool that
 is no `Exec` command — a file write — runs on a task of its own once
 graded (`Dispatcher::run_shielded`, the call's `ToolExec` scope carried

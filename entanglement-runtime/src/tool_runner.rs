@@ -178,6 +178,9 @@ fn spawn_executor(b: ToolExecutorBuilder) -> tokio::task::JoinHandle<()> {
     // returns, so a `Stop` the caller sends right after spawning can't race
     // ahead of the router's subscription.
     let inbound = holly.subscribe_inbound();
+    // The lifecycle loop's own view of the inbound fan-out, for `Resume`:
+    // subscribed here for the same reason.
+    let resumes = holly.subscribe_inbound();
     tokio::spawn(async move {
         // Background tasks this executor spawns that must not outlive it (#545):
         // the file-change listener and the decision router below each hold
@@ -278,11 +281,12 @@ fn spawn_executor(b: ToolExecutorBuilder) -> tokio::task::JoinHandle<()> {
             trust: Arc::new(crate::script_trust::Trust::new(script_trusted, &skill_dirs)),
             host_namespaces,
             script_limits,
+            interrupted: crate::script::Interrupted::default(),
             request_mode,
             mode_ladder: mode_ladder.into(),
         };
         background::spawn_file_change_listener(&mut background, &ctx);
         background::spawn_decision_router(&mut background, inbound, &ctx);
-        lifecycle::run(sub, &ctx, &active).await;
+        lifecycle::run(sub, resumes, &ctx, &active).await;
     })
 }

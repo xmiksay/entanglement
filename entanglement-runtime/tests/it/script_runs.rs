@@ -282,7 +282,7 @@ async fn the_clock_is_paused_while_a_card_waits() {
 /// Bound at `rec::go()` with a `timeout` budget key: records the budget it
 /// was handed.
 #[derive(Default, Clone)]
-struct Rec(Arc<std::sync::Mutex<Vec<u64>>>);
+pub(crate) struct Rec(pub(crate) Arc<std::sync::Mutex<Vec<u64>>>);
 
 #[async_trait]
 impl Tool for Rec {

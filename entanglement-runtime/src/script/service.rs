@@ -7,7 +7,6 @@
 //! session's mode (ADR-0243).
 
 use std::path::PathBuf;
-use std::time::Duration;
 
 use crate::tool_runner::{Call, Declined, Dispatcher, Outcome, ScriptCall, Via};
 
@@ -28,20 +27,14 @@ pub(super) struct Service<'a> {
 impl Service<'_> {
     /// Serve `call`. `false` when a `Stop` unwound its approval park: the
     /// run is over, and no reply is owed to anyone.
-    pub(super) async fn serve(&mut self, call: BindingCall) -> bool {
+    pub(super) async fn serve(&mut self, mut call: BindingCall) -> bool {
         // Its future was dropped after it queued the call: nobody waits on
         // the outcome, so the call never runs.
         if call.reply.is_closed() {
             return true;
         }
         let d = &mut *self.dispatcher;
-        let mut input = call.input;
-        if let (Some(key), serde_json::Value::Object(obj)) = (call.budget_key, &mut input) {
-            // Whole seconds, at least one: a self-bounded call (a shell
-            // `timeout`) ends within what is left of the run now.
-            let left = self.script.clock.remaining().max(Duration::from_secs(1));
-            obj.insert(key.into(), left.as_secs().into());
-        }
+        let input = std::mem::take(&mut call.input.json);
         let input = input.to_string();
         let input = self
             .workdir
@@ -63,6 +56,7 @@ impl Service<'_> {
             input,
             envelope: None,
             script_path: call.path,
+            budget_key: call.budget_key,
         };
         let run = d.run(nested, Via::Script(self.script));
         let outcome = if self.adopted {

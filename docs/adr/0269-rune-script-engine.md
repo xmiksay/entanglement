@@ -41,7 +41,8 @@ only cares that "a script" is running.
 3. **Async bindings, one call in flight.** Every binding is an async
    function the script `.await`s and resolves to `Ok(value)` / `Err(e)`,
    `e` a `script::Error` with a structured `e.code` — `denied`,
-   `rejected`, `invalid`, `timeout`, `tool_error` — and `e.message`. A run
+   `rejected`, `invalid`, `timeout`, `tool_error`, `too_large` — and
+   `e.message`. A run
    limit (instruction budget, memory, wall clock) and `Stop` are not such
    values: they end the run, uncatchable. The VM is one future on
    the executor's task; its binding calls are served one at a time between
@@ -65,10 +66,24 @@ only cares that "a script" is running.
    ([ADR-0212](archive/0212-undo-rewind-via-per-write-file-backups.md)): a
    graded file write (`Tool::script_unbounded`, not `Exec`) runs on its own
    task, so the run ends at once but the write finishes and records.
+   A hibernate or a process restart is no `Stop`: the turn stays parked on
+   the `script` call, and re-running it on resume would repeat its side
+   effects, so the executor answers that re-offer with an error result
+   instead — a run it saw dropped by a hibernate, or one the replayed log
+   shows started (a nested card logged after the call). Its card ends
+   `Stopped`. No wire change: the answer is an ordinary `ToolResult`.
 6. **The sandbox is a budget and a memory limit per run.** An instruction
    budget (default 10M) and a heap limit (default 64 MiB), both set by the
    embedder (`script_limits(ScriptLimits { instructions, memory })` on the
-   executor or engine builder). The per-value caps are gone.
+   executor or engine builder). The per-value caps are gone. What the
+   limit cannot see is bounded on its own: a host copy of a script value
+   (a binding's arguments, a `to_string`, a body, the result) holds at most
+   64 MiB of text — a shared value counted each time it is reached — and
+   the copies held by calls not yet awaited share one 64 MiB cap
+   (`too_large`); a source (inline, a file, a `lib.rn`) is at most 256 KiB
+   and 128 levels deep (brackets plus chained operators), checked before
+   Rune's recursive parser sees it, since an overflow there aborts the
+   process.
 7. **The library modules.** Rune's std (no stdio — `print`/`println`
    output is discarded), the IO-free `rune-modules` without restriction
    (`time`, `rand`, `base64`) and our own `json`, `toml` and `yaml` in the
@@ -100,7 +115,8 @@ only cares that "a script" is running.
     background (`poll`); a print channel is separate work (#1042).
 12. **`http` grades by method.** A `GET`/`HEAD` call is graded as a read,
     any other method as a write (`Tool::call_grading`), so a read-only mode
-    lets a script fetch and not post.
+    lets a script fetch and not post — and a `GET`/`HEAD` carries no body
+    (`invalid`), so no data leaves under a read's grade.
 13. **0.8 logs naming `rhai` are not resumable.** There is no serde alias
     for the `rhai` tool or `ApprovalKind::Rhai`: a 0.8 session log holding
     either cannot be resumed in 0.9. The migration note says so.

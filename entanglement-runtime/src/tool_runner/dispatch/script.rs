@@ -79,6 +79,18 @@ impl ScriptCall {
         }
     }
 
+    /// `input` with `key` set to the whole seconds left of the run, at
+    /// least one: a self-bounded call (a shell `timeout`) ends within what
+    /// is left of the run now. An input that is no object stays as it is.
+    pub(super) fn with_budget(&self, input: &str, key: &str) -> String {
+        let Ok(serde_json::Value::Object(mut obj)) = serde_json::from_str(input) else {
+            return input.to_string();
+        };
+        let left = self.clock.remaining().max(Duration::from_secs(1));
+        obj.insert(key.into(), left.as_secs().into());
+        serde_json::Value::Object(obj).to_string()
+    }
+
     pub(super) fn approve(&self, tool: &str, input: &str) {
         if let Ok(mut set) = self.approved.lock() {
             set.insert(cache_key(tool, input));
@@ -242,6 +254,18 @@ mod tests {
         assert!(sc.was_approved("edit", r#"{"path":"a"}"#));
         assert!(!sc.was_approved("edit", r#"{"path":"b"}"#));
         assert!(!sc.was_approved("write", r#"{"path":"a"}"#));
+    }
+
+    #[tokio::test]
+    async fn the_budget_is_filled_with_whole_seconds_left() {
+        let sc = ScriptCall::new(false, Posture::AskPerCommand, clock(5));
+        let filled: serde_json::Value =
+            serde_json::from_str(&sc.with_budget(r#"{"command":"ls"}"#, "timeout")).unwrap();
+        assert_eq!(filled["command"], "ls");
+        assert!(filled["timeout"]
+            .as_u64()
+            .is_some_and(|t| (1..=5).contains(&t)));
+        assert_eq!(sc.with_budget("[1]", "timeout"), "[1]");
     }
 
     #[test]

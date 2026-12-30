@@ -108,6 +108,7 @@ pub(super) async fn script(
         scripts: ctx.scripts.clone(),
         host_namespaces: host_ns,
         limits: ctx.script_limits,
+        interrupted: ctx.interrupted.clone(),
     };
     // A `background: true` script (#637, ADR-0185) survives a session `Stop`
     // like a background `bash` job: never registered with the canceller;
@@ -147,6 +148,7 @@ pub(super) async fn permission(
         input,
         envelope,
         script_path: None,
+        budget_key: None,
     };
     // Registered so a `Stop` aborts the task mid-execution: dropping the
     // future drops an exec tool's child and fires its process-group SIGKILL

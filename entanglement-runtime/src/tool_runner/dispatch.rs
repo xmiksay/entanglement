@@ -99,6 +99,11 @@ pub(crate) struct Call {
     /// The `mcp::<server>::<tool>` path a script called this by — what its
     /// arg-validate decline shows; `None` for every other call.
     pub script_path: Option<String>,
+    /// A script binding's input key for the run's remaining seconds
+    /// ([`crate::host_ns::ScriptBinding::budget_key`]): filled only as the
+    /// call runs, so its grading, card and approval cache see the input as
+    /// the script made it — not a number that changes as the clock ticks.
+    pub budget_key: Option<&'static str>,
 }
 
 /// Who issued a call: the model (owed a `ToolResult`) or a running script.

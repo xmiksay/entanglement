@@ -6,10 +6,13 @@
 
 Input `{script | path, args?, timeout?, background?}` (`script::input`/
 `script::gate`): `script` XOR `path`, the field types and unknown keys are
-validated before the launch. `path` names a `.rn` script file — relative
+validated before the launch. An inline `script` is held to the same
+bounds as a file — 256 KiB, nesting depth 128 (`script::nesting`, see
+[script surface §limits](script-surface.md#limits)) — and declined before
+any card. `path` names a `.rn` script file — relative
 paths are rewritten onto the session workdir first (ADR-0224) — that the
-runtime reads off the async runtime (256 KiB cap on the bytes read)
-*before* the card, shows on the launch card (headed `// path: "<quoted>"`/
+runtime reads off the async runtime (256 KiB cap on the bytes read, the
+same depth check on the text) *before* the card, shows on the launch card (headed `// path: "<quoted>"`/
 `// args:`) and runs verbatim; the model never reads it. An inline script's
 card opens with the runtime's own `// inline script` line instead, so
 script text can never pass itself off as a path card. A head tells the two

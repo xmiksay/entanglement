@@ -1,10 +1,11 @@
 //! The detached `script` path (#637, ADR-0185): `background: true` registers
 //! an `x-` handle in the shared [`ScriptRegistry`], replies immediately, and
 //! runs the engine exactly as the blocking path does — same sandbox, same
-//! bindings, same permission grading — with two differences: `print` output
-//! streams into the registry entry instead of buffering for the reply, and
-//! session-state transitions are suppressed (`detached`), since there is no
-//! live turn for them to describe.
+//! bindings, same permission grading — with two differences: its outcome
+//! (the value or the error, never what it printed) lands in the registry
+//! entry a `poll` reads instead of a reply, and session-state transitions
+//! are suppressed (`detached`), since there is no live turn for them to
+//! describe.
 //!
 //! A session `Stop` does not reach a background script (the executor skips
 //! the canceller registration — [`super::is_background`]); its kill is the
@@ -23,8 +24,8 @@ use super::engine::{run_engine, Ended, RunSpec};
 use super::output::result_line;
 use super::Launch;
 
-/// Register, reply with the handle, then run the script to completion with
-/// output streaming into the registry. Runs on the executor-spawned task the
+/// Register, reply with the handle, then run the script to completion,
+/// its outcome recorded in the registry. Runs on the executor-spawned task the
 /// blocking path would have used — the task simply outlives its `ToolResult`.
 /// `label` names the run in the pending-operations listing; `run` is
 /// already `detached`.
@@ -70,8 +71,7 @@ pub(super) async fn run_background(
     .await;
 
     // Prints never reach the result, a poll's included (#1019).
-    let on_print = super::context::discard_prints();
-    let ended = run_engine(&mut dispatcher, &launch, &request_id, run, on_print).await;
+    let ended = run_engine(&mut dispatcher, &launch, &request_id, run).await;
     // Unlike the blocking path, a stopped run still records a terminal
     // state: nothing else ever resolves this handle, so a poll of a killed
     // script must see *something* final rather than `running` forever.

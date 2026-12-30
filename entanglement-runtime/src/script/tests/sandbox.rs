@@ -54,15 +54,13 @@ async fn args_are_bound_and_a_fresh_copy() {
     assert_eq!(ran.result.unwrap(), r#"[4,["a",null]]"#);
 }
 
+/// #1019: `print`/`println` exist and go nowhere — the result is the value.
 #[tokio::test]
-async fn print_and_println_are_captured() {
-    let ran = Harness::default()
-        .run(
-            r#"print("a"); println("b"); println!("c {}", 1); 0"#,
-            |_, _| Ok(String::new()),
-        )
-        .await;
-    assert_eq!(ran.prints, "ab\nc 1\n");
+async fn print_and_println_are_discarded() {
+    let out = bare(r#"print("a"); println("b"); println!("c {}", 1); 0"#)
+        .await
+        .unwrap();
+    assert_eq!(out, "0");
 }
 
 /// #1019: the instruction budget ends a runaway loop.
@@ -80,7 +78,10 @@ async fn the_instruction_budget_ends_a_runaway_loop() {
         .await
         .result
         .unwrap_err();
-    assert!(err.contains("limited"), "{err}");
+    assert_eq!(
+        err,
+        "script exceeded its instruction budget (100000 instructions)"
+    );
 }
 
 /// #1019: the memory limit ends a run that keeps growing a value.
@@ -101,7 +102,7 @@ async fn the_memory_limit_ends_a_growing_value() {
         .await
         .result
         .unwrap_err();
-    assert!(err.contains("allocate"), "{err}");
+    assert_eq!(err, "script exceeded its memory limit (1048576 bytes)");
 }
 
 #[tokio::test]
@@ -203,4 +204,19 @@ async fn cyclic_and_deep_values_are_refused() {
     assert!(ran.calls.is_empty(), "the cyclic call was sent");
     let err = ran.result.unwrap_err();
     assert!(err.contains("is cyclic"), "{err}");
+}
+
+/// #1019: a source at the nesting bound compiles and runs on an ordinary
+/// stack; a deeper one — which would overflow the host's stack in Rune's
+/// recursive parser — is refused before Rune sees it.
+#[tokio::test]
+async fn nesting_is_bounded_before_parsing() {
+    let n = crate::script::nesting::MAX_DEPTH;
+    let ok = format!("{}1{}", "[".repeat(n), "]".repeat(n));
+    assert!(bare(&ok).await.is_ok());
+    let ok = format!("{}1{}", "(".repeat(n), ")".repeat(n));
+    assert_eq!(bare(&ok).await.unwrap(), "1");
+    let deep = format!("{}1{}", "[".repeat(100_000), "]".repeat(100_000));
+    let err = bare(&deep).await.unwrap_err();
+    assert!(err.contains("deeper than"), "{err}");
 }

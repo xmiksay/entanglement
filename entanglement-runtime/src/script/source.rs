@@ -25,6 +25,9 @@ pub(super) fn compile(ctx: &Context, script: &str, skills: &str) -> Result<Compi
     // script's line 1 (only its columns shift by the prefix). Rune's script
     // mode takes no `//!` inner docs anywhere in a body, prefix or not.
     let text = format!("let args = {ARGS_FN}(); {script}\n{skills}");
+    // Every part was checked as it came in; this bounds the whole, so no
+    // path reaches Rune's recursive parser with a source it overflows on.
+    super::nesting::check_run(&text)?;
     let mut sources = Sources::new();
     let source = Source::new("script", text).map_err(|e| e.to_string())?;
     sources.insert(source).map_err(|e| e.to_string())?;

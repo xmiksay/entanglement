@@ -37,7 +37,12 @@ allows reads only, `http(* https://api.github.com/*)` every method. A
 mode's class rules see each call by its method (`HttpTool::call_grading`,
 #1019): `GET`/`HEAD` as a **read**, every other method as a **write** — so
 a read-only mode (`allow: [read]`) lets a script fetch but denies a `POST`
-(`e.code == "denied"`); a rule on `exec` no longer reaches `http`. The
+(`e.code == "denied"`); a rule on `exec` no longer reaches `http`. A
+`GET`/`HEAD` therefore takes **no body**: one set on the builder makes
+`send()` an `Err` with code `invalid`, and the `http` tool itself refuses
+such an input — data never leaves under a read's grade. The builder keeps
+its url, headers and body as script values (under the run's memory limit)
+and copies them into the tool input only at `send()`. The
 `with_hop_check` and `with_max_bytes` semantics (ADR-0268) are unchanged. It rides
 `web_fetch`'s SSRF-guarded client (`WebFetcher::request`); every redirect
 hop is graded as a fresh `http` call (ADR-0225's `check_hop`), `Ask` stops

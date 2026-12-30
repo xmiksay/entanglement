@@ -215,8 +215,10 @@ doc, never here**:
   the library binds no file or process function — a registered tool
   declares its own at module paths (`Tool::script_bindings`/`script_command`;
   `skutter`'s `fs::`/`host::` tools, #933); bounded by an instruction budget
-  + memory limit (`ScriptLimits`) and a wall clock paused while a card
-  waits; `Stop` drops the run; inline `script` or a `.rn` file `path`; the
+  + memory limit (`ScriptLimits`), fixed host-copy and source
+  size/depth caps, and a wall clock paused while a card waits; `Stop` drops
+  the run, a hibernate/restart answers the started call with an error on
+  resume instead of re-running it; inline `script` or a `.rn` file `path`; the
   launch is graded like any tool on its `path` (Allow → Ask per command,
   Ask → one Run all / Ask per command / Reject card); a `script.trusted`
   folder's script runs force-allowed with no card; no module loading or

@@ -26,6 +26,9 @@ pub(crate) enum Code {
     /// The tool ran and reported an error (an `http` non-2xx status
     /// among them).
     ToolError,
+    /// The arguments are too big to hand to the host: a value over the
+    /// copy cap, or too much input held by calls not yet awaited.
+    TooLarge,
 }
 
 impl Code {
@@ -36,6 +39,7 @@ impl Code {
             Code::Invalid => "invalid",
             Code::Timeout => "timeout",
             Code::ToolError => "tool_error",
+            Code::TooLarge => "too_large",
         }
     }
 }
@@ -64,6 +68,21 @@ impl Error {
 
     pub(crate) fn message(&self) -> &str {
         &self.message
+    }
+
+    #[cfg(test)]
+    pub(crate) fn code(&self) -> Code {
+        [
+            Code::Denied,
+            Code::Rejected,
+            Code::Invalid,
+            Code::Timeout,
+            Code::ToolError,
+            Code::TooLarge,
+        ]
+        .into_iter()
+        .find(|c| c.as_str() == self.code)
+        .expect("a known code")
     }
 
     #[rune::function(protocol = DISPLAY_FMT)]

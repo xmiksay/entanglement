@@ -64,7 +64,7 @@ mod input;
 mod mcp_launch;
 // The per-run `mcp::…`/host namespaces and the `skill::…` source.
 mod namespaces;
-// Print + return-value composition into the tool output.
+// Return-value/error composition into the tool output.
 mod output;
 // The `process` module over a host's command tool.
 mod process_module;
@@ -80,8 +80,13 @@ mod value;
 mod failure;
 // The `json`, `toml` and `yaml` modules.
 mod formats;
+// A source's size and nesting, checked before Rune parses it.
+pub(crate) mod nesting;
+// Foreground runs a hibernate or restart cut off.
+mod interrupted;
 
 pub(crate) use clock::RunClock;
+pub(crate) use interrupted::Interrupted;
 pub use spec::script_spec;
 
 use gate::Verdict;
@@ -150,6 +155,8 @@ pub(crate) struct Launch {
     /// backing tool, function entries)`.
     pub host_namespaces: Vec<(String, String, Vec<crate::host_ns::HostFn>)>,
     pub limits: ScriptLimits,
+    /// Calls a hibernate or restart cut off, answered instead of run.
+    pub interrupted: Interrupted,
 }
 
 /// Orchestrate one `script` call: validate the input, gate the launch
@@ -164,6 +171,13 @@ pub(crate) async fn run_script(
 ) {
     let holly = dispatcher.holly.clone();
     let session = dispatcher.session.clone();
+    // A re-offer of a run a hibernate or restart cut off: it may have had
+    // side effects, so it is answered, never run from the start again.
+    if launch.interrupted.take(&holly, &session, &request_id) {
+        let text = interrupted::INTERRUPTED.to_string();
+        seam::reply(&holly, session, request_id, text, true).await;
+        return;
+    }
     let parsed = match input::parse(&input) {
         Ok(p) => p,
         Err(out) => {
@@ -213,11 +227,14 @@ pub(crate) async fn run_script(
     }
     // A run has two outcomes, its value or its error: `print` output never
     // reaches the result (#1019; a print channel is #1042).
-    let on_print = context::discard_prints();
-    let ended = engine::run_engine(&mut dispatcher, &launch, &request_id, run, on_print).await;
+    let ended = engine::run_engine(&mut dispatcher, &launch, &request_id, run).await;
     // A `Stop` unwound a nested approval: the turn is being cancelled, so no
-    // reply is owed.
+    // reply is owed. A hibernate unwinds it the same way, but leaves the
+    // call pending for a resume to re-offer: marked, it is answered then.
     if matches!(ended, engine::Ended::Stopped) {
+        if !holly.is_live(&session) {
+            launch.interrupted.mark(&session, &request_id);
+        }
         return;
     }
     let (output, is_error) = format_output(ended, &dispatcher.tools);
@@ -238,7 +255,7 @@ pub(crate) fn eval_with_modules_for_test(
     source: &str,
     modules: &[rune::Module],
 ) -> Result<serde_json::Value, String> {
-    let mut ctx = context::base(Arc::new(|_: &str| {})).map_err(|e| e.to_string())?;
+    let mut ctx = context::base().map_err(|e| e.to_string())?;
     for module in modules {
         ctx.install(module).map_err(|e| e.to_string())?;
     }
@@ -251,7 +268,7 @@ pub(crate) fn eval_with_modules_for_test(
         .complete()
         .into_result()
         .map_err(|e| e.to_string())?;
-    value::to_json(&value)
+    value::to_json(&value).map_err(String::from)
 }
 
 #[cfg(test)]

@@ -19,7 +19,8 @@ use crate::tool_runner::{Dispatcher, Posture, ScriptCall};
 
 use super::activity::NestedCalls;
 use super::bridge::Bridge;
-use super::context::{self, Capabilities, PrintSink};
+use super::context::{self, Capabilities};
+use super::namespaces::McpView;
 use super::service::Service;
 use super::source::Compiled;
 use super::{mcp_launch, namespaces, source, value, Launch, RunClock, ScriptLimits};
@@ -59,7 +60,6 @@ pub(super) async fn run_engine(
     launch: &Launch,
     request_id: &str,
     spec: RunSpec,
-    on_print: PrintSink,
 ) -> Ended {
     let RunSpec {
         script,
@@ -99,58 +99,10 @@ pub(super) async fn run_engine(
         mcp: &mcp,
         host: &host,
     };
-    let ctx = match context::build(on_print, args, &caps) {
-        Ok(ctx) => ctx,
-        Err(e) => return error(format!("the script context failed to build: {e}")),
-    };
-    drop(caps);
-    let compiled = match source::compile(
-        &ctx,
-        &script,
-        &namespaces::skill_source(&skills, &refs.skills),
-    ) {
-        Ok(c) => c,
-        Err(e) => {
-            let names = unknown_name(&e);
-            return Ended::Error {
-                text: mcp_launch::explain_missing(e, &mcp),
-                names,
-            };
-        }
-    };
-    let runtime = match ctx.runtime() {
-        Ok(r) => Arc::new(r),
-        Err(e) => return error(format!("the script runtime failed to build: {e}")),
-    };
-    let vm = Vm::new(runtime.clone(), compiled.unit.clone());
-    let execution = match vm.send_execute(Hash::EMPTY, ()) {
-        Ok(e) => e,
-        Err(e) => return error(e.to_string()),
-    };
-    let limits = launch.limits;
-    // Whether the budget ran dry is read inside its own scope: Rune keeps
-    // its error kinds crate-private, so this is how the run tells a budget
-    // trip from any other error without matching message text.
-    let vm_run = limit::with(
-        limits.memory,
-        budget::with(limits.instructions, async move {
-            let result = execution.async_complete().await;
-            (result, !budget::acquire().take())
-        }),
-    );
-    // The value is rendered as the VM future ends: a script value is not
-    // `Send`, so it must never live across this task's next await.
-    let Compiled { unit, sources } = compiled;
-    let vm_run = async move {
-        let (result, exhausted) = vm_run.await;
-        finish(
-            result.into_result(),
-            exhausted,
-            &runtime,
-            &unit,
-            &sources,
-            limits,
-        )
+    let skill_src = namespaces::skill_source(&skills, &refs.skills);
+    let vm_run = match start(caps, args, &script, &skill_src, launch.limits) {
+        Ok(run) => run,
+        Err(ended) => return ended,
     };
     let script_call = ScriptCall::new(detached, posture, clock.clone());
     let service = Service {
@@ -173,6 +125,71 @@ pub(super) async fn run_engine(
         )),
         Driven::Stopped => Ended::Stopped,
     }
+}
+
+/// Build a run's context over `caps`, compile `script` (plus the `skill`
+/// module source) and start its VM under `limits`: the future ends with
+/// the run's value or error, rendered. `Err` is how a run that never
+/// started ended. Its binding calls arrive on the receiver paired with
+/// `caps.bridge`, for the caller to serve.
+pub(super) fn start(
+    caps: Capabilities<'_>,
+    args: serde_json::Map<String, serde_json::Value>,
+    script: &str,
+    skills: &str,
+    limits: ScriptLimits,
+) -> Result<impl Future<Output = Ended> + Send, Ended> {
+    let ctx = match context::build(args, &caps) {
+        Ok(ctx) => ctx,
+        Err(e) => return Err(error(format!("the script context failed to build: {e}"))),
+    };
+    let mcp: &McpView = caps.mcp;
+    let compiled = match source::compile(&ctx, script, skills) {
+        Ok(c) => c,
+        Err(e) => {
+            let names = unknown_name(&e);
+            return Err(Ended::Error {
+                text: mcp_launch::explain_missing(e, mcp),
+                names,
+            });
+        }
+    };
+    // The VM holds the only senders once this returns: the receiver closes
+    // as the run ends.
+    drop(caps);
+    let runtime = match ctx.runtime() {
+        Ok(r) => Arc::new(r),
+        Err(e) => return Err(error(format!("the script runtime failed to build: {e}"))),
+    };
+    let vm = Vm::new(runtime.clone(), compiled.unit.clone());
+    let execution = match vm.send_execute(Hash::EMPTY, ()) {
+        Ok(e) => e,
+        Err(e) => return Err(error(e.to_string())),
+    };
+    // Whether the budget ran dry is read inside its own scope: Rune keeps
+    // its error kinds crate-private, so this is how the run tells a budget
+    // trip from any other error without matching message text.
+    let vm_run = limit::with(
+        limits.memory,
+        budget::with(limits.instructions, async move {
+            let result = execution.async_complete().await;
+            (result, !budget::acquire().take())
+        }),
+    );
+    // The value is rendered as the VM future ends: a script value is not
+    // `Send`, so it must never live across this task's next await.
+    let Compiled { unit, sources } = compiled;
+    Ok(async move {
+        let (result, exhausted) = vm_run.await;
+        finish(
+            result.into_result(),
+            exhausted,
+            &runtime,
+            &unit,
+            &sources,
+            limits,
+        )
+    })
 }
 
 /// How a VM run that ran to its end ended.

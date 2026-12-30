@@ -234,8 +234,9 @@ fn call(
         Ok(_) => Err(Error::invalid(format!(
             "{path}: pass the arguments as a map, #{{name: value}}"
         ))),
-        Err(e) => Err(Error::invalid(format!("{path}: arguments are {e}"))),
+        Err(e) => Err(e.into_error(&format!("{path}: arguments: "))),
     };
+    let input = input.and_then(|json| bridge.queue(json));
     let (bridge, tool) = (bridge.clone(), tool.to_string());
     async move { bridge.call(&tool, Some(path), input?, None).await }
 }
