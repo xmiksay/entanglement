@@ -179,6 +179,51 @@ mod tests {
         }
     }
 
+    /// A user store with a stable name (a table, a file).
+    struct Named(&'static str, InMemoryUserTokenStore);
+
+    impl UserTokenStore for Named {
+        fn identity(&self) -> Option<String> {
+            Some(self.0.to_string())
+        }
+        fn load(&self, user: &UserId, server: &str) -> Result<Option<StoredAuth>> {
+            self.1.load(user, server)
+        }
+        fn save(&self, user: &UserId, server: &str, auth: &StoredAuth) -> Result<()> {
+            self.1.save(user, server, auth)
+        }
+        fn delete(&self, user: &UserId, server: &str) -> Result<()> {
+            self.1.delete(user, server)
+        }
+        fn servers(&self, user: &UserId) -> Vec<String> {
+            self.1.servers(user)
+        }
+    }
+
+    #[test]
+    fn a_user_slice_names_its_store_and_user_or_nothing() {
+        let named = |name| Arc::new(Named(name, InMemoryUserTokenStore::new()));
+        let id = |store: Arc<dyn UserTokenStore>, user: &str| {
+            user_scoped(store, UserId::new(user)).identity()
+        };
+        assert_eq!(id(named("db"), "alice"), Some("2:db#alice".to_string()));
+        assert_eq!(
+            id(named("db"), "alice"),
+            id(named("db"), "alice"),
+            "stable across instances of the same store"
+        );
+        assert_ne!(id(named("db"), "alice"), id(named("db"), "bob"));
+        assert_ne!(id(named("db"), "alice"), id(named("db2"), "alice"));
+        // Length-prefixed: a store name ending in `#x` cannot pass for
+        // another store's user `x#…`.
+        assert_ne!(id(named("a#b"), "c"), id(named("a"), "b#c"));
+        assert_eq!(
+            id(Arc::new(InMemoryUserTokenStore::new()), "alice"),
+            None,
+            "an unnamed store names no slice"
+        );
+    }
+
     #[test]
     fn two_users_credentials_are_isolated() {
         let store = InMemoryUserTokenStore::new();

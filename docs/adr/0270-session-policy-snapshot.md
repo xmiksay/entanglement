@@ -60,11 +60,14 @@ when that happened.
    and `SessionHibernated`.
 3. **The old setters describe the default policy.** `skill_resolver` and
    the `McpScopes` resolver become the skills and MCP parts of the policy
-   used when no `session_policy` is set — asked at a start, not per call.
+   used when no `session_policy` is set — asked like any policy resolver
+   (lazily, at the session's first round or read, then once per refresh
+   mark), not per call.
    `script_limits` is the engine default a policy's `script_limits`
    overrides per session. With a `session_policy`, the `McpScopes` are
-   only the connection cache (a private default one when none is wired);
-   their resolver is not consulted. Either resolver set makes the executor
+   only the connection cache (a private default one when none is wired,
+   which scrubs the built-in catalog's provider key env vars from stdio
+   servers, as a head's own cache does); their resolver is not consulted. Either resolver set makes the executor
    serve `load_skill` (ADR-0266). An `McpScopes` holds each engine's store
    weakly — a dropped engine's store and its `Holly` go away — and, shared
    by several live engines, reads each session from the one engine whose
@@ -73,7 +76,9 @@ when that happened.
    running session off by itself: it keeps its snapshot's scope until a
    refresh, so a logout also refreshes the user's sessions.
 4. **Refresh marks; the next use re-resolves.** `SessionPolicies::refresh(session)`,
-   `refresh_tenant(tenant)` (ids starting `"<tenant>:"`, a whole segment)
+   `refresh_tenant(tenant)` (ids starting `"<tenant>:"`, a whole segment;
+   the tenant is the id's first segment, so a `tenant` with an inner `:` is
+   an error — it would miss the tenant's sub-agents)
    and `refresh_all()` only mark snapshots stale — a flag flip each, no
    resolver call, no I/O — and return how many live sessions they marked.
    A refresh racing the first resolution (or a start) is never lost: a

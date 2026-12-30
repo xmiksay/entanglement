@@ -317,6 +317,24 @@ mod tests {
         (McpTokenStore::at(Some(path.clone())), path)
     }
 
+    /// The identity is the file, stable across instances (restarts); a
+    /// store with no file has none.
+    #[test]
+    fn identity_names_the_file() {
+        let path = PathBuf::from("/state/mcp-tokens.yml");
+        let id = McpTokenStore::at(Some(path.clone())).identity();
+        assert_eq!(
+            id.as_deref(),
+            Some("skutter:mcp-tokens:/state/mcp-tokens.yml")
+        );
+        assert_eq!(McpTokenStore::at(Some(path)).identity(), id);
+        assert_ne!(
+            McpTokenStore::at(Some(PathBuf::from("/other.yml"))).identity(),
+            id
+        );
+        assert_eq!(McpTokenStore::at(None).identity(), None);
+    }
+
     fn auth(access: &str) -> StoredAuth {
         StoredAuth {
             client_id: "cid".into(),

@@ -186,9 +186,22 @@ impl SessionPolicies {
     /// Mark every session of `tenant` stale — ids starting `"<tenant>:"`
     /// (ADR-0211); a trailing `:` on `tenant` is allowed. Returns how many
     /// were marked; each costs a flag flip.
-    pub fn refresh_tenant(&self, tenant: &str) -> usize {
-        let prefix = format!("{}:", tenant.strip_suffix(':').unwrap_or(tenant));
-        self.mark(|id| id.to_string().starts_with(&prefix))
+    ///
+    /// A tenant is an id's first segment, the one prefix every sub-agent,
+    /// successor and fork inherits: a root `acme:team:1` spawns `acme:<id>`,
+    /// so a narrower `"acme:team"` would silently miss its sub-agents. A
+    /// `tenant` with an inner `:` is therefore an error — refresh such a
+    /// group per session.
+    pub fn refresh_tenant(&self, tenant: &str) -> anyhow::Result<usize> {
+        let tenant = tenant.strip_suffix(':').unwrap_or(tenant);
+        if tenant.contains(':') {
+            anyhow::bail!(
+                "`{tenant}` is not a tenant: a tenant is a session id's first segment \
+                 (sub-agents inherit only that), so it holds no `:`"
+            );
+        }
+        let prefix = format!("{tenant}:");
+        Ok(self.mark(|id| id.to_string().starts_with(&prefix)))
     }
 
     /// Mark every live session stale; returns how many.

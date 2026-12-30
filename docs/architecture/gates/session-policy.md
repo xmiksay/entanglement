@@ -53,7 +53,9 @@ session's resolution lock; answer from memory the embedder keeps current.
    or `ToolExecutorBuilder::policies()`, trusted only (no wire frame) —
    only mark snapshots stale and return how many live sessions they marked.
    `refresh_tenant("acme")` (or `"acme:"`) matches ids starting `acme:`,
-   never `acme2:`.
+   never `acme2:`. A tenant is the id's first segment only — sub-agents
+   inherit `acme:`, not `acme:team:` — so `refresh_tenant("acme:team")` is
+   an `Err` (it would silently miss them); refresh such a group per session.
 7. **Re-resolve.** A stale session re-resolves exactly once, at its next
    round start (`Status::Thinking`) or snapshot read, whichever comes
    first; an idle one never asks. One session's resolutions run one at a
@@ -106,10 +108,12 @@ nothing, so resumed history is byte-identical with or without it.
 With no `session_policy` set, the executor builds the policy from the
 per-part setters: `skill_resolver` gives `skills`, the `McpScopes` resolver
 gives `mcp`, and the builder's `script_limits` stays the engine default —
-each now asked at a start instead of per call. With a `session_policy`,
-`McpScopes` is only the connection cache: wire your own (built over
-`|_| None`, with your `secret_env`) or the executor makes a private one that
-scrubs no env var from a stdio server. `McpScopes` holds each engine's store
+each now asked at a session's first round or read (and once per refresh
+mark) instead of per call. With a `session_policy`, `McpScopes` is only the
+connection cache: wire your own (built over `|_| None`, with your
+`secret_env`) or the executor makes a private one that scrubs the built-in
+catalog's provider key env vars from a stdio server (fail safe: a key var
+only a custom catalog adds needs your own cache). `McpScopes` holds each engine's store
 weakly; shared by several live engines it serves each session from the
 engine it is live in, and no MCP server to an id no single engine owns.
 `evict_scope` (a logout) drops connections only: a running session keeps

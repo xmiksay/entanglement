@@ -193,7 +193,7 @@ async fn a_tenant_refresh_only_marks_and_only_sessions_that_run_again_re_resolve
 
     *version.lock().unwrap() = "v2";
     let mut events = engine.holly().subscribe();
-    assert_eq!(engine.policies().refresh_tenant("a"), 12);
+    assert_eq!(engine.policies().refresh_tenant("a").unwrap(), 12);
     assert_eq!(calls.lock().unwrap().len(), 15, "marking asks nobody");
 
     let listed = |outs: Outputs| output(&outs, "l").0.to_string();

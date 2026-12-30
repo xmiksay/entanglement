@@ -58,7 +58,7 @@ name:
 | Executor knob | Default when not called |
 | --- | --- |
 | `session_policy(SessionPolicyResolver)` | the policy `skill_resolver` and the `mcp_scopes` resolver describe — see [session policy](#session-policy) |
-| `live_skills(Arc<RwLock<Arc<SkillRegistry>>>)` / `skill_resolver(..)` | empty registry / none. The resolver is asked once per session start (#1045). With a resolver set the executor serves `load_skill` per session itself, ahead of any registered one, and never writes the registry (#998); without one the registry's `load_skill` runs as before |
+| `live_skills(Arc<RwLock<Arc<SkillRegistry>>>)` / `skill_resolver(..)` | empty registry / none. The resolver is asked lazily — at a session's first round or snapshot read, then once after each refresh mark (#1045). With a resolver set the executor serves `load_skill` per session itself, ahead of any registered one, and never writes the registry (#998); without one the registry's `load_skill` runs as before |
 | `request_mode(bool)` | on. Off — or with a ladder that has nothing to widen into — `request_mode` is left off the default surface, a call gets a tool error, never an approval card, and the default modes preamble and `propose_plan` description stop naming it (`propose_plan` names it only while `plan` is a target); it stays non-maskable, so this is the one way to drop it (ADR-0267). `EngineBuilder::request_mode_spec()` is what the built engine serves (a snapshot — read it after the last `request_mode`/`mode_ladder` setter) — a custom `tool_spec_resolver` passes it to `build_surface`/`SurfaceSources` rather than a hard-coded `ServedRequestMode::builtin()`. A bare `ToolExecutor` also takes `mode_ladder(Vec<String>)` (never set = the built-in ladder, empty = nothing widens) and hands its own `request_mode_spec()` to `SurfaceSources` |
 | `base(PermissionProfile)` | allow-all ceiling (no clamp — same as an absent `permissions:`) |
 | `grants(Arc<dyn GrantStore>)` | `InMemoryGrantStore` — `Always` grants last for the executor's lifetime; the library never writes a grants file (#966) |
@@ -67,7 +67,7 @@ name:
 | `active(Arc<Mutex<HashMap<SessionId, Agent>>>)` | a private map. The executor folds each session's agent into it from `SessionStarted`/`AgentChanged` (and every `ToolExec`); a resolver that grades by the session's agent must get the same `Arc` — `ResolveCtx` carries no agent |
 | `root(PathBuf)` | none — path arguments grade verbatim and plans resolve against the cwd. The library keeps no containment: a tool that must stay inside a root checks it itself or through your resolver (`skutter`'s `host::EscapeResolver` returns `Grade::ask_keyed(..)` for an out-of-root path, #968) |
 | `jobs` / `retained` / `scripts` / `plan_files` | private registries (share them with your exec tool/plans watcher if you wire those) |
-| `mcp_scopes(Arc<McpScopes>)` | none — no session sees an MCP server; this is the one MCP attach route (#941). Its resolver is asked once per session start (#1045) |
+| `mcp_scopes(Arc<McpScopes>)` | none — no session sees an MCP server; this is the one MCP attach route (#941). Its resolver is asked lazily — at a session's first round or snapshot read, then once after each refresh mark (#1045). With a `session_policy` and no `mcp_scopes`, a private cache scrubs the built-in catalog's provider key env vars from stdio servers |
 | `http_gate(Arc<HttpGate>)` | no `http` tool — set it to enable the script `http` module; the builder registers the tool over this gate (ADR-0227). `HttpGate::new(auth, secrets)` takes the lookup its `${VAR}` credentials resolve through (#976); `with_hop_check`/`with_max_bytes` tighten it ([below](#tightening-http--hop-check-and-body-cap)) |
 | `workdirs(SessionWorkdirs)` | private — share it with your search tools so they list relative to a session's workdir (ADR-0224) |
 | `catalog(Arc<Catalog>)` | none — `list_models` and `agent`'s `model` validation report "no catalog configured" |
@@ -149,7 +149,8 @@ chain; the positional `spawn_tool_executor{,_with_policy}` are gone — see
 
 One `SessionPolicyResolver` answers everything a session may reach — its
 skills, MCP scope, script libraries (#1020), skill sets (#1021) and script
-limits — in one call at the session's start; the executor keeps the answer
+limits — in one call, made lazily at the session's first round or snapshot
+read (never at its start); the executor keeps the answer
 as one snapshot every consumer reads. The resolver must not block and must
 do no I/O ([ADR-0270](../adr/0270-session-policy-snapshot.md),
 call order and refresh points in
@@ -175,7 +176,7 @@ let engine = Engine::builder(llm, tools, resolver, sink)
     .build()?;
 
 // After a tenant's policy changed (trusted only — there is no wire frame):
-let marked = engine.policies().refresh_tenant("acme");   // or refresh(&session), refresh_all()
+let marked = engine.policies().refresh_tenant("acme")?;  // or refresh(&session), refresh_all()
 ```
 
 A refresh only marks the matching live sessions stale and returns how many
@@ -193,10 +194,13 @@ content); an unchanged one emits nothing. The default key is random per
 engine, so fingerprints compare only within one engine's lifetime; set
 `policy_fingerprint_key` to compare them across restarts. Without a
 `session_policy`, `skill_resolver` and the `McpScopes` resolver form the
-default policy — each asked at a start, so an answer that changes later
-needs a refresh too. Without `mcp_scopes`, a session policy gets a private
-connection cache that scrubs no env var from stdio servers — wire your own
-to pass `secret_env`.
+default policy — each asked at a session's first round or read, so an
+answer that changes later needs a refresh too. Without `mcp_scopes`, a
+session policy gets a private connection cache that scrubs the built-in
+catalog's provider key env vars (`ZAI_API_KEY`, `OPENAI_API_KEY`, …) from
+stdio servers and shares no endpoint state across processes — an embedder
+whose catalog adds key vars wires its own `McpScopes` with its full
+`secret_env` (e.g. `catalog.key_envs()`).
 
 ### Tightening `http` — hop check and body cap
 

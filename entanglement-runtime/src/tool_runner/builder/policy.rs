@@ -11,10 +11,11 @@ use crate::skills::SkillResolver;
 
 impl ToolExecutorBuilder {
     /// Resolve each session's whole policy — skills, MCP scope, script
-    /// libraries, skill sets, script limits — in one call at its start, kept
-    /// as one snapshot until [`SessionPolicies::refresh`] marks it stale (it
-    /// then re-resolves at its next round or call). Must not block or do
-    /// I/O. It replaces what
+    /// libraries, skill sets, script limits — in one call, lazily at its
+    /// first round or snapshot read, kept as one snapshot until
+    /// [`SessionPolicies::refresh`] marks it stale (it then re-resolves once,
+    /// at its next round or call). Must not block or do I/O. It replaces
+    /// what
     /// [`Self::skill_resolver`] and the [`Self::mcp_scopes`] resolver would
     /// answer (the scopes stay the connection cache), and its limits
     /// override [`Self::script_limits`] per session. The executor serves
@@ -27,7 +28,8 @@ impl ToolExecutorBuilder {
 
     /// Serve each session its own skills (ADR-0249): `list_skills`,
     /// `load_skill` and a script's `skill::` namespace read the session's
-    /// snapshot of `resolver(session)` — asked once at its start (#1045) —
+    /// snapshot of `resolver(session)` — asked at its first round or read,
+    /// and once more after each refresh mark (#1045) —
     /// falling back to the live registry on `None`. The executor then serves
     /// `load_skill` itself, ahead of any registered one, without writing the
     /// registry (#998); advertising it is the surface's job
@@ -38,10 +40,13 @@ impl ToolExecutorBuilder {
     }
 
     /// Session-keyed per-user MCP scopes (#684, ADR-0188): their resolver,
-    /// asked once per session start, is the default policy's MCP part.
-    /// Default: none — no session sees an MCP server; with a
-    /// [`Self::session_policy`], a private cache that scrubs no env var from
-    /// a stdio server and shares no endpoint state across processes.
+    /// asked at a session's first round or read (and once after each
+    /// refresh mark), is the default policy's MCP part. Default: none — no
+    /// session sees an MCP server; with a [`Self::session_policy`], a
+    /// private cache that scrubs the built-in catalog's provider key env
+    /// vars from a stdio server and shares no endpoint state across
+    /// processes (an embedder with its own key vars wires these scopes
+    /// with its full `secret_env` list).
     pub fn mcp_scopes(mut self, scopes: Arc<McpScopes>) -> Self {
         self.mcp_scopes = Some(scopes);
         self

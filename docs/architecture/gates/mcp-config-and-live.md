@@ -62,15 +62,20 @@ next call with no engine restart and nothing to re-register.
 - **What is configured** is `skutter::mcp::LocalMcp`'s `ServerConfigs`
   (every *configured* server, including a `disabled` one — the full set a
   persist write must round-trip), which its scope resolver reads at each
-  session's start; after a successful add or remove `skutter` calls
+  session's first round or read (and once per refresh mark); after a successful add or remove `skutter` calls
   `SessionPolicies::refresh_all()` — which only marks every session stale —
   so running sessions see the change on their next round or call (#1045). `mcp_add` refuses a `disabled` server and a name that clashes with a
   configured one (`mcp::names_clash`), then evicts that server
   (`McpScopes::evict_server`) and connects it in a candidate scope
   (`McpScopes::connect`) — only a successful connect records it, so a failed
   add records nothing (a failed re-add leaves that one server unconnected);
-  re-adding a name upserts. `mcp_remove` drops the entry and evicts the
-  server; dropping the last `Arc` of a client is what kills its
+  re-adding a name upserts. `mcp_remove` drops the entry and **retires**
+  the server (`McpScopes::retire_server`) before refreshing the snapshots:
+  a call still holding a pre-removal snapshot is refused (`was removed`)
+  instead of reconnecting it and leaving its stdio child cached, a connect
+  already under way cannot cache, and only a re-add's explicit
+  `McpScopes::connect` lifts it (a failed re-add leaves it retired);
+  dropping the last `Arc` of a client is what kills its
   subprocess/closes its HTTP session (`StdioClient`'s `kill_on_drop`) — there
   is no separate teardown call. `/mcp connect|disconnect` evict only the
   server they authorize; the scope's other servers (and a stdio server's

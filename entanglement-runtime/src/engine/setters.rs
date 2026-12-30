@@ -262,11 +262,10 @@ impl EngineBuilder {
     }
 
     /// One resolver for a session's whole policy (#1045, ADR-0270), asked
-    /// at its start and kept as one snapshot until
-    /// [`Engine::policies`][crate::Engine::policies] marks it stale — it
-    /// then re-resolves at its next round or call. Must not block or do
-    /// I/O. It
-    /// replaces [`Self::skill_resolver`] and the [`Self::mcp_scopes`]
+    /// lazily at its first round or snapshot read and kept as one snapshot
+    /// until [`Engine::policies`][crate::Engine::policies] marks it stale —
+    /// it then re-resolves once, at its next round or call. Must not block
+    /// or do I/O. It replaces [`Self::skill_resolver`] and the [`Self::mcp_scopes`]
     /// resolver, and overrides [`Self::script_limits`] per session.
     /// Default: the policy those setters describe.
     pub fn session_policy(mut self, resolver: SessionPolicyResolver) -> Self {

@@ -118,6 +118,13 @@ pub async fn mcp_reconnect(name: &str, mcp: &LocalMcp) -> Result<Vec<String>> {
 /// session). Errors only if `name` is not configured at all — removing a
 /// name that is configured but never connected (e.g. `disabled`) still
 /// succeeds.
+///
+/// Race-free against a call in flight: sessions only re-read their scope
+/// after `changed()`, so a call still holding the old snapshot could
+/// otherwise reconnect the server right after a plain eviction and leave its
+/// stdio child running in the cache. The server is *retired* instead — no
+/// lazy connect brings it back, whatever snapshot the caller holds — and
+/// only then are the snapshots refreshed.
 pub fn mcp_remove(name: &str, mcp: &LocalMcp) -> Result<()> {
     let removed = mcp
         .configs
@@ -127,7 +134,7 @@ pub fn mcp_remove(name: &str, mcp: &LocalMcp) -> Result<()> {
     if removed.is_none() {
         bail!("no MCP server named `{name}` in the configuration");
     }
-    mcp.evict(name);
+    mcp.retire(name);
     mcp.changed();
     tracing::info!("MCP server `{name}`: removed live");
     Ok(())
@@ -251,5 +258,23 @@ mod tests {
         let mcp = local(&[("srv", stdio_cfg("true"))]);
         mcp_remove("srv", &mcp).unwrap();
         assert!(mcp.rows().is_empty());
+    }
+
+    /// A removed server is retired, not just evicted: a re-add still
+    /// connects it for real (here: a failed spawn, never "was removed"), and
+    /// a failed re-add leaves it removed from the config.
+    #[tokio::test]
+    async fn a_removed_server_can_be_re_added() {
+        let mcp = local(&[("srv", stdio_cfg("true"))]);
+        mcp_remove("srv", &mcp).unwrap();
+        let err = mcp_add(
+            "srv".into(),
+            stdio_cfg("definitely-not-a-real-binary-xyz"),
+            &mcp,
+        )
+        .await
+        .unwrap_err();
+        assert!(!format!("{err:#}").contains("was removed"), "{err:#}");
+        assert!(mcp.configs.lock().unwrap().is_empty());
     }
 }

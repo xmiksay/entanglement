@@ -168,8 +168,9 @@ seam implementations over it. Per seam:
   }), http_client.clone(), secret_env);
   ```
 
-  The resolver is asked once per session start (the MCP part of the default
-  session policy, #1045) and the session keeps that scope until
+  The resolver is asked lazily, at a session's first round or snapshot read
+  (the MCP part of the default session policy, #1045), and the session
+  keeps that scope until
   `engine.policies().refresh(&session)` / `refresh_tenant("acme")` marks it
   stale (it re-resolves at its next round or call) — call one after a
   user's server set changes; keep the resolver non-blocking and free of
@@ -184,7 +185,10 @@ seam implementations over it. Per seam:
   `scopes.evict_scope(key)` **and** `engine.policies().refresh_tenant(..)`
   (or `refresh` per session) on logout or whenever a user's server set or
   credentials change (the cache keys on `key` alone), or
-  `scopes.evict_server(key, server)` when only one server changed. An `oauth:` server
+  `scopes.evict_server(key, server)` when only one server changed —
+  `scopes.retire_server(key, server)` when it was removed, so a call still
+  holding the old snapshot cannot reconnect it (an explicit
+  `scopes.connect` of a scope listing it again lifts that). An `oauth:` server
   whose slice holds no token fails the call with
   ``MCP server `name` requires authorization for this user; …`` — catch that
   string shape to prompt the user through the `WebFlow` handlers above.

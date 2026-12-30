@@ -177,8 +177,9 @@ fn spawn_executor(b: ToolExecutorBuilder) -> tokio::task::JoinHandle<()> {
     // The one policy resolver (#1045): the embedder's, else the one the
     // per-part setters describe; every MCP read goes through its snapshots.
     // A policy that hands out MCP scopes needs a connection cache even when
-    // the embedder wired none: one that scrubs no env and shares no
-    // endpoint state across processes.
+    // the embedder wired none: one that shares no endpoint state across
+    // processes and, fail safe, still keeps the built-in providers' API keys
+    // out of every stdio server it spawns (#164).
     let mcp_scopes = mcp_scopes.or_else(|| {
         session_policy.as_ref()?;
         let http = entanglement_core::HttpClient::with_shared_state(
@@ -189,7 +190,7 @@ fn spawn_executor(b: ToolExecutorBuilder) -> tokio::task::JoinHandle<()> {
             Ok(http) => Some(crate::mcp::McpScopes::new(
                 Arc::new(|_| None),
                 http,
-                Vec::new(),
+                entanglement_core::Catalog::builtin().key_envs(),
             )),
             Err(e) => {
                 tracing::warn!("no MCP connection cache for the session policy: {e:#}");

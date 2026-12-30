@@ -15,7 +15,8 @@ use super::{SkillMeta, SkillRegistry};
 
 /// The embedder seam: session → its skill registry. `None` falls back to the
 /// live (global) registry. Under an executor it is the skills part of the
-/// default session policy (#1045), asked once per session start; a
+/// default session policy (#1045), asked at a session's first round or read
+/// and once after each refresh mark; a
 /// [`SessionSkills`] built by hand asks it per call — keep it an in-memory
 /// lookup.
 pub type SkillResolver = Arc<dyn Fn(&SessionId) -> Option<Arc<SkillRegistry>> + Send + Sync>;

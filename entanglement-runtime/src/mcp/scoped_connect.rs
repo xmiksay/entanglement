@@ -112,7 +112,12 @@ impl McpScopes {
         if let Some(server) = already {
             return Ok(server);
         }
+        // Read before the retirement check: a retirement landing after this
+        // read also bumps the generation, so the connect cannot cache.
         let generation = self.generation(&scope.key, name);
+        if self.retired(&scope.key, name) {
+            bail!("MCP server `{name}` was removed");
+        }
         let usable = usable_servers(&scope.servers).0.contains(&name);
         let Some(cfg) = scope.servers.get(name).filter(|_| usable) else {
             bail!("scope has no MCP server named `{name}`");
@@ -169,6 +174,43 @@ impl McpScopes {
         Ok(server)
     }
 
+    /// Remove `server` from scope `key` for good (a head's live remove):
+    /// drop its connection and refuse every later lazy connect, so a call
+    /// still holding a scope read before the removal can never reconnect it
+    /// — nor leave a stdio child running in the cache. A connect already
+    /// under way fails to cache (the eviction bumps its generation) and its
+    /// client, the child with it, is dropped. Only an explicit
+    /// [`Self::connect`] of a scope that lists `server` again lifts it.
+    pub fn retire_server(&self, key: &str, server: &str) {
+        // Marked before the eviction bumps the generation — see
+        // `ensure_server`'s read order.
+        self.generations
+            .lock()
+            .expect("scope generation lock poisoned")
+            .entry(key.to_string())
+            .or_default()
+            .retired
+            .insert(server.to_string());
+        self.evict_server(key, server);
+    }
+
+    /// Lift `server`'s retirement in scope `key`; `true` if it was retired.
+    pub(super) fn unretire(&self, key: &str, server: &str) -> bool {
+        self.generations
+            .lock()
+            .expect("scope generation lock poisoned")
+            .get_mut(key)
+            .is_some_and(|g| g.retired.remove(server))
+    }
+
+    fn retired(&self, key: &str, server: &str) -> bool {
+        self.generations
+            .lock()
+            .expect("scope generation lock poisoned")
+            .get(key)
+            .is_some_and(|g| g.retired.contains(server))
+    }
+
     /// `(scope, server)` eviction counts for `server` in scope `key`.
     fn generation(&self, key: &str, server: &str) -> (u64, u64) {
         self.generations
@@ -223,6 +265,45 @@ mod tests {
         // Another scope's eviction leaves this one's generation alone.
         scopes.evict_scope("user-b");
         assert_eq!(scopes.generation("user-a", "kb"), now);
+    }
+
+    /// A removed server is never reconnected by a caller still holding a
+    /// scope that lists it: a lazy connect is refused before any spawn, one
+    /// already under way cannot cache, and only an explicit re-add's
+    /// `connect` lifts it (a failed one leaves it removed).
+    #[tokio::test]
+    async fn a_retired_server_is_never_reconnected_lazily() {
+        let scopes = McpScopes::new(Arc::new(|_| None), crate::test_http_client(), Vec::new());
+        let cfg: super::super::McpServerConfig = serde_json::from_value(
+            serde_json::json!({ "command": "definitely-not-a-real-binary-xyz" }),
+        )
+        .unwrap();
+        let stale = McpScope {
+            key: "k".into(),
+            servers: std::collections::HashMap::from([("srv".to_string(), cfg)]),
+            token_store: None,
+        };
+        let in_flight = scopes.generation("k", "srv");
+        scopes.retire_server("k", "srv");
+        let refused = scopes.ensure_server(&stale, "srv").await.err().unwrap();
+        assert!(refused.to_string().contains("was removed"), "{refused:#}");
+        let key = ("k".to_string(), "srv".to_string());
+        assert!(!scopes.cache_if_current(key, in_flight, dead_server()));
+        assert!(scopes.cache.lock().unwrap().is_empty());
+
+        // A re-add connects for real (here: fails to spawn) ...
+        let failed = scopes.connect(&stale, "srv").await.unwrap_err();
+        assert!(!failed.to_string().contains("was removed"), "{failed:#}");
+        // ... and, having failed, leaves it removed.
+        let refused = scopes.ensure_server(&stale, "srv").await.err().unwrap();
+        assert!(refused.to_string().contains("was removed"), "{refused:#}");
+        // Another scope's same-named server is untouched.
+        let other = McpScope {
+            key: "other".into(),
+            ..stale.clone()
+        };
+        let err = scopes.ensure_server(&other, "srv").await.err().unwrap();
+        assert!(!err.to_string().contains("was removed"), "{err:#}");
     }
 
     /// One server's eviction drops only its own connection and fails only

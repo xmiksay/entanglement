@@ -130,6 +130,47 @@ fn equal_policies_share_a_fingerprint_and_every_part_moves_it() {
     }
 }
 
+/// A store with a stable `identity()` is counted by it, not its address:
+/// a fresh instance of the same store (a restart) keeps the fingerprint,
+/// another store moves it.
+#[test]
+fn a_named_token_store_counts_by_its_identity() {
+    struct Named(&'static str);
+    impl entanglement_core::TokenStore for Named {
+        fn identity(&self) -> Option<String> {
+            Some(self.0.to_string())
+        }
+        fn load(&self, _: &str) -> anyhow::Result<Option<entanglement_core::StoredAuth>> {
+            Ok(None)
+        }
+        fn save(&self, _: &str, _: &entanglement_core::StoredAuth) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn delete(&self, _: &str) -> anyhow::Result<()> {
+            Ok(())
+        }
+    }
+    let with_store = |store: Option<Arc<dyn entanglement_core::TokenStore>>| {
+        SessionPolicy {
+            mcp: Some(Arc::new(McpScope {
+                token_store: store,
+                ..scope(&["kb"])
+            })),
+            ..SessionPolicy::default()
+        }
+        .fingerprint(KEY)
+    };
+    let named = |name| Some(Arc::new(Named(name)) as Arc<dyn entanglement_core::TokenStore>);
+    // Both alive at once: two addresses, one identity.
+    let (a1, a2) = (named("a"), named("a"));
+    assert_eq!(with_store(a1.clone()), with_store(a2.clone()));
+    assert_ne!(with_store(named("a")), with_store(named("b")));
+    assert_ne!(with_store(named("a")), with_store(None));
+    // An unnamed store counts by address, so it never passes for a named one.
+    let unnamed: Arc<dyn entanglement_core::TokenStore> = Arc::new(InMemoryTokenStore::default());
+    assert_ne!(with_store(named("a")), with_store(Some(unnamed)));
+}
+
 #[test]
 fn the_digest_is_keyed_and_follows_a_swapped_token_store() {
     let mut cfg = server("http://kb/mcp");
@@ -330,12 +371,33 @@ async fn a_tenant_refresh_matches_whole_segments_and_idle_sessions_never_ask() {
     let acme = started(&holly, &policies, "acme:1").await;
     started(&holly, &policies, "acme2:1").await;
     started(&holly, &policies, "b:1").await;
-    assert_eq!(policies.refresh_tenant("acme"), 1, "not acme2:");
-    assert_eq!(policies.refresh_tenant("acme:"), 1);
+    assert_eq!(policies.refresh_tenant("acme").unwrap(), 1, "not acme2:");
+    assert_eq!(policies.refresh_tenant("acme:").unwrap(), 1);
     assert_eq!(policies.refresh_all(), 3);
     assert_eq!(probe.calls(), 0, "nobody has run");
     policies.snapshot(&acme);
     assert_eq!(probe.calls(), 1, "only the session that ran");
+}
+
+/// A tenant is the first segment only: a narrower prefix would miss the
+/// group's sub-agents (they inherit `acme:`), so it is refused, never a
+/// silent partial match.
+#[tokio::test]
+async fn a_tenant_with_an_inner_colon_is_refused() {
+    let probe = Probe::default();
+    let (holly, policies) = bound(&probe);
+    started(&holly, &policies, "acme:team:1").await;
+    started(&holly, &policies, "acme:sub").await;
+    for narrow in ["acme:team", "acme:team:"] {
+        let err = policies.refresh_tenant(narrow).unwrap_err();
+        assert!(err.to_string().contains("first segment"), "{err}");
+    }
+    assert_eq!(policies.refresh_tenant("acme").unwrap(), 2);
+    assert_eq!(
+        policies.refresh_tenant("").unwrap(),
+        0,
+        "an empty tenant is `:`"
+    );
 }
 
 #[tokio::test]

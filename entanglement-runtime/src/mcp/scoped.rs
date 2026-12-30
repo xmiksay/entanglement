@@ -23,9 +23,10 @@
 //! call (logout, a changed server set or credential), or
 //! [`McpScopes::evict_server`] for one server's change.
 //!
-//! Under an executor the resolver is asked once per session start, as the
-//! MCP part of the default session policy (#1045): the session reads that
-//! snapshot until a `SessionPolicies::refresh`. A `session_policy` replaces
+//! Under an executor the resolver is the MCP part of the default session
+//! policy (#1045), asked lazily at a session's first round or snapshot read:
+//! the session reads that snapshot until a `SessionPolicies::refresh` marks
+//! it stale, then re-resolves once at its next round or call. A `session_policy` replaces
 //! it outright — its `mcp` field is the scope, and these scopes are then
 //! only the connection cache. Called directly (no executor), it still
 //! answers per call: keep it an in-memory lookup.
@@ -94,11 +95,13 @@ pub struct McpScopes {
     policies: Mutex<Vec<crate::session_policy::WeakPolicies>>,
 }
 
-/// One scope's eviction counts: the whole scope's and each server's.
+/// One scope's eviction counts: the whole scope's and each server's — and
+/// the servers removed from it ([`McpScopes::retire_server`]).
 #[derive(Default)]
 struct Generations {
     scope: u64,
     servers: HashMap<String, u64>,
+    retired: std::collections::HashSet<String>,
 }
 
 /// `(scope key, server)` → connected entry.
@@ -170,8 +173,17 @@ impl McpScopes {
     /// hand back its registered `mcp__<server>__<tool>` names — for a head
     /// that adds or re-authorizes a server live and wants the outcome at
     /// once rather than on the next call.
+    ///
+    /// A server [retired](Self::retire_server) in this scope connects again
+    /// here once `scope` lists it (a re-add); if that connect fails it stays
+    /// retired.
     pub async fn connect(&self, scope: &McpScope, server: &str) -> anyhow::Result<Vec<String>> {
-        let connected = self.ensure_server(scope, server).await?;
+        let revived = scope.servers.contains_key(server) && self.unretire(&scope.key, server);
+        let connected = self.ensure_server(scope, server).await;
+        if revived && connected.is_err() {
+            self.retire_server(&scope.key, server);
+        }
+        let connected = connected?;
         Ok(connected
             .tools
             .iter()

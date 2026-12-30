@@ -90,6 +90,13 @@ impl LocalMcp {
     pub fn evict(&self, server: &str) {
         self.scopes.evict_server(SCOPE_KEY, server);
     }
+
+    /// Drop a removed `server`'s connection for good: no call — not even one
+    /// still holding a session snapshot from before the removal — can
+    /// reconnect it (and respawn a stdio child) until a re-add.
+    pub fn retire(&self, server: &str) {
+        self.scopes.retire_server(SCOPE_KEY, server);
+    }
 }
 
 fn scope_of(configs: &ServerConfigs, tokens: &Arc<dyn TokenStore>) -> McpScope {
