@@ -182,3 +182,62 @@ fn a_library_named_like_a_binding_is_left_out() {
     assert_eq!(found[0].severity, Severity::Warning);
     assert!(found[0].message.contains("left out"), "{found:#?}");
 }
+
+/// Like a launch: a later configured library of a name replaces an
+/// earlier one, so only the one a run keeps is checked.
+#[test]
+fn a_later_same_named_library_replaces_the_earlier() {
+    let broken_then_good = ScriptCheckConfig {
+        libraries: vec![
+            ScriptLibrary::new("pages", "let broken"),
+            ScriptLibrary::new("pages", "pub fn count(x) { x + 1 }"),
+        ],
+        ..Default::default()
+    };
+    let found = script("pages::count(1)", &broken_then_good);
+    assert!(found.is_empty(), "{found:#?}");
+    let good_then_broken = ScriptCheckConfig {
+        libraries: vec![
+            ScriptLibrary::new("pages", "pub fn count(x) { x + 1 }"),
+            ScriptLibrary::new("pages", "let broken"),
+        ],
+        ..Default::default()
+    };
+    let found = script("pages::count(1)", &good_then_broken);
+    let warnings = found
+        .iter()
+        .filter(|d| d.severity == Severity::Warning)
+        .count();
+    assert_eq!(warnings, 1, "{found:#?}");
+    assert!(only_error(&found).0.contains("pages::count"), "{found:#?}");
+}
+
+/// A configured library whose name a function owns is left out of every
+/// run — said once, as the engine path says it.
+#[test]
+fn a_configured_library_named_like_a_binding_is_a_warning() {
+    let config = ScriptCheckConfig {
+        libraries: vec![ScriptLibrary::new("kb", "pub fn f() { 1 }")],
+        ..with_functions(&["kb::search"])
+    };
+    let found = script("1", &config);
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert_eq!(found[0].severity, Severity::Warning);
+    assert!(found[0].message.contains("owns `kb::`"), "{found:#?}");
+}
+
+/// A library note is reported once, not in the error text and again as a
+/// warning.
+#[test]
+fn a_library_note_is_reported_once() {
+    let config = ScriptCheckConfig {
+        libraries: vec![ScriptLibrary::new("pages", "pub fn count(x) { x }")],
+        ..Default::default()
+    };
+    let found = script("fn pages() { 1 }\npages::count(1)", &config);
+    let notes = found
+        .iter()
+        .filter(|d| d.message.contains("script library `pages` was left out"))
+        .count();
+    assert_eq!(notes, 1, "{found:#?}");
+}

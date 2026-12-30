@@ -27,12 +27,24 @@ impl Dispatcher {
         }
     }
 
+    /// The session's MCP scope now: a probe's pinned snapshot's (#1042),
+    /// else the one `scopes` reads for the session.
+    pub(crate) fn mcp_scope(
+        &self,
+        scopes: &crate::mcp::McpScopes,
+    ) -> Option<std::sync::Arc<crate::mcp::McpScope>> {
+        match &self.pinned {
+            Some(snapshot) => snapshot.policy.mcp.clone(),
+            None => scopes.scope_of(&self.session),
+        }
+    }
+
     async fn resolve(&self, tool: &str) -> Result<ToolRegistry, String> {
         let tools = match &self.mcp_scopes {
             Some(scopes) => {
                 // One read of the session's scope for both: a re-resolve in
                 // between must not overlay one scope and decline by another.
-                let scope = scopes.scope_of(&self.session);
+                let scope = self.mcp_scope(scopes);
                 let tools = scopes
                     .overlay_for_scope(scope.as_deref(), self.tools.clone(), tool)
                     .await?;

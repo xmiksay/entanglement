@@ -11,6 +11,7 @@ use entanglement_core::{SessionId, ToolEnvelope};
 
 use crate::cancel::TaskCanceller;
 use crate::permission::ancestor_chain;
+use crate::session_policy::PolicySnapshot;
 use crate::subagent::SpawnGuard;
 use crate::tool_runner::dispatch::{Call, Dispatcher};
 
@@ -78,17 +79,20 @@ pub(super) fn dispatcher(
         trust: ctx.trust.clone(),
         files_root: ctx.plan_root.clone(),
         seq_leases: Vec::new(),
+        pinned: None,
     }
 }
 
-/// Everything a script launched now in `session` runs with: its
-/// dispatcher, its launch, and the module roots its bindings and host
-/// namespaces own (a library of such a name is left out) — shared by a
-/// `script` call and the engine handle's checks and test runs (#1042).
+/// Everything a script launched now in `session` under `policy` runs
+/// with: its dispatcher, its launch, and the module roots its bindings and
+/// host namespaces own (a library of such a name is left out) — shared by a
+/// `script` call and the engine handle's checks and test runs (#1042),
+/// which pass the one snapshot they read.
 pub(super) fn launch(
     ctx: &LadderCtx,
     spawn_guard: &SpawnGuard,
     session: &SessionId,
+    policy: &PolicySnapshot,
 ) -> (
     Dispatcher,
     crate::script::Launch,
@@ -101,11 +105,11 @@ pub(super) fn launch(
     let claims = crate::script::Claims::new(&dispatcher.tools, &ctx.host_namespaces, session);
     // The graded bindings go into this run's snapshot only: no model call
     // and no other session reaches them (ADR-0272).
-    let sets = ctx.binding_sets(session);
+    let sets = ctx.binding_sets(&policy.policy);
     let bindings = crate::script::bind(&mut dispatcher.tools, &sets, &claims);
     crate::binding_set::warn_inert_rules(&bindings, &ctx.mode_table, &ctx.agents);
     let taken = ctx.taken_roots(&claims);
-    let libraries = ctx.script_libraries(session, &taken);
+    let libraries = ctx.script_libraries(&policy.policy, &taken);
     let crate::script::Claims {
         tool_bindings,
         host_namespaces,
@@ -122,7 +126,7 @@ pub(super) fn launch(
         tool_bindings,
         bindings,
         host_namespaces,
-        limits: ctx.policies.script_limits(session),
+        limits: ctx.policies.limits_in(policy),
         interrupted: ctx.interrupted.clone(),
     };
     (dispatcher, launch, taken)
@@ -155,7 +159,8 @@ pub(super) async fn script(
         });
         return;
     }
-    let (dispatcher, launch, _) = launch(ctx, spawn_guard, &session);
+    let policy = ctx.policies.snapshot(&session);
+    let (dispatcher, launch, _) = launch(ctx, spawn_guard, &session, &policy);
     // A `background: true` script (#637, ADR-0185) survives a session `Stop`
     // like a background `bash` job: never registered with the canceller;
     // `poll`'s `kill: true` trips its own stop signal. A foreground one is an
@@ -214,7 +219,8 @@ pub(super) fn script_listing(ctx: &LadderCtx, session: &SessionId) -> String {
     // A clone, so no guard is held while the claims run embedder
     // host-namespace resolvers (one touching the registry would deadlock
     // against a queued writer) or a library check misses.
-    let sets = ctx.binding_sets(session);
+    let policy = ctx.policies.snapshot(session);
+    let sets = ctx.binding_sets(&policy.policy);
     let tools = ctx
         .tools
         .read()
@@ -226,7 +232,8 @@ pub(super) fn script_listing(ctx: &LadderCtx, session: &SessionId) -> String {
         .map(|b| b.path)
         .collect();
     let bindings = crate::binding_set::listing(&sets, |path| bound.contains(path));
-    let libraries =
-        crate::discover::libraries_list(&ctx.script_libraries(session, &ctx.taken_roots(&claims)));
+    let libraries = crate::discover::libraries_list(
+        &ctx.script_libraries(&policy.policy, &ctx.taken_roots(&claims)),
+    );
     bindings + &libraries
 }

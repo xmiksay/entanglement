@@ -21,6 +21,8 @@ use crate::skills::SkillRegistry;
 // The executor loop's fold and the start resolution, split out along the
 // 400-line cap.
 mod fold;
+// A probe's read: no re-resolution, nothing stored or announced (#1042).
+mod peek;
 
 /// One session's resolved policy, shared as is by every consumer until a
 /// re-resolve replaces it. Its fingerprint is computed on first use.
@@ -312,29 +314,11 @@ impl SessionPolicies {
         self.snapshot(session).policy.mcp.clone()
     }
 
-    /// The session's chosen binding sets; `None`: the engine's defaults.
-    pub(crate) fn binding_sets(&self, session: &SessionId) -> Option<Vec<String>> {
-        self.snapshot(session).policy.binding_sets.clone()
-    }
-
-    /// The session's own script libraries (the prelude is the caller's).
-    pub(crate) fn script_libraries(&self, session: &SessionId) -> Vec<super::ScriptLibrary> {
-        self.snapshot(session).policy.script_libraries.clone()
-    }
-
     /// The limits a script launched now runs under: the session's, else the
     /// engine default.
+    #[cfg(test)]
     pub(crate) fn script_limits(&self, session: &SessionId) -> ScriptLimits {
-        let default = self
-            .inner
-            .bound
-            .get()
-            .map(|b| b.default_limits)
-            .unwrap_or_default();
-        self.snapshot(session)
-            .policy
-            .script_limits
-            .unwrap_or(default)
+        self.limits_in(&self.snapshot(session))
     }
 
     fn entries(&self) -> MutexGuard<'_, HashMap<SessionId, Entry>> {

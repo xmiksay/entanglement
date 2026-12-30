@@ -30,7 +30,7 @@ pub(super) async fn connect_referenced(
     if wanted.is_empty() {
         return;
     }
-    let connect = scopes.connect_picked(&d.session, |name| {
+    let connect = scopes.connect_picked(d.mcp_scope(scopes), |name| {
         wanted.contains(ANY) || wanted.contains(&script_ident(name))
     });
     match tokio::time::timeout(budget, connect).await {

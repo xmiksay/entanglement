@@ -5,7 +5,7 @@
 
 use entanglement_core::Permission;
 
-use crate::capability;
+use crate::capability::{self, Capability};
 use crate::policy::{deny_text, Grade};
 use crate::tools::ToolRegistry;
 use crate::{mode, run_limits};
@@ -64,6 +64,13 @@ impl Dispatcher {
     /// the credentialed-`http` gate, the unattended collapse and the
     /// approval park. `None` when a `Stop` unwound the park.
     async fn clear(&self, tools: &ToolRegistry, call: &Call, via: Via<'_>) -> Option<Cleared> {
+        // A test run (#1042) refuses before grading — a pluggable resolver
+        // is never asked about a call that cannot run.
+        if matches!(via, Via::Script(sc) if sc.testing()) {
+            if let Some(why) = self.test_refusal(tools, call) {
+                return Some(Cleared::Refused(Declined::Denied, why));
+            }
+        }
         let (grade, arg) = self.grade(tools, &call.tool, &call.input).await;
         // A refusal names what was graded (ADR-0249), as the card does.
         let graded = graded_name(tools, &call.tool, &call.input);
@@ -99,12 +106,10 @@ impl Dispatcher {
             }
         }
         // A test run (#1042) parks nothing and touches no approval state:
-        // what would ask is refused; an explicit `http(...)` allow runs, as
-        // unattended.
+        // what would ask is refused. Read-only, it never reaches the
+        // credentialed `http` gate (`http` is `exec`).
         if matches!(via, Via::Script(sc) if sc.testing()) {
-            let runs =
-                perm == Permission::Allow && (host.is_none() || self.explicit_http_allow(&arg));
-            return Some(if runs {
+            return Some(if perm == Permission::Allow && host.is_none() {
                 Cleared::Run
             } else {
                 Cleared::Refused(
@@ -204,6 +209,36 @@ impl Dispatcher {
             capability_override: call_grade.as_ref().map(|cg| cg.capabilities),
         };
         grade_call(&inputs, graded, input).await
+    }
+
+    /// Why a test run's call (#1042) is refused before grading: its session
+    /// is not live (no folded mode to grade under — fail closed, whatever
+    /// the resolver), or what it is graded as may write or execute (a test
+    /// run is read-only). `None`: grade it.
+    fn test_refusal(&self, tools: &ToolRegistry, call: &Call) -> Option<String> {
+        if !self.holly.is_live(&self.session) {
+            return Some(format!(
+                "session `{}` is not live — a test run against it runs no graded call",
+                self.session
+            ));
+        }
+        let call_grade = tools
+            .get(&call.tool)
+            .and_then(|t| t.call_grading(&call.input));
+        let capabilities = match &call_grade {
+            Some(cg) => Some(cg.capabilities),
+            None => capability::capability_of(&call.tool, tools),
+        };
+        let reads = capabilities.is_some_and(|caps| {
+            !caps.is_empty()
+                && !caps
+                    .iter()
+                    .any(|c| matches!(c, Capability::Write | Capability::Exec))
+        });
+        (!reads).then(|| {
+            let graded = call_grade.map_or_else(|| call.tool.clone(), |cg| cg.name);
+            format!("tool `{graded}` refused — a test run is read-only")
+        })
     }
 
     /// Whether this call is a write the floor carries at `Ask` (ADR-0228) —

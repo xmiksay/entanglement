@@ -86,6 +86,10 @@ pub(crate) struct Dispatcher {
     /// other sessions retire meanwhile (#891, ADR-0244). Empty for every
     /// other run; dropped with the dispatcher when the script ends.
     pub seq_leases: Vec<entanglement_core::SeqLease>,
+    /// An embedder probe's one policy snapshot (#1042): its MCP scope is
+    /// read from this, never from the session's store, so a probe never
+    /// re-resolves a stale snapshot (ADR-0270). `None` for every real call.
+    pub pinned: Option<Arc<crate::session_policy::PolicySnapshot>>,
 }
 
 /// One call to grade and run.

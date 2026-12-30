@@ -21,7 +21,7 @@
 mod graded;
 mod orchestration;
 mod probe;
-pub(super) use probe::serve as serve_probe;
+pub(super) use probe::{serve as serve_probe, ProbeTasks};
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, RwLock};
@@ -209,25 +209,23 @@ impl LadderCtx {
         roots
     }
 
-    /// `session`'s binding sets now: its policy's choice, else the defaults.
+    /// The binding sets under `policy`: its choice, else the defaults.
     pub(super) fn binding_sets(
         &self,
-        session: &SessionId,
+        policy: &crate::session_policy::SessionPolicy,
     ) -> Vec<Arc<crate::binding_set::BindingSet>> {
-        let chosen = self.policies.binding_sets(session);
-        self.binding_sets.select(chosen.as_deref())
+        self.binding_sets.select(policy.binding_sets.as_deref())
     }
 
-    /// `session`'s script libraries now (ADR-0271): the prelude plus its
-    /// policy's, less a name in `taken` ([`Self::taken_roots`]) — what a
+    /// The script libraries under `policy` (ADR-0271): the prelude plus
+    /// its own, less a name in `taken` ([`Self::taken_roots`]) — what a
     /// launch compiles in and `list_skills` lists alike.
     pub(super) fn script_libraries(
         &self,
-        session: &SessionId,
+        policy: &crate::session_policy::SessionPolicy,
         taken: &std::collections::BTreeSet<String>,
     ) -> Vec<crate::script_library::Library> {
-        self.libraries
-            .resolve(&self.policies.script_libraries(session), taken)
+        self.libraries.resolve(&policy.script_libraries, taken)
     }
 
     /// The eager hand-over on a successor's `SessionStarted` (ADR-0231,

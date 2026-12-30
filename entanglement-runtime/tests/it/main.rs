@@ -93,6 +93,7 @@ mod script_libraries;
 mod script_off;
 mod script_parks;
 mod script_runs;
+mod script_test_run;
 mod session_policy;
 mod session_policy_env;
 mod session_policy_limits;

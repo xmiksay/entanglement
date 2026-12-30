@@ -53,10 +53,14 @@ pub(super) async fn run(
     let mut spawn_guard = crate::subagent::SpawnGuard::new();
     let mut resumes_open = true;
     let mut probes_open = true;
+    // The engine handle's script checks and test runs (#1042): dropped
+    // with this loop, which aborts every one still running.
+    let mut probe_tasks = ladder::ProbeTasks::default();
     loop {
         // A `Resume` is fanned out before the supervisor replays it, so
         // its records are here before any `ToolExec` it re-offers: biased,
-        // they are always read first (#1019).
+        // they are always read first (#1019). Queued events come before a
+        // probe, so a `SetMode` folded ahead of a test run applies to it.
         let event = tokio::select! {
             biased;
             msg = resumes.recv(), if resumes_open => {
@@ -73,16 +77,15 @@ pub(super) async fn run(
                 }
                 continue;
             }
-            // The engine handle's script checks and test runs (#1042):
-            // served here, where the session's ancestor chain is.
+            event = sub.recv() => event,
+            // Served here, where the session's ancestor chain is.
             probe = probes.recv(), if probes_open => {
                 match probe {
-                    Some(probe) => ladder::serve_probe(ctx, &spawn_guard, probe),
+                    Some(probe) => ladder::serve_probe(ctx, &spawn_guard, &mut probe_tasks, probe),
                     None => probes_open = false,
                 }
                 continue;
             }
-            event = sub.recv() => event,
         };
         // Before any arm below: a session's policy is resolved before its
         // first `ToolExec` can read it (#1045).
@@ -178,6 +181,8 @@ pub(super) async fn run(
                     .cloned()
                     .expect("SessionEnded/SessionHibernated always carry a session");
                 ctx.release(&session, matches!(ev, OutEvent::SessionHibernated { .. }));
+                // A compaction retires the predecessor here too.
+                probe_tasks.release(&session);
                 // Drop the re-offer dedupe set (#274): its request ids can
                 // never recur once the session is gone.
                 in_flight.remove(&session);

@@ -85,7 +85,7 @@ pub(super) fn mcp_entries(d: &Dispatcher) -> McpView {
     entries_from(
         d.mcp_scopes
             .as_ref()
-            .map(|s| s.rows(&d.session))
+            .and_then(|s| d.mcp_scope(s).map(|scope| s.scope_rows(&scope)))
             .unwrap_or_default(),
     )
 }

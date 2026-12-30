@@ -1,8 +1,9 @@
 //! #1042: the engine handle's script check and test run, against a live
 //! session's configuration — its tool bindings and policy libraries —
-//! through the real executor. A test run's calls are graded (an `Ask` is
-//! refused, never carded), its prints come back, and nothing of it reaches
-//! the session's log or its live events.
+//! through the real executor. A test run is read-only and its reads are
+//! graded, its prints come back, and nothing of it reaches the session's
+//! log or its live events. Read-only, asks, cancellation and the policy
+//! snapshot: `script_test_run`.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -151,7 +152,8 @@ async fn a_test_run_is_graded_captures_prints_and_leaves_no_trace() {
     assert!(!ran.output_truncated);
     assert!(rig.graded.0.lock().unwrap().iter().any(|t| t == "fetch"));
 
-    // An `Ask` is refused, not carded: the write never runs.
+    // A test run is read-only: a write is refused before grading, whatever
+    // the mode, and never runs.
     let ran = rig
         .engine
         .test_script(
@@ -165,12 +167,9 @@ async fn a_test_run_is_graded_captures_prints_and_leaves_no_trace() {
         .unwrap();
     let failed = ran.outcome.unwrap_err();
     assert_eq!(failed.code, "denied");
-    assert!(
-        failed.message.contains("a test run never asks"),
-        "{failed:?}"
-    );
+    assert!(failed.message.contains("read-only"), "{failed:?}");
     assert!(rig.writes.0.lock().unwrap().is_empty());
-    assert!(rig.graded.0.lock().unwrap().iter().any(|t| t == "write"));
+    assert!(!rig.graded.0.lock().unwrap().iter().any(|t| t == "write"));
 
     // Failures carry their code.
     let compile = |source: &str| ScriptTest {

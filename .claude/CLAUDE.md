@@ -230,7 +230,9 @@ doc, never here**:
   Ask → one Run all / Ask per command / Reject card); a `script.trusted`
   folder's script runs force-allowed with no card; no module loading or
   `eval` (a script is one file); writes of trusted scripts and skill files
-  always ask, in every mode
+  always ask, in every mode; an embedder's check/test run
+  ([script check](../docs/architecture/gates/script-check.md)) is
+  read-only, never logged, and refuses asks
   ([gates §script surface](../docs/architecture/gates/script-surface.md), [ADR-0260](../docs/adr/0260-native-sandboxed-rhai-scripting.md)/[ADR-0269](../docs/adr/0269-rune-script-engine.md)/[ADR-0271](../docs/adr/0271-named-script-libraries.md)/[ADR-0272](../docs/adr/0272-embedder-script-bindings.md)/[ADR-0046](../docs/adr/archive/0046-rhai-sandboxed-script-tool.md)/[ADR-0185](../docs/adr/archive/0185-rhai-joins-background-and-poll.md)/[ADR-0227](../docs/adr/archive/0227-one-binding-path-namespaces-http-skill-libraries.md)/[ADR-0228](../docs/adr/archive/0228-rhai-path-and-args-skill-tools-frontmatter-removed.md)).
 - **MCP** — called only through `mcp(server, tool, args)` (core unwraps to
   `mcp__<server>__<tool>`), schemas never advertised; registered = available

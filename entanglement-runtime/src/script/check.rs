@@ -59,23 +59,35 @@ pub fn check(source: &str, kind: &SourceKind, config: &ScriptCheckConfig) -> Vec
         .filter_map(|f| f.split("::").next())
         .map(String::from)
         .collect();
+    // As a launch resolves them: a later library of a name replaces an
+    // earlier one, name-sorted.
+    let mut by_name: BTreeMap<&str, &ScriptLibrary> = BTreeMap::new();
+    for lib in &config.libraries {
+        by_name.insert(&lib.name, lib);
+    }
+    // The checked library's own name and source problems are its errors.
+    let checked = |name: &str| matches!(kind, SourceKind::Library(n) if n == name);
     let mut found = Vec::new();
     let mut libs = Vec::new();
-    for lib in &config.libraries {
-        match check_name(&lib.name).and_then(|()| parse::parse(lib.source())) {
-            Ok(parsed) if !taken.contains(&lib.name) => libs.push(Library {
-                name: lib.name.clone(),
-                description: None,
-                parsed: Arc::new(parsed),
-            }),
-            Ok(_) => {}
-            Err(why) if !matches!(kind, SourceKind::Library(n) if *n == lib.name) => {
-                found.push(Diagnostic::warning(format!(
-                    "script library `{}` is left out of every run: {why}",
-                    lib.name
-                )));
+    for (name, lib) in by_name {
+        let why = match check_name(name).and_then(|()| parse::parse(lib.source())) {
+            Ok(_) if taken.contains(name) => {
+                format!("a binding or host namespace owns `{name}::`")
             }
-            Err(_) => {}
+            Ok(parsed) => {
+                libs.push(Library {
+                    name: name.to_string(),
+                    description: None,
+                    parsed: Arc::new(parsed),
+                });
+                continue;
+            }
+            Err(why) => why,
+        };
+        if !checked(name) {
+            found.push(Diagnostic::warning(format!(
+                "script library `{name}` is left out of every run: {why}"
+            )));
         }
     }
     found.extend(check_in(&ctx, source, kind, &libs, &taken, None));
@@ -194,7 +206,8 @@ fn check_script(
         .map(|(at, why)| Diagnostic::error(explain(why), Some(Span::of(source, at))))
         .collect();
     if found.is_empty() {
-        found.push(Diagnostic::error(explain(rejected.text), None));
+        // The rendered text already carries the library notes.
+        return vec![Diagnostic::error(explain(rejected.text), None)];
     }
     found.extend(rejected.notes.into_iter().map(Diagnostic::warning));
     found

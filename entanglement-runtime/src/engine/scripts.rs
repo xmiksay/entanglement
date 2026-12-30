@@ -20,9 +20,10 @@ impl Engine {
     /// are connected first, as a launch does), script libraries and the
     /// `http`/`process` modules. Empty when it would compile.
     ///
-    /// Any id works: one that is not live gets its policy as a fresh
-    /// session would. `Err` when the `script` tool is off or the executor
-    /// is gone.
+    /// A live session's policy snapshot is used as it stands — a check
+    /// never re-resolves, stores or announces one; any other id gets its
+    /// policy as a fresh session would, thrown away after. `Err` when the
+    /// `script` tool is off or the executor is gone.
     pub async fn check_script(
         &self,
         session: &SessionId,
@@ -46,14 +47,19 @@ impl Engine {
     /// and everything it printed — never shown to the model, never written
     /// to the session's log.
     ///
-    /// Every binding call is graded at the dispatch seam like any call of
-    /// the session; a call that would ask is refused (`denied`), since a
-    /// test run parks no card. A write it makes is real (a head's per-write
-    /// backup still records it) but records no `FileChange`. An id that is
-    /// not live has no folded mode: the default resolver denies its graded
-    /// calls (fail closed); pure embedder bindings still run.
-    /// A live session's `Stop` cancels a test run in flight. `Err` when
-    /// the `script` tool is off or the executor is gone.
+    /// A test run is read-only: a binding call graded as a write or exec is
+    /// refused (`denied`) whatever the mode; a read is graded at the
+    /// dispatch seam like any call of the session and runs only on
+    /// `Allow` — one that would ask is refused (`denied`), since a test run
+    /// parks no card. Against an id that is not live every graded call is
+    /// refused (fail closed, whatever the resolver); pure embedder bindings
+    /// still run. The session's policy snapshot is used as it stands, never
+    /// re-resolved.
+    ///
+    /// Dropping the returned future aborts the run; so do the executor's
+    /// shutdown and a live session's `Stop`, end, hibernation or
+    /// compaction. `Err` when the `script` tool is off, the executor is
+    /// gone, or the run was cancelled.
     pub async fn test_script(
         &self,
         session: &SessionId,

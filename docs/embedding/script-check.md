@@ -35,8 +35,10 @@ tool backs them, and the built-in modules. Empty means it compiles.
   compiled as a run that calls it would — replacing a same-named library
   of the session's, beside the libraries it calls. A name a binding owns is
   a `Warning` (the library is left out of every run).
-- **Any session id works.** A live one reads its policy snapshot; one that
-  is not live gets the policy a fresh session of that id would (your
+- **Any session id works.** A live one reads its policy snapshot as it
+  stands — a check never re-resolves one a `refresh` marked stale, never
+  stores one and never emits `PolicyChanged`; one that is not live gets the
+  policy a fresh session of that id would, thrown away after (your
   `SessionPolicyResolver` sees it — a tenant-prefixed id gets the tenant's
   libraries).
 - **MCP:** like a launch, the check first connects the session's servers
@@ -65,7 +67,9 @@ let found = check(source, &SourceKind::Script, &config);
 The pure variant compiles against a plain description instead of a
 session: every other function a run binds by its full path (only the path
 is checked, not its arguments), the libraries, and whether `http` and
-`process` exist. A configured library that is refused is a `Warning`.
+`process` exist. Libraries resolve as a launch's do: a later one of a name
+replaces an earlier one. A configured library that is refused, or whose
+name a configured function owns, is a `Warning`.
 
 ## Test run: run it, read its prints
 
@@ -92,25 +96,33 @@ tool's: 5 s default, 1–30 s, under the session's `wall_clock`) — and
 returns its outcome plus everything it printed. A model's run discards
 `print`/`dbg`; a test run is the one place they go.
 
-**A test run is not a bypass.** Every binding call climbs the dispatch
-seam and is graded like any call of the session, by your resolver and the
-session's mode. What differs is what needs a human or the session's log:
+**A test run is read-only, and not a bypass.** A binding call graded as a
+write or an exec (its `CallGrading` capabilities, else the tool's) is
+refused `denied` — "a test run is read-only" — whatever the mode, before
+your resolver is asked; `http` and `process` are `exec`, so they never run
+either. A read climbs the dispatch seam and is graded like any call of the
+session, by your resolver and the session's mode, and runs only on
+`Allow`:
 
 | | `script` call | test run |
 | --- | --- | --- |
 | launch | graded (trusted folder, card) | not graded — you asked |
-| graded `Ask` | approval card | refused, code `denied` (no card, no grant, no denial counted) |
-| credentialed `http` host | one approval per host | refused unless an explicit `http(...)` allow rule |
-| tracked write | runs, `FileChange` recorded | runs, **no** `FileChange` (a head's per-write backup still records it) |
+| write / exec call | graded, runs when cleared | refused, code `denied`, never graded or run |
+| read graded `Ask` | approval card | refused, code `denied` (no card, no grant, no denial counted) |
 | `NestedCall` events | live | none |
 | result | the model's `ToolResult` | returned to you only |
 
-So test against a session whose mode allows what the script does — a
-`denied` outcome names the call that would have asked. A session id that is
-not live has no folded mode: the default resolver denies every graded call
-there (fail closed), while pure embedder bindings still run. A live
-session's `Stop` cancels a test run in flight. Writes a test run makes are
-real.
+So nothing a test run does changes the host or needs a record in the
+session's log (no `FileChange`, no backup) — a `denied` outcome names the
+call that was refused. A session id that is not live has no mode to grade
+under: every graded call there is refused `denied` (fail closed, whatever
+your resolver), while pure embedder bindings still run. The session's
+policy snapshot is used as it stands, never re-resolved.
+
+**Cancellation.** Dropping the `test_script` future aborts the run (the
+script and any call in flight); so does the engine's shutdown, and — for a
+live session — its `Stop`, end, hibernation or compaction. A cancelled run
+answers `Err`.
 
 Codes: `compile`, `runtime`, `limit` (instruction budget or memory),
 `timeout` (wall clock), `error` (the script returned its own `Err`), or a

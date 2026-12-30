@@ -35,15 +35,16 @@ impl McpScopes {
         self.connect_each(scope, |_| true).await
     }
 
-    /// Connect, like [`prewarm`][Self::prewarm], only the session's servers
-    /// `pick` names — a script's launch connects the servers its text calls,
-    /// so their `mcp::<server>` namespaces exist (#941).
+    /// Connect, like [`prewarm`][Self::prewarm], only the servers of a
+    /// session's `scope` that `pick` names — a script's launch connects the
+    /// servers its text calls, so their `mcp::<server>` namespaces exist
+    /// (#941).
     pub(crate) async fn connect_picked(
         self: &Arc<Self>,
-        session: &SessionId,
+        scope: Option<Arc<McpScope>>,
         pick: impl Fn(&str) -> bool,
     ) -> Vec<(String, anyhow::Error)> {
-        match self.scope_of(session) {
+        match scope {
             Some(scope) => self.connect_each(scope, pick).await,
             None => Vec::new(),
         }

@@ -40,9 +40,10 @@ pub(crate) enum Posture {
     RunAll,
     /// A `script.trusted` script: like Run all, floored writes included.
     Trusted,
-    /// An embedder's test run (#1042): graded exactly like direct calls,
-    /// but an `Ask` is refused — it parks no card, records no grant and
-    /// no denial — and a tracked write records no `FileChange`.
+    /// An embedder's test run (#1042): read-only — a call graded as a
+    /// write or exec is refused, as is any call once its session is not
+    /// live — then graded like a direct call, but an `Ask` is refused: it
+    /// parks no card, records no grant and no denial.
     Test,
 }
 

@@ -18,6 +18,22 @@ the ancestor chain only the loop holds, claims, the session's binding sets
 laid over the registry snapshot, its libraries, limits, workdir) and runs
 the probe on its own task. With `script(false)` both answer `Err`.
 
+The loop reads queued outbox events before a probe (a `SetMode` folded
+ahead of a test run applies to it). A probe is neither a round nor a call
+of the session (ADR-0270): the launch is built from **one** read of its
+policy, `SessionPolicies::peek` (`session_policy/store/peek.rs`) — a live
+session's stored snapshot as is, even when marked stale, else a throwaway
+resolution — that nothing stores and no `PolicyChanged` announces. The
+dispatcher is pinned to that snapshot (`Dispatcher::pinned`), so the MCP
+scope a launch connects, lists and calls is that one too.
+
+Probe tasks live in `ProbeTasks` (`ladder/probe.rs`), a `JoinSet` owned by
+the loop: the loop's end (shutdown) aborts them all. Each also races its
+reply's `closed()` — dropping the engine handle's future drops the run. A
+test run against a live session is registered with the `Stop` canceller
+and cancelled on its `SessionEnded`/`SessionHibernated` (a compaction
+retires the predecessor with one).
+
 ### Check (`script::check`, `script/check.rs`)
 
 Compiles without running: the run's context (`script/context.rs`) over a
@@ -40,17 +56,22 @@ context with a stub function at each configured path.
 The same run as a model's foreground script (`script/engine.rs`), with
 `Posture::Test` and a print capture:
 
-- **Graded, not bypassed.** Every binding call climbs the dispatch seam
-  (`Dispatcher::run`). In `gates.rs`, after the grade and the mode deny, a
-  test run's call runs only on `Allow` (a credentialed `http` host only
-  under an explicit `http(...)` allow); anything that would ask is refused
-  `denied` — no card is parked, no grant recorded, no repeat-denial
-  counted. Run all/trusted never apply; the launch itself is not graded
-  (the embedder asked).
-- **No trace in the session.** A tracked write records no `FileChange`
-  (`file_change::capture_and_emit_if`), no `NestedCall` is reported
-  (`NestedCalls` without a `Holly`), and no `ToolResult` is owed — the
-  outcome goes back on the probe's reply only. Nothing is persisted.
+- **Read-only.** Before grading (`Dispatcher::test_refusal`, `gates.rs`)
+  a call is refused `denied` when its session is not live (checked
+  explicitly — the folded mode map keeps a closed id's last mode, so the
+  grade alone would not fail closed) or when its graded capabilities
+  (`CallGrading`, else the tool's) are empty or include `write`/`exec` —
+  "a test run is read-only", whatever the mode; the resolver is never
+  asked. Opt-in writes are a possible later feature (#1076).
+- **Graded, not bypassed.** A read climbs the dispatch seam
+  (`Dispatcher::run`); after the grade and the mode deny it runs only on
+  `Allow` — anything that would ask is refused `denied`: no card is
+  parked, no grant recorded, no repeat-denial counted. Run all/trusted
+  never apply; the launch itself is not graded (the embedder asked).
+- **No trace in the session.** Nothing it runs writes, so no `FileChange`
+  or per-write backup arises; no `NestedCall` is reported (`NestedCalls`
+  without a `Holly`), and no `ToolResult` is owed — the outcome goes back
+  on the probe's reply only. Nothing is persisted.
 - **Prints captured.** `std::io`'s `print`/`println`/`dbg` write into a
   64 KiB buffer (`context::Printed`) instead of discarding; `dbg` renders a
   value as JSON where it can, through the same bounded walk as the result
@@ -59,5 +80,6 @@ The same run as a model's foreground script (`script/engine.rs`), with
   form: its debug text); `Err` carries a code — `compile`, `runtime`,
   `limit`, `timeout`, `error`, or a returned binding error's own.
 
-A live session's `Stop` (and the executor's shutdown) aborts a test run in
-flight; one for an id that is not live is bounded by its timeout alone.
+A test run in flight is aborted by dropping its future, the executor's
+shutdown, and — for a live session — its `Stop`, end, hibernation or
+compaction.

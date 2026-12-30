@@ -4,11 +4,13 @@
 //! back to the embedder, never to the model.
 //!
 //! Not a bypass: every binding call climbs the same dispatch seam and is
-//! graded like any call of the session. Only what needs a human or the
-//! session's log differs ([`Posture::Test`]): an `Ask` is refused (no card,
-//! no grant, no denial counted), a tracked write records no `FileChange`,
-//! and no live `NestedCall` is reported. The launch itself is not graded:
-//! the embedder that asks is trusted, like a head sending a frame.
+//! graded like any call of the session — and a test run is read-only
+//! ([`Posture::Test`]): a call graded as a write or exec is refused
+//! `denied` whatever the mode, so it never changes the host or needs a
+//! record in the session's log. An `Ask` is refused too (no card, no
+//! grant, no denial counted), every graded call is once the session is not
+//! live, and no live `NestedCall` is reported. The launch itself is not
+//! graded: the embedder that asks is trusted, like a head sending a frame.
 
 use std::time::Duration;
 
