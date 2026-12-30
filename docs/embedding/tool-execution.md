@@ -167,7 +167,7 @@ let engine = Engine::builder(llm, tools, resolver, sink)
         let tenant = tenants.of(&ctx.session);                        // the `{tenant}:` prefix
         SessionPolicy {
             skills: Some(tenant.skills.clone()),
-            mcp: Some(tenant.mcp_scope()),
+            mcp: Some(tenant.mcp_scope.clone()),                     // an Arc<McpScope>, built once
             script_limits: tenant.limits_for(&ctx.agent, ctx.provider.as_deref()),
             ..SessionPolicy::default()
         }
@@ -179,7 +179,10 @@ let marked = engine.policies().refresh_tenant("acme");   // or refresh(&session)
 ```
 
 A refresh only marks the matching live sessions stale and returns how many
-it marked — no resolver call. Each stale session re-resolves once, at its
+it marked — no resolver call. A logout needs one too: `evict_scope` drops
+connections, but a running session keeps its snapshot's scope until it
+re-resolves. The resolver must not call back into `engine.policies()` for
+the session it answers (it runs under that session's resolution lock). Each stale session re-resolves once, at its
 next round or tool call; an idle one never does. From then a new MCP server
 is listed and callable (a running script's `mcp::` calls included), a
 removed one is refused as unknown, the next script launch takes the new

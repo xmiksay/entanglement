@@ -2,7 +2,8 @@
 //! library's in-memory seams (#966): "always allow" grants
 //! ([`FileGrantStore`], a `GrantStore`), MCP OAuth credentials
 //! ([`McpTokenStore`], a `TokenStore`), the escape-root grants
-//! ([`ExtraRootStore`], moved from the library by #968) — all in the managed-state dir
+//! ([`ExtraRootStore`], moved from the library by #968), the session-policy
+//! fingerprint key ([`policy_key`], #1045) — all in the managed-state dir
 //! (`ENTANGLEMENT_STATE_DIR`) — and the live `/mcp add|remove` write-back to
 //! `config.yml`'s `mcp:` section ([`spawn_mcp_config_writer`]).
 
@@ -10,6 +11,7 @@ pub mod extra_roots;
 pub mod grants;
 pub mod mcp_config;
 pub mod mcp_tokens;
+pub mod policy_key;
 mod stores;
 
 pub use extra_roots::ExtraRootStore;

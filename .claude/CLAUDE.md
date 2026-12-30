@@ -112,7 +112,7 @@ list; a var no longer listed here is simply not read (no retired-var warning,
 | `ENTANGLEMENT_PROVIDERS_FILE` / `ENTANGLEMENT_CONFIG_FILE` / `ENTANGLEMENT_ENV_FILE` | override the provider catalog / layered `config.yml` / managed key `.env` path |
 | `ENTANGLEMENT_AGENTS_DIR` / `ENTANGLEMENT_SKILLS_DIR` / `ENTANGLEMENT_COMMANDS_DIR` | replace the whole user agents/skills/slash-commands layer (also the cross-vendor opt-out) |
 | `ENTANGLEMENT_PREAMBLE_FILE` / `ENTANGLEMENT_BRIEF_FILE` | override the system-prompt preamble / project-brief file; read by `skutter` only — the library takes no prompt inputs from the env (#975) |
-| `ENTANGLEMENT_STATE_DIR` | relocate all six managed-state files (`grants`, `agent-models`, `agent-generation`, `aux-models`, `extra-roots`, `mcp-tokens` `.yml`; default `${config_dir}/entanglement`) |
+| `ENTANGLEMENT_STATE_DIR` | relocate all seven managed-state files (`grants`, `agent-models`, `agent-generation`, `aux-models`, `extra-roots`, `mcp-tokens` `.yml`, and the `0600` session-policy `policy-key`, #1045; default `${config_dir}/entanglement`) |
 | `ENTANGLEMENT_DEBUG` | comma list: `bodies` (LLM request-body logging), `echo` (`EchoLlm` appends the full system text), `no-shared-state` (no cross-process endpoint sharing); unknown token warns once |
 | `ENTANGLEMENT_SANDBOX=bwrap` / `ENTANGLEMENT_SANDBOX_NETWORK=1` | bubblewrap-confine every `bash` (the only sandbox input — a mode carries no sandbox posture, #978) |
 | `ENTANGLEMENT_HOOK_EVENT` / `ENTANGLEMENT_SESSION_ID` / `ENTANGLEMENT_TOOL_NAME` | set on every hook child by `skutter` (read-only context) |
@@ -234,7 +234,8 @@ doc, never here**:
   ([gates §10](../docs/architecture/gates/mcp.md), [ADR-0067](../docs/adr/archive/0067-mcp-client-as-runtime-tool-provider.md)/[ADR-0226](../docs/adr/archive/0226-one-advertised-surface-mcp-envelope-registered-is-available.md)/[ADR-0153](../docs/adr/archive/0153-mcp-server-oauth.md)/[ADR-0188](../docs/adr/archive/0188-session-keyed-per-user-mcp-scopes.md)).
 - **One policy snapshot per session** — skills, MCP scope, script
   libraries/skill sets and limits come from one `SessionPolicy`, resolved
-  at the session's start; a trusted refresh only marks it stale, and it
+  once at the session's first round or call; a trusted refresh only marks
+  it stale, and it
   re-resolves once at its next round or call, forward only; the surface and
   system prompt never change, a changed (keyed) fingerprint is a persisted
   `PolicyChanged`

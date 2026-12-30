@@ -30,6 +30,12 @@ use crate::llm::UserId;
 /// backing store is small and local, and a sync trait spares implementors an
 /// async-trait indirection.
 pub trait UserTokenStore: Send + Sync {
+    /// As [`TokenStore::identity`]; a `user_scoped` slice reports it with
+    /// its user appended. Default: `None`.
+    fn identity(&self) -> Option<String> {
+        None
+    }
+
     fn load(&self, user: &UserId, server: &str) -> Result<Option<StoredAuth>>;
     fn save(&self, user: &UserId, server: &str, auth: &StoredAuth) -> Result<()>;
     fn delete(&self, user: &UserId, server: &str) -> Result<()>;
@@ -70,6 +76,12 @@ struct UserScopedTokenStore {
 }
 
 impl TokenStore for UserScopedTokenStore {
+    fn identity(&self) -> Option<String> {
+        // Length-prefixed, so no store name can pass for another's user.
+        let store = self.store.identity()?;
+        Some(format!("{}:{store}#{}", store.len(), self.user))
+    }
+
     fn load(&self, server: &str) -> Result<Option<StoredAuth>> {
         self.store.load(&self.user, server)
     }

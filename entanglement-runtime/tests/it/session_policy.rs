@@ -2,8 +2,10 @@
 //! removed mid-session by a refresh: the new one is listed and callable on
 //! the next call, the removed one is refused cleanly, the earlier results
 //! and the advertised surface and system prompt stay exactly as they were,
-//! and the change is a persisted `PolicyChanged` — emitted only when the
-//! fingerprint moved. The shared harness lives here; the limits, tenant and
+//! and a re-resolve that moved the fingerprint is a persisted
+//! `PolicyChanged` (the starting snapshot itself is never logged). An
+//! `McpScopes` kept across an engine rebuild serves the resumed session from
+//! the new engine. The shared harness lives here; the limits, tenant and
 //! consistency suites are `session_policy_limits`.
 
 use std::collections::HashMap;
@@ -275,6 +277,15 @@ async fn spawn_ping_server() -> String {
     format!("http://127.0.0.1:{port}/mcp")
 }
 
+fn test_http_client() -> entanglement_core::HttpClient {
+    // Never write real shared endpoint state from tests.
+    entanglement_core::HttpClient::with_shared_state(
+        entanglement_core::SharedStateLocation::Disabled,
+        entanglement_core::RetryConfig::default(),
+    )
+    .unwrap()
+}
+
 fn http_server(url: &str) -> McpServerConfig {
     serde_json::from_value(json!({ "url": url })).expect("a url-only server parses")
 }
@@ -294,7 +305,7 @@ async fn a_refresh_adds_and_removes_an_mcp_server_going_forward_only() {
     let policy: SessionPolicyResolver = {
         let servers = servers.clone();
         Arc::new(move |_: &PolicyContext| SessionPolicy {
-            mcp: Some(McpScope {
+            mcp: Some(Arc::new(McpScope {
                 key: "t".into(),
                 servers: servers
                     .lock()
@@ -303,7 +314,7 @@ async fn a_refresh_adds_and_removes_an_mcp_server_going_forward_only() {
                     .map(|s| (s.to_string(), http_server(&url)))
                     .collect(),
                 token_store: None,
-            }),
+            })),
             ..SessionPolicy::default()
         })
     };
@@ -484,4 +495,57 @@ async fn a_session_refreshed_mid_life_resumes_to_the_same_history() {
     );
     live.shutdown().await;
     resumed.shutdown().await;
+}
+
+/// An embedder that rebuilds its engine but keeps one `McpScopes`: the dead
+/// engine's store neither keeps its claim on the resumed session nor keeps
+/// it from its MCP servers.
+#[tokio::test]
+async fn a_shared_scope_serves_a_session_resumed_on_a_rebuilt_engine() {
+    // Never connected: `list_mcp` only lists.
+    let policy: SessionPolicyResolver = Arc::new(|_: &PolicyContext| SessionPolicy {
+        mcp: Some(Arc::new(McpScope {
+            key: "t".into(),
+            servers: HashMap::from([("kb".to_string(), http_server("http://127.0.0.1:9/mcp"))]),
+            token_store: None,
+        })),
+        ..SessionPolicy::default()
+    });
+    let turns = || {
+        Scripted::new(vec![
+            ("one", vec![("l1", "list_mcp", "{}".into())]),
+            ("two", vec![("l2", "list_mcp", "{}".into())]),
+        ])
+    };
+    let scopes = McpScopes::new(Arc::new(|_| None), test_http_client(), Vec::new());
+    let sid = SessionId::new("t:1");
+    let sink = Recorded::default();
+    let first = engine(turns(), policy.clone(), sink.clone(), Some(scopes.clone()));
+    let one = turn(&first, &sid, "one").await;
+    assert!(output(&one, "l1").0.contains("\n  kb"));
+    let done = |sink: &Recorded| {
+        sink.0
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|r| matches!(&r.payload, LogPayload::Out(OutEvent::Done { .. })))
+    };
+    assert!(crate::eventually(|| done(&sink)).await);
+    first.shutdown().await;
+    let records = sink.0.lock().unwrap().clone();
+
+    let second = engine(turns(), policy, Recorded::default(), Some(scopes.clone()));
+    second
+        .holly()
+        .resume(sid.clone(), pair_records(&records))
+        .await
+        .unwrap();
+    let two = turn(&second, &sid, "two").await;
+    let (listed, _) = output(&two, "l2");
+    assert!(
+        listed.contains("\n  kb"),
+        "the new engine serves it: {listed}"
+    );
+    assert!(scopes.scope_of(&sid).is_some());
+    second.shutdown().await;
 }

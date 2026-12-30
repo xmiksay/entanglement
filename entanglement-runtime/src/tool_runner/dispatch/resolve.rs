@@ -34,10 +34,10 @@ impl Dispatcher {
                 // between must not overlay one scope and decline by another.
                 let scope = scopes.scope_of(&self.session);
                 let tools = scopes
-                    .overlay_for_scope(scope.as_ref(), self.tools.clone(), tool)
+                    .overlay_for_scope(scope.as_deref(), self.tools.clone(), tool)
                     .await?;
                 if let Some(decline) =
-                    crate::mcp::McpScopes::decline_for_scope(scope.as_ref(), &tools, tool)
+                    crate::mcp::McpScopes::decline_for_scope(scope.as_deref(), &tools, tool)
                 {
                     return Err(decline);
                 }

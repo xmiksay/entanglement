@@ -181,7 +181,8 @@ seam implementations over it. Per seam:
   cache ([tool execution](tool-execution.md#session-policy)). Optionally await `scopes.prewarm(&session)`
   between `Spawn` and the first `Prompt` so `list_mcp` already shows the
   scope's tools (otherwise the first `mcp_tools`/`mcp(...)` connects); call
-  `scopes.evict_scope(key)` on logout or whenever a user's server set or
+  `scopes.evict_scope(key)` **and** `engine.policies().refresh_tenant(..)`
+  (or `refresh` per session) on logout or whenever a user's server set or
   credentials change (the cache keys on `key` alone), or
   `scopes.evict_server(key, server)` when only one server changed. An `oauth:` server
   whose slice holds no token fails the call with

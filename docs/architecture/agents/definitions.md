@@ -226,7 +226,8 @@
   edit needs a restart, unlike an agent/skill file. A directory that doesn't exist at watch-start needs a restart to be
   picked up once created (known v1 limit). Separately, every managed file —
   `grants.yml`, `agent-models.yml`, `agent-generation.yml`, `aux-models.yml`,
-  `mcp-tokens.yml`, `extra-roots.yml`, the provider-key `.env`, and
+  `mcp-tokens.yml`, `extra-roots.yml`, `policy-key` (#1045), the
+  provider-key `.env`, and
   `config.yml` itself for the surgical `mcp:` edits (`skutter`'s
   `state::save_mcp`) — is advisory-locked across concurrent `skutter` instances via
   `config::lock::with_locked_file` (an `fd-lock` on a sibling `.lock` file): each

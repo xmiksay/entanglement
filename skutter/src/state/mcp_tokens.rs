@@ -132,6 +132,14 @@ impl McpTokenStore {
 }
 
 impl TokenStore for McpTokenStore {
+    /// The file it lives in: stable across restarts, so a session policy's
+    /// fingerprint does not change just because the process did (#1045).
+    fn identity(&self) -> Option<String> {
+        self.path
+            .as_ref()
+            .map(|p| format!("skutter:mcp-tokens:{}", p.display()))
+    }
+
     fn load(&self, server: &str) -> Result<Option<StoredAuth>> {
         Ok(self.load_entry(server))
     }

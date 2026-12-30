@@ -5,14 +5,18 @@ use std::sync::PoisonError;
 
 use entanglement_core::{AgentState, InMsg, OutEvent, SessionId};
 
-use super::{emit, lock, Entry, PolicySnapshot, ResumeHint, SessionPolicies};
+use super::{lock, Entry, ResumeHint, SessionPolicies, HINT_TTL};
 use crate::session_policy::PolicyContext;
 
 impl SessionPolicies {
     /// Remember what a `Resume`'s replayed records say about `session`: its
     /// last `PolicyChanged` fingerprint and its last model binding.
     pub(crate) fn learn_resume(&self, session: &SessionId, records: &[(Option<InMsg>, OutEvent)]) {
-        let mut hint = ResumeHint::default();
+        let mut hint = ResumeHint {
+            fingerprint: None,
+            provider_model: None,
+            learned: std::time::Instant::now(),
+        };
         for (_, ev) in records.iter().rev() {
             match ev {
                 OutEvent::PolicyChanged {
@@ -33,11 +37,15 @@ impl SessionPolicies {
                 _ => {}
             }
         }
-        lock(&self.inner.resumed).insert(session.clone(), hint);
+        let mut hints = lock(&self.inner.resumed);
+        hints.retain(|_, h| h.learned.elapsed() < HINT_TTL);
+        hints.insert(session.clone(), hint);
     }
 
-    /// The executor loop's fold: resolve at `SessionStarted`; re-resolve a
-    /// stale snapshot when a round starts (`Status::Thinking`); keep the
+    /// The executor loop's fold: create the entry at `SessionStarted`;
+    /// resolve a new or stale one when a round starts (`Status::Thinking`) —
+    /// after the `ModelChanged` a pin or a spawn's model sends right after
+    /// the start, so the first resolution sees the real binding; keep the
     /// context current on `AgentChanged`/`ModelChanged`/`ParentChanged`
     /// (never a re-resolve by itself); drop the snapshot when the session
     /// ends or hibernates.
@@ -57,7 +65,7 @@ impl SessionPolicies {
                 let stale = self
                     .entries()
                     .get(session)
-                    .is_some_and(|e| e.marked != e.resolved);
+                    .is_some_and(|e| e.snapshot.is_none() || e.marked != e.resolved);
                 if stale {
                     self.snapshot(session);
                 }
@@ -80,15 +88,18 @@ impl SessionPolicies {
             OutEvent::SessionEnded { session, .. }
             | OutEvent::SessionHibernated { session, .. } => {
                 self.entries().remove(session);
+                lock(&self.inner.resumed).remove(session);
             }
             _ => {}
         }
     }
 
-    /// The one resolution point. A snapshot already resolved at a start is
-    /// kept (a re-emitted start never asks twice); a provisional one is
-    /// replaced. A resumed session whose fingerprint differs from the last
-    /// one its log recorded reports the change.
+    /// A session's start: its entry, unresolved, with the start's context —
+    /// no resolver call here. A start already folded is kept (a re-emitted
+    /// start never asks twice); a provisional entry takes the start's
+    /// context and is marked again, so a resolution in flight under the
+    /// provisional one cannot land. A resumed session's first answer is
+    /// compared with the last fingerprint its log recorded.
     fn start(
         &self,
         session: &SessionId,
@@ -96,24 +107,27 @@ impl SessionPolicies {
         agent: &str,
         model: Option<String>,
     ) {
+        // Taken on every path, so a hint never outlives its start.
+        let hint = lock(&self.inner.resumed)
+            .remove(session)
+            .filter(|h| h.learned.elapsed() < HINT_TTL);
         let Some(bound) = self.inner.bound.get() else {
             return;
         };
-        if !bound.holly.is_live(session)
-            || self.entries().get(session).is_some_and(|e| !e.provisional)
-        {
+        if !bound.holly.is_live(session) {
             return;
         }
-        let hint = lock(&self.inner.resumed)
-            .remove(session)
-            .unwrap_or_default();
+        let (baseline, resumed_binding) = match hint {
+            Some(h) => (h.fingerprint, h.provider_model),
+            None => (None, None),
+        };
         let pin = bound
             .agents
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .get(agent)
             .and_then(|a| a.provider.clone());
-        let (provider, model) = match hint.provider_model {
+        let (provider, model) = match resumed_binding {
             Some((p, m)) => (Some(p), Some(m)),
             None => (
                 pin.or_else(|| bound.default_provider.clone()),
@@ -127,19 +141,20 @@ impl SessionPolicies {
             provider,
             model,
         };
-        let snapshot = PolicySnapshot::new((bound.resolver)(&ctx), bound.key.clone());
         let mut entries = self.entries();
-        if entries.get(session).is_some_and(|e| !e.provisional) {
-            return;
+        match entries.get_mut(session) {
+            Some(e) if !e.provisional => {}
+            Some(e) => {
+                e.ctx = ctx;
+                e.provisional = false;
+                e.snapshot = None;
+                e.baseline = baseline;
+                e.marked += 1;
+            }
+            None => {
+                entries.insert(session.clone(), Entry::unresolved(ctx, baseline, false));
+            }
         }
-        let changed = hint
-            .fingerprint
-            .as_deref()
-            .is_some_and(|last| last != snapshot.fingerprint());
-        if changed && bound.holly.is_live(session) {
-            emit(bound, session, &snapshot);
-        }
-        entries.insert(session.clone(), Entry::new(ctx, snapshot, false));
     }
 
     fn note(&self, session: &SessionId, update: impl FnOnce(&mut PolicyContext)) {

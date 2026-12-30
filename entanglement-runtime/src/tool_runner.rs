@@ -210,7 +210,7 @@ fn spawn_executor(b: ToolExecutorBuilder) -> tokio::task::JoinHandle<()> {
         default_model: default_backend.1,
     });
     if let Some(scopes) = &mcp_scopes {
-        scopes.attach(policies.clone());
+        scopes.attach(&policies);
     }
     let DiscoverySurface {
         advertising,

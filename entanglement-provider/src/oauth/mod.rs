@@ -247,6 +247,14 @@ impl std::fmt::Debug for StoredAuth {
 /// file. Synchronous: the backing store is a small local file, and keeping the
 /// trait sync spares every implementor an async-trait indirection.
 pub trait TokenStore: Send + Sync {
+    /// A name for this store that is stable across processes (a file
+    /// path, a table and tenant), so a session policy's fingerprint can tell
+    /// a swapped store apart without reading it. `None` (the default): the
+    /// policy counts the store by its in-memory address instead.
+    fn identity(&self) -> Option<String> {
+        None
+    }
+
     fn load(&self, server: &str) -> Result<Option<StoredAuth>>;
     fn save(&self, server: &str, auth: &StoredAuth) -> Result<()>;
     fn delete(&self, server: &str) -> Result<()>;

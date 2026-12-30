@@ -107,7 +107,7 @@ impl McpScopes {
         if !tool.starts_with("mcp__") || registry.contains(tool) {
             return None;
         }
-        Self::decline_for_scope(self.scope_of(session).as_ref(), registry, tool)
+        Self::decline_for_scope(self.scope_of(session).as_deref(), registry, tool)
     }
 
     /// [`Self::scope_decline`] over a scope already read.

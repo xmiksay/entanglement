@@ -51,10 +51,9 @@ impl McpScopes {
 
     async fn connect_each(
         self: &Arc<Self>,
-        scope: McpScope,
+        scope: Arc<McpScope>,
         pick: impl Fn(&str) -> bool,
     ) -> Vec<(String, anyhow::Error)> {
-        let scope = Arc::new(scope);
         let mut pending = tokio::task::JoinSet::new();
         for name in usable_servers(&scope.servers).0 {
             if !pick(name) {

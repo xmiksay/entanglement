@@ -35,22 +35,29 @@ when that happened.
    in `SessionPolicies`, and every consumer — `list_skills`, `load_skill`,
    a script launch's skills and limits, `list_mcp`, `mcp_tools`, the `mcp`
    dispatch (one read per call, for both the overlay and the decline) —
-   reads that snapshot. The resolver must not block and must do no I/O: it
-   runs on the executor's event loop and on call tasks.
-2. **Resolved at the session's start.** The executor's fold of
-   `SessionStarted` is the call point; a re-emitted start keeps the
-   snapshot, a resume (which re-emits it after a hibernate dropped the
-   snapshot) resolves afresh. A read that beats the fold (an embedder's
-   `prewarm` right after a `Spawn`) resolves provisionally and is
-   replaced, silently, by the start's; an id that is not live is answered
-   once and never cached, and an entry whose session is no longer live
-   (an end the executor missed to broadcast lag) is dropped on its next
-   access or sweep. The context's provider and model come from the last
-   `ModelChanged` (a resume's replayed log included), else the agent's pin
-   and the start's model, else the engine's `default_provider`/
-   `default_model`. `AgentChanged`/`ModelChanged`/`ParentChanged` update
-   the context a later re-resolve uses; they never re-resolve. The snapshot
-   is dropped on `SessionEnded` and `SessionHibernated`.
+   reads that snapshot; the MCP scope is an `Arc<McpScope>` handed out, never
+   copied. The resolver must not block, must do no I/O and must not call back
+   into `SessionPolicies` for the same session (it runs under that session's
+   resolution lock, on the executor's event loop and on call tasks).
+2. **Resolved once, at the session's first use.** The executor's fold of
+   `SessionStarted` creates the session's entry, unresolved, with no
+   resolver call; its first round (`Status::Thinking`) or read resolves it.
+   Core sends a pin's or a spawn's binding as a `ModelChanged` right after
+   `SessionStarted` (the start carries the model, never the provider), and
+   the fold records it before that first resolution — so the context's
+   provider and model are the real binding: the last `ModelChanged` (a
+   resume's replayed log included), else the agent's pin and the start's
+   model, else the engine's `default_provider`/`default_model`. A
+   re-emitted start keeps the entry; a resume (which re-emits it after a
+   hibernate dropped the entry) starts afresh. A read that beats the fold
+   (an embedder's `prewarm` right after a `Spawn`) creates a provisional
+   entry; the start takes it over and marks it again, so the provisional
+   answer is replaced silently. An id that is not live is answered once
+   and never cached, and an entry whose session is no longer live (an end
+   the executor missed to broadcast lag) is dropped on its next access or
+   sweep. Later `AgentChanged`/`ModelChanged`/`ParentChanged` only update
+   the context a re-resolve uses. The entry is dropped on `SessionEnded`
+   and `SessionHibernated`.
 3. **The old setters describe the default policy.** `skill_resolver` and
    the `McpScopes` resolver become the skills and MCP parts of the policy
    used when no `session_policy` is set — asked at a start, not per call.
@@ -58,13 +65,20 @@ when that happened.
    overrides per session. With a `session_policy`, the `McpScopes` are
    only the connection cache (a private default one when none is wired);
    their resolver is not consulted. Either resolver set makes the executor
-   serve `load_skill` (ADR-0266). One `McpScopes` shared by several engines
-   reads each session from the store of the one engine that knows it; an
-   id no single engine owns sees no MCP server (fail closed).
+   serve `load_skill` (ADR-0266). An `McpScopes` holds each engine's store
+   weakly — a dropped engine's store and its `Holly` go away — and, shared
+   by several live engines, reads each session from the one engine whose
+   session it is (live there); an id no single engine owns sees no MCP
+   server (fail closed). Eviction (`evict_scope`, a logout) no longer cuts a
+   running session off by itself: it keeps its snapshot's scope until a
+   refresh, so a logout also refreshes the user's sessions.
 4. **Refresh marks; the next use re-resolves.** `SessionPolicies::refresh(session)`,
    `refresh_tenant(tenant)` (ids starting `"<tenant>:"`, a whole segment)
    and `refresh_all()` only mark snapshots stale — a flag flip each, no
    resolver call, no I/O — and return how many live sessions they marked.
+   A refresh racing the first resolution (or a start) is never lost: a
+   resolution stores its answer but stays stale when the mark moved while
+   it ran.
    A stale session re-resolves exactly once, lazily, when its next round
    starts (`Status::Thinking`) or its next call reads the snapshot; an idle
    session never asks. Re-resolves of one session are serialized and
@@ -88,22 +102,29 @@ when that happened.
    credential under an unchanged scope key.
 6. **`PolicyChanged` records when, never what.** A re-resolve whose
    fingerprint differs emits `OutEvent::PolicyChanged { session, seq,
-   fingerprint }` on that live session, under the store's lock so it never
-   follows the session's end — a persisted content event, so replay,
-   resume and audits see when the policy changed. An unchanged re-resolve
+   fingerprint }` on that live session — a persisted content event, so
+   replay, resume and audits see when the policy changed. It is emitted
+   under the store's lock after a liveness check, so it never follows the
+   executor's fold of the session's end; core may still retire the session
+   in the instant between that check and the emit, in which case the
+   record keeps a real seq on the retired cell (ADR-0239) and lands after
+   `SessionEnded` — replay ignores it either way. An unchanged re-resolve
    emits nothing (its fresh snapshot is still stored). A resume whose
    fresh fingerprint differs from the last `PolicyChanged` its replayed
    log holds emits one too. Replay folds the record into nothing: the
    context it rebuilds is the same with or without it.
 7. **The fingerprint is a keyed digest.** HMAC-SHA256 (written over
-   `sha2`, no new crate) under a per-engine key over a canonical,
-   length-prefixed encoding of the whole policy, MCP headers and tokens
-   included. The key is random per engine by default — fingerprints then
-   compare only within that engine's lifetime, and a cold resume compares a
-   logged fingerprint made under another key (it reports a change) — or
-   set with `policy_fingerprint_key` to compare across restarts. An MCP
-   token store counts by identity (its address), so a swapped store
-   changes the fingerprint; that identity holds only within a process.
+   `sha2`, no new crate) under a per-engine key over a canonical encoding
+   of the whole policy — every value length-prefixed, every list
+   count-prefixed — MCP headers and tokens included. The key is random per
+   engine by default — fingerprints then compare only within that engine's
+   lifetime, and a cold resume compares a logged fingerprint made under
+   another key (it reports a change) — or set with
+   `policy_fingerprint_key` to compare across restarts; `skutter` persists
+   one in its managed-state dir (`policy-key`, `0600`). An MCP token store
+   counts by its `TokenStore::identity()` (a new defaulted provider method;
+   `skutter`'s file store names its path, a `user_scoped` slice appends its
+   user), else by its address, which holds only within a process.
 8. **Wall-clock limits only tighten.** `ScriptLimits` gains
    `wall_clock: Option<Duration>`, a ceiling under the tool's own
    `timeout` clamp and never under its 1 s floor, so the advertised
@@ -124,7 +145,11 @@ when that happened.
 - A resolver that builds a new token-store `Arc` per call makes every
   re-resolve look changed; build the slice once per user and clone it.
 - The starting snapshot is not logged; a resume reports a change only
-  against a `PolicyChanged` already in its log.
+  against a `PolicyChanged` already in its log. A resume hint lives until
+  its session starts or ends, at most 60 s.
+- An id that is not live is resolved afresh on every read (never cached).
+- A policy without `mcp_scopes` gets a private cache that scrubs no env var
+  from stdio servers.
 - Prompt inputs are not in the policy: the system prompt is resolved by
   core's `SystemPromptResolver` per turn and pinned for the prompt cache,
   and a refreshable snapshot feeding it would invite exactly the

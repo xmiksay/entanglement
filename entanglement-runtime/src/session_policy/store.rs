@@ -1,13 +1,16 @@
 //! [`SessionPolicies`]: the executor's one snapshot per session, and the
 //! embedder's refresh handle on it.
 //!
-//! Locking: an entry's `gate` serializes its re-resolves (and orders their
-//! `PolicyChanged`s); the map lock guards every read and write of the map.
-//! A gate is always taken before the map lock, never while holding it, and
-//! the resolver runs under neither.
+//! A session's entry is created at its start (or a first read) **unresolved**;
+//! the resolver runs at its first round or read, and again after each
+//! refresh mark. Locking: an entry's `gate` serializes its resolutions (and
+//! orders their `PolicyChanged`s) and is held across the resolver call; the
+//! map lock guards every read and write of the map and is never held across
+//! the resolver. A gate is always taken before the map lock, never while
+//! holding it.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock, Weak};
 
 use entanglement_core::{AgentCatalog, Holly, OutEvent, SessionId};
 
@@ -50,6 +53,20 @@ pub struct SessionPolicies {
     inner: Arc<Inner>,
 }
 
+/// A [`SessionPolicies`] that does not keep its engine's store alive — what
+/// an `McpScopes` shared across engines holds.
+pub(crate) struct WeakPolicies(Weak<Inner>);
+
+impl WeakPolicies {
+    pub(crate) fn upgrade(&self) -> Option<SessionPolicies> {
+        self.0.upgrade().map(|inner| SessionPolicies { inner })
+    }
+
+    pub(crate) fn alive(&self) -> bool {
+        self.0.strong_count() > 0
+    }
+}
+
 #[derive(Default)]
 struct Inner {
     /// Set once, when the executor spawns; unbound, every read is the
@@ -70,34 +87,44 @@ pub(crate) struct Bound {
     pub default_model: Option<String>,
 }
 
-#[derive(Default)]
+/// What a `Resume`'s replayed log said about a session, kept only until its
+/// start and for at most [`HINT_TTL`] — a resume that never starts must not
+/// leave one behind for a later session of the same id.
 struct ResumeHint {
     fingerprint: Option<String>,
     provider_model: Option<(String, String)>,
+    learned: std::time::Instant,
 }
+
+const HINT_TTL: std::time::Duration = std::time::Duration::from_secs(60);
 
 struct Entry {
     ctx: PolicyContext,
-    snapshot: Arc<PolicySnapshot>,
-    /// Resolved by a read before the session's start was folded.
+    /// `None` until the first resolution.
+    snapshot: Option<Arc<PolicySnapshot>>,
+    /// What an unresolved entry's first answer is compared against: the
+    /// last fingerprint a resumed session's log recorded.
+    baseline: Option<String>,
+    /// Created by a read before the session's start was folded.
     provisional: bool,
-    /// Bumped by every refresh; `resolved` is the mark the snapshot
-    /// answers, so a re-resolve never stores an answer older than one
-    /// already stored.
+    /// Bumped by the start and every refresh; `resolved` is the mark the
+    /// snapshot answers, so no resolution stores an answer older than one
+    /// already stored, and a mark that moved during one leaves it stale.
     marked: u64,
     resolved: u64,
-    /// Serializes this entry's re-resolves, and tells this entry apart from
+    /// Serializes this entry's resolutions, and tells this entry apart from
     /// a later one for the same id (a resume after a hibernate).
     gate: Arc<Mutex<()>>,
 }
 
 impl Entry {
-    fn new(ctx: PolicyContext, snapshot: Arc<PolicySnapshot>, provisional: bool) -> Self {
+    fn unresolved(ctx: PolicyContext, baseline: Option<String>, provisional: bool) -> Self {
         Self {
             ctx,
-            snapshot,
+            snapshot: None,
+            baseline,
             provisional,
-            marked: 0,
+            marked: 1,
             resolved: 0,
             gate: Arc::default(),
         }
@@ -105,9 +132,9 @@ impl Entry {
 }
 
 impl SessionPolicies {
-    /// The session's current snapshot, re-resolved first when a refresh
-    /// marked it stale. A live session not seen starting yet resolves
-    /// provisionally; any other unknown id gets a one-off answer, never
+    /// The session's current snapshot, resolved first when it is new or a
+    /// refresh marked it stale. A live session not seen starting yet gets a
+    /// provisional entry; any other unknown id a one-off answer, never
     /// cached.
     pub fn snapshot(&self, session: &SessionId) -> Arc<PolicySnapshot> {
         let Some(bound) = self.inner.bound.get() else {
@@ -115,21 +142,37 @@ impl SessionPolicies {
         };
         let gate = {
             let mut entries = self.entries();
+            let live = bound.holly.is_live(session);
             match entries.get(session) {
                 // A session whose end the executor never folded (a lagged
                 // broadcast): drop it here.
-                Some(_) if !bound.holly.is_live(session) => {
+                Some(_) if !live => {
                     entries.remove(session);
                     None
                 }
-                Some(e) if e.marked == e.resolved => return e.snapshot.clone(),
+                Some(Entry {
+                    snapshot: Some(snap),
+                    marked,
+                    resolved,
+                    ..
+                }) if marked == resolved => return snap.clone(),
                 Some(e) => Some(e.gate.clone()),
+                None if live => {
+                    let ctx = provisional_ctx(bound, session);
+                    let entry = Entry::unresolved(ctx, None, true);
+                    let gate = entry.gate.clone();
+                    entries.insert(session.clone(), entry);
+                    Some(gate)
+                }
                 None => None,
             }
         };
         match gate {
             Some(gate) => self.revalidate(bound, session, &gate),
-            None => self.provisional(bound, session),
+            None => PolicySnapshot::new(
+                (bound.resolver)(&provisional_ctx(bound, session)),
+                bound.key.clone(),
+            ),
         }
     }
 
@@ -170,6 +213,10 @@ impl SessionPolicies {
         marked
     }
 
+    pub(crate) fn downgrade(&self) -> WeakPolicies {
+        WeakPolicies(Arc::downgrade(&self.inner))
+    }
+
     pub(crate) fn bind(&self, bound: Bound) {
         if self.inner.bound.set(bound).is_err() {
             tracing::warn!("session policies bound twice; keeping the first executor's");
@@ -178,40 +225,20 @@ impl SessionPolicies {
 
     /// Whether `session` belongs to this store's engine — how an
     /// `McpScopes` shared by two engines picks the right store.
+    /// Only a live session counts: a dead engine's store never claims a
+    /// session another engine resumed.
     pub(crate) fn owns(&self, session: &SessionId) -> bool {
-        self.inner.bound.get().is_some_and(|b| {
-            self.entries().contains_key(session)
-                || b.holly.is_live(session)
-                || b.holly.session_info(session).is_some()
-        })
+        self.inner
+            .bound
+            .get()
+            .is_some_and(|b| b.holly.is_live(session))
     }
 
-    /// A first read of a session not folded yet: a live one is cached as
-    /// provisional, anything else answered once.
-    fn provisional(&self, bound: &Bound, session: &SessionId) -> Arc<PolicySnapshot> {
-        let info = bound.holly.session_info(session);
-        let ctx = PolicyContext {
-            session: session.clone(),
-            parent: info.as_ref().and_then(|i| i.parent.clone()),
-            agent: info.map(|i| i.agent).unwrap_or_default(),
-            provider: bound.default_provider.clone(),
-            model: bound.default_model.clone(),
-        };
-        let snapshot = PolicySnapshot::new((bound.resolver)(&ctx), bound.key.clone());
-        let mut entries = self.entries();
-        if !bound.holly.is_live(session) {
-            return snapshot;
-        }
-        entries
-            .entry(session.clone())
-            .or_insert_with(|| Entry::new(ctx, snapshot, true))
-            .snapshot
-            .clone()
-    }
-
-    /// Re-resolve a stale entry once per mark, in mark order: the gate lets
-    /// one re-resolve run at a time, and its answer is stored only if the
-    /// entry is still the one it read (no hibernate/resume in between).
+    /// Resolve a new or stale entry once per mark, in mark order: the gate
+    /// lets one resolution run at a time, and its answer is stored only if
+    /// the entry is still the one it read (no hibernate/resume, no start
+    /// replacing a provisional context in between). A mark that moved
+    /// meanwhile leaves the entry stale for the next read.
     fn revalidate(
         &self,
         bound: &Bound,
@@ -219,14 +246,15 @@ impl SessionPolicies {
         gate: &Arc<Mutex<()>>,
     ) -> Arc<PolicySnapshot> {
         let _serial = lock(gate);
-        let (ctx, mark, old) = {
+        let (ctx, mark, provisional, old) = {
             let entries = self.entries();
             match entries.get(session) {
                 Some(e) if Arc::ptr_eq(&e.gate, gate) => {
-                    if e.marked == e.resolved {
-                        return e.snapshot.clone();
+                    if let Some(snap) = e.snapshot.as_ref().filter(|_| e.marked == e.resolved) {
+                        return snap.clone();
                     }
-                    (e.ctx.clone(), e.marked, e.snapshot.clone())
+                    let old = (e.snapshot.clone(), e.baseline.clone());
+                    (e.ctx.clone(), e.marked, e.provisional, old)
                 }
                 // Replaced or gone while we waited: read afresh.
                 _ => {
@@ -236,20 +264,27 @@ impl SessionPolicies {
             }
         };
         let fresh = PolicySnapshot::new((bound.resolver)(&ctx), bound.key.clone());
-        let changed = fresh.fingerprint() != old.fingerprint();
+        // Before the map lock: hashing is the costly part.
+        let changed = match old {
+            (Some(snap), _) => snap.fingerprint() != fresh.fingerprint(),
+            (None, baseline) => baseline.is_some_and(|b| b != fresh.fingerprint()),
+        };
         let mut entries = self.entries();
         let Some(entry) = entries
             .get_mut(session)
-            .filter(|e| Arc::ptr_eq(&e.gate, gate))
+            .filter(|e| Arc::ptr_eq(&e.gate, gate) && e.provisional == provisional)
         else {
             return fresh;
         };
         // Stored even when unchanged: an equal fingerprint can still hide a
         // swapped store behind a reused address.
-        entry.snapshot = fresh.clone();
+        entry.snapshot = Some(fresh.clone());
+        entry.baseline = None;
         entry.resolved = mark;
-        // Under the map lock, so it can never follow the fold that drops the
-        // entry at the session's end.
+        // Under the map lock, so it never follows the fold that drops the
+        // entry at the session's end (core may still retire the session in
+        // the instant after `is_live`: such an emit keeps a real seq on its
+        // retired cell, ADR-0239).
         if changed && bound.holly.is_live(session) {
             emit(bound, session, &fresh);
         }
@@ -260,7 +295,7 @@ impl SessionPolicies {
         self.snapshot(session).policy.skills.clone()
     }
 
-    pub(crate) fn mcp_scope(&self, session: &SessionId) -> Option<crate::mcp::McpScope> {
+    pub(crate) fn mcp_scope(&self, session: &SessionId) -> Option<Arc<crate::mcp::McpScope>> {
         self.snapshot(session).policy.mcp.clone()
     }
 
@@ -281,6 +316,19 @@ impl SessionPolicies {
 
     fn entries(&self) -> MutexGuard<'_, HashMap<SessionId, Entry>> {
         lock(&self.inner.entries)
+    }
+}
+
+/// The context of a session read before its start was folded: what the
+/// engine's directory knows, the engine defaults for the backend.
+fn provisional_ctx(bound: &Bound, session: &SessionId) -> PolicyContext {
+    let info = bound.holly.session_info(session);
+    PolicyContext {
+        session: session.clone(),
+        parent: info.as_ref().and_then(|i| i.parent.clone()),
+        agent: info.map(|i| i.agent).unwrap_or_default(),
+        provider: bound.default_provider.clone(),
+        model: bound.default_model.clone(),
     }
 }
 

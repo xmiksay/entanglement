@@ -1,6 +1,7 @@
 //! #1045 (absorbing #1043): per-session script limits chosen by the policy
 //! by tenant or provider, with the builder's `script_limits` as the engine
-//! default; one resolver call per session start shared by every consumer; a
+//! default; one resolver call per session (at its first round) shared by
+//! every consumer; a
 //! tenant-wide refresh that only marks, so only the sessions that run again
 //! re-resolve.
 

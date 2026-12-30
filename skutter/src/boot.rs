@@ -327,6 +327,12 @@ fn wire_engine(inputs: WireInputs<'_>) -> Result<Wired> {
     .plan_files(plan_files.clone())
     .catalog(Arc::new(catalog.clone()))
     .mcp_scopes(mcp.scopes.clone());
+    // A persisted fingerprint key: `PolicyChanged` fingerprints stay
+    // comparable across restarts, so a resume reports only real changes.
+    let key_file = config::state_dir::state_file(config::state_dir::POLICY_KEY_FILE);
+    if let Some(key) = crate::state::policy_key::load_or_create(key_file.as_deref()) {
+        builder = builder.policy_fingerprint_key(key);
+    }
     // `config.yml` turn cap (#177) and auto-summarize (ADR-0103); unset
     // keeps the engine default.
     if let Some(max) = user_config.max_turns {

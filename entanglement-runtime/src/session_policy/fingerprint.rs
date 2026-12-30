@@ -1,7 +1,8 @@
 //! [`SessionPolicy::fingerprint`]: HMAC-SHA256 under the engine's key over a
-//! canonical, length-prefixed encoding of every field, so neither map
-//! iteration order nor a field boundary can make two different policies
-//! hash alike. Keyed because the digest is persisted and broadcast while the
+//! canonical encoding of every field — every value length-prefixed, every
+//! list count-prefixed, maps in sorted order — so neither iteration order
+//! nor a value or list boundary can make two different policies encode
+//! alike. Keyed because the digest is persisted and broadcast while the
 //! encoding holds MCP headers and tokens: without the key, a weak secret
 //! could be guessed offline against it. HMAC is written out over `sha2`
 //! (RFC 2104) rather than pulling in another crate for twenty lines.
@@ -52,6 +53,10 @@ impl Hmac {
 struct Encoder(Hmac);
 
 impl Encoder {
+    fn count(&mut self, n: usize) {
+        self.put((n as u64).to_le_bytes());
+    }
+
     fn put(&mut self, bytes: impl AsRef<[u8]>) {
         let bytes = bytes.as_ref();
         self.0.update(&(bytes.len() as u64).to_le_bytes());
@@ -61,11 +66,12 @@ impl Encoder {
 
 pub(super) fn of(policy: &SessionPolicy, key: &[u8]) -> String {
     let mut h = Encoder(Hmac::new(key));
-    h.put("session-policy/2");
+    h.put("session-policy/3");
     match &policy.skills {
         None => h.put("skills:live"),
         Some(registry) => {
             h.put("skills");
+            h.count(registry.iter().count());
             for skill in registry.iter() {
                 h.put(&skill.name);
                 h.put(&skill.description);
@@ -84,14 +90,25 @@ pub(super) fn of(policy: &SessionPolicy, key: &[u8]) -> String {
             h.put("mcp");
             h.put(&scope.key);
             // The store's identity, not its content (reading it would be
-            // I/O): a swapped store is a changed policy. An address is only
-            // stable within one process.
+            // I/O): a swapped store is a changed policy. Its own stable
+            // `identity()` when it has one; else its address, stable only
+            // within one process.
             match &scope.token_store {
                 None => h.put("store:none"),
-                Some(store) => h.put((Arc::as_ptr(store) as *const () as usize).to_le_bytes()),
+                Some(store) => match store.identity() {
+                    Some(id) => {
+                        h.put("store:id");
+                        h.put(id);
+                    }
+                    None => {
+                        h.put("store:addr");
+                        h.put((Arc::as_ptr(store) as *const () as usize).to_le_bytes());
+                    }
+                },
             }
             let mut names: Vec<&String> = scope.servers.keys().collect();
             names.sort();
+            h.count(names.len());
             for name in names {
                 h.put(name);
                 match serde_json::to_value(&scope.servers[name]) {
@@ -102,11 +119,13 @@ pub(super) fn of(policy: &SessionPolicy, key: &[u8]) -> String {
         }
     }
     h.put("libraries");
+    h.count(policy.script_libraries.len());
     for lib in &policy.script_libraries {
         h.put(&lib.name);
         h.put(&*lib.source);
     }
     h.put("skill-sets");
+    h.count(policy.skill_sets.len());
     for set in &policy.skill_sets {
         h.put(set);
     }

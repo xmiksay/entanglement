@@ -87,10 +87,11 @@ pub struct McpScopes {
     /// Scope key → eviction counts; a connect caches its entry only if
     /// neither its scope's nor its server's count changed since it started.
     generations: Mutex<HashMap<String, Generations>>,
-    /// The policy snapshots of every executor over these scopes (#1045):
-    /// from the first on, a session's scope is its own engine's snapshot's,
+    /// The policy snapshots of every executor over these scopes (#1045),
+    /// held weakly so a dropped engine's store (and its `Holly`) goes away:
+    /// while one lives, a session's scope is its own engine's snapshot's,
     /// not `resolver`'s answer.
-    policies: Mutex<Vec<crate::session_policy::SessionPolicies>>,
+    policies: Mutex<Vec<crate::session_policy::WeakPolicies>>,
 }
 
 /// One scope's eviction counts: the whole scope's and each server's.
@@ -128,26 +129,28 @@ impl McpScopes {
     /// Shared by several engines, a session reads the store of the one
     /// engine that knows it; an id two engines know, or none of several,
     /// sees no MCP server — never another engine's servers.
-    pub fn scope_of(&self, session: &SessionId) -> Option<McpScope> {
-        let stores = self
-            .policies
-            .lock()
-            .expect("scope policies lock poisoned")
-            .clone();
-        match stores.as_slice() {
-            [] => (self.resolver)(session),
-            [only] => only.mcp_scope(session),
-            many => {
-                let mut owners = many.iter().filter(|p| p.owns(session));
-                match (owners.next(), owners.next()) {
-                    (Some(store), None) => store.mcp_scope(session),
-                    _ => {
-                        tracing::warn!(%session, "MCP scopes shared by several engines: no single owner, no MCP server");
-                        None
+    /// A shared handle — the snapshot's own scope, never a copy.
+    pub fn scope_of(&self, session: &SessionId) -> Option<Arc<McpScope>> {
+        let store = {
+            let mut stores = self.policies.lock().expect("scope policies lock poisoned");
+            stores.retain(|weak| weak.alive());
+            let mut live = stores.iter().filter_map(|weak| weak.upgrade());
+            match stores.len() {
+                0 => return (self.resolver)(session).map(Arc::new),
+                1 => live.next(),
+                _ => {
+                    let mut owners = live.filter(|p| p.owns(session));
+                    match (owners.next(), owners.next()) {
+                        (Some(store), None) => Some(store),
+                        _ => {
+                            tracing::warn!(%session, "MCP scopes shared by several engines: no single owner, no MCP server");
+                            None
+                        }
                     }
                 }
             }
-        }
+        };
+        store?.mcp_scope(session)
     }
 
     /// The resolver this was built with — the default policy's MCP part.
@@ -156,11 +159,11 @@ impl McpScopes {
     }
 
     /// Read every session's scope from `policies` from now on.
-    pub(crate) fn attach(&self, policies: crate::session_policy::SessionPolicies) {
+    pub(crate) fn attach(&self, policies: &crate::session_policy::SessionPolicies) {
         self.policies
             .lock()
             .expect("scope policies lock poisoned")
-            .push(policies);
+            .push(policies.downgrade());
     }
 
     /// Connect `server` in `scope` now (or return its cached connection) and
@@ -188,7 +191,7 @@ impl McpScopes {
         base: ToolRegistry,
         tool: &str,
     ) -> Result<ToolRegistry, String> {
-        self.overlay_for_scope(self.scope_of(session).as_ref(), base, tool)
+        self.overlay_for_scope(self.scope_of(session).as_deref(), base, tool)
             .await
     }
 
@@ -215,6 +218,12 @@ impl McpScopes {
     /// config drift under an unchanged key is invisible to the cache, so a
     /// changed URL or store *requires* this). The next call reconnects fresh;
     /// dropping the last `Arc<McpClient>` reaps a stdio server's child.
+    ///
+    /// Under an executor a session keeps its policy snapshot's scope, so
+    /// eviction alone does not cut a running session off: a logout (or a
+    /// changed server set) also calls `policies().refresh(..)` /
+    /// `refresh_tenant(..)` so the session re-resolves to its new scope
+    /// (#1045).
     pub fn evict_scope(&self, key: &str) {
         let mut cache = self.cache.lock().expect("scope cache lock poisoned");
         // Bumped under the cache lock: a connect that started before this

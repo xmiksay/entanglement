@@ -6,11 +6,13 @@
 //!
 //! # When it is resolved
 //!
-//! At the session's start: the executor's fold of its `SessionStarted` (a
-//! resume re-emits it, so a resumed session resolves afresh). A consumer
-//! that reads a session before that fold — an embedder's
+//! Once per session, lazily: the executor's fold of its `SessionStarted` (a
+//! resume re-emits it) creates the entry, and its first round or read
+//! resolves it — after the `ModelChanged` a pin or a spawn's model sends
+//! right after the start, so the context carries the real binding. A
+//! consumer that reads a session before that fold — an embedder's
 //! `McpScopes::prewarm` right after a `Spawn` — gets a provisional answer,
-//! replaced (silently) by the start's. After that a
+//! replaced (silently) once the start is folded. After that a
 //! [`SessionPolicies::refresh`] / [`refresh_tenant`][SessionPolicies::refresh_tenant]
 //! / [`refresh_all`][SessionPolicies::refresh_all] only **marks** a snapshot
 //! stale — no resolver call, no I/O — and a stale session re-resolves once,
@@ -41,6 +43,7 @@ use crate::skills::{SkillRegistry, SkillResolver};
 mod fingerprint;
 pub(crate) mod store;
 
+pub(crate) use store::WeakPolicies;
 pub use store::{PolicySnapshot, SessionPolicies};
 
 /// What the resolver knows about the session it answers for. A tenant is
@@ -78,8 +81,9 @@ pub struct ScriptLibrary {
 pub struct SessionPolicy {
     /// The session's skills; `None` reads the live (global) registry.
     pub skills: Option<Arc<SkillRegistry>>,
-    /// The session's MCP scope; `None` sees no MCP server.
-    pub mcp: Option<McpScope>,
+    /// The session's MCP scope; `None` sees no MCP server. Shared, so every
+    /// call hands out the snapshot's own scope rather than a copy.
+    pub mcp: Option<Arc<McpScope>>,
     /// Script libraries for this session (#1020). Carried, not yet read.
     pub script_libraries: Vec<ScriptLibrary>,
     /// The embedder skill sets this session gets, by name (#1021). Carried,
@@ -95,17 +99,20 @@ impl SessionPolicy {
     /// `PolicyChanged` carries. One-way and keyed: it tells two snapshots
     /// apart, never what is in them, and is comparable only between
     /// digests made under the same key. An MCP scope's token store counts
-    /// by identity (its address), so a scope with one is comparable only
-    /// within one process.
+    /// by its `TokenStore::identity()`, or by its address when it has none
+    /// — then comparable only within one process.
     pub fn fingerprint(&self, key: &[u8]) -> String {
         fingerprint::of(self, key)
     }
 }
 
 /// The embedder seam: a session → its whole policy. Called at a session's
-/// start and at the first round or call after a refresh marked it stale,
-/// on the executor's event loop or a call's task: it **must not block and
-/// must do no I/O** — answer from memory the embedder keeps current.
+/// first round or read after its start, and at the first round or read
+/// after a refresh marked it stale, on the executor's event loop or a
+/// call's task while that session's resolution lock is held: it **must not
+/// block, must do no I/O** — answer from memory the embedder keeps current —
+/// and **must not call back into [`SessionPolicies`]** for the same session
+/// (`snapshot`, an MCP read through its scopes): that deadlocks.
 pub type SessionPolicyResolver = Arc<dyn Fn(&PolicyContext) -> SessionPolicy + Send + Sync>;
 
 /// The policy the pre-#1045 setters describe: a `skill_resolver` and an
@@ -116,15 +123,19 @@ pub(crate) fn from_parts(
 ) -> SessionPolicyResolver {
     Arc::new(move |ctx: &PolicyContext| SessionPolicy {
         skills: skills.as_ref().and_then(|resolve| resolve(&ctx.session)),
-        mcp: mcp.as_ref().and_then(|resolve| resolve(&ctx.session)),
+        mcp: mcp
+            .as_ref()
+            .and_then(|resolve| resolve(&ctx.session))
+            .map(Arc::new),
         ..SessionPolicy::default()
     })
 }
 
-/// A fresh fingerprint key from the OS CSPRNG — the per-engine default, so
-/// a default-keyed fingerprint is comparable only within one engine's
-/// lifetime.
-pub(crate) fn random_key() -> Arc<[u8]> {
+/// A fresh 32-byte key from the OS CSPRNG — the per-engine default, so a
+/// default-keyed fingerprint is comparable only within one engine's
+/// lifetime. A head that wants fingerprints stable across restarts persists
+/// one of these and hands it to `policy_fingerprint_key`.
+pub fn random_key() -> Arc<[u8]> {
     let mut key = [0u8; 32];
     if let Err(e) = getrandom::fill(&mut key) {
         // Still unique per process and unguessable to a log reader without
