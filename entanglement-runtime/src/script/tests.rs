@@ -13,6 +13,7 @@ use crate::host_ns::{ScriptArg, ScriptBinding};
 use crate::script_library::Library;
 
 mod bindings;
+mod embedder;
 mod host_copies;
 mod isolation;
 mod sandbox;
@@ -27,6 +28,7 @@ pub(super) struct Harness {
     pub command: Option<(String, crate::host_ns::ScriptCommand)>,
     pub mcp: McpView,
     pub host: Vec<HostEntry>,
+    pub embedder: Vec<super::embedder::Bound>,
     pub libraries: Vec<Library>,
     pub limits: ScriptLimits,
     pub args: serde_json::Map<String, serde_json::Value>,
@@ -43,6 +45,7 @@ impl Default for Harness {
             command: None,
             mcp: McpView::for_test(&[], &[]),
             host: Vec::new(),
+            embedder: Vec::new(),
             libraries: Vec::new(),
             limits: ScriptLimits::default(),
             args: serde_json::Map::new(),
@@ -73,6 +76,11 @@ impl Harness {
             command: self.command.clone(),
             mcp: &self.mcp,
             host: &self.host,
+            embedder: &self.embedder,
+            caller: super::embedder::Caller {
+                session: entanglement_core::SessionId::new("acme:test"),
+                request_id: "call".into(),
+            },
         };
         let libs = super::mcp_launch::references(script, &self.libraries).called(&self.libraries);
         let run = match start(caps, self.args.clone(), script, &libs, self.limits) {

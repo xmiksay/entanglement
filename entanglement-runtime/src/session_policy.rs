@@ -1,6 +1,6 @@
 //! One per-session policy snapshot (#1045, ADR-0270): an embedder answers a
 //! single [`SessionPolicyResolver`] with everything a session may reach —
-//! its skills, its MCP scope, its script libraries and skill sets, its
+//! its skills, its MCP scope, its script libraries and binding sets, its
 //! script limits — and the executor keeps the answer as **one** snapshot per
 //! session, so the parts can never disagree with each other.
 //!
@@ -81,9 +81,11 @@ pub struct SessionPolicy {
     /// engine's prelude — one of the same name replaces the prelude's. A
     /// badly named one is dropped at resolution, logged.
     pub script_libraries: Vec<ScriptLibrary>,
-    /// The embedder skill sets this session gets, by name (#1021). Carried,
-    /// not yet read.
-    pub skill_sets: Vec<String>,
+    /// The embedder binding sets this session's scripts may call, by name
+    /// (#1021, ADR-0272); `None` keeps the engine's default selection
+    /// ([`BindingSets::with_defaults`](crate::binding_set::BindingSets::with_defaults)).
+    /// A name no set has is skipped, logged.
+    pub binding_sets: Option<Vec<String>>,
     /// This session's script limits; `None` keeps the engine default
     /// (`script_limits` on the builder).
     pub script_limits: Option<ScriptLimits>,

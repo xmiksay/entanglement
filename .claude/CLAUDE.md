@@ -210,7 +210,10 @@ doc, never here**:
   ([gates §undo](../docs/architecture/gates/web-fetch-and-undo.md), [ADR-0212](../docs/adr/archive/0212-undo-rewind-via-per-write-file-backups.md)/[ADR-0236](../docs/adr/archive/0236-rewind-follows-adopted-sub-agents.md)).
 - **`script` is a sandboxed Rune tool whose every binding is an async
   call (one in flight) through the executor's dispatch seam** —
-  `mcp::<server>::<tool>` namespaces, named embedder script libraries
+  `mcp::<server>::<tool>` namespaces, embedder binding sets
+  `<module>::<fn>` (typed Rust handlers, selected per session by the
+  policy, graded under their path unless pure; no Rune type in the API —
+  ADR-0272), named embedder script libraries
   `<library>::<fn>` (prelude + session policy; a skill's `lib.rn` is
   `skutter`'s way to supply one, the `skill::` namespace is gone), the `http`
   module with user-layer-only `http_auth` credentials, `process::Command`;
@@ -226,7 +229,7 @@ doc, never here**:
   folder's script runs force-allowed with no card; no module loading or
   `eval` (a script is one file); writes of trusted scripts and skill files
   always ask, in every mode
-  ([gates §script surface](../docs/architecture/gates/script-surface.md), [ADR-0260](../docs/adr/0260-native-sandboxed-rhai-scripting.md)/[ADR-0269](../docs/adr/0269-rune-script-engine.md)/[ADR-0271](../docs/adr/0271-named-script-libraries.md)/[ADR-0046](../docs/adr/archive/0046-rhai-sandboxed-script-tool.md)/[ADR-0185](../docs/adr/archive/0185-rhai-joins-background-and-poll.md)/[ADR-0227](../docs/adr/archive/0227-one-binding-path-namespaces-http-skill-libraries.md)/[ADR-0228](../docs/adr/archive/0228-rhai-path-and-args-skill-tools-frontmatter-removed.md)).
+  ([gates §script surface](../docs/architecture/gates/script-surface.md), [ADR-0260](../docs/adr/0260-native-sandboxed-rhai-scripting.md)/[ADR-0269](../docs/adr/0269-rune-script-engine.md)/[ADR-0271](../docs/adr/0271-named-script-libraries.md)/[ADR-0272](../docs/adr/0272-embedder-script-bindings.md)/[ADR-0046](../docs/adr/archive/0046-rhai-sandboxed-script-tool.md)/[ADR-0185](../docs/adr/archive/0185-rhai-joins-background-and-poll.md)/[ADR-0227](../docs/adr/archive/0227-one-binding-path-namespaces-http-skill-libraries.md)/[ADR-0228](../docs/adr/archive/0228-rhai-path-and-args-skill-tools-frontmatter-removed.md)).
 - **MCP** — called only through `mcp(server, tool, args)` (core unwraps to
   `mcp__<server>__<tool>`), schemas never advertised; registered = available
   (`disabled: true` the one opt-out), lazy connect; attached only through a
@@ -235,7 +238,7 @@ doc, never here**:
   `mcp:` map, its live add/remove and the OAuth flows are `skutter`'s (#932)
   ([gates §10](../docs/architecture/gates/mcp.md), [ADR-0067](../docs/adr/archive/0067-mcp-client-as-runtime-tool-provider.md)/[ADR-0226](../docs/adr/archive/0226-one-advertised-surface-mcp-envelope-registered-is-available.md)/[ADR-0153](../docs/adr/archive/0153-mcp-server-oauth.md)/[ADR-0188](../docs/adr/archive/0188-session-keyed-per-user-mcp-scopes.md)).
 - **One policy snapshot per session** — skills, MCP scope, script
-  libraries/skill sets and limits come from one `SessionPolicy`, resolved
+  libraries/binding sets and limits come from one `SessionPolicy`, resolved
   once at the session's first round or call; a trusted refresh only marks
   it stale, and it
   re-resolves once at its next round or call, forward only; the surface and

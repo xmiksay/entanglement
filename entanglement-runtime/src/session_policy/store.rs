@@ -312,6 +312,11 @@ impl SessionPolicies {
         self.snapshot(session).policy.mcp.clone()
     }
 
+    /// The session's chosen binding sets; `None`: the engine's defaults.
+    pub(crate) fn binding_sets(&self, session: &SessionId) -> Option<Vec<String>> {
+        self.snapshot(session).policy.binding_sets.clone()
+    }
+
     /// The session's own script libraries (the prelude is the caller's).
     pub(crate) fn script_libraries(&self, session: &SessionId) -> Vec<super::ScriptLibrary> {
         self.snapshot(session).policy.script_libraries.clone()

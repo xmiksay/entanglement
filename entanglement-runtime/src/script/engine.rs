@@ -97,6 +97,11 @@ pub(super) async fn run_engine(
         command: super::spec::command_tool(&dispatcher.tools),
         mcp: &mcp,
         host: &host,
+        embedder: &launch.bindings,
+        caller: super::embedder::Caller {
+            session: dispatcher.session.clone(),
+            request_id: request_id.to_string(),
+        },
     };
     let called = refs.called(&launch.libraries);
     let vm_run = match start(caps, args, &script, &called, launch.limits) {

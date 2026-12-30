@@ -29,6 +29,9 @@ pub mod ask_user;
 // Which sessions a head is watching (ADR-0247): an attended session's
 // cards and questions wait for their approver instead of collapsing.
 pub mod attendance;
+// Embedder script bindings (#1021, ADR-0272): typed Rust functions a
+// script calls as `<module>::<fn>`, graded at the dispatch seam.
+pub mod binding_set;
 pub mod cancel;
 // The capability vocabulary tools declare (#560, ADR-0207 §3), consumed by
 // `crate::policy::ModeResolver` (stage 4) to grade a call by its tool's
@@ -115,7 +118,7 @@ pub mod script_library;
 pub mod script_ops;
 pub mod seam;
 // The one per-session policy snapshot (#1045, ADR-0270): skills, MCP
-// scope, script libraries, skill sets and limits, resolved once per start.
+// scope, script libraries, binding sets and limits, resolved once per start.
 pub mod session_policy;
 pub mod session_store;
 // Conservative, quote-aware compound-command splitter (ADR-0197) — the

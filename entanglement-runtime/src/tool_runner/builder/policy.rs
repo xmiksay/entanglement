@@ -11,7 +11,7 @@ use crate::skills::SkillResolver;
 
 impl ToolExecutorBuilder {
     /// Resolve each session's whole policy — skills, MCP scope, script
-    /// libraries (on top of [`Self::script_libraries`]), skill sets, script limits — in one call, lazily at its
+    /// libraries (on top of [`Self::script_libraries`]), binding sets, script limits — in one call, lazily at its
     /// first round or snapshot read, kept as one snapshot until
     /// [`SessionPolicies::refresh`] marks it stale (it then re-resolves once,
     /// at its next round or call). Must not block or do I/O. It replaces
@@ -66,6 +66,15 @@ impl ToolExecutorBuilder {
     /// of the same name replaces the prelude's). Default: none.
     pub fn script_libraries(mut self, libraries: crate::script_library::ScriptLibraries) -> Self {
         self.script_libraries = libraries;
+        self
+    }
+
+    /// The embedder binding sets (#1021, ADR-0272): typed Rust functions a
+    /// script calls as `<module>::<fn>(…).await`, each graded at the
+    /// dispatch seam. A session gets the default selection unless its
+    /// policy names its own. Default: none.
+    pub fn binding_sets(mut self, sets: crate::binding_set::BindingSets) -> Self {
+        self.binding_sets = sets;
         self
     }
 

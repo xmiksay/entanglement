@@ -27,8 +27,9 @@ args` and Rune's lowercase prelude names) — refused when the prelude is
 built (`ScriptLibraries::new`/`replace` return `Err`, so does a name given
 twice) and dropped, logged, when a policy answer carries one (a name it
 repeats keeps its first entry, the repeat is dropped and logged). A name a
-run's tool binding or host namespace owns is left out of that run and its
-listing. These "left out" warnings — and a skipped tool binding's — are
+run's tool binding or host namespace owns, or any embedder binding set's
+root ([script bindings](script-bindings.md)), is left out of that run and
+its listing. These "left out" warnings — and a skipped tool binding's — are
 logged once per name and reason (`log_once`, bounded), not on every launch
 and `list_skills`.
 

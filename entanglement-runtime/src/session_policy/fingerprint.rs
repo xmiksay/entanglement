@@ -130,10 +130,15 @@ pub(super) fn of(policy: &SessionPolicy, key: &[u8]) -> String {
             }
         }
     }
-    h.put("skill-sets");
-    h.count(policy.skill_sets.len());
-    for set in &policy.skill_sets {
-        h.put(set);
+    match &policy.binding_sets {
+        None => h.put("binding-sets:default"),
+        Some(sets) => {
+            h.put("binding-sets");
+            h.count(sets.len());
+            for set in sets {
+                h.put(set);
+            }
+        }
     }
     match &policy.script_limits {
         None => h.put("limits:default"),

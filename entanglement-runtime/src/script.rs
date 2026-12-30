@@ -45,6 +45,8 @@ mod activity;
 mod background;
 // Each registered tool's `ScriptBinding`s as async module functions.
 mod bindings;
+// The session's embedder binding sets as async module functions (#1021).
+mod embedder;
 // Binding calls from the VM to the dispatch seam.
 mod bridge;
 // The run's pausable wall clock.
@@ -88,6 +90,7 @@ mod interrupted;
 
 pub(crate) use clock::RunClock;
 pub(crate) use context::LIBRARY_MODULES;
+pub(crate) use embedder::{bind, Bound};
 pub(crate) use interrupted::Interrupted;
 pub use spec::script_spec;
 
@@ -161,6 +164,9 @@ pub(crate) struct Launch {
     /// is graded, exactly as a direct call's is.
     pub workdir: Option<(PathBuf, PathBuf)>,
     pub scripts: crate::script_ops::ScriptRegistry,
+    /// The session's embedder bindings (#1021, ADR-0272); the graded ones
+    /// are laid over the dispatcher's registry ([`bind`]).
+    pub bindings: Vec<Bound>,
     /// Host namespaces resolved for this session (ADR-0249): `(namespace,
     /// backing tool, function entries)`.
     pub host_namespaces: Vec<(String, String, Vec<crate::host_ns::HostFn>)>,

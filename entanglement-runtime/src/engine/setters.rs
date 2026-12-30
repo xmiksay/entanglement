@@ -269,6 +269,15 @@ impl EngineBuilder {
         self
     }
 
+    /// The embedder binding sets (#1021, ADR-0272): typed Rust functions
+    /// every session's scripts call as `<module>::<fn>(…).await`, graded
+    /// like a tool call; a session policy's `binding_sets` picks a
+    /// session's own. Default: none.
+    pub fn binding_sets(mut self, sets: crate::binding_set::BindingSets) -> Self {
+        self.executor = self.executor.binding_sets(sets);
+        self
+    }
+
     /// One resolver for a session's whole policy (#1045, ADR-0270), asked
     /// lazily at its first round or snapshot read and kept as one snapshot
     /// until [`Engine::policies`][crate::Engine::policies] marks it stale —

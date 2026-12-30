@@ -14,7 +14,7 @@ Everything a session may reach beyond its advertised surface comes from one
 | `skills: Option<Arc<SkillRegistry>>` | `list_skills`, `load_skill` | the live (global) registry |
 | `mcp: Option<Arc<McpScope>>` | `list_mcp`, `mcp_tools`, the `mcp` dispatch (one read per call), a script's `mcp::` namespaces and calls | no MCP server |
 | `script_libraries: Vec<ScriptLibrary>` | a script launch's `<library>::` modules and the `list_skills` library listing, on top of the engine's prelude (a same-named one replaces the prelude's; a badly named one, or a name's repeat, is dropped at resolution, logged) — [script libraries](script-libraries.md), ADR-0271 | the prelude only |
-| `skill_sets: Vec<String>` | nothing yet — #1021 plugs in here | none |
+| `binding_sets: Option<Vec<String>>` | a script launch's embedder binding modules and the `list_skills` binding listing (an unknown name is skipped, logged) — [script bindings](script-bindings.md), ADR-0272 | the engine's default selection |
 | `script_limits: Option<ScriptLimits>` | a script launch (budget, memory, wall-clock ceiling) | the engine default (`script_limits` on the builder) |
 
 The resolver gets a `PolicyContext`: the session id (its tenant is the id's
@@ -83,7 +83,7 @@ session's resolution lock; answer from memory the embedder keeps current.
 | skills listed/loaded; script libraries listed and compiled into the next launch | the advertised tool surface (ADR-0202 snapshot) |
 | MCP servers listed and callable — a running script's `mcp::` calls included; a removed server is refused as unknown (a tool error) | the system prompt and its `<env>` date |
 | script limits of the next launch (a running script keeps its own) | every past call, result and log record |
-| skill sets (once #1021 reads them) | the open MCP connections — evicting stays the embedder's `evict_scope`/`evict_server` |
+| binding sets of the next launch, and their listing | the open MCP connections — evicting stays the embedder's `evict_scope`/`evict_server` |
 
 A re-resolve stores its fresh snapshot even when unchanged, and emits a
 persisted `OutEvent::PolicyChanged { session, seq, fingerprint }` on the

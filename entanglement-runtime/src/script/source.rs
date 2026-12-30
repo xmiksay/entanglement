@@ -21,8 +21,8 @@ use crate::script_library::Library;
 
 /// A compiled run: its unit, and the sources an error is rendered against.
 pub(super) struct Compiled {
-    pub unit: Arc<Unit>,
-    pub sources: Sources,
+    pub(super) unit: Arc<Unit>,
+    pub(super) sources: Sources,
 }
 
 /// Compile `script` plus `libs` against `ctx`. The script is parsed alone

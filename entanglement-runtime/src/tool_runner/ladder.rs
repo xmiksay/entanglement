@@ -178,6 +178,9 @@ pub(super) struct LadderCtx {
     pub trust: Arc<crate::script_trust::Trust>,
     /// Host script namespaces (ADR-0249): only read by the `script` arm.
     pub host_namespaces: Vec<crate::host_ns::HostNamespace>,
+    /// The embedder binding sets (#1021): the `script` arm binds a
+    /// session's selection, `list_skills` lists it.
+    pub binding_sets: crate::binding_set::BindingSets,
     /// Each session's policy snapshot (#1045): its script limits are read
     /// here; its skills and MCP scope through `skills` and `mcp_scopes`.
     pub policies: crate::session_policy::SessionPolicies,
@@ -189,13 +192,25 @@ pub(super) struct LadderCtx {
 }
 
 impl LadderCtx {
-    /// The module roots `tools`' bindings and the host namespaces own: a
-    /// script library of one of these names is left out (ADR-0271).
+    /// The module roots `tools`' bindings, the binding sets and the host
+    /// namespaces own: a script library of one of these names is left out
+    /// (ADR-0271).
     pub(super) fn taken_roots(
         &self,
         tools: &crate::tools::ToolRegistry,
     ) -> std::collections::BTreeSet<String> {
-        crate::script::taken_roots(tools, &self.host_namespaces)
+        let mut roots = crate::script::taken_roots(tools, &self.host_namespaces);
+        roots.extend(self.binding_sets.roots());
+        roots
+    }
+
+    /// `session`'s binding sets now: its policy's choice, else the defaults.
+    pub(super) fn binding_sets(
+        &self,
+        session: &SessionId,
+    ) -> Vec<Arc<crate::binding_set::BindingSet>> {
+        let chosen = self.policies.binding_sets(session);
+        self.binding_sets.select(chosen.as_deref())
     }
 
     /// `session`'s script libraries now (ADR-0271): the prelude plus its

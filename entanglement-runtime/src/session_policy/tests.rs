@@ -60,7 +60,7 @@ fn the_hmac_matches_the_rfc_4231_vectors() {
 #[test]
 fn list_boundaries_are_encoded() {
     let sets = |sets: &[&str], libs: usize| SessionPolicy {
-        skill_sets: sets.iter().map(|s| s.to_string()).collect(),
+        binding_sets: Some(sets.iter().map(|s| s.to_string()).collect()),
         script_libraries: (0..libs).map(|_| ScriptLibrary::new("x", "x")).collect(),
         ..SessionPolicy::default()
     };
@@ -109,7 +109,7 @@ fn equal_policies_share_a_fingerprint_and_every_part_moves_it() {
             ..base()
         },
         SessionPolicy {
-            skill_sets: vec!["crm".into()],
+            binding_sets: Some(vec!["crm".into()]),
             ..base()
         },
         SessionPolicy {

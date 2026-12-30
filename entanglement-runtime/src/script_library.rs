@@ -154,12 +154,18 @@ pub fn check_name(name: &str) -> Result<(), String> {
             "script library `{name}`: the name is a Rune keyword"
         ));
     }
-    if crate::script::LIBRARY_MODULES.contains(&name) || RESERVED.contains(&name) {
+    if is_reserved(name) {
         return Err(format!(
             "script library `{name}`: the name is a built-in script module"
         ));
     }
     Ok(())
+}
+
+/// Whether `name` is a built-in script module or a name reserved beside
+/// them — no library and no embedder binding set may take it.
+pub(crate) fn is_reserved(name: &str) -> bool {
+    crate::script::LIBRARY_MODULES.contains(&name) || RESERVED.contains(&name)
 }
 
 /// The engine's prelude: libraries every session gets, live — a

@@ -7,6 +7,7 @@ The `script` tool (`entanglement-runtime::script`) runs a
 climbing the same dispatch seam as a model call. This page covers the
 language, the modules, the limits and the bindings. Continued in
 [§8 — Script libraries](script-libraries.md),
+[§8 — Embedder script bindings](script-bindings.md),
 [§8 — Script `http` module & credentials](script-http.md) and
 [§8 — Script launch, trust & background runs](script-launch.md).
 Why Rune, and why this shape: [ADR-0260](../../adr/0260-native-sandboxed-rhai-scripting.md)
@@ -226,6 +227,7 @@ in full.
 | `process` | ours: `process::Command` over the one tool declaring a `ScriptCommand` (absent when none) | through the seam |
 | `mcp::<server>::<tool>` | generated per run from the session's MCP scope | through the seam |
 | `<library>::<fn>` | the session's script libraries (ADR-0271) | whatever it calls |
+| `<module>::<fn>` of a binding set | the session's embedder binding sets — [script bindings](script-bindings.md) (ADR-0272) | through the seam (a pure one: none) |
 | `<ns>::<fn>` | an embedder's host namespaces (ADR-0249) | through the seam |
 | `fs::…`, `host::…`, any other path | a registered tool's `ScriptBinding`s (`skutter`'s below) | through the seam |
 

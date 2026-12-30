@@ -72,6 +72,7 @@ name:
 | `workdirs(SessionWorkdirs)` | private — share it with your search tools so they list relative to a session's workdir (ADR-0224) |
 | `catalog(Arc<Catalog>)` | none — `list_models` and `agent`'s `model` validation report "no catalog configured" |
 | `skill_dirs(Vec<PathBuf>)` / `script_trusted(..)` / `host_namespace(..)` | none |
+| `binding_sets(BindingSets)` | none — typed Rust script functions, graded at the seam ([script bindings](script-bindings.md), ADR-0272) |
 | `script_limits(ScriptLimits)` | `ScriptLimits::default()` — the engine default, which a session policy's `script_limits` overrides per session: 10M instructions and 64 MiB of heap per `script` run, no wall-clock ceiling below the tool's own `timeout` clamp; a run that hits either ends with an error naming the bound (#1019, [ADR-0269](../adr/0269-rune-script-engine.md)) |
 | `attendance(Attendance)` | private — nobody watches, so a mode's `question_timeout` alone decides. Share it with your heads: a head that answers cards registers a `Watcher` (`watch_all()`, or `watcher()` + `attend(&session)`) for as long as it is attached, and that session and its sub-agents then park every `Ask` with no deadline (ADR-0247); pass the same value to `serve::router` |
 
@@ -148,7 +149,7 @@ chain; the positional `spawn_tool_executor{,_with_policy}` are gone — see
 ### Session policy
 
 One `SessionPolicyResolver` answers everything a session may reach — its
-skills, MCP scope, script libraries (#1020), skill sets (#1021) and script
+skills, MCP scope, script libraries (#1020), binding sets (#1021) and script
 limits — in one call, made lazily at the session's first round or snapshot
 read (never at its start); the executor keeps the answer
 as one snapshot every consumer reads. The resolver must not block and must

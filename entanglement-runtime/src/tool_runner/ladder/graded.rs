@@ -89,7 +89,10 @@ pub(super) async fn script(
     request_id: String,
     input: String,
 ) {
-    let dispatcher = dispatcher(ctx, spawn_guard, &session);
+    let mut dispatcher = dispatcher(ctx, spawn_guard, &session);
+    // The graded bindings go into this run's snapshot only: no model call
+    // and no other session reaches them (ADR-0272).
+    let bindings = crate::script::bind(&mut dispatcher.tools, &ctx.binding_sets(&session));
     let host_ns: Vec<_> = ctx
         .host_namespaces
         .iter()
@@ -106,6 +109,7 @@ pub(super) async fn script(
             .get(&session)
             .map(|w| (ctx.plan_root.clone(), w)),
         scripts: ctx.scripts.clone(),
+        bindings,
         host_namespaces: host_ns,
         limits: ctx.policies.script_limits(&session),
         interrupted: ctx.interrupted.clone(),

@@ -12,6 +12,7 @@ use rune::runtime::VmResult;
 use rune::{Context, ContextError, Module};
 
 use super::bridge::Bridge;
+use super::embedder::{Bound, Caller};
 use super::namespaces::{HostEntry, McpView};
 use crate::host_ns::{ScriptBinding, ScriptCommand};
 
@@ -75,6 +76,9 @@ pub(super) struct Capabilities<'a> {
     pub command: Option<(String, ScriptCommand)>,
     pub mcp: &'a McpView,
     pub host: &'a [HostEntry],
+    /// The session's embedder bindings (#1021), and who calls them.
+    pub embedder: &'a [Bound],
+    pub caller: Caller,
 }
 
 /// The whole context of one run.
@@ -96,8 +100,17 @@ pub(super) fn build(
     for module in super::bindings::modules(&caps.bridge, caps.tool_bindings)? {
         ctx.install(module)?;
     }
-    for module in super::namespaces::modules(&caps.bridge, caps.mcp, caps.host, caps.tool_bindings)?
-    {
+    for module in super::embedder::modules(&caps.bridge, &caps.caller, caps.embedder)? {
+        ctx.install(module)?;
+    }
+    // A host function never takes a path a binding claims.
+    let claimed = caps
+        .tool_bindings
+        .iter()
+        .map(|(_, b)| b.path.to_string())
+        .chain(caps.embedder.iter().map(|b| b.path.clone()))
+        .collect();
+    for module in super::namespaces::modules(&caps.bridge, caps.mcp, caps.host, claimed)? {
         ctx.install(module)?;
     }
     Ok(ctx)

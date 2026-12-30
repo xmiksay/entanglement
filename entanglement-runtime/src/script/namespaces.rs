@@ -15,7 +15,6 @@ use std::future::Future;
 use rune::runtime::Value;
 use rune::{ContextError, Module};
 
-use crate::host_ns::ScriptBinding;
 use crate::script_ident::{plan_mcp, script_ident, ScriptName};
 use crate::tool_runner::Dispatcher;
 
@@ -125,7 +124,7 @@ pub(super) struct HostEntry {
 
 /// The `mcp::<server>` and host `<ns>` modules of one run. Each function
 /// takes one argument map — Rune has no overloading, so an argument-less
-/// tool is called with `#{}`. `taken` holds the tool bindings' paths: a
+/// tool is called with `#{}`. `claimed` holds the bindings' paths: a
 /// host function whose path one of them (or an earlier host function —
 /// `page-edit` and `page_edit` meet at one identifier) already claims is
 /// skipped with a warning, as a colliding tool binding is — a duplicate
@@ -134,7 +133,7 @@ pub(super) fn modules(
     bridge: &Bridge,
     mcp: &McpView,
     host_entries: &[HostEntry],
-    taken: &[(String, ScriptBinding)],
+    mut claimed: BTreeSet<String>,
 ) -> Result<Vec<Module>, ContextError> {
     let pairs: Vec<(String, String)> = mcp
         .entries
@@ -175,7 +174,6 @@ pub(super) fn modules(
     // Host namespaces (ADR-0249): `<ns>::<fn>(#{...})` dispatches to the
     // backing tool with `{"tool": "<fn>", "args": {...}}`.
     let mut host_modules: BTreeMap<String, Module> = BTreeMap::new();
-    let mut claimed: BTreeSet<String> = taken.iter().map(|(_, b)| b.path.to_string()).collect();
     for entry in host_entries {
         let ns_id = script_ident(&entry.ns);
         if super::context::LIBRARY_MODULES.contains(&ns_id.as_str()) {
