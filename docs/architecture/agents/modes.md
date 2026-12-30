@@ -243,7 +243,7 @@ below realize one model:
   class). The tuning guard refuses an `allow`/`prompt` a class deny of the
   same mode shadows, since it could never take effect. The `script` launch is graded like any tool, on its canonical
   script `path` (`script(scripts/deploy/*)`; an inline script matches only a
-  bare `script` rule; a 0.8 `rhai` rule never matches and warns at startup), and a script's nested calls by the same rules as direct
+  bare `script` rule; a 0.8 `rhai` rule is a `skutter` config load error), and a script's nested calls by the same rules as direct
   calls — one rule set. A compound command — the argument of any tool
   that declares `ArgKind::Command`, such as `skutter`'s `bash` (#968;
   `&&`/`||`/`;`/`|`/`&`, ADR-0197) — grades **per segment**, folding to the most restrictive result, and

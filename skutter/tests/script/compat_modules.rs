@@ -71,8 +71,8 @@ async fn an_fs_write_parks_a_write_card_mid_script() {
 }
 
 /// `process::Command` quotes each argument (a quote in one stays data) and
-/// resolves to an `Output` whatever the exit code; its `stdout` is the
-/// `bash` tool's text (the `[exit N]` header, then the combined output).
+/// resolves to an `Output` whatever the exit code; `bash`'s text is split
+/// back into the exit code, the clean `stdout` and the `stderr` block.
 #[tokio::test]
 async fn process_command_runs_through_bash() {
     let dir = TempDir::new("process-command");
@@ -81,7 +81,10 @@ async fn process_command_runs_through_bash() {
            c.args(["it's", "$HOME"]);
            let ok = c.output().await?;
            let bad = process::Command::new("false").status().await?;
-           `${ok.status.success()}|${ok.stdout}|${bad.success()}`"#,
+           let sh = process::Command::new("sh");
+           sh.args(["-c", "echo out; echo err >&2; exit 3"]);
+           let mixed = sh.output().await?;
+           `${ok.status.success()}|${ok.stdout}|${bad.success()}|${mixed.status.code().unwrap_or(-9)}|${mixed.stdout}|${mixed.stderr}`"#,
         &dir.path,
         one_profile("build", PermissionProfile::new(Permission::Allow)),
         true,
@@ -90,8 +93,10 @@ async fn process_command_runs_through_bash() {
     let sub = holly.subscribe();
     prompt(&holly, &sid, "build").await;
     let out = script_output(&collect(sub, &sid).await).expect("expected script output");
-    assert!(out.contains("true|[exit 0]\\nit's $HOME\\n|"), "{out}");
-    assert!(out.contains("|false"), "{out}");
+    assert!(
+        out.contains(r#"true|it's $HOME\n|false|3|out\n|err\n"#),
+        "{out}"
+    );
 }
 
 /// A `bash(...)` rule grades the command line `process::Command` builds,

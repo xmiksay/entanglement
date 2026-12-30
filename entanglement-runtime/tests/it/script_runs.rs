@@ -65,6 +65,75 @@ async fn sleeping_past_the_timeout_ends_the_run() {
     assert!(out.contains("exceeded the 1s time limit"), "{out}");
 }
 
+/// Bound at `quick::go()`: answers at once. `unbounded` exempts it from the
+/// script's budget, as a self-bounding command is.
+struct Quick {
+    unbounded: bool,
+}
+
+#[async_trait]
+impl Tool for Quick {
+    fn name(&self) -> Cow<'static, str> {
+        Cow::Borrowed("quick")
+    }
+    fn capabilities(&self) -> &'static [Capability] {
+        &[Capability::Exec]
+    }
+    fn script_unbounded(&self) -> bool {
+        self.unbounded
+    }
+    async fn run(&self, _input: &str) -> anyhow::Result<String> {
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        Ok("ok".into())
+    }
+    fn script_bindings(&self) -> &'static [ScriptBinding] {
+        &[ScriptBinding {
+            path: "quick::go",
+            params: &[],
+            json: false,
+            budget_key: None,
+            doc: "quick::go()",
+        }]
+    }
+}
+
+/// #1019: a script that keeps calling quick bindings never lets the
+/// deadline arm win on its own — the clock is checked before each call, so
+/// the run still ends at its timeout, not at its instruction budget.
+#[tokio::test]
+async fn a_loop_of_quick_calls_still_times_out() {
+    for unbounded in [false, true] {
+        let mut reg = ToolRegistry::new();
+        reg.register(Quick { unbounded });
+        // Errors ignored: a bounded call cut near the deadline must not
+        // end the loop before the clock does.
+        let input = serde_json::json!({
+            "script": "loop { let _ = quick::go().await; }",
+            "timeout": 1
+        });
+        let holly = spawn(
+            reg,
+            table(Permission::Allow, &[]),
+            vec![script_call("r1", input), done_text()],
+            ScriptLimits::default(),
+            Attendance::new(),
+        );
+        let sid = SessionId::new("s1");
+        let sub = holly.subscribe();
+        let started = std::time::Instant::now();
+        holly.send(InMsg::prompt(sid.clone(), "go")).await.unwrap();
+        let out = output(&collect(sub, &sid).await).unwrap_or_default();
+        assert!(
+            out.contains("exceeded the 1s time limit"),
+            "unbounded={unbounded}: {out}"
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "unbounded={unbounded}"
+        );
+    }
+}
+
 /// Bound at `slow::tick(n)`: records the most calls in flight at once.
 #[derive(Default, Clone)]
 struct Slow {
@@ -131,11 +200,16 @@ const WRITE_SCRIPT: &str =
 
 /// A build-like mode: scripts and reads allowed, a write asks.
 fn writer(timeout: Option<u64>) -> (WriteFile, entanglement_core::Holly) {
+    writer_running(WRITE_SCRIPT, timeout)
+}
+
+/// [`writer`] running `script`.
+fn writer_running(script: &str, timeout: Option<u64>) -> (WriteFile, entanglement_core::Holly) {
     let write = WriteFile::default();
     let mut reg = ToolRegistry::new();
     reg.register(FetchDoc);
     reg.register(write.clone());
-    let mut input = serde_json::json!({ "script": WRITE_SCRIPT });
+    let mut input = serde_json::json!({ "script": script });
     if let Some(t) = timeout {
         input["timeout"] = t.into();
     }
@@ -212,10 +286,14 @@ async fn stop_during_a_parked_approval_drops_the_run() {
 }
 
 /// #1019: time parked on a card does not count — a park longer than the
-/// whole timeout still lets the script finish.
+/// whole timeout still lets the script finish, with clock left for a
+/// sleep after it (unpaused, the clock would be spent: the write cut at
+/// its zero budget, or the run timed out before the sleep).
 #[tokio::test]
 async fn the_clock_is_paused_while_a_card_waits() {
-    let (write, holly) = writer(Some(1));
+    let script = r#"let d = docs::fetch("a").await?; fs::write("out.txt", d).await?;
+        time::sleep(time::Duration::from_millis(300)).await; "ok""#;
+    let (write, holly) = writer_running(script, Some(1));
     let sid = SessionId::new("s1");
     let mut sub = holly.subscribe();
     holly.send(InMsg::prompt(sid.clone(), "go")).await.unwrap();

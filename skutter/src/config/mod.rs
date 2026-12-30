@@ -298,6 +298,7 @@ impl Config {
 /// `root` scopes the load-time warnings' dedupe ([`warn_once`]); `None` for
 /// the embedded defaults alone.
 fn parse(raw_layers: &[RawLayer], root: Option<&Path>) -> Result<Resolved> {
+    mode_warn::reject_retired_rules(raw_layers)?;
     let mut raw_layers: Vec<RawLayer> = raw_layers.to_vec();
     let mut warnings = http_auth::strip_project_layer(&mut raw_layers);
     let (trusted_layers, trusted_warnings) = script_trusted::extract(&mut raw_layers, root);

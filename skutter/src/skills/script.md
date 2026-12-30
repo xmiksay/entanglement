@@ -91,8 +91,9 @@ run; any other target asks again.
 - `host::edit(path, old, new)`, `host::edit_with(path, old, new, #{replaceAll: true})`
 - `host::bash(command)`, `host::bash_in(command, workdir)` — `sh -c`.
 - `process::Command::new(program)` with `.arg(a)`, `.args([..])`,
-  `.current_dir(dir)`, then `.output().await` → `Output` with `.stdout` (the
-  combined output text), `.status.code()`, `.status.success()`. It runs once
+  `.current_dir(dir)`, then `.output().await` → `Output` with `.stdout`,
+  `.stderr` (as `bash` tails them: the last 30 lines each),
+  `.status.code()`, `.status.success()`. It runs once
   as a `bash` call on the quoted command line; a non-zero exit is still `Ok`.
 
 `workdir`/`current_dir` is what a workdir-scoped permission rule

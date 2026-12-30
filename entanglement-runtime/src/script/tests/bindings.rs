@@ -288,6 +288,7 @@ async fn process_command_runs_the_command_tool() {
                 command_key: "command",
                 workdir_key: Some("workdir"),
                 budget_key: None,
+                split_output: None,
             },
         )),
         ..Harness::default()

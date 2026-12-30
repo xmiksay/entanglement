@@ -16,6 +16,7 @@ use crate::host_ns::{ScriptArg, ScriptBinding};
 use crate::skills::SkillRegistry;
 
 mod bindings;
+mod isolation;
 mod sandbox;
 
 /// One binding call as the responder saw it: tool, input, namespace path.
@@ -78,7 +79,7 @@ impl Harness {
         };
         let ctx = context::build(on_print, self.args.clone(), &caps).unwrap();
         drop(caps);
-        let skills = super::namespaces::skill_source(&self.skills);
+        let skills = super::namespaces::skill_source(&self.skills, script);
         let compiled = match source::compile(&ctx, script, &skills) {
             Ok(c) => c,
             Err(e) => {

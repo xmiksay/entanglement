@@ -95,6 +95,14 @@ fn parse_foreign_skill(content: &str, root_dir: Option<PathBuf>) -> Result<Skill
 /// Load and compile `<root_dir>/lib.rn`, or `None` when there is none, it
 /// fails to compile, or it carries a top-level statement (each warned).
 fn load_lib(skill: &str, root_dir: Option<&Path>) -> Option<lib_rn::SkillLib> {
+    if let Some(old) = leftover_rhai_lib(root_dir) {
+        tracing::warn!(
+            skill,
+            path = %old.display(),
+            "ignoring a 0.8 `lib.rhai`: skill libraries are Rune `{}` since 0.9",
+            lib_rn::LIB_FILE
+        );
+    }
     let path = root_dir?.join(lib_rn::LIB_FILE);
     let source = match std::fs::read_to_string(&path) {
         Ok(source) => source,
@@ -111,6 +119,12 @@ fn load_lib(skill: &str, root_dir: Option<&Path>) -> Option<lib_rn::SkillLib> {
             None
         }
     }
+}
+
+/// A 0.8 `lib.rhai` left in the skill's directory (#1019): never loaded,
+/// so its functions vanish without a word unless discovery says so.
+fn leftover_rhai_lib(root_dir: Option<&Path>) -> Option<std::path::PathBuf> {
+    Some(root_dir?.join("lib.rhai")).filter(|p| p.is_file())
 }
 
 #[cfg(test)]
@@ -136,5 +150,18 @@ mod tests {
         std::fs::write(dir.path().join(lib_rn::LIB_FILE), "print(1);").unwrap();
         assert!(load_lib("s", Some(dir.path())).is_none());
         assert!(load_lib("s", None).is_none(), "a built-in has no directory");
+    }
+
+    #[test]
+    fn a_leftover_lib_rhai_is_found_for_the_warning() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(leftover_rhai_lib(Some(dir.path())).is_none());
+        std::fs::write(dir.path().join("lib.rhai"), "fn hi() { 1 }").unwrap();
+        assert_eq!(
+            leftover_rhai_lib(Some(dir.path())),
+            Some(dir.path().join("lib.rhai"))
+        );
+        assert!(load_lib("s", Some(dir.path())).is_none(), "never loaded");
+        assert!(leftover_rhai_lib(None).is_none());
     }
 }

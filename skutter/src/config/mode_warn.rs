@@ -63,6 +63,23 @@ pub(super) fn stale_rule_names(layers: &[RawLayer]) -> Vec<(String, String, Stri
     out
 }
 
+/// The 0.8 name of the `script` tool (#1019).
+const RETIRED_SCRIPT_TOOL: &str = "rhai";
+
+/// Refuse a rule naming the 0.8 `rhai` tool — bare or scoped — in any
+/// layer's `modes:` or `permissions:` block. A typo only warns, but a
+/// `deny: [rhai]` that silently stopped denying when the tool became
+/// `script` must not load: old names are an error, not a no-op (#1019).
+pub(super) fn reject_retired_rules(layers: &[RawLayer]) -> anyhow::Result<()> {
+    match every_rule(layers).find(|(_, _, entry)| rule_tool_name(entry) == RETIRED_SCRIPT_TOOL) {
+        Some((source, scope, entry)) => anyhow::bail!(
+            "{source}: `{scope}` rule `{entry}` names the `rhai` tool, which is `script` since \
+             0.9 — rename it (`script`, `script(<path>)`)"
+        ),
+        None => Ok(()),
+    }
+}
+
 /// Every rule key that names a recognized tool (or `*`) and carries an
 /// argument or workdir scope, for [`super::scope_warn`] to check once the
 /// registry exists. A stale name is left to [`stale_rule_names`]: its scope
@@ -311,14 +328,24 @@ mod tests {
     }
 
     /// #1019: the tool is `script`; a 0.8 `rhai(...)` or bare `rhai` rule
-    /// names no tool and grades nothing — it warns like any typo.
+    /// would grade nothing — a `deny` silently stops denying — so it is a
+    /// load error in a mode rule and in the ceiling alike.
     #[test]
-    fn an_old_rhai_rule_warns() {
-        let layers = vec![layer(
+    fn an_old_rhai_rule_is_an_error() {
+        for yaml in [
+            "modes:\n  build:\n    deny: [\"rhai\"]\n",
+            "modes:\n  build:\n    allow: [\"rhai(scripts/*)\"]\n",
+            "permissions:\n  deny: [\"rhai\"]\n",
+        ] {
+            let layers = vec![layer(ConfigLayer::Project, yaml)];
+            let err = reject_retired_rules(&layers).expect_err(yaml).to_string();
+            assert!(err.contains("`rhai`") && err.contains("script"), "{err}");
+        }
+        let ok = vec![layer(
             ConfigLayer::Project,
-            "modes:\n  build:\n    allow: [\"rhai(scripts/*)\", \"rhai\"]\n",
+            "modes:\n  build:\n    deny: [\"script\", \"script(x/*)\"]\n",
         )];
-        assert_eq!(stale_rule_names(&layers).len(), 2);
+        assert!(reject_retired_rules(&ok).is_ok());
     }
 
     #[test]

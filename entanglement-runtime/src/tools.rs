@@ -177,6 +177,9 @@ pub trait Tool: Send + Sync {
     /// that bounds itself (a command with its own timeout derived from the
     /// budget, #419), or one a dropped future could leave half-done (a file
     /// write cut between backup and write, ADR-0212). Default `false`.
+    /// Such a tool that is no `Exec` command also runs on a task of its
+    /// own when a script calls it: a `Stop` or background `kill` ending
+    /// the script mid-call never cuts the write — it finishes and records.
     fn script_unbounded(&self) -> bool {
         false
     }

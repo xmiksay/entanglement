@@ -59,7 +59,8 @@ is once only, and `run_all` is never recorded. Built-in grades: `build`
 asks (`prompt: [script]` — a prompt wins over the class allows,
 [agents & permissions](../agents-and-permissions.md)), `research`/`plan`
 deny (class `write` deny), `auto` allows. A 0.8 `rhai`/`rhai(...)` rule
-names no tool and never matches (`skutter` warns at startup). **No
+in `skutter`'s `modes:` or `permissions:` fails the config load — a
+`deny: [rhai]` must not silently stop denying. **No
 answerer**: an `Ask` card waits for the head unless the mode has
 `question_timeout` and no head watches the session (ADR-0247); on that
 timeout it runs Ask per command — unless the resolver gave a reason for
@@ -142,7 +143,8 @@ handle; `poll` drains print output incrementally and reports the final
 value. Its listing label is `script: <path>`. `kill` through `poll` trips
 the run's `StopSignal` and drops it at once — including a parked nested card
 and an in-flight call — with `script error: script stopped`; it is no longer
-cooperative. A background run survives a session `Stop`, like a background
+cooperative. A file write already running finishes on its own task and
+records (see [script surface](script-surface.md)). A background run survives a session `Stop`, like a background
 job. After its session compacts, its nested calls grade, grant and park as
 the successor
 ([ADR-0241](../../adr/archive/0241-background-script-follows-compaction.md)).

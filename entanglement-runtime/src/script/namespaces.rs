@@ -11,12 +11,13 @@
 //! [`plan_skills`] pass the listings use too, so a colliding (skipped) entry
 //! is never listed under a name that reaches another tool.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 
 use rune::runtime::Value;
 use rune::{ContextError, Module};
 
+use crate::host_ns::ScriptBinding;
 use crate::script_ident::{plan_mcp, plan_skills, script_ident, ScriptName};
 use crate::skills::SkillRegistry;
 use crate::tool_runner::Dispatcher;
@@ -126,11 +127,16 @@ pub(super) struct HostEntry {
 
 /// The `mcp::<server>` and host `<ns>` modules of one run. Each function
 /// takes one argument map — Rune has no overloading, so an argument-less
-/// tool is called with `#{}`.
+/// tool is called with `#{}`. `taken` holds the tool bindings' paths: a
+/// host function whose path one of them (or an earlier host function —
+/// `page-edit` and `page_edit` meet at one identifier) already claims is
+/// skipped with a warning, as a colliding tool binding is — a duplicate
+/// would fail the whole context, and every script with it.
 pub(super) fn modules(
     bridge: &Bridge,
     mcp: &McpView,
     host_entries: &[HostEntry],
+    taken: &[(String, ScriptBinding)],
 ) -> Result<Vec<Module>, ContextError> {
     let pairs: Vec<(String, String)> = mcp
         .entries
@@ -171,6 +177,7 @@ pub(super) fn modules(
     // Host namespaces (ADR-0249): `<ns>::<fn>(#{...})` dispatches to the
     // backing tool with `{"tool": "<fn>", "args": {...}}`.
     let mut host_modules: BTreeMap<String, Module> = BTreeMap::new();
+    let mut claimed: BTreeSet<String> = taken.iter().map(|(_, b)| b.path.to_string()).collect();
     for entry in host_entries {
         let ns_id = script_ident(&entry.ns);
         if super::context::LIBRARY_MODULES.contains(&ns_id.as_str()) {
@@ -178,6 +185,14 @@ pub(super) fn modules(
             continue;
         }
         let fn_id = script_ident(&entry.fn_name);
+        if !claimed.insert(format!("{ns_id}::{fn_id}")) {
+            tracing::warn!(
+                ns = %entry.ns,
+                function = %entry.fn_name,
+                "host namespace function skipped: `{ns_id}::{fn_id}` is taken"
+            );
+            continue;
+        }
         let module = match host_modules.entry(ns_id.clone()) {
             std::collections::btree_map::Entry::Occupied(m) => m.into_mut(),
             std::collections::btree_map::Entry::Vacant(v) => v.insert(Module::with_crate(&ns_id)?),
@@ -224,12 +239,16 @@ fn call(
     async move { bridge.call(&tool, Some(path), input?).await }
 }
 
-/// Every skill lib as one `skill` module source, appended to the run's
-/// script (#1019): `mod skill { pub mod <ns> { … } }`. Items are hoisted,
-/// so the script's own lines keep their numbers. A lib that calls another
-/// skill gets `use crate::skill;` — inside `skill::<ns>` a bare
-/// `skill::other::f()` would otherwise resolve relative to the lib.
-pub(super) fn skill_source(skills: &SkillRegistry) -> String {
+/// The skill libs `script` calls as one `skill` module source, appended to
+/// the run's script (#1019): `mod skill { pub mod <ns> { … } }`. Items are
+/// hoisted, so the script's own lines keep their numbers. Only the libs the
+/// script reaches ([`super::mcp_launch::references`]) go in: Rune compiles
+/// every function it is given, so one lib naming an item this run lacks (an
+/// unconnected `mcp::…` server, a head's missing binding) would otherwise
+/// fail every script. A lib that calls another skill gets
+/// `use crate::skill;` — inside `skill::<ns>` a bare `skill::other::f()`
+/// would otherwise resolve relative to the lib.
+pub(super) fn skill_source(skills: &SkillRegistry, script: &str) -> String {
     let with_lib: Vec<String> = skills
         .iter()
         .filter(|s| s.lib.is_some())
@@ -238,13 +257,17 @@ pub(super) fn skill_source(skills: &SkillRegistry) -> String {
     if with_lib.is_empty() {
         return String::new();
     }
+    let called = super::mcp_launch::references(script, skills).skills;
     let plan = plan_skills(&with_lib);
-    let mut out = String::from("\nmod skill {\n");
+    let mut out = String::new();
     for skill in skills.iter() {
         let Some(lib) = &skill.lib else { continue };
         match &plan[&skill.name] {
             ScriptName::Path(ns) => {
                 let id = ns.trim_start_matches("skill::");
+                if !called.contains(id) {
+                    continue;
+                }
                 let uses = if lib.source.contains("skill::") {
                     "use crate::skill;\n"
                 } else {
@@ -257,8 +280,10 @@ pub(super) fn skill_source(skills: &SkillRegistry) -> String {
             }
         };
     }
-    out.push_str("}\n");
-    out
+    if out.is_empty() {
+        return out;
+    }
+    format!("\nmod skill {{\n{out}}}\n")
 }
 
 #[cfg(test)]

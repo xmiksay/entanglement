@@ -102,7 +102,8 @@ pub(super) async fn run_engine(
         Err(e) => return error(format!("the script context failed to build: {e}")),
     };
     drop(caps);
-    let compiled = match source::compile(&ctx, &script, &namespaces::skill_source(&skills)) {
+    let compiled = match source::compile(&ctx, &script, &namespaces::skill_source(&skills, &script))
+    {
         Ok(c) => c,
         Err(e) => {
             let names = unknown_name(&e);
@@ -188,8 +189,10 @@ enum Driven {
 }
 
 /// Poll the VM, serving its binding calls in between, until it ends, the
-/// clock runs out (checked whenever the VM yields — a CPU-bound stretch is
-/// bounded by the instruction budget instead), or `stop` trips.
+/// clock runs out, or `stop` trips. The clock is checked whenever the VM
+/// yields — before each call too, since a script that keeps calling never
+/// lets the deadline arm win (a CPU-bound stretch is bounded by the
+/// instruction budget instead).
 async fn drive(
     vm_run: impl Future<Output = Ended>,
     rx: &mut tokio::sync::mpsc::UnboundedReceiver<super::bridge::BindingCall>,
@@ -199,6 +202,9 @@ async fn drive(
 ) -> Driven {
     tokio::pin!(vm_run);
     loop {
+        if clock.expired() {
+            return Driven::TimedOut;
+        }
         // `None` while parked; never parked between calls, so the fallback
         // is only a guard.
         let deadline = clock
@@ -209,7 +215,12 @@ async fn drive(
             () = stop.tripped() => return Driven::Stopped,
             ended = &mut vm_run => return Driven::Done(ended),
             Some(call) = rx.recv() => {
-                // One call at a time: the next waits in the channel.
+                if clock.expired() {
+                    return Driven::TimedOut;
+                }
+                // One call at a time: the next waits in the channel. A
+                // stop drops the call with the run; a tracked write the
+                // seam shields finishes and records on its own task.
                 let served = tokio::select! {
                     biased;
                     () = stop.tripped() => false,

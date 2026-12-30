@@ -29,7 +29,7 @@ Built in, no IO: Rune's std, json::from_string/to_string, toml::from_string/to_s
 Host bindings:";
 
 /// The `process` module's lines, when a command tool backs it.
-const PROCESS: &str = "  let c = process::Command::new(program); c.arg(a); c.args([..]); c.current_dir(dir); c.output().await (or c.status().await, c.spawn()?.wait_with_output().await) -> Ok(Output) with .status.code() / .status.success() and .stdout (the combined output text); runs once, graded on the shell-quoted command line; a non-zero exit is still Ok";
+const PROCESS: &str = "  let c = process::Command::new(program); c.arg(a); c.args([..]); c.current_dir(dir); c.output().await (or c.status().await, c.spawn()?.wait_with_output().await) -> Ok(Output) with .status.code() / .status.success(), .stdout and .stderr; runs once, graded on the shell-quoted command line; a non-zero exit is still Ok";
 
 /// The `http` module's lines and the budget rule for every nested call.
 const HTTP_AND_BUDGET: &str = r#"  http::get(url).await / http::Client::new().post(url).header(k, v).body(text).send().await (also .get/.put/.patch/.delete/.head, .json(value) for a JSON body) -> Ok(Response) whose .text().await / .json().await read the body; a non-2xx status is an Err; graded as `http(METHOD url)`; credentials for a host come from the user's config, never from the script (an Authorization/Cookie/Host header or user@ in the URL is refused)

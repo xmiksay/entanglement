@@ -22,7 +22,8 @@ pub(super) struct Compiled {
 /// skill_source`]) against `ctx`. `Err` is the rendered diagnostics.
 pub(super) fn compile(ctx: &Context, script: &str, skills: &str) -> Result<Compiled, String> {
     // No newline after the prefix: line 1 of the error snippets stays the
-    // script's line 1.
+    // script's line 1 (only its columns shift by the prefix). Rune's script
+    // mode takes no `//!` inner docs anywhere in a body, prefix or not.
     let text = format!("let args = {ARGS_FN}(); {script}\n{skills}");
     let mut sources = Sources::new();
     let source = Source::new("script", text).map_err(|e| e.to_string())?;

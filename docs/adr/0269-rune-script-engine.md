@@ -35,8 +35,9 @@ only cares that "a script" is running.
    permission rule `script(path)`, the wire card kind
    `ApprovalKind::Script` (`"script"`). Nothing in the public API is named
    after the language (`script_ident`, `script_trust`, `script_spec`,
-   `SCRIPT_TOOL`). Every old name is a plain parse error, an unknown
-   variant or a never-matching rule.
+   `SCRIPT_TOOL`). Every old name is a plain parse error or an unknown
+   variant — a `rhai` permission rule included, since a `deny: [rhai]`
+   that silently stopped denying would loosen authority.
 3. **Async bindings, one call in flight.** Every binding is an async
    function the script `.await`s and resolves to `Ok(value)` / `Err(why)`
    (a refusal, a denial, a tool error, a cut call). The VM is one future on
@@ -53,6 +54,10 @@ only cares that "a script" is running.
    drops the run, including a parked approval and an in-flight nested call.
    No script code can observe or catch it. Background kill is no longer
    cooperative (amends [ADR-0185](archive/0185-rhai-joins-background-and-poll.md)).
+   The one exception keeps undo whole
+   ([ADR-0212](archive/0212-undo-rewind-via-per-write-file-backups.md)): a
+   graded file write (`Tool::script_unbounded`, not `Exec`) runs on its own
+   task, so the run ends at once but the write finishes and records.
 6. **The sandbox is a budget and a memory limit per run.** An instruction
    budget (default 10M) and a heap limit (default 64 MiB), both set by the
    embedder (`script_limits(ScriptLimits { instructions, memory })` on the
@@ -89,8 +94,8 @@ only cares that "a script" is running.
 - A script waiting on a human no longer races the clock; a slow approver
   never kills it.
 - `Stop` is immediate, even mid-call; a tool that must not be cut keeps
-  opting out of the remaining-time clamp (`Tool::script_unbounded`) but is
-  still dropped by a `Stop`.
+  opting out of the remaining-time clamp (`Tool::script_unbounded`), and a
+  file write among them outlives the dropped run instead of being cut.
 - A CPU-bound loop cannot be interrupted between yields: it runs on the
   executor's worker until the instruction budget trips (about 2 s for 10M
   instructions in a debug build, far less in release). The budget, not the

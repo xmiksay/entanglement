@@ -452,3 +452,19 @@ fn the_old_rhai_trusted_key_is_a_parse_error() {
     let resolved = Config::resolve_with(dir.path(), Some(&user_file)).unwrap();
     assert_eq!(resolved.config.script_trusted.user.len(), 1);
 }
+
+/// #1019: a 0.8 `rhai` permission rule fails the load — a `deny: [rhai]`
+/// must not silently stop denying now that the tool is `script`.
+#[test]
+fn an_old_rhai_permission_rule_fails_the_load() {
+    let dir = tempfile::tempdir().unwrap();
+    let user_file = dir.path().join("user-config.yml");
+    std::fs::write(&user_file, "permissions:\n  deny: [rhai]\n").unwrap();
+    let err = Config::resolve_with(dir.path(), Some(&user_file))
+        .err()
+        .expect("a `rhai` rule must not load");
+    assert!(
+        format!("{err:#}").contains("names the `rhai` tool"),
+        "{err:#}"
+    );
+}

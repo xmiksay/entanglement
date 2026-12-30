@@ -18,6 +18,7 @@ use entanglement_runtime::host_ns::{ScriptArg, ScriptBinding};
 use entanglement_runtime::mode::{Limits, Mode, ModeTable, Rules};
 use entanglement_runtime::policy::{InMemoryGrantStore, ModeResolver};
 use entanglement_runtime::script::ScriptLimits;
+use entanglement_runtime::script_ops::ScriptRegistry;
 use entanglement_runtime::tool_names::SCRIPT_TOOL;
 use entanglement_runtime::tool_runner::ToolExecutor;
 use entanglement_runtime::tools::{ArgKind, PermissionScope};
@@ -129,6 +130,18 @@ pub(crate) fn spawn(
     limits: ScriptLimits,
     attendance: Attendance,
 ) -> Holly {
+    spawn_with_scripts(reg, table, calls, limits, attendance, ScriptRegistry::new())
+}
+
+/// [`spawn`] whose background scripts register in `scripts`.
+pub(crate) fn spawn_with_scripts(
+    reg: ToolRegistry,
+    table: Arc<ModeTable>,
+    calls: Vec<LlmResponse>,
+    limits: ScriptLimits,
+    attendance: Attendance,
+    scripts: ScriptRegistry,
+) -> Holly {
     let profiles = crate::agents();
     let calls = Arc::new(calls);
     let cfg = EngineConfig {
@@ -160,6 +173,7 @@ pub(crate) fn spawn(
         .mode_table(table)
         .attendance(attendance)
         .script_limits(limits)
+        .scripts(scripts)
         .spawn();
     holly
 }

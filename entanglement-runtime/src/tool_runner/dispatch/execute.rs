@@ -90,12 +90,16 @@ impl Dispatcher {
             provider_meta: None,
         };
         let started = std::time::Instant::now();
+        let unbounded = tools.get(&tool).is_some_and(|t| t.script_unbounded());
+        if matches!(via, Via::Script(_)) && shielded(tools, &tool) {
+            let execution = self.run_shielded(tools, grader, tool_call).await;
+            return self.ran(via, &tool, &input, started, execution);
+        }
         let run = crate::file_change::capture_and_emit(
             &self.holly,
             session,
             call_grader::scope(grader, tools.execute(&tool_call, session)),
         );
-        let unbounded = tools.get(&tool).is_some_and(|t| t.script_unbounded());
         let execution = match via.budget(unbounded) {
             Some(budget) => match tokio::time::timeout(budget, run).await {
                 Ok(execution) => execution,
@@ -108,6 +112,58 @@ impl Dispatcher {
             },
             None => run.await,
         };
+        self.ran(via, &tool, &input, started, execution)
+    }
+
+    /// A script's tracked write on its own task (#1019): a `Stop` or a
+    /// background `kill` drops the script — and with it this future — but
+    /// never the write half-done: it finishes, and records its `FileChange`
+    /// (and the head's per-write backup) under the call's `ToolExec`
+    /// scope, after the script is gone.
+    async fn run_shielded(
+        &self,
+        tools: &ToolRegistry,
+        grader: CallGrader,
+        tool_call: ToolCall,
+    ) -> ToolExecution {
+        let tool = tool_call.name.clone();
+        let (holly, session, tools) = (self.holly.clone(), self.session.clone(), tools.clone());
+        let scope = crate::exec_scope::current_exec_scope();
+        let run = async move {
+            let run = crate::file_change::capture_and_emit(
+                &holly,
+                &session,
+                call_grader::scope(grader, tools.execute(&tool_call, &session)),
+            );
+            match scope {
+                Some(crate::exec_scope::ExecScope::Seq(seq)) => {
+                    crate::exec_scope::with_exec_seq(seq, run).await
+                }
+                Some(crate::exec_scope::ExecScope::Adopted) => {
+                    crate::exec_scope::without_exec_seq(run).await
+                }
+                None => run.await,
+            }
+        };
+        match tokio::spawn(run).await {
+            Ok(execution) => execution,
+            Err(e) => ToolExecution {
+                content: crate::tools::text_parts(format!("tool `{tool}` failed: {e}")),
+                is_error: true,
+                exit_code: None,
+            },
+        }
+    }
+
+    /// The [`Outcome`] of a call that ran.
+    fn ran(
+        &self,
+        via: Via<'_>,
+        tool: &str,
+        input: &str,
+        started: std::time::Instant,
+        execution: ToolExecution,
+    ) -> Outcome {
         let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         let ToolExecution {
             mut content,
@@ -117,7 +173,7 @@ impl Dispatcher {
         let mut output_text = entanglement_core::content_text(&content);
         // Two identical failing calls in a row mean the schema was never the
         // problem (#560, ADR-0196 §6).
-        if self.note_failure(via, &tool, &input, is_error) && is_error {
+        if self.note_failure(via, tool, input, is_error) && is_error {
             output_text.push_str("\n\n");
             output_text.push_str(arg_validate::LOOP_BREAKER_NOTE);
             content.push(entanglement_core::ContentPart::text(format!(
@@ -126,7 +182,7 @@ impl Dispatcher {
             )));
         }
         if tool == LOAD_SKILL_TOOL {
-            activate_skill(&self.holly, &self.active_skill, session, &output_text);
+            activate_skill(&self.holly, &self.active_skill, &self.session, &output_text);
         }
         Outcome::Ran {
             content,
@@ -156,6 +212,20 @@ impl Dispatcher {
     fn note_failure(&self, via: Via<'_>, tool: &str, input: &str, is_error: bool) -> bool {
         matches!(via, Via::Model) && self.validation.note(&self.session, tool, input, is_error)
     }
+}
+
+/// Whether a script's call to `tool` runs [shielded](Dispatcher::run_shielded):
+/// a [`script_unbounded`](crate::tools::Tool::script_unbounded) tool that
+/// is no command — a write a dropped future could leave half-done. A
+/// command is not shielded: its drop guard kills it, and exec changes are
+/// never tracked (ADR-0212).
+fn shielded(tools: &ToolRegistry, tool: &str) -> bool {
+    tools.get(tool).is_some_and(|t| {
+        t.script_unbounded()
+            && !t
+                .capabilities()
+                .contains(&crate::capability::Capability::Exec)
+    })
 }
 
 /// Record `session`'s skill-active posture (#400, ADR-0106; posture-only

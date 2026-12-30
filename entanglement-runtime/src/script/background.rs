@@ -9,7 +9,8 @@
 //! A session `Stop` does not reach a background script (the executor skips
 //! the canceller registration — [`super::is_background`]); its kill is the
 //! stop signal a `poll` `kill: true` trips, which drops the run with any
-//! in-flight binding call. Mid-run binding `Ask`s stay enabled: the
+//! in-flight binding call — but a tracked file write, which finishes and
+//! records on its own task (ADR-0212). Mid-run binding `Ask`s stay enabled: the
 //! `ToolRequest` → `Approve`/`Reject` round-trip works detached, parking the
 //! script (its clock paused, #1019) until the head answers.
 //!
@@ -62,8 +63,9 @@ pub(super) async fn run_background(
              Poll with `poll` (handle=\"{id}\") for incremental print output; \
              the final poll carries the script's `=> result` (or error) line. \
              Pass kill=true to stop it at once, its in-flight binding call \
-             included. Stopped automatically after {secs}s of running time \
-             (time parked on an approval does not count) if still running."
+             included (a file write already running still completes). \
+             Stopped automatically after {secs}s of running time (time \
+             parked on an approval does not count) if still running."
         ),
         false,
     )

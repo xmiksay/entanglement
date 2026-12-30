@@ -157,7 +157,7 @@ mod tests {
     /// ADR-0228: a script file's `path` joins like a file tool's; an inline
     /// script has no path to rewrite.
     #[test]
-    fn a_script_script_path_joins_and_an_inline_script_is_untouched() {
+    fn a_script_file_path_joins_and_an_inline_script_is_untouched() {
         assert_eq!(
             script("/p/sub", serde_json::json!({"path": "a.rs", "x": 1})),
             Some(serde_json::json!({"path": "sub/a.rs", "x": 1}))

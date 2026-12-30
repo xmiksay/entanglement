@@ -18,7 +18,7 @@
 //!
 //! [`Tool::script_bindings`]: entanglement_runtime::Tool::script_bindings
 
-use entanglement_runtime::host_ns::{ScriptArg, ScriptBinding, ScriptCommand};
+use entanglement_runtime::host_ns::{CommandOutput, ScriptArg, ScriptBinding, ScriptCommand};
 
 use ScriptArg::{Map, Str};
 
@@ -176,8 +176,103 @@ pub const BASH: &[ScriptBinding] = &[
 /// `bash` backs `process::Command`: the quoted command line lands in
 /// `command`, `current_dir` in `workdir` (what a workdir-scoped rule and the
 /// escape-root check read) and `timeout` gets the remaining budget (#419).
+/// Its text is split back into the command's parts ([`split_bash_output`]).
 pub const BASH_COMMAND: ScriptCommand = ScriptCommand {
     command_key: "command",
     workdir_key: Some("workdir"),
     budget_key: Some("timeout"),
+    split_output: Some(split_bash_output),
 };
+
+/// The `[stderr]` marker `bash` puts between its two streams.
+const STDERR_MARK: &str = "[stderr]\n";
+
+/// `bash`'s one text — an optional capture-warning line, the `[exit N]` (or
+/// `[killed: …]`) header, stdout, then a `[stderr]` block — back into the
+/// command's parts, so a script's `output().await?.stdout` is the clean
+/// stdout. The warning and a `[killed: …]` header are diagnostics: they go
+/// to `stderr`. Best effort: a stream that itself prints `[stderr]` on a
+/// line moves the split, and the tool's own tail/byte bounds still apply.
+fn split_bash_output(text: &str, exit_code: Option<i32>) -> CommandOutput {
+    let mut rest = text;
+    let mut stderr = String::new();
+    while rest.starts_with("[warning: ") {
+        let end = rest.find('\n').map_or(rest.len(), |i| i + 1);
+        stderr.push_str(&rest[..end]);
+        rest = &rest[end..];
+    }
+    if rest.starts_with("[exit ") || rest.starts_with("[killed: ") {
+        let end = rest.find('\n').map_or(rest.len(), |i| i + 1);
+        if rest.starts_with("[killed: ") {
+            stderr.push_str(&rest[..end]);
+        }
+        rest = &rest[end..];
+    }
+    let stdout = match rest.rfind(STDERR_MARK) {
+        Some(at) => {
+            stderr.push_str(&rest[at + STDERR_MARK.len()..]);
+            &rest[..at]
+        }
+        None => rest,
+    };
+    CommandOutput {
+        code: exit_code,
+        stdout: stdout.to_string(),
+        stderr,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn split(text: &str, code: Option<i32>) -> (Option<i32>, String, String) {
+        let out = split_bash_output(text, code);
+        (out.code, out.stdout, out.stderr)
+    }
+
+    /// #1019: `process::Command`'s `stdout` is the command's own stdout —
+    /// no `[exit N]` header — and `stderr` is the `[stderr]` block.
+    #[test]
+    fn bash_text_splits_into_status_stdout_and_stderr() {
+        let none = String::new();
+        assert_eq!(
+            split("[exit 0]\nhello\n", Some(0)),
+            (Some(0), "hello\n".into(), none.clone())
+        );
+        assert_eq!(
+            split("[exit 2]\nout\n[stderr]\nboom\n", Some(2)),
+            (Some(2), "out\n".into(), "boom\n".into())
+        );
+        // A stdout with no final newline runs straight into the marker.
+        assert_eq!(
+            split("[exit 1]\nabc[stderr]\nboom\n", Some(1)),
+            (Some(1), "abc".into(), "boom\n".into())
+        );
+        assert_eq!(
+            split("[exit 0]\n", Some(0)),
+            (Some(0), none.clone(), none.clone())
+        );
+    }
+
+    /// The capture warning and a timeout's `[killed: …]` header are
+    /// diagnostics, never stdout.
+    #[test]
+    fn diagnostics_go_to_stderr() {
+        let (code, stdout, stderr) = split(
+            "[warning: output capture failed — broken pipe]\n[exit 0]\npartial",
+            Some(0),
+        );
+        assert_eq!((code, stdout.as_str()), (Some(0), "partial"));
+        assert!(
+            stderr.starts_with("[warning: output capture failed"),
+            "{stderr}"
+        );
+        let (code, stdout, stderr) = split(
+            "[killed: timed out after 3s]\nsofar\n[stderr]\nlate\n",
+            None,
+        );
+        assert_eq!((code, stdout.as_str()), (None, "sofar\n"));
+        assert_eq!(stderr, "[killed: timed out after 3s]\nlate\n");
+    }
+}

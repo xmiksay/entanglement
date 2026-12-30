@@ -11,7 +11,8 @@
 //! code, and no stdout/stderr pipes to drain. "Kill" is the [`StopSignal`]
 //! the run's driver selects on (#1019): a `poll` with `kill: true` trips it
 //! and the run's future is dropped — an in-flight binding call with it
-//! (whose own drop guard, e.g. a command's process-group kill, fires).
+//! (whose own drop guard, e.g. a command's process-group kill, fires),
+//! except a tracked file write, which finishes and records on its own task.
 //!
 //! Buffering, waiting, ownership, and eviction all mirror `JobRegistry`
 //! deliberately (#605/#621): a capped buffer dropping the oldest bytes, a
@@ -31,6 +32,19 @@ use entanglement_core::{mint_id, IdKind, SessionId};
 /// Retention cap for a not-yet-polled script's output — same bound and same
 /// keep-the-tail policy as a job's per-stream buffer.
 const MAX_SCRIPT_BUFFER: usize = 256 * 1024;
+/// Append `text` to a script's output `buf`, keeping the tail: the oldest
+/// bytes past [`MAX_SCRIPT_BUFFER`] go, counted in `dropped`. The one bound
+/// on print output, background and foreground alike (#1019) — a script's
+/// prints live outside its memory limit.
+pub(crate) fn push_capped(buf: &mut Vec<u8>, dropped: &mut u64, text: &str) {
+    buf.extend_from_slice(text.as_bytes());
+    if buf.len() > MAX_SCRIPT_BUFFER {
+        let overflow = buf.len() - MAX_SCRIPT_BUFFER;
+        buf.drain(0..overflow);
+        *dropped += overflow as u64;
+    }
+}
+
 /// How long a finished entry survives before eviction.
 const SCRIPT_TTL: Duration = Duration::from_secs(15 * 60);
 /// Hard cap on finished entries, independent of the TTL.
@@ -112,12 +126,8 @@ impl ScriptOp {
     pub fn append_output(&self, text: &str) {
         {
             let mut st = self.state.lock().expect("script state poisoned");
-            st.output.extend_from_slice(text.as_bytes());
-            if st.output.len() > MAX_SCRIPT_BUFFER {
-                let overflow = st.output.len() - MAX_SCRIPT_BUFFER;
-                st.output.drain(0..overflow);
-                st.dropped += overflow as u64;
-            }
+            let st = &mut *st;
+            push_capped(&mut st.output, &mut st.dropped, text);
         }
         self.notify.notify_waiters();
     }
@@ -135,12 +145,8 @@ impl ScriptOp {
     pub fn finish(&self, final_text: &str, is_error: bool) {
         {
             let mut st = self.state.lock().expect("script state poisoned");
-            st.output.extend_from_slice(final_text.as_bytes());
-            if st.output.len() > MAX_SCRIPT_BUFFER {
-                let overflow = st.output.len() - MAX_SCRIPT_BUFFER;
-                st.output.drain(0..overflow);
-                st.dropped += overflow as u64;
-            }
+            let st = &mut *st;
+            push_capped(&mut st.output, &mut st.dropped, final_text);
             st.finished = true;
             st.is_error = is_error;
             st.stopped = is_error && !st.timed_out && self.stop.is_tripped();

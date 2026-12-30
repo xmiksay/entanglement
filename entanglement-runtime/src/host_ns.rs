@@ -62,8 +62,8 @@ impl std::fmt::Debug for HostNamespace {
 }
 
 /// One async script function a registered tool binds itself as (#933,
-/// #1019): `fs::write(path, contents).await` runs the tool with
-/// `{"path": path, "contents": contents}`, through the same dispatch seam as
+/// #1019): `fs::write(path, content).await` runs the tool with
+/// `{"path": path, "content": content}`, through the same dispatch seam as
 /// a model-issued call. It resolves to `Ok(<the tool's text>)` (parsed JSON
 /// with [`json`](Self::json)), or `Err(<why>)` when the call was refused or
 /// the tool reported an error — a script handles it with `?` or `match`.
@@ -114,8 +114,9 @@ pub enum ScriptArg {
 /// c.output().await` runs the tool once with the program and its args
 /// shell-quoted into one command line under [`command_key`](Self::command_key),
 /// and resolves to `Ok(Output)` (`status.code()`/`status.success()`,
-/// `stdout`; `stderr` is empty — the tool's text is the combined output)
-/// whatever the exit code, or `Err` when the call was refused.
+/// `stdout`, `stderr`) whatever the exit code, or `Err` when the call was
+/// refused. How the tool's one text splits into those parts is the tool's
+/// to say ([`split_output`](Self::split_output)).
 #[derive(Debug, Clone, Copy)]
 pub struct ScriptCommand {
     /// The input key the command line goes into (`command`).
@@ -124,4 +125,17 @@ pub struct ScriptCommand {
     pub workdir_key: Option<&'static str>,
     /// As [`ScriptBinding::budget_key`].
     pub budget_key: Option<&'static str>,
+    /// Split the tool's text (and its structured exit code) into the
+    /// command's parts. `None`: the whole text is `stdout`, `stderr` is
+    /// empty, the code is the structured one.
+    pub split_output: Option<fn(text: &str, exit_code: Option<i32>) -> CommandOutput>,
+}
+
+/// A command's output as a script's `process` module reports it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CommandOutput {
+    /// The exit code; `None` when the command was killed or never exited.
+    pub code: Option<i32>,
+    pub stdout: String,
+    pub stderr: String,
 }

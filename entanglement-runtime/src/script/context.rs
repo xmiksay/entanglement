@@ -108,7 +108,8 @@ pub(super) fn build(
     for module in super::bindings::modules(&caps.bridge, caps.tool_bindings)? {
         ctx.install(module)?;
     }
-    for module in super::namespaces::modules(&caps.bridge, caps.mcp, caps.host)? {
+    for module in super::namespaces::modules(&caps.bridge, caps.mcp, caps.host, caps.tool_bindings)?
+    {
         ctx.install(module)?;
     }
     Ok(ctx)

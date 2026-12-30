@@ -44,16 +44,31 @@ pub(super) async fn connect_referenced(
 }
 
 /// The `mcp::<segment>` segments `script` names, following its
-/// `skill::<skill>` calls into those skills' libs (and theirs). A text scan:
-/// a match in a comment or string only connects a server early.
+/// `skill::<skill>` calls into those skills' libs (and theirs).
 fn referenced_mcp(script: &str, skills: &SkillRegistry) -> BTreeSet<String> {
-    let mut mcp = BTreeSet::new();
-    let mut seen_skills = BTreeSet::new();
+    references(script, skills).mcp
+}
+
+/// What a script's text reaches: segments, not names.
+#[derive(Debug, Default)]
+pub(super) struct References {
+    /// The `skill::<segment>`s it calls, through the libs it calls too.
+    pub skills: BTreeSet<String>,
+    /// The `mcp::<segment>`s it and those libs name.
+    pub mcp: BTreeSet<String>,
+}
+
+/// [`References`] of `script`. A text scan: a match in a comment or string
+/// only connects a server early or compiles a lib in needlessly.
+pub(super) fn references(script: &str, skills: &SkillRegistry) -> References {
+    let mut found = References::default();
     let mut texts: Vec<Arc<str>> = vec![script.into()];
     while let Some(text) = texts.pop() {
-        mcp.extend(segments(&text, "mcp").into_iter().map(str::to_string));
+        found
+            .mcp
+            .extend(segments(&text, "mcp").into_iter().map(str::to_string));
         for seg in segments(&text, "skill") {
-            if !seen_skills.insert(seg.to_string()) {
+            if !found.skills.insert(seg.to_string()) {
                 continue;
             }
             let libs = skills
@@ -63,7 +78,7 @@ fn referenced_mcp(script: &str, skills: &SkillRegistry) -> BTreeSet<String> {
             texts.extend(libs.map(|lib| lib.source.clone()));
         }
     }
-    mcp
+    found
 }
 
 /// Every identifier following `<ns>::` in `text`, where `ns` starts a path.

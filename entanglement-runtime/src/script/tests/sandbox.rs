@@ -33,7 +33,10 @@ async fn no_ambient_io_and_no_module_files() {
         assert!(err.contains("Missing item"), "{script}: {err}");
     }
     let err = bare("mod other;\n1").await.unwrap_err();
-    assert!(err.contains("error"), "{err}");
+    assert!(
+        err.contains("Cannot load modules using a source without an associated URL"),
+        "{err}"
+    );
 }
 
 #[tokio::test]

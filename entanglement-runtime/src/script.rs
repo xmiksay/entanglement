@@ -100,6 +100,12 @@ const BG_MAX_TIMEOUT_SECS: u64 = 600;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ScriptLimits {
     /// VM instructions one run may execute — what ends a runaway loop.
+    ///
+    /// Also how long a CPU-bound stretch may hold its tokio worker: the run
+    /// yields only at an `.await`, and the wall-clock `timeout` is checked
+    /// only then. The default (10M) is a fraction of a second of work; a much
+    /// larger budget lets one script stall a worker (and the timeout) for
+    /// as long as its instructions take.
     pub instructions: usize,
     /// Bytes the run's script values may hold at once.
     pub memory: usize,
@@ -203,11 +209,11 @@ pub(crate) async fn run_script(
         background::run_background(dispatcher, launch, request_id, label, run).await;
         return;
     }
-    let prints = Arc::new(Mutex::new(String::new()));
+    let prints = Arc::new(Mutex::new(Prints::default()));
     let sink = prints.clone();
     let on_print = Arc::new(move |text: &str| {
         if let Ok(mut buf) = sink.lock() {
-            buf.push_str(text);
+            buf.push(text);
         }
     });
     let ended = engine::run_engine(&mut dispatcher, &launch, &request_id, run, on_print).await;
@@ -216,9 +222,37 @@ pub(crate) async fn run_script(
     if matches!(ended, engine::Ended::Stopped) {
         return;
     }
-    let prints = prints.lock().map(|p| p.clone()).unwrap_or_default();
+    let prints = prints.lock().map(|p| p.text()).unwrap_or_default();
     let (output, is_error) = format_output(prints, ended, &dispatcher.tools);
     seam::reply(&holly, session, request_id, output, is_error).await;
+}
+
+/// A blocking run's captured prints, capped like a background run's
+/// ([`crate::script_ops::push_capped`]): a print loop must not grow the
+/// buffer past what the reply could carry anyway.
+#[derive(Default)]
+struct Prints {
+    bytes: Vec<u8>,
+    dropped: u64,
+}
+
+impl Prints {
+    fn push(&mut self, text: &str) {
+        crate::script_ops::push_capped(&mut self.bytes, &mut self.dropped, text);
+    }
+
+    /// The kept tail, led by a note of what was dropped.
+    fn text(&self) -> String {
+        let kept = String::from_utf8_lossy(&self.bytes);
+        if self.dropped == 0 {
+            kept.into_owned()
+        } else {
+            format!(
+                "[{} bytes of older print output dropped]\n{kept}",
+                self.dropped
+            )
+        }
+    }
 }
 
 /// Evaluate `source` in a bare sandboxed context (std + the safe modules,
