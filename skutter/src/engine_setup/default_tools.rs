@@ -143,6 +143,7 @@ mod tests {
             .chain(crate::discover::runtime_owned_specs(
                 &registry,
                 Some(entanglement_runtime::request_mode::ServedRequestMode::builtin()),
+                true,
             ))
             .chain(entanglement_runtime::subagent::agent_specs())
             .filter(|s| FORMER_KERNEL.contains(&s.name.as_str()))
@@ -154,6 +155,7 @@ mod tests {
             &registry,
             entanglement_runtime::subagent::agent_specs(),
             Some(entanglement_runtime::request_mode::ServedRequestMode::builtin()),
+            true,
         );
         assert_eq!(format!("{surface:?}"), format!("{former:?}"));
         let names: Vec<&str> = surface.iter().map(|s| s.name.as_str()).collect();
@@ -211,7 +213,7 @@ mod tests {
                 "host::read_with",
             ]
         );
-        let script = crate::discover::runtime_owned_specs(&registry, None)
+        let script = crate::discover::runtime_owned_specs(&registry, None, true)
             .into_iter()
             .find(|s| s.name == "script")
             .unwrap();

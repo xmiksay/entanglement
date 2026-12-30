@@ -83,6 +83,7 @@ impl ToolExecutorBuilder {
             policy_key: None,
             default_backend: (None, None),
             request_mode: true,
+            script: true,
             mode_ladder: None,
         }
     }
@@ -140,6 +141,7 @@ pub struct ToolExecutorBuilder {
     /// `(provider, model)` a session runs on when nothing pins it.
     pub(super) default_backend: (Option<String>, Option<String>),
     pub(super) request_mode: bool,
+    pub(super) script: bool,
     pub(super) mode_ladder: Option<Vec<String>>,
 }
 
@@ -280,26 +282,6 @@ impl ToolExecutorBuilder {
         self
     }
 
-    /// Enable the script `http` module (ADR-0227) over `gate`'s `http_auth`
-    /// credentials: `spawn` registers the `http` tool with this same gate, so
-    /// injection and the forced per-host approval can never come from two
-    /// different gates. Default: no `http` tool at all.
-    pub fn http_gate(mut self, gate: Arc<crate::http_gate::HttpGate>) -> Self {
-        self.http_gate = Some(gate);
-        self
-    }
-
-    /// Trusted script folders, canonical (ADR-0228): a `script(path)` inside
-    /// one runs card-free, nested calls force-allowed (denies still win); a
-    /// plain `Vec` is trusted like the project layer. Default: none.
-    pub fn script_trusted(
-        mut self,
-        folders: impl Into<crate::script_trust::TrustedFolders>,
-    ) -> Self {
-        self.script_trusted = folders.into();
-        self
-    }
-
     /// The user and project skill layer dirs (`skutter`'s `skills::skill_dirs`
     /// is one source):
     /// a `write`/`edit`/`apply_patch` of a `SKILL.md`/`lib.rn` under one
@@ -324,19 +306,6 @@ impl ToolExecutorBuilder {
     /// `question_timeout` alone decides.
     pub fn attendance(mut self, attendance: crate::attendance::Attendance) -> Self {
         self.attendance = attendance;
-        self
-    }
-
-    /// Register a host script namespace (ADR-0249): a script `<ns>::<fn>(#{…})`
-    /// surface backed by one of the caller's registered tools. Each run
-    /// resolves the session's function set through
-    /// [`HostNamespace::resolver`][crate::host_ns::HostNamespace::resolver]
-    /// and generates one binding per function; a call dispatches to the
-    /// backing tool with `{"tool": "<fn>", "args": {…}}`. The tool's
-    /// [`call_grading`][crate::tools::Tool::call_grading] grades each call
-    /// as its target. Default: none.
-    pub fn host_namespace(mut self, ns: crate::host_ns::HostNamespace) -> Self {
-        self.host_namespaces.push(ns);
         self
     }
 
@@ -390,7 +359,9 @@ impl ToolExecutorBuilder {
     }
 }
 
-// The per-session policy setters (#1045), split out along the 400-line cap.
+// The per-session policy setters (#1045) and the script tool's own
+// (#1029), split out along the 400-line cap.
 mod policy;
+mod script;
 #[cfg(test)]
 mod tests;

@@ -11,7 +11,8 @@
 //! served `load_skill`), which are always advertised and beat a registered
 //! tool of the same name; there is no name list (#965). The one exception is
 //! `request_mode`, advertised as the executor serves it — its configured
-//! ladder's spec, or nothing when it is off (ADR-0267).
+//! ladder's spec, or nothing when it is off (ADR-0267) — and `script`,
+//! advertised only while served (#1029).
 
 use std::sync::Arc;
 
@@ -39,6 +40,11 @@ pub struct SurfaceSources {
     /// its configured ladder's targets, or `None` — not advertised — when
     /// it is off or nothing widens (ADR-0267).
     pub request_mode: Option<ServedRequestMode>,
+    /// Whether the executor serves `script`
+    /// ([`ToolExecutorBuilder::script_enabled`][crate::ToolExecutorBuilder::script_enabled]):
+    /// off, it is not advertised and no runtime-owned spec mentions scripts
+    /// (#1029).
+    pub script: bool,
 }
 
 /// Wrap [`resolve_surface`] as the engine's resolver.
@@ -63,6 +69,7 @@ pub fn resolve_surface(src: &SurfaceSources, session: &SessionId) -> Vec<ToolSpe
         &src.tools.read().expect("tool registry lock poisoned"),
         src.agent_specs.clone(),
         src.request_mode.clone(),
+        src.script,
     );
     surfaces.insert(session.clone(), specs.clone());
     specs
@@ -80,11 +87,13 @@ pub fn resolve_surface(src: &SurfaceSources, session: &SessionId) -> Vec<ToolSpe
 ///
 /// `request_mode` is the spec the executor serves (ADR-0267), `None` when it
 /// serves none: the executor dispatches the name ahead of the registry, so a
-/// registered tool of that name is never advertised either way.
+/// registered tool of that name is never advertised either way. `script`
+/// likewise (#1029): its spec only while served, never a registered one.
 pub fn build_surface(
     registry: &ToolRegistry,
     agent_specs: Vec<ToolSpec>,
     request_mode: Option<ServedRequestMode>,
+    script: bool,
 ) -> Vec<ToolSpec> {
     let mut specs: Vec<ToolSpec> = agent_specs
         .into_iter()
@@ -92,7 +101,11 @@ pub fn build_surface(
             discover::registry_specs(registry)
                 .filter(|s| registry.get(&s.name).is_some_and(|t| t.advertised())),
         )
-        .chain(discover::runtime_owned_specs(registry, request_mode))
+        .chain(discover::runtime_owned_specs(
+            registry,
+            request_mode,
+            script,
+        ))
         .collect();
     // Stable, so the dedup below keeps the first of each name.
     specs.sort_by(|a, b| a.name.cmp(&b.name));
@@ -148,7 +161,7 @@ mod tests {
         ] {
             registry.register(Flagged(name, advertised));
         }
-        let specs = build_surface(&registry, vec![ToolSpec::new("agent", "d")], on());
+        let specs = build_surface(&registry, vec![ToolSpec::new("agent", "d")], on(), true);
         let got = names(&specs);
         for hidden in [
             "glob",
@@ -197,7 +210,7 @@ mod tests {
             ),
             ToolSpec::with_schema("agent", "route", serde_json::json!({"type": "null"})),
         ];
-        let specs = build_surface(&registry, routes.clone(), on());
+        let specs = build_surface(&registry, routes.clone(), on(), true);
         for route in routes {
             let same: Vec<_> = specs.iter().filter(|s| s.name == route.name).collect();
             assert_eq!(same.len(), 1, "{} once: {specs:?}", route.name);
@@ -214,7 +227,7 @@ mod tests {
     fn a_kernel_name_without_the_flag_is_not_advertised() {
         let mut registry = ToolRegistry::new();
         registry.register(Flagged("read", false));
-        let specs = build_surface(&registry, Vec::new(), on());
+        let specs = build_surface(&registry, Vec::new(), on(), true);
         assert!(!names(&specs).contains(&"read"), "{:?}", names(&specs));
     }
 
@@ -226,7 +239,7 @@ mod tests {
         let mut registry = ToolRegistry::new();
         registry.register(Flagged("request_mode", true));
         let custom = ServedRequestMode::for_ladder(&["ro", "rw"]);
-        let specs = build_surface(&registry, Vec::new(), custom);
+        let specs = build_surface(&registry, Vec::new(), custom, true);
         let served: Vec<_> = specs.iter().filter(|s| s.name == "request_mode").collect();
         assert_eq!(served.len(), 1, "{:?}", names(&specs));
         assert_eq!(
@@ -234,7 +247,7 @@ mod tests {
             serde_json::json!(["rw"])
         );
 
-        let specs = build_surface(&registry, Vec::new(), None);
+        let specs = build_surface(&registry, Vec::new(), None, true);
         assert!(
             !names(&specs).contains(&"request_mode"),
             "{:?}",
@@ -249,5 +262,31 @@ mod tests {
                 spec.description
             );
         }
+    }
+
+    /// #1029: `script` is advertised only while served — its own spec, over
+    /// a registered tool of its name — and off, nothing else changes.
+    #[test]
+    fn script_is_advertised_only_while_served() {
+        let mut registry = ToolRegistry::new();
+        registry.register(Flagged("script", true));
+        let on_specs = build_surface(&registry, Vec::new(), on(), true);
+        let served: Vec<_> = on_specs.iter().filter(|s| s.name == "script").collect();
+        assert_eq!(served.len(), 1, "{:?}", names(&on_specs));
+        assert_eq!(
+            format!("{:?}", served[0]),
+            format!("{:?}", crate::script::script_spec(&registry)),
+            "the executor's spec, not the registered tool's"
+        );
+
+        let off_specs = build_surface(&registry, Vec::new(), on(), false);
+        assert!(
+            !names(&off_specs).contains(&"script"),
+            "{:?}",
+            names(&off_specs)
+        );
+        let mut rest = names(&on_specs);
+        rest.retain(|n| *n != "script");
+        assert_eq!(names(&off_specs), rest, "only `script` leaves");
     }
 }

@@ -338,6 +338,10 @@ pub(super) async fn discover(
         )),
         LIST_MODELS_TOOL => Some(discover::models_list(ctx.catalog.as_deref())),
         LIST_MCP_TOOL | MCP_TOOLS_TOOL => None,
+        // Off (#1029): no script libraries or bindings to list.
+        _ if !ctx.script => Some(discover::skills_list(
+            &ctx.skills.for_session(&session).disclosures(),
+        )),
         _ => {
             // A clone, so no guard is held while the claims run embedder
             // host-namespace resolvers (one touching the registry would
@@ -366,10 +370,11 @@ pub(super) async fn discover(
         });
         return;
     }
-    let (registry, scopes, advertising) = (
+    let (registry, scopes, advertising, script) = (
         ctx.tools.clone(),
         ctx.mcp_scopes.clone(),
         ctx.advertising.clone(),
+        ctx.script,
     );
     // Registered so a `Stop` aborts a slow first connect mid-flight.
     let reg_session = session.clone();
@@ -378,6 +383,7 @@ pub(super) async fn discover(
             registry: &registry,
             scopes: scopes.as_deref(),
             delivered: &advertising.delivered,
+            script,
         };
         let (output, is_error) = if tool == LIST_MCP_TOOL {
             (discover::list_mcp(&src, &session), false)

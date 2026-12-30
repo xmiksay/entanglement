@@ -65,11 +65,12 @@
 
 mod format;
 mod retained;
+mod spec;
 mod subtree;
 
 use std::time::Duration;
 
-use entanglement_core::{Holly, SessionId, ToolSpec};
+use entanglement_core::{Holly, SessionId};
 use tokio::sync::watch;
 
 use crate::agent_registry::{AgentRegistry, AgentStatus};
@@ -78,11 +79,11 @@ use crate::retained_output::RetainedOutputRegistry;
 use crate::script_ops::ScriptRegistry;
 use crate::seam;
 use crate::subagent::format_agent_answer;
-use crate::tool_names::POLL_TOOL;
 use format::{
     format_job_poll, kill_refused_message, script_poll_outcome, unknown_handle, PollOutcome,
 };
 use retained::{is_retained_handle, resolve_retained};
+pub use spec::{poll_spec, poll_spec_for};
 pub use subtree::PollRegistries;
 
 /// Default poll timeout when the model omits `timeout_secs`.
@@ -95,80 +96,6 @@ const MAX_TIMEOUT_SECS: u64 = 600;
 /// end of a normal result, so an unbounded first page would reintroduce the
 /// context blow-up the cap exists to prevent).
 const DEFAULT_TAIL: u32 = crate::output::DEFAULT_TAIL;
-
-/// The `poll` tool schema advertised to the model.
-pub fn poll_spec() -> ToolSpec {
-    ToolSpec::with_schema(
-        POLL_TOOL,
-        "Wait on a handle from a background bash job (background=true), a \
-         background script (script background=true), a \
-         sub-agent launched with agent (background=true), or a completed \
-         operation's retained output (returned alongside a truncated call \
-         result). Blocks up to timeout_secs for something to report — new \
-         output or exit for a job or script, the final answer for a sub-agent \
-         — then \
-         returns a running/complete status plus text. A job or script poll \
-         returns only \
-         the output produced since the last poll (drained, so each call sees \
-         only what's new; a script's terminal poll carries its final => \
-         result line); a sub-agent poll returns its final answer once \
-         complete and can be called again safely; a retained-output poll \
-         never waits (the operation already finished) and instead pages the \
-         text with offset/tail — offset (default 0) is a 0-based line index, \
-         tail (default 30, matching bash's own default) is how many lines to \
-         return from there, 0 meaning the rest (still byte-capped). Pass \
-         kill: true to SIGKILL a job's process group, or to stop a script \
-         at once, its in-flight binding call included \
-         (refused for a sub-agent or retained-output handle — \
-         not supported). Pass timeout_secs: 0 to block until the handle \
-         reaches a terminal state. Call with no handle at all to instead list \
-         this session's own pending operations — every background \
-         job/script/sub-agent still outstanding, with kind, handle, launcher, \
-         elapsed time, and status — followed, when any exist, by retained \
-         outputs, open ask_user questions and parked approvals across this \
-         session and its sub-agents.",
-        serde_json::json!({
-            "type": "object",
-            "properties": {
-                "handle": {
-                    "type": "string",
-                    "description": "The handle to await: a job id from bash \
-                        background=true, a script id from script background=true, an \
-                        agent_id from agent background=true, or a \
-                        retained-output id returned alongside a truncated call result. \
-                        Omit to list this session's pending operations instead."
-                },
-                "timeout_secs": {
-                    "type": "integer",
-                    "description": "Max seconds to wait this poll before returning a \
-                        still-running status. Defaults to 60, capped at 600. 0 means \
-                        wait indefinitely for a terminal state. Ignored for a \
-                        retained-output handle, which never waits."
-                },
-                "kill": {
-                    "type": "boolean",
-                    "description": "Terminate a background job's process group \
-                        before reading, or stop a background script. Refused for a sub-agent or retained-output \
-                        handle. Default false."
-                },
-                "offset": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "description": "0-based line index to start paging a \
-                        retained-output handle's text from. Default 0. Ignored for \
-                        job/agent handles."
-                },
-                "tail": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "description": "How many lines to return from offset for a \
-                        retained-output handle (default 30). 0 returns the rest, \
-                        still byte-capped. Ignored for job/agent handles."
-                }
-            }
-        }),
-    )
-}
 
 struct PollInput {
     handle: String,

@@ -39,7 +39,8 @@ fn row(name: String, description: &str, source: String, kind: &'static str) -> I
 /// scope rows ([`McpScopes::rows`][crate::mcp::McpScopes::rows]); a connected
 /// server's tools carry their own descriptions. `request_mode` is the spec
 /// the executor serves — `None` hides the tool, as it is then neither
-/// advertised nor served (ADR-0267).
+/// advertised nor served (ADR-0267). The index is the TUI's, whose head
+/// always serves `script`, so it lists it (#1029).
 pub fn index_rows(
     registry: &ToolRegistry,
     mcp: &[ServerRow],
@@ -47,7 +48,7 @@ pub fn index_rows(
     request_mode: Option<ServedRequestMode>,
 ) -> Vec<IndexRow> {
     let mut rows = Vec::new();
-    for spec in registry_specs(registry).chain(runtime_owned_specs(registry, request_mode)) {
+    for spec in registry_specs(registry).chain(runtime_owned_specs(registry, request_mode, true)) {
         if spec.name.starts_with("mcp__") {
             continue; // listed per server below
         }

@@ -90,6 +90,20 @@ pub(super) async fn script(
     input: String,
 ) {
     let mut dispatcher = dispatcher(ctx, spawn_guard, &session);
+    // Turned off (#1029), the name is unadvertised and answered like any
+    // tool the host does not have — never by a registered tool of the name,
+    // whose grading would still follow the script rules.
+    if !ctx.script {
+        let reply = crate::tool_advertising::unknown_tool_reply(
+            &dispatcher.tools,
+            crate::tool_names::SCRIPT_TOOL,
+        );
+        let holly = ctx.holly.clone();
+        tokio::spawn(async move {
+            crate::seam::reply(&holly, session, request_id, reply, true).await;
+        });
+        return;
+    }
     // One answer per launch to what the tool bindings and host namespaces
     // claim: the run installs them, the embedder bindings and the
     // libraries yield to them.

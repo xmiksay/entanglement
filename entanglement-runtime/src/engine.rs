@@ -147,11 +147,28 @@ impl EngineBuilder {
             .request_mode_spec_along(&self.config.mode_ladder)
     }
 
+    /// Whether the built engine serves `script` ([`Self::script`]) — what a
+    /// custom `tool_spec_resolver` passes to `build_surface`/`SurfaceSources`.
+    pub fn script_enabled(&self) -> bool {
+        self.executor.script_enabled()
+    }
+
     /// Validate the configuration and start the engine, the executor and
     /// the persistence tap. Both subscribe before this returns, so nothing
     /// sent afterwards is missed. Must run inside a Tokio runtime.
+    ///
+    /// [`ConfigError::Conflicting`] when `script` is off but a script-only
+    /// setting is set (#1029).
     pub fn build(self) -> Result<Engine, ConfigError> {
         let request_mode = self.request_mode_spec();
+        let script = self.script_enabled();
+        let conflicts = self.executor.script_conflicts();
+        if !conflicts.is_empty() {
+            return Err(ConfigError::Conflicting(format!(
+                "the script tool is off, but {} only configure scripts",
+                conflicts.join(", ")
+            )));
+        }
         let Self {
             mut config,
             tools,
@@ -186,7 +203,7 @@ impl EngineBuilder {
         routes.extend(
             executor
                 .session_skills()
-                .served_load_skill()
+                .served_load_skill(script)
                 .map(|t| crate::tools::spec_of(t.as_ref())),
         );
         // `request_mode` widens along this engine's ladder — an empty one
@@ -207,6 +224,7 @@ impl EngineBuilder {
             &tools.read().unwrap_or_else(PoisonError::into_inner),
             routes.clone(),
             request_mode.clone(),
+            script,
         );
         if config.tool_spec_resolver.is_none() {
             config.tool_spec_resolver = Some(tool_spec_resolver(SurfaceSources {
@@ -214,6 +232,7 @@ impl EngineBuilder {
                 advertising: advertising.clone(),
                 agent_specs: routes,
                 request_mode,
+                script,
             }));
         }
         if config.system_prompt_resolver.is_none() {

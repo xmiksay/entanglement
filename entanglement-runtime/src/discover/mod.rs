@@ -64,6 +64,19 @@ pub fn list_models_spec() -> ToolSpec {
 }
 
 pub fn list_skills_spec() -> ToolSpec {
+    list_skills_spec_for(true)
+}
+
+/// [`list_skills_spec`], naming the script libraries only while `script`
+/// is served (#1029); `true` is the default bytes.
+pub fn list_skills_spec_for(script: bool) -> ToolSpec {
+    if !script {
+        return no_args(
+            LIST_SKILLS_TOOL,
+            "List the skills you can load with load_skill: name and one-line \
+             description of each.",
+        );
+    }
     no_args(
         LIST_SKILLS_TOOL,
         "List the skills you can load with load_skill: name and one-line \
@@ -120,14 +133,16 @@ pub fn mcp_spec() -> ToolSpec {
 }
 
 /// The registry's specs minus the names the executor serves ahead of the
-/// registry by itself (`request_mode`, ADR-0267): a registered tool of such
-/// a name never runs, so neither the surface nor the `/tools` index lists
-/// it — the executor's own spec stands in, when it serves one.
+/// registry by itself (`request_mode`, ADR-0267; `script`, #1029): a
+/// registered tool of such a name never runs, so neither the surface nor
+/// the `/tools` index lists it — the executor's own spec stands in, when
+/// it serves one.
 pub fn registry_specs(registry: &crate::tools::ToolRegistry) -> impl Iterator<Item = ToolSpec> {
+    use crate::tool_names::{REQUEST_MODE_TOOL, SCRIPT_TOOL};
     registry
         .specs()
         .into_iter()
-        .filter(|s| s.name != crate::tool_names::REQUEST_MODE_TOOL)
+        .filter(|s| s.name != REQUEST_MODE_TOOL && s.name != SCRIPT_TOOL)
 }
 
 /// The runtime-owned pseudo-tool specs that dispatch by name in
@@ -138,10 +153,12 @@ pub fn registry_specs(registry: &crate::tools::ToolRegistry) -> impl Iterator<It
 /// the registry whose script bindings the `script` spec lists (#933);
 /// `request_mode` is what the executor serves, `None` when it serves
 /// nothing — then it is left out; `propose_plan` points at it only when it
-/// offers `plan` as a target (ADR-0267).
+/// offers `plan` as a target (ADR-0267). `script` off (#1029) leaves the
+/// `script` spec out and `poll`/`list_skills` say nothing of scripts.
 pub fn runtime_owned_specs(
     tools: &crate::tools::ToolRegistry,
     request_mode: Option<crate::request_mode::ServedRequestMode>,
+    script: bool,
 ) -> Vec<ToolSpec> {
     let propose_plan = crate::propose_plan::propose_plan_spec_for(
         request_mode
@@ -155,15 +172,15 @@ pub fn runtime_owned_specs(
     ];
     specs.extend(request_mode.map(crate::request_mode::ServedRequestMode::into_spec));
     specs.extend([
-        crate::poll::poll_spec(),
+        crate::poll::poll_spec_for(script),
         list_agents_spec(),
         list_models_spec(),
-        list_skills_spec(),
+        list_skills_spec_for(script),
         list_mcp_spec(),
         mcp_tools_spec(),
         mcp_spec(),
-        crate::script::script_spec(tools),
     ]);
+    specs.extend(script.then(|| crate::script::script_spec(tools)));
     specs
 }
 
@@ -203,6 +220,7 @@ mod tests {
         let names: Vec<String> = runtime_owned_specs(
             &crate::tools::ToolRegistry::new(),
             Some(crate::request_mode::ServedRequestMode::builtin()),
+            true,
         )
         .into_iter()
         .map(|s| s.name)
@@ -235,6 +253,7 @@ mod tests {
             runtime_owned_specs(
                 &crate::tools::ToolRegistry::new(),
                 crate::request_mode::ServedRequestMode::for_ladder(ladder),
+                true,
             )
             .into_iter()
             .find(|s| s.name == "propose_plan")
@@ -256,7 +275,7 @@ mod tests {
     /// it from `propose_plan`.
     #[test]
     fn runtime_owned_specs_without_request_mode_never_mention_it() {
-        let specs = runtime_owned_specs(&crate::tools::ToolRegistry::new(), None);
+        let specs = runtime_owned_specs(&crate::tools::ToolRegistry::new(), None, true);
         for spec in &specs {
             assert_ne!(spec.name, "request_mode");
             assert!(
@@ -266,5 +285,32 @@ mod tests {
                 spec.description
             );
         }
+    }
+
+    /// #1029: `script` off drops its spec, and no other runtime-owned spec
+    /// mentions a script; on, `poll` and `list_skills` keep their default
+    /// bytes.
+    #[test]
+    fn runtime_owned_specs_without_script_never_mention_it() {
+        let registry = crate::tools::ToolRegistry::new();
+        let specs = runtime_owned_specs(&registry, None, false);
+        assert!(specs.iter().all(|s| s.name != "script"), "{specs:?}");
+        // A word, so `description` keys never match.
+        let word = regex::Regex::new(r"(?i)\bscript").unwrap();
+        for spec in &specs {
+            let text = format!("{} {}", spec.description, spec.schema);
+            assert!(!word.is_match(&text), "{}: {text}", spec.name);
+        }
+        let on = runtime_owned_specs(&registry, None, true);
+        let find =
+            |specs: &[ToolSpec], name: &str| format!("{:?}", specs.iter().find(|s| s.name == name));
+        assert_eq!(
+            find(&on, "poll"),
+            format!("{:?}", Some(crate::poll::poll_spec()))
+        );
+        assert_eq!(
+            find(&on, "list_skills"),
+            format!("{:?}", Some(list_skills_spec()))
+        );
     }
 }

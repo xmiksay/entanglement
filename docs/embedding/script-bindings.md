@@ -59,6 +59,9 @@ let engine = Engine::builder(llm, tools, resolver, sink)
     .build()?;
 ```
 
+- **Script off**: with `.script(false)` (#1029) a builder that also sets
+  `binding_sets` fails to build (`ConfigError::Conflicting`) — bindings
+  have no caller without the `script` tool.
 - **Types** are `string int float bool list map json` (`null` as a return
   only). A script passing another type gets `Err(e)` with `e.code ==
   "invalid"` before your handler runs; `call.args` holds each argument by

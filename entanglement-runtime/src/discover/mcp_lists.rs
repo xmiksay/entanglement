@@ -25,23 +25,32 @@ pub struct McpSources<'a> {
     pub registry: &'a SharedRegistry,
     pub scopes: Option<&'a McpScopes>,
     pub delivered: &'a Mutex<DeliveredSchemas>,
+    /// Whether the executor serves `script` (#1029): off, nothing names a
+    /// tool's script spelling.
+    pub script: bool,
 }
 
 const CALL_HINT: &str =
     "Call a tool by calling the `mcp` tool with {\"server\": \"<server>\", \"tool\": \"<tool>\", \"args\": {...}}; \
-     mcp_tools {\"name\": \"<server>\"} shows a server's tools with their schemas; a script calls \
-     mcp::<server>::<tool>(#{...}) instead.";
+     mcp_tools {\"name\": \"<server>\"} shows a server's tools with their schemas";
+
+/// [`CALL_HINT`]'s tail while `script` is served.
+const SCRIPT_HINT: &str = "; a script calls mcp::<server>::<tool>(#{...}) instead";
 
 /// `list_mcp`: one line per server of the session's scope.
 pub fn list_mcp(src: &McpSources<'_>, session: &SessionId) -> String {
-    render_list(&src.scopes.map(|s| s.rows(session)).unwrap_or_default())
+    render_list(
+        &src.scopes.map(|s| s.rows(session)).unwrap_or_default(),
+        src.script,
+    )
 }
 
-fn render_list(rows: &[ServerRow]) -> String {
+fn render_list(rows: &[ServerRow], script: bool) -> String {
     if rows.is_empty() {
         return "No MCP servers are configured.".to_string();
     }
-    let mut out = format!("MCP servers — {CALL_HINT}");
+    let tail = if script { SCRIPT_HINT } else { "" };
+    let mut out = format!("MCP servers — {CALL_HINT}{tail}.");
     for row in rows {
         let description = row
             .description
@@ -121,7 +130,7 @@ pub async fn mcp_tools(src: &McpSources<'_>, session: &SessionId, input: &str) -
             row.description.as_deref(),
             &specs,
             &prefix,
-            &servers,
+            src.script.then_some(servers.as_slice()),
         ),
         false,
     )
@@ -141,13 +150,14 @@ fn owned_specs(specs: Vec<ToolSpec>, servers: &[String], server: &str) -> Vec<To
 
 /// One server's catalog: per tool its description, its schema, and a call
 /// line with a minimal valid `args` — the shape #826 measured at 100 % on
-/// every GLM model.
+/// every GLM model. `servers` plans each tool's script name; `None` (no
+/// `script` served, #1029) lists none.
 fn render_tools(
     server: &str,
     description: Option<&str>,
     specs: &[ToolSpec],
     prefix: &str,
-    servers: &[String],
+    servers: Option<&[String]>,
 ) -> String {
     let about = description.map(|d| format!(" ({d})")).unwrap_or_default();
     if specs.is_empty() {
@@ -161,7 +171,7 @@ fn render_tools(
             (server.to_string(), short.to_string())
         })
         .collect();
-    let names = ScriptNames::plan(servers, &tools);
+    let names = servers.map(|servers| ScriptNames::plan(servers, &tools));
     for spec in specs {
         let tool = spec.name.strip_prefix(prefix).unwrap_or(&spec.name);
         let example = crate::arg_validate::minimal_example(&spec.schema);
@@ -177,7 +187,10 @@ fn render_tools(
         out.push_str(&format!(
             "\n\n- {tool}: {}{}\n  call as: {call}\n  schema: {}",
             spec.description,
-            names.line(server, tool, &example),
+            names
+                .as_ref()
+                .map(|n| n.line(server, tool, &example))
+                .unwrap_or_default(),
             spec.schema
         ));
     }
@@ -242,7 +255,7 @@ mod tests {
             locked,
             row("new", false, &[]),
         ];
-        let out = render_list(&rows);
+        let out = render_list(&rows, true);
         assert!(
             out.starts_with("MCP servers — Call a tool by calling the `mcp` tool with"),
             "{out}"
@@ -267,7 +280,7 @@ mod tests {
             !out.contains("new — new things [available]\n    tools"),
             "{out}"
         );
-        assert_eq!(render_list(&[]), "No MCP servers are configured.");
+        assert_eq!(render_list(&[], true), "No MCP servers are configured.");
     }
 
     #[test]
@@ -294,7 +307,7 @@ mod tests {
             "search issues",
             json!({"type": "object", "properties": {"q": {"type": "string"}}, "required": ["q"]}),
         );
-        let out = render_tools("gh", Some("GitHub"), &[spec], "mcp__gh__", &[]);
+        let out = render_tools("gh", Some("GitHub"), &[spec], "mcp__gh__", Some(&[]));
         assert!(
             out.starts_with("MCP server `gh` (GitHub) — tools:"),
             "{out}"
@@ -315,7 +328,7 @@ mod tests {
         // A reserved-word tool shows its mapped script name (ADR-0227).
         {
             let call = ToolSpec::with_schema("mcp__my-gh__match", "d", json!({"type": "object"}));
-            let out = render_tools("my-gh", None, &[call], "mcp__my-gh__", &[]);
+            let out = render_tools("my-gh", None, &[call], "mcp__my-gh__", Some(&[]));
             assert!(
                 out.contains("in a script: mcp::my_gh::match_(#{}).await"),
                 "{out}"
@@ -325,7 +338,7 @@ mod tests {
             let specs = ["delete.item", "delete-item"].map(|t| {
                 ToolSpec::with_schema(format!("mcp__s__{t}"), "d", json!({"type": "object"}))
             });
-            let out = render_tools("s", None, &specs, "mcp__s__", &["s".to_string()]);
+            let out = render_tools("s", None, &specs, "mcp__s__", Some(&["s".to_string()]));
             assert!(
                 out.contains("in a script: mcp::s::delete_item(#{}).await"),
                 "{out}"
@@ -338,8 +351,25 @@ mod tests {
             );
         }
         assert_eq!(
-            render_tools("gh", None, &[], "mcp__gh__", &[]),
+            render_tools("gh", None, &[], "mcp__gh__", Some(&[])),
             "MCP server `gh` exposes no tools."
         );
+    }
+
+    /// #1029: with `script` off neither the roster nor a catalog names a
+    /// script spelling.
+    #[test]
+    fn without_script_nothing_names_a_script() {
+        let rows = [row("gh", true, &["mcp__gh__search"])];
+        let list = render_list(&rows, false);
+        assert!(
+            list.contains("shows a server's tools with their schemas."),
+            "{list}"
+        );
+        assert!(!list.contains("a script"), "{list}");
+        let spec = ToolSpec::with_schema("mcp__gh__search", "d", json!({"type": "object"}));
+        let out = render_tools("gh", None, &[spec], "mcp__gh__", None);
+        assert!(out.contains("call as: mcp {"), "{out}");
+        assert!(!out.contains("in a script"), "{out}");
     }
 }

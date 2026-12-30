@@ -298,6 +298,7 @@ async fn list_mcp_and_mcp_tools_resolve_through_the_scope() {
         registry: &registry,
         scopes: Some(&scopes),
         delivered: &delivered,
+        script: true,
     };
 
     let listed = discover::list_mcp(&src, &session);

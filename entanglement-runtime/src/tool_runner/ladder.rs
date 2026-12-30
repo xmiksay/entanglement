@@ -147,6 +147,9 @@ pub(super) struct LadderCtx {
     /// (ADR-0267).
     pub request_mode: bool,
     pub mode_ladder: Arc<[String]>,
+    /// Whether `script` is served (#1029): off, a call is an unknown tool
+    /// and discovery mentions no script.
+    pub script: bool,
     pub plan_files: Arc<PlanFileRegistry>,
     pub plan_root: std::path::PathBuf,
     pub cancels: CancelRegistry,

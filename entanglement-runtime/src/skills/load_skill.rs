@@ -50,12 +50,16 @@ use crate::tool_names::LOAD_SKILL_TOOL;
 /// `skill_name` against its *current* value deterministically.
 pub struct LoadSkillTool {
     skills: SessionSkills,
+    /// Whether the host serves `script` (#1029): off, neither the
+    /// description nor a loaded skill's refs point at running a `.rn`.
+    script: bool,
 }
 
 impl LoadSkillTool {
     pub fn new(registry: Arc<RwLock<Arc<SkillRegistry>>>) -> Self {
         Self {
             skills: SessionSkills::new(registry),
+            script: true,
         }
     }
 
@@ -70,7 +74,17 @@ impl LoadSkillTool {
     ) -> Self {
         Self {
             skills: SessionSkills::new(registry).with_resolver(resolver),
+            script: true,
         }
+    }
+
+    /// Whether the host serves `script` (#1029). Off, the tool never
+    /// suggests running a skill's `.rn` file with it — pass `false` when the
+    /// engine's [`script`](crate::EngineBuilder::script) knob is off.
+    /// Default: on.
+    pub fn script(mut self, enabled: bool) -> Self {
+        self.script = enabled;
+        self
     }
 }
 
@@ -91,6 +105,13 @@ impl Tool for LoadSkillTool {
         true
     }
     fn description(&self) -> &str {
+        if !self.script {
+            return "Load a skill's full instructions by name (list_skills shows them). \
+                    Returns the skill body with every file path \
+                    resolved to an absolute path, plus a list of its supporting reference \
+                    files — read those on demand with the `read` tool. Deterministic: the \
+                    skill_name must match an indexed skill exactly.";
+        }
         "Load a skill's full instructions by name (list_skills shows them). \
          Returns the skill body with every file path \
          resolved to an absolute path, plus a list of its supporting reference \
@@ -114,7 +135,7 @@ impl Tool for LoadSkillTool {
         // Snapshot the current registry `Arc` (cheap — a refcount bump)
         // rather than holding the lock across the lookup, so a concurrent
         // reload's write lock is never contended by this async call.
-        load(&self.skills.live(), &skill_name(input)?)
+        load(&self.skills.live(), &skill_name(input)?, self.script)
     }
 
     async fn run_for_session(
@@ -123,7 +144,11 @@ impl Tool for LoadSkillTool {
         _request_id: &str,
         input: &str,
     ) -> Result<Vec<ContentPart>> {
-        let text = load(&self.skills.for_session(session), &skill_name(input)?)?;
+        let text = load(
+            &self.skills.for_session(session),
+            &skill_name(input)?,
+            self.script,
+        )?;
         Ok(crate::tools::text_parts(text))
     }
 }
@@ -147,11 +172,11 @@ pub fn parse_skill_id(content: &str) -> Option<&str> {
 /// Deterministic resolution of `skill_name` against `registry`. Pure over the
 /// registry + filesystem so it is unit-tested directly (unknown skill /
 /// path substitution). Separated from [`Tool::run`] for exactly that reason.
-fn load(registry: &SkillRegistry, skill_name: &str) -> Result<String> {
+fn load(registry: &SkillRegistry, skill_name: &str, script: bool) -> Result<String> {
     let skill = registry
         .get(skill_name)
         .ok_or_else(|| anyhow!("unknown skill `{skill_name}`: it is not in the skill index"))?;
-    Ok(render_skill(skill))
+    Ok(render_skill_for(skill, script))
 }
 
 /// Render one skill's full instructions the way `load_skill` returns them
@@ -161,13 +186,25 @@ fn load(registry: &SkillRegistry, skill_name: &str) -> Result<String> {
 /// Shared by the model-facing [`load`] and the agent-definition **preload**
 /// (#117), so a preloaded skill reads identically to one the model loads itself.
 pub fn render_skill(skill: &super::SkillMeta) -> String {
+    render_skill_for(skill, true)
+}
+
+/// [`render_skill`], pointing at `script` for a `.rn` ref only while the
+/// host serves it (#1029).
+pub fn render_skill_for(skill: &super::SkillMeta, script: bool) -> String {
     // Built-ins have no on-disk home (`root_dir == None`): they are single-file,
     // so there are no relative payload paths to resolve and no refs to list.
     let (content, refs) = match skill.root_dir.as_deref() {
         Some(dir) => (substitute_paths(&skill.body, dir), list_refs(dir)),
         None => (skill.body.clone(), Vec::new()),
     };
-    render(&skill.name, skill.root_dir.as_deref(), &content, &refs)
+    render(
+        &skill.name,
+        skill.root_dir.as_deref(),
+        &content,
+        &refs,
+        script,
+    )
 }
 
 /// Rewrite relative payload paths in `body` to absolute paths under `skill_dir`.
@@ -245,7 +282,13 @@ fn collect_refs(root: &Path, dir: &Path, refs: &mut Vec<PathBuf>) {
 
 /// Render the tool result: `skill_id` + skill dir header, the path-substituted
 /// body, then the (loaded-on-demand) reference listing.
-fn render(name: &str, skill_dir: Option<&Path>, content: &str, refs: &[PathBuf]) -> String {
+fn render(
+    name: &str,
+    skill_dir: Option<&Path>,
+    content: &str,
+    refs: &[PathBuf],
+    script: bool,
+) -> String {
     let mut out = String::new();
     out.push_str(&format!("skill_id: {name}\n"));
     if let Some(dir) = skill_dir {
@@ -256,18 +299,25 @@ fn render(name: &str, skill_dir: Option<&Path>, content: &str, refs: &[PathBuf])
     out.push_str("\n\n");
     if refs.is_empty() {
         out.push_str("available_refs: none");
-    } else {
+    } else if script {
         out.push_str(
             "available_refs (read on demand with the `read` tool; run a `.rn` script \
              with `script` {\"path\": ..., \"args\": {...}}):\n",
         );
-        for r in refs {
-            out.push_str(&format!("- {}\n", r.display()));
-        }
-        // Trim the trailing newline for a tidy result.
-        out.truncate(out.trim_end().len());
+        push_refs(&mut out, refs);
+    } else {
+        out.push_str("available_refs (read on demand with the `read` tool):\n");
+        push_refs(&mut out, refs);
     }
     out
+}
+
+fn push_refs(out: &mut String, refs: &[PathBuf]) {
+    for r in refs {
+        out.push_str(&format!("- {}\n", r.display()));
+    }
+    // Trim the trailing newline for a tidy result.
+    out.truncate(out.trim_end().len());
 }
 
 #[cfg(test)]
@@ -304,7 +354,7 @@ mod tests {
     #[test]
     fn parse_skill_id_reads_the_header_of_a_successful_load() {
         let reg = registry(vec![skill("commit", None, "run `git commit`")]);
-        let out = load(&reg, "commit").unwrap();
+        let out = load(&reg, "commit", true).unwrap();
         assert_eq!(parse_skill_id(&out), Some("commit"));
     }
 
@@ -313,7 +363,7 @@ mod tests {
         // Mirrors the `tool `load_skill` failed: …` text `ToolRegistry::execute`
         // synthesizes for an `Err` — no `skill_id:` header to parse.
         let reg = registry(vec![]);
-        let err = load(&reg, "nope").unwrap_err();
+        let err = load(&reg, "nope", true).unwrap_err();
         let synthesized = format!("tool `load_skill` failed: {err:#}");
         assert_eq!(parse_skill_id(&synthesized), None);
     }
@@ -321,7 +371,7 @@ mod tests {
     #[test]
     fn unknown_skill_is_an_error() {
         let reg = registry(vec![]);
-        let err = load(&reg, "nope").unwrap_err();
+        let err = load(&reg, "nope", true).unwrap_err();
         assert!(format!("{err:#}").contains("unknown skill"), "got: {err:#}");
     }
 
@@ -329,7 +379,7 @@ mod tests {
     fn built_in_body_returned_verbatim_with_skill_id() {
         // No root_dir ⇒ no substitution, no refs.
         let reg = registry(vec![skill("commit", None, "run `git commit`")]);
-        let out = load(&reg, "commit").unwrap();
+        let out = load(&reg, "commit", true).unwrap();
         assert!(out.contains("skill_id: commit"), "got: {out}");
         assert!(out.contains("run `git commit`"), "got: {out}");
         assert!(out.contains("available_refs: none"), "got: {out}");
@@ -346,7 +396,7 @@ mod tests {
         // ref (does not), and a placeholder.
         let body = "See references/guide.md for details. Edit src/main.rs. Dir is ${SKILL_DIR}.";
         let reg = registry(vec![skill("myskill", Some(skill_dir.clone()), body)]);
-        let out = load(&reg, "myskill").unwrap();
+        let out = load(&reg, "myskill", true).unwrap();
 
         let abs_ref = skill_dir.join("references/guide.md");
         assert!(
@@ -385,7 +435,7 @@ mod tests {
         std::fs::write(skill_dir.join("scripts/run.sh"), "s").unwrap();
 
         let reg = registry(vec![skill("myskill", Some(skill_dir.clone()), "body")]);
-        let out = load(&reg, "myskill").unwrap();
+        let out = load(&reg, "myskill", true).unwrap();
 
         assert!(out.contains("available_refs"), "got: {out}");
         assert!(
@@ -401,5 +451,35 @@ mod tests {
             !out.contains(&skill_dir.join("SKILL.md").display().to_string()),
             "SKILL.md must not be listed as a ref; got: {out}"
         );
+    }
+
+    /// #1029: with `script` off neither the description nor a skill's
+    /// refs point at running a `.rn` file; the refs are still listed.
+    #[test]
+    fn without_script_nothing_points_at_a_script_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let skill_dir = dir.path().join("myskill");
+        std::fs::create_dir_all(&skill_dir).unwrap();
+        std::fs::write(skill_dir.join("SKILL.md"), "marker").unwrap();
+        std::fs::write(skill_dir.join("x.rn"), "1").unwrap();
+        let reg = registry(vec![skill("myskill", Some(skill_dir.clone()), "body")]);
+
+        let off = load(&reg, "myskill", false).unwrap();
+        assert!(off.contains("available_refs (read on demand with the `read` tool):\n- "));
+        assert!(
+            off.contains(&skill_dir.join("x.rn").display().to_string()),
+            "{off}"
+        );
+        assert!(!off.contains("`script`"), "{off}");
+        assert!(load(&reg, "myskill", true).unwrap().contains("`script`"));
+
+        let live = Arc::new(RwLock::new(Arc::new(SkillRegistry::default())));
+        let tool = LoadSkillTool::new(live.clone()).script(false);
+        assert!(
+            !tool.description().contains("script"),
+            "{}",
+            tool.description()
+        );
+        assert!(LoadSkillTool::new(live).description().contains("`script`"));
     }
 }

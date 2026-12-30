@@ -217,6 +217,7 @@ async fn run_turns(
             advertising: advertising.clone(),
             agent_specs: Vec::new(),
             request_mode: Some(entanglement_runtime::request_mode::ServedRequestMode::builtin()),
+            script: true,
         })),
         ..EngineConfig::default()
     };
@@ -396,6 +397,7 @@ async fn a_direct_mcp_call_connects_at_dispatch_and_is_still_graded() {
             advertising: advertising.clone(),
             agent_specs: Vec::new(),
             request_mode: Some(entanglement_runtime::request_mode::ServedRequestMode::builtin()),
+            script: true,
         })),
         ..EngineConfig::default()
     });

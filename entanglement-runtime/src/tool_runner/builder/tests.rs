@@ -79,3 +79,20 @@ async fn the_served_spec_follows_the_set_ladder() {
         serde_json::json!(["rw"])
     );
 }
+
+/// #1029: a script-only setting conflicts only with the tool off, each
+/// named by its setter.
+#[tokio::test]
+async fn script_conflicts_name_each_script_only_setting_while_off() {
+    let holly = Holly::spawn(entanglement_core::EngineConfig::default());
+    assert!(builder(&holly).script_enabled(), "served by default");
+    assert!(builder(&holly).script(false).script_conflicts().is_empty());
+    let trusted = || vec![std::path::PathBuf::from("/x")];
+    assert!(builder(&holly)
+        .script_trusted(trusted())
+        .script_conflicts()
+        .is_empty());
+    let off = builder(&holly).script(false).script_trusted(trusted());
+    assert!(!off.script_enabled());
+    assert_eq!(off.script_conflicts(), ["script_trusted"]);
+}

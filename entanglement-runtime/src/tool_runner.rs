@@ -96,6 +96,14 @@ fn spawn_executor(b: ToolExecutorBuilder) -> tokio::task::JoinHandle<()> {
     // Served iff advertised: off, or a ladder with nothing to widen into,
     // both refuse every call alike (ADR-0267).
     let request_mode = b.request_mode_spec().is_some();
+    // `Engine::builder` refuses these; a bare executor builder cannot.
+    let conflicts = b.script_conflicts();
+    if !conflicts.is_empty() {
+        tracing::warn!(
+            settings = ?conflicts,
+            "script tool is off: ignoring the script-only settings"
+        );
+    }
     let ToolExecutorBuilder {
         holly,
         tools,
@@ -130,6 +138,7 @@ fn spawn_executor(b: ToolExecutorBuilder) -> tokio::task::JoinHandle<()> {
         policy_key,
         default_backend,
         request_mode: _,
+        script,
         mode_ladder,
     } = b;
     // Unset is the built-in ladder; an explicit empty one stays empty, so
@@ -166,7 +175,8 @@ fn spawn_executor(b: ToolExecutorBuilder) -> tokio::task::JoinHandle<()> {
     );
     let grants = grants.unwrap_or_else(|| Arc::new(crate::policy::InMemoryGrantStore::new()));
     // One gate for the tool that injects and the seam that forces approval.
-    if let Some(gate) = &http_gate {
+    // The `http` tool is reachable from a script only (ADR-0227).
+    if let Some(gate) = http_gate.as_ref().filter(|_| script) {
         match crate::http_tool::HttpTool::new(gate.clone()) {
             Ok(tool) => tools
                 .write()
@@ -291,7 +301,7 @@ fn spawn_executor(b: ToolExecutorBuilder) -> tokio::task::JoinHandle<()> {
         // `run_ask_user` (which owns insert/remove) and the router below
         // (which only reads it for a `ListQuestions` snapshot).
         let open_questions = crate::questions::OpenQuestions::default();
-        let served_load_skill = skills.served_load_skill();
+        let served_load_skill = skills.served_load_skill(script);
         // The ladder's long-lived shared state (issue #451), built once here
         // by moving the locals above: the lifecycle loop, the background
         // listeners and every ladder handler read them off this one struct.
@@ -331,6 +341,7 @@ fn spawn_executor(b: ToolExecutorBuilder) -> tokio::task::JoinHandle<()> {
             libraries: crate::script_library::Libraries::new(script_libraries),
             interrupted: crate::script::Interrupted::default(),
             request_mode,
+            script,
             mode_ladder: mode_ladder.into(),
         };
         background::spawn_file_change_listener(&mut background, &ctx);

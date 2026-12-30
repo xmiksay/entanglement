@@ -176,6 +176,7 @@ async fn run(path: Path, policy: Policy) -> Run {
             advertising: advertising.clone(),
             agent_specs: entanglement_runtime::subagent::agent_specs(),
             request_mode: Some(entanglement_runtime::request_mode::ServedRequestMode::builtin()),
+            script: true,
         })),
         ..EngineConfig::default()
     });

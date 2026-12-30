@@ -24,7 +24,10 @@ its configured ladder's `ServedRequestMode` (spec + typed targets), or `None` wh
 executor answers a call with a tool error and `SurfaceSources`/
 `build_surface`/`runtime_owned_specs` leave it (and a registered tool of
 its name) off; it stays non-maskable
-([ADR-0267](../../adr/0267-request-mode-knob-and-configured-ladder.md), #999). There is no name list (#965): an embedder's tool
+([ADR-0267](../../adr/0267-request-mode-knob-and-configured-ladder.md), #999).
+`script` likewise only while served: `script(false)` leaves it (and a
+registered tool of its name, never advertised) off and its wording out of
+`poll`/`list_skills` ([script surface §off](script-surface.md#turning-script-off-1029), #1029). There is no name list (#965): an embedder's tool
 joins the surface by setting the flag.
 `tool_advertising::surface::build_surface` builds it from the registry and
 the runtime-owned specs (deduped, name-sorted; the

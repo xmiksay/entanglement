@@ -337,4 +337,9 @@ pub enum ConfigError {
     /// tag, one the default already admits, or the internal `resume`).
     #[error("`{0}` is not a trusted-only InMsg kind a wire policy can admit")]
     NotWireAdmittable(String),
+    /// Two settings of an embedder's builder contradict each other — e.g.
+    /// the runtime's script tool turned off while script bindings are
+    /// configured (#1029). The text names both.
+    #[error("conflicting engine configuration: {0}")]
+    Conflicting(String),
 }

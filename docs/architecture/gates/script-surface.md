@@ -370,3 +370,23 @@ result without them. A nested call's approval card is
 ---
 
 Previous: [§8 — One advertised surface, error taxonomy & removed sources](one-surface.md) · Next: [§8 — Script libraries](script-libraries.md)
+
+### Turning `script` off (#1029)
+
+`script(false)` on `EngineBuilder`/`ToolExecutorBuilder` removes the tool
+for an embedder that wants no scripting at all, with no surface or prompt
+cost: `runtime_owned_specs`/`build_surface` leave the `script` spec out and
+render `poll`/`list_skills` without script wording, the served
+`load_skill` names no `.rn` run, `list_skills` lists no libraries or
+binding sets (a session policy's own are ignored), `mcp_tools`/`list_mcp`
+no script names, and the `http` tool (script-only) is not registered. A
+`script` call — a replay, a re-offered interrupted call, a custom surface —
+gets the unknown-tool reply, never a registered tool of the name
+(`registry_specs` never advertises one either way). No run means no script
+handle for `poll` and no script card. A mode rule naming `script` stays
+inert, like one naming any absent tool. The script-only builder settings
+(`binding_sets`, `script_libraries`, `host_namespace`, `http_gate`,
+`script_trusted`) contradict it: `Engine::build` refuses them with
+`ConfigError::Conflicting`, a bare executor warns and ignores them. The
+static modes preamble keeps its two script phrases — it describes the
+shipped rule tables and stays byte-stable.
