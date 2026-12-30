@@ -236,7 +236,7 @@ async fn a_second_tool_call_is_skipped_while_one_is_in_flight() {
     handle.abort();
 }
 
-/// ADR-0233: a `rhai` script's live `NestedCall` report narrates like a
+/// ADR-0233: a script's live `NestedCall` report narrates like a
 /// direct `ToolCall` — but only a run's first: five nested calls cost one
 /// aux call, not five.
 #[tokio::test]

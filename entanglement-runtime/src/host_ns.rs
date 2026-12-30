@@ -1,17 +1,19 @@
-//! What an embedder adds to a `rhai` script — the library's own engine binds
+//! What an embedder adds to a `script` run — the library's own engine binds
 //! no file or process function (#933).
 //!
 //! - Host script namespaces (ADR-0249): an embedder registers a namespace
 //!   (e.g. `infra`) bound to one of its tools (e.g. `invoke`), plus a
 //!   per-session resolver listing the callable function names for that
-//!   session. Each `rhai` run generates `<ns>::<fn>(#{...})` from the
-//!   resolver, and a call dispatches to the bound tool with
+//!   session. Each `script` run generates the async `<ns>::<fn>(#{...})`
+//!   from the resolver, and a call dispatches to the bound tool with
 //!   `{"tool": "<fn>", "args": {...}}`, graded per the tool's
 //!   [`call_grading`][crate::tools::Tool::call_grading].
-//! - Script bindings (#933): a registered tool that returns a
-//!   [`ScriptBinding`] from [`Tool::script_binding`][crate::tools::Tool::script_binding]
-//!   is callable as a plain function under its own name (`read(path)`), its
-//!   positional arguments marshalled into the tool's JSON input.
+//! - Script bindings (#933, module paths since #1019): a registered tool
+//!   that returns [`ScriptBinding`]s from
+//!   [`Tool::script_bindings`][crate::tools::Tool::script_bindings] is
+//!   callable as an async function at each binding's module path
+//!   (`fs::read_to_string(path).await`), its positional arguments
+//!   marshalled into the tool's JSON input.
 //!
 //! Either way a call climbs the same dispatch seam as a model-issued one.
 
@@ -40,7 +42,7 @@ pub type HostFnResolver = Arc<dyn Fn(&SessionId) -> Option<Vec<HostFn>> + Send +
 /// function call is graded as its target.
 #[derive(Clone)]
 pub struct HostNamespace {
-    /// The namespace identifier (e.g. `infra`). Becomes the rhai module path
+    /// The namespace identifier (e.g. `infra`). Becomes the script module path
     /// `<ns>::<fn>`.
     pub name: String,
     /// The registered tool name calls are dispatched to (e.g. `invoke`).
@@ -59,24 +61,35 @@ impl std::fmt::Debug for HostNamespace {
     }
 }
 
-/// A registered tool's positional script function (#933): `name(a, b)` runs
-/// the tool with `{"<key a>": a, "<key b>": b}`, through the same dispatch
-/// seam as a model-issued call. Bound under the tool's name, which must be a
-/// Rhai function name that is not `http` or a JSON/YAML converter; any other
-/// name is skipped with a warning (neither bound nor listed in the spec).
+/// One async script function a registered tool binds itself as (#933,
+/// #1019): `fs::write(path, contents).await` runs the tool with
+/// `{"path": path, "contents": contents}`, through the same dispatch seam as
+/// a model-issued call. It resolves to `Ok(<the tool's text>)` (parsed JSON
+/// with [`json`](Self::json)), or `Err(<why>)` when the call was refused or
+/// the tool reported an error — a script handles it with `?` or `match`.
+///
+/// Rune has no overloading: one path is one parameter list. A tool with
+/// optional parameters declares one binding per shape (different paths), or
+/// takes a trailing [`ScriptArg::Map`] of the optional keys. A binding whose
+/// path is not `<module>::…<fn>` of Rune identifiers, or that would land in
+/// a library module (`http`, `json`, `yaml`, `mcp`, `skill`, …), is skipped
+/// with a warning (neither bound nor listed in the spec).
 #[derive(Debug, Clone, Copy)]
 pub struct ScriptBinding {
-    /// One parameter list per overload: each parameter's input key and type.
-    pub overloads: &'static [&'static [(&'static str, ScriptArg)]],
-    /// Parse the tool's reply as JSON into a Rhai value instead of returning
-    /// its text; a reply that is not JSON throws.
+    /// The function's module path, `::`-separated, at least one module
+    /// segment: `fs::read_to_string`, `host::grep`.
+    pub path: &'static str,
+    /// Each parameter's input key and type, in call order.
+    pub params: &'static [(&'static str, ScriptArg)],
+    /// Parse the tool's reply as JSON into a script value instead of
+    /// returning its text; a reply that is not JSON is an `Err`.
     pub json: bool,
     /// An input key set to the run's remaining wall-clock budget in whole
     /// seconds (at least 1), so a tool that bounds itself cannot outlive the
-    /// script — the engine's own interrupt cannot reach a call in flight.
+    /// script.
     pub budget_key: Option<&'static str>,
-    /// The `rhai` spec's reference line(s) for this function: its
-    /// signatures and what it returns.
+    /// The `script` spec's reference line(s) for this function: its
+    /// signature and what it resolves to.
     pub doc: &'static str,
 }
 
@@ -88,4 +101,27 @@ pub enum ScriptArg {
     Bool,
     /// An array, sent as an array of strings.
     StrList,
+    /// An object whose keys are merged into the tool's input — the optional
+    /// parameters (`#{workdir: "x"}`); a key the binding already set from a
+    /// positional argument is refused.
+    Map,
+}
+
+/// A command tool's `process` module (#1019): a registered tool that
+/// returns one from [`Tool::script_command`][crate::tools::Tool::script_command]
+/// backs the `rune-modules`-shaped `process::Command` builder —
+/// `let c = process::Command::new("git"); c.arg("status");
+/// c.output().await` runs the tool once with the program and its args
+/// shell-quoted into one command line under [`command_key`](Self::command_key),
+/// and resolves to `Ok(Output)` (`status.code()`/`status.success()`,
+/// `stdout`; `stderr` is empty — the tool's text is the combined output)
+/// whatever the exit code, or `Err` when the call was refused.
+#[derive(Debug, Clone, Copy)]
+pub struct ScriptCommand {
+    /// The input key the command line goes into (`command`).
+    pub command_key: &'static str,
+    /// The input key `current_dir(dir)` sets, if the tool takes one.
+    pub workdir_key: Option<&'static str>,
+    /// As [`ScriptBinding::budget_key`].
+    pub budget_key: Option<&'static str>,
 }

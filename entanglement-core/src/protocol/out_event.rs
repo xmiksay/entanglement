@@ -369,7 +369,7 @@ pub enum OutEvent {
         seq: u64,
         part: ContentPart,
     },
-    /// One binding call of a running `rhai` script (#821, ADR-0233), **live
+    /// One binding call of a running `script` run (#821, ADR-0233), **live
     /// only** ([`is_live_only`][OutEvent::is_live_only]); a run's first 50
     /// only. `args` is a bounded, credential-free summary.
     NestedCall {
@@ -383,7 +383,7 @@ pub enum OutEvent {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         is_error: bool,
     },
-    /// The calls of a `rhai` run past the [`NestedCall`][OutEvent::NestedCall]
+    /// The calls of a `script` run past the [`NestedCall`][OutEvent::NestedCall]
     /// cap, once at the script's end (#821, ADR-0233). Live only.
     NestedCallSummary {
         session: SessionId,

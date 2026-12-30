@@ -10,7 +10,7 @@
 //! The record carries a content **hash**, not the whole-file bytes: the audit
 //! event fans out to every subscriber, so a large edit must not clone its
 //! contents once per head. Only the executor's registry path is scoped, so a
-//! tool run outside it — the `rhai` bindings, a unit test calling `run`
+//! tool run outside it — the `script` bindings, a unit test calling `run`
 //! directly — sees no sink and [`record`] is a silent no-op.
 
 use std::cell::RefCell;
@@ -51,7 +51,7 @@ impl Record {
 
 /// Record a change from the tool that just wrote `after` to `path`. Hashes the
 /// after-content and stashes it in the active [`capture`] scope; a no-op when
-/// no scope is active (rhai bindings, direct-`run` unit tests).
+/// no scope is active (script bindings, direct-`run` unit tests).
 pub fn record(path: String, kind: FileChangeKind, after: &[u8]) {
     let hash = format!("{:x}", Sha256::digest(after));
     let _ = SINK.try_with(|slot| {
@@ -116,7 +116,7 @@ mod tests {
 
     #[tokio::test]
     async fn record_outside_a_scope_is_a_silent_noop() {
-        // No panic, no effect — the rhai/direct-run path.
+        // No panic, no effect — the script/direct-run path.
         record("x".into(), FileChangeKind::Create, b"");
     }
 

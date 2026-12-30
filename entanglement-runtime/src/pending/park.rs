@@ -1,7 +1,7 @@
 //! Parking a tool call for approval, and listing what is parked (#726).
 //!
 //! Every approval path (permission `Ask`, `propose_plan`, `request_mode`, a
-//! `rhai` binding's `Ask`) parks through [`park_approval`], which registers
+//! `script` binding's `Ask`) parks through [`park_approval`], which registers
 //! the waiter *and* emits the [`OutEvent::ToolRequest`] from one
 //! [`PendingApproval`] value. WHY one value: `InMsg::ListPending` must report
 //! exactly the prompt a reconnecting head missed — building the event and the
@@ -22,7 +22,7 @@ use crate::seam::Decision;
 /// head should offer. `propose_plan`/`request_mode` ignore the scope (their
 /// approver picks a *mode*, not a grant lifetime), so only `Once`; so is a
 /// floored write (it always asks, so no grant is recorded) and an inline
-/// `rhai` launch (no path to key a grant on). `agent_send`
+/// `script` launch (no path to key a grant on). `agent_send`
 /// grades on a handle minted for this run (ADR-0235), so a persisted
 /// `Always` grant could never match again — not offered either.
 pub fn scopes_for(kind: ApprovalKind, tool: &str, card: Option<CardReason>) -> Vec<ApprovalScope> {
@@ -32,11 +32,11 @@ pub fn scopes_for(kind: ApprovalKind, tool: &str, card: Option<CardReason>) -> V
     );
     match kind {
         ApprovalKind::Plan | ApprovalKind::Mode => vec![ApprovalScope::Once],
-        ApprovalKind::Tool | ApprovalKind::Rhai if once_only => vec![ApprovalScope::Once],
+        ApprovalKind::Tool | ApprovalKind::Script if once_only => vec![ApprovalScope::Once],
         ApprovalKind::Tool if tool == crate::tool_names::AGENT_SEND_TOOL => {
             vec![ApprovalScope::Once, ApprovalScope::Session]
         }
-        ApprovalKind::Tool | ApprovalKind::Rhai => vec![
+        ApprovalKind::Tool | ApprovalKind::Script => vec![
             ApprovalScope::Once,
             ApprovalScope::Session,
             ApprovalScope::Always,
@@ -45,7 +45,7 @@ pub fn scopes_for(kind: ApprovalKind, tool: &str, card: Option<CardReason>) -> V
 }
 
 /// Whether a head with nobody to ask (`skutter run`) may start this card:
-/// only a `rhai` launch inside the root, which then runs Ask per command —
+/// only a `script` launch inside the root, which then runs Ask per command —
 /// every nested call is still graded. Decided on the structured reason, so
 /// an out-of-root launch ([`CardReason::LaunchEscape`]) — or any card
 /// without a launch reason — is refused (ADR-0230).
@@ -191,11 +191,11 @@ mod tests {
         let floored = Some(CardReason::FlooredWrite);
         assert_eq!(scopes_for(ApprovalKind::Tool, "write", floored), once);
         assert_eq!(
-            scopes_for(ApprovalKind::Rhai, "write (rhai)", floored),
+            scopes_for(ApprovalKind::Script, "write (script)", floored),
             once
         );
         let inline = Some(CardReason::InlineLaunch);
-        assert_eq!(scopes_for(ApprovalKind::Rhai, "rhai", inline), once);
+        assert_eq!(scopes_for(ApprovalKind::Script, "script", inline), once);
     }
 
     #[test]
@@ -204,8 +204,8 @@ mod tests {
         for (kind, tool, card) in [
             (ApprovalKind::Tool, "bash", CardReason::RootEscape),
             (ApprovalKind::Tool, "read", CardReason::RootEscape),
-            (ApprovalKind::Rhai, "rhai", CardReason::ScriptLaunch),
-            (ApprovalKind::Rhai, "rhai", CardReason::LaunchEscape),
+            (ApprovalKind::Script, "script", CardReason::ScriptLaunch),
+            (ApprovalKind::Script, "script", CardReason::LaunchEscape),
         ] {
             assert_eq!(scopes_for(kind, tool, Some(card)), full, "{card:?}");
         }

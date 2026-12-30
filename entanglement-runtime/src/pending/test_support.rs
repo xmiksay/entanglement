@@ -11,8 +11,8 @@ pub(crate) fn detached_card(on: &SessionId, request_id: &str) -> PendingApproval
     let mut card = super::approval(
         on,
         request_id,
-        ApprovalKind::Rhai,
-        "edit (rhai)",
+        ApprovalKind::Script,
+        "edit (script)",
         "{}",
         "why",
         None,

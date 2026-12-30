@@ -362,7 +362,7 @@ mod tests {
             resolve(
                 &rules,
                 Permission::Allow,
-                "rhai",
+                "script",
                 &caps,
                 arg,
                 ArgKind::Path,
@@ -371,21 +371,27 @@ mod tests {
         };
         // A bare prompt on the tool beats a longer scoped allow and a class
         // allow; a `*` deny beats a named allow and a class allow.
-        let ok = Some("ok/x.rhai");
+        let ok = Some("ok/x.rn");
         assert_eq!(
-            g(&[], &["rhai(ok/*)", "write"], &["rhai"], ok),
+            g(&[], &["script(ok/*)", "write"], &["script"], ok),
             Permission::Ask
         );
-        assert_eq!(g(&["*"], &["rhai", "write"], &[], ok), Permission::Deny);
+        assert_eq!(g(&["*"], &["script", "write"], &[], ok), Permission::Deny);
         // A class deny beats a named allow.
-        assert_eq!(g(&["exec"], &["rhai(ok/*)"], &[], ok), Permission::Deny);
+        assert_eq!(g(&["exec"], &["script(ok/*)"], &[], ok), Permission::Deny);
         // A class prompt beats a `*` allow.
         assert_eq!(g(&[], &["*"], &["write"], ok), Permission::Ask);
         // A rule that does not match the argument takes no part.
-        assert_eq!(g(&["rhai(bad/*)"], &["rhai"], &[], ok), Permission::Allow);
+        assert_eq!(
+            g(&["script(bad/*)"], &["script"], &[], ok),
+            Permission::Allow
+        );
         // Same key under two grades: the stricter.
-        assert_eq!(g(&["rhai"], &["rhai"], &["rhai"], ok), Permission::Deny);
-        assert_eq!(g(&[], &["rhai"], &["rhai"], ok), Permission::Ask);
+        assert_eq!(
+            g(&["script"], &["script"], &["script"], ok),
+            Permission::Deny
+        );
+        assert_eq!(g(&[], &["script"], &["script"], ok), Permission::Ask);
     }
 
     #[test]
@@ -598,10 +604,10 @@ mod tests {
         let s = |v: &[&str]| v.iter().map(|k| k.to_string()).collect::<Vec<_>>();
         let rules = Rules::from_lists(
             &s(&["bash(rm *)", "write"]),
-            &s(&["rhai"]),
-            &s(&["rhai", "bash(git push*)"]),
+            &s(&["script"]),
+            &s(&["script", "bash(git push*)"]),
         );
-        assert_eq!(rules.bare_tool_grade("rhai"), Some(Permission::Ask));
+        assert_eq!(rules.bare_tool_grade("script"), Some(Permission::Ask));
         assert_eq!(rules.bare_tool_grade("bash"), None);
         assert_eq!(rules.bare_tool_grade("write"), None, "a class key");
     }

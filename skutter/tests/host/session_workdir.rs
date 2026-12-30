@@ -1,5 +1,5 @@
 //! Session working directories end to end (#764, ADR-0224): `skutter`'s
-//! resolver validates `/cd`, the executor runs `bash`/`rhai` there and
+//! resolver validates `/cd`, the executor runs `bash`/`script` there and
 //! resolves relative path arguments against it, while grading and the
 //! escape-root check (#968) keep seeing root-relative paths.
 
@@ -175,7 +175,7 @@ impl Harness {
         self.turn_answering(None).await
     }
 
-    /// [`Self::turn`], approving every non-`rhai` card at `approve` instead
+    /// [`Self::turn`], approving every non-`script` card at `approve` instead
     /// when it is `Some`.
     pub(crate) async fn turn_answering(&self, approve: Option<ApprovalScope>) -> Vec<OutEvent> {
         let mut sub = self.holly.subscribe();
@@ -189,10 +189,10 @@ impl Harness {
                 request_id, tool, ..
             } = &ev
             {
-                // A `rhai` launch card (ADR-0228) is answered Ask per
+                // A `script` launch card (ADR-0228) is answered Ask per
                 // command, so the script's nested calls meet the gates
                 // under test; every other card is rejected.
-                let scope = if tool == "rhai" {
+                let scope = if tool == "script" {
                     Some(Default::default())
                 } else {
                     approve
@@ -393,12 +393,12 @@ async fn a_workdir_swapped_for_a_symlink_is_caught_at_use() {
 }
 
 #[tokio::test]
-async fn rhai_bash_binding_defaults_to_the_workdir() {
+async fn host_bash_binding_defaults_to_the_workdir() {
     let h = harness(
         vec![call(
             "x",
-            "rhai",
-            serde_json::json!({"script": "bash(\"pwd\") + read(\"a.txt\")"}),
+            "script",
+            serde_json::json!({"script": "let d = host::bash(\"pwd\").await?; let a = host::read(\"a.txt\").await?; `${d}${a}`"}),
         )],
         allow_all_table(),
     );

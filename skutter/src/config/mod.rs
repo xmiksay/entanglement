@@ -115,8 +115,8 @@ mod layers;
 pub mod lock;
 mod mode_warn;
 mod raw;
-mod rhai_trusted;
 mod scope_warn;
+mod script_trusted;
 mod shadow_warn;
 pub mod state_dir;
 pub mod statusline;
@@ -178,17 +178,17 @@ pub struct Config {
     pub hooks: Value,
     /// External MCP tool servers (#198). Empty by default (a no-op).
     pub mcp: HashMap<String, McpServerConfig>,
-    /// Hidden credentials for the rhai `http()` binding (ADR-0227) — user
+    /// Hidden credentials for the script `http` module (ADR-0227) — user
     /// layer only ([`http_auth`]). Empty by default.
     pub http_auth: entanglement_runtime::http_auth::HttpAuth,
     /// Per mode, the `http(...)` allow rules only a project layer added —
     /// they grade, but never unlock a credentialed call in an unattended
     /// mode (ADR-0227).
     pub untrusted_http_rules: entanglement_runtime::http_auth::ProjectHttpRules,
-    /// `rhai.trusted` folders by layer, canonical (ADR-0228): a
-    /// `rhai(path)` inside one runs with no launch card, force-allowed —
+    /// `script.trusted` folders by layer, canonical (ADR-0228): a
+    /// `script(path)` inside one runs with no launch card, force-allowed —
     /// a user-layer one not in a mode the project config prompts in.
-    pub rhai_trusted: crate::rhai_trust::TrustedFolders,
+    pub script_trusted: crate::script_trust::TrustedFolders,
     /// Every `modes:`/`permissions:` rule key carrying an argument or
     /// workdir scope, per layer — checked by
     /// [`warn_unscopable_rules`](Self::warn_unscopable_rules) once a tool
@@ -241,12 +241,12 @@ pub struct Resolved {
     /// The winning layer for each top-level key that any layer defined.
     pub provenance: Vec<(String, ConfigLayer)>,
     /// Non-fatal load findings — project-layer trust drops (`http_auth:`,
-    /// `rhai.trusted`), tui keybinding-clash/theme warnings and `http_auth`
+    /// `script.trusted`), tui keybinding-clash/theme warnings and `http_auth`
     /// key warnings — reported by the caller once logging/stderr is ready.
     pub warnings: Vec<String>,
-    /// Each `rhai.trusted` folder (canonical) with the layer that listed it
+    /// Each `script.trusted` folder (canonical) with the layer that listed it
     /// first — the lists add up across layers, so there is no single winner.
-    pub rhai_trusted: Vec<(std::path::PathBuf, ConfigLayer)>,
+    pub script_trusted: Vec<(std::path::PathBuf, ConfigLayer)>,
 }
 
 impl Config {
@@ -300,8 +300,8 @@ impl Config {
 fn parse(raw_layers: &[RawLayer], root: Option<&Path>) -> Result<Resolved> {
     let mut raw_layers: Vec<RawLayer> = raw_layers.to_vec();
     let mut warnings = http_auth::strip_project_layer(&mut raw_layers);
-    let (trusted_layers, trusted_warnings) = rhai_trusted::extract(&mut raw_layers, root);
-    let rhai_trusted = rhai_trusted::folders(&trusted_layers, &raw_layers);
+    let (trusted_layers, trusted_warnings) = script_trusted::extract(&mut raw_layers, root);
+    let script_trusted = script_trusted::folders(&trusted_layers, &raw_layers);
     warnings.extend(trusted_warnings);
     let raw_layers = raw_layers.as_slice();
     let (untrusted_http_rules, http_rule_warnings) = http_auth::project_http_rules(raw_layers);
@@ -328,7 +328,7 @@ fn parse(raw_layers: &[RawLayer], root: Option<&Path>) -> Result<Resolved> {
         mcp: raw.mcp,
         http_auth: raw.http_auth,
         untrusted_http_rules,
-        rhai_trusted,
+        script_trusted,
         scoped_rules,
         max_turns: raw.max_turns,
         idle_ttl: raw.idle_ttl_secs.map(Duration::from_secs),
@@ -350,6 +350,6 @@ fn parse(raw_layers: &[RawLayer], root: Option<&Path>) -> Result<Resolved> {
             .collect(),
         provenance: provenance(raw_layers),
         warnings,
-        rhai_trusted: trusted_layers,
+        script_trusted: trusted_layers,
     })
 }

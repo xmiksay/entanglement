@@ -172,7 +172,7 @@ pub trait Tool: Send + Sync {
         }
     }
 
-    /// Whether a `rhai` script's nested call to this tool runs past the
+    /// Whether a `script` run's nested call to this tool runs past the
     /// script's remaining time budget instead of being cut at it: a tool
     /// that bounds itself (a command with its own timeout derived from the
     /// budget, #419), or one a dropped future could leave half-done (a file
@@ -188,10 +188,17 @@ pub trait Tool: Send + Sync {
         false
     }
 
-    /// The plain script function a `rhai` run binds this tool to, under its
-    /// name (#933) — the library's own engine binds no file or process
-    /// function, so this is how a head adds them. Default: none.
-    fn script_binding(&self) -> Option<crate::host_ns::ScriptBinding> {
+    /// The async script functions a `script` run binds this tool to, each
+    /// at its own module path (#933, #1019) — the library's own engine binds
+    /// no file or process function, so this is how a head adds them.
+    /// Default: none.
+    fn script_bindings(&self) -> &'static [crate::host_ns::ScriptBinding] {
+        &[]
+    }
+
+    /// Back a script's `process::Command` with this tool (#1019); the
+    /// name-first such tool wins. Default: none — no `process` module.
+    fn script_command(&self) -> Option<crate::host_ns::ScriptCommand> {
         None
     }
 }

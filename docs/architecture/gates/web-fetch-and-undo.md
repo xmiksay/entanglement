@@ -102,7 +102,7 @@ The code is in `host/web_fetch/html.rs`.
 
 ### Undo / rewind — per-write file backups — [ADR-0212](../../adr/archive/0212-undo-rewind-via-per-write-file-backups.md) (#731)
 
-`write`, `edit` and `apply_patch` — and therefore the `rhai` `write`/`edit`
+`write`, `edit` and `apply_patch` — and therefore the script `fs::write`/`host::edit`
 bindings, which run those same registry tools — back up what they replace
 when built `with_backups(FileBackups)` (`skutter::host::host_tools_with` +
 `HostToolOptions::backups`; `skutter` always wires it). The backups are
@@ -174,14 +174,14 @@ recorded; a bare `run` is not.
   revert that finds nothing left to restore while disabled fails with
   "undo disabled" instead of an empty report. `skutter inspect config` shows
   the effective block and its winning layer.
-- **Turns**: the executor runs each permission-graded/`rhai` call task under
+- **Turns**: the executor runs each permission-graded/`script` call task under
   `exec_scope::with_exec_seq(ToolExec.seq)` — a task-local the backups
   read, so the executor never names them (#930) — so a change records the exact
   `(session, seq)` of its call and belongs to the turn of the session's last
   user `Prompt` logged before that record. Request ids are never the key
   (Gemini's `name#ordinal` repeats every turn). Without a seq (a tool run
   outside the executor's call task): the latest `(session, request_id)`
-  call logged no later than the change (`<id>:rhai:<tool>` → outer call),
+  call logged no later than the change (`<id>:script:<tool>` → outer call),
   then timestamps. A background script's call after it switched to its
   session's compaction successor runs with the launch seq masked and its
   change marked `adopted` (`exec_scope::without_exec_seq`): the launch's
@@ -213,7 +213,7 @@ recorded; a bare `run` is not.
   A failed marker append is only logged. Out-of-root writes (an approved
   escape-root ask) are covered the same way — the manifest holds the
   resolved absolute path.
-- **Not covered**: anything `bash` or a `rhai` `bash` binding
+- **Not covered**: anything `bash` or a script's `host::bash`/`process::Command`
   does to the filesystem, plan files written by `propose_plan`, and
   `!bash` passthrough commands. Every report and the model's note say so.
 

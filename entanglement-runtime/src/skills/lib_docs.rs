@@ -1,9 +1,7 @@
-//! Doc comments of a `lib.rhai`'s functions, read with a small text pass
-//! (ADR-0228). Rhai's own doc-comment capture needs its `metadata` feature,
-//! which is crate-wide and makes the parser *reject* any `///` or `/** */`
-//! not directly followed by a `fn` — breaking ordinary scripts with a header
-//! or stray doc-style comment. The listing only needs the comment run above
-//! each `fn`, which plain text gives.
+//! Doc comments of a `lib.rn`'s public functions, read with a small text
+//! pass (ADR-0228). The listing only needs the comment run above each
+//! `pub fn`, which plain text gives without decoding Rune's synthesized
+//! `#[doc]` attribute tokens.
 
 /// One function's doc comment: name, parameter count when the signature
 /// fits on its line (to tell overloads apart), and the text.
@@ -14,14 +12,18 @@ pub(super) struct FnDoc {
     pub doc: String,
 }
 
-/// Every public `fn` in `source` that carries a doc comment — the
+/// Every `pub fn` in `source` that carries a doc comment — the
 /// contiguous `///` lines or the one `/** … */` block directly above it.
 pub(super) fn fn_docs(source: &str) -> Vec<FnDoc> {
     let lines: Vec<&str> = source.lines().map(str::trim).collect();
     let mut out = Vec::new();
     for (i, line) in lines.iter().enumerate() {
-        let Some(rest) = line.strip_prefix("fn ") else {
-            continue; // `private fn …` is not listed, other lines are no fn
+        let Some(rest) = line.strip_prefix("pub ") else {
+            continue; // a private `fn …` is not listed, other lines are no fn
+        };
+        let rest = rest.strip_prefix("async ").unwrap_or(rest);
+        let Some(rest) = rest.strip_prefix("fn ") else {
+            continue;
         };
         let Some((name, params)) = rest.split_once('(') else {
             continue;
@@ -56,7 +58,7 @@ fn doc_above(above: &[&str]) -> String {
             return String::new();
         };
         let block = above[start..].join("\n");
-        // `/**/` and `/*** … */` are not doc comments (Rust's rule, Rhai's too).
+        // `/**/` and `/*** … */` are not doc comments (Rust's rule, Rune's too).
         let Some(body) = block
             .strip_prefix("/**")
             .filter(|b| !b.starts_with('*') && !b.starts_with('/'))
@@ -104,9 +106,9 @@ mod tests {
 
     #[test]
     fn line_and_block_doc_comments_are_read() {
-        let src = "/// Count lines.\n/// Returns an int.\nfn count(text) { 1 }\n\
-                   /**\n * Greet someone.\n * Politely.\n */\nfn greet(name) { name }\n\
-                   /** One-liner. */\nfn one() { 1 }";
+        let src = "/// Count lines.\n/// Returns an int.\npub async fn count(text) { 1 }\n\
+                   /**\n * Greet someone.\n * Politely.\n */\npub fn greet(name) { name }\n\
+                   /** One-liner. */\npub fn one() { 1 }";
         assert_eq!(doc(src, "count").unwrap(), "Count lines.\nReturns an int.");
         assert_eq!(doc(src, "greet").unwrap(), "Greet someone.\nPolitely.");
         assert_eq!(doc(src, "one").unwrap(), "One-liner.");
@@ -114,10 +116,10 @@ mod tests {
 
     #[test]
     fn plain_comments_gaps_private_fns_and_file_headers_carry_no_doc() {
-        let src = "/* file header */\n\n// plain\nfn plain() { 1 }\n\
-                   /// detached\n\nfn gap() { 1 }\n\
-                   /// hidden\nprivate fn secret() { 1 }\n\
-                   /*** banner ***/\nfn banner() { 1 }";
+        let src = "/* file header */\n\n// plain\npub fn plain() { 1 }\n\
+                   /// detached\n\npub fn gap() { 1 }\n\
+                   /// hidden\nfn secret() { 1 }\n\
+                   /*** banner ***/\npub fn banner() { 1 }";
         assert!(fn_docs(src).is_empty(), "{:?}", fn_docs(src));
     }
 
@@ -125,14 +127,16 @@ mod tests {
     /// `/// *` bullet must survive.
     #[test]
     fn only_the_block_margin_star_is_stripped() {
-        let src = "/**\n * **bold** first\n *bare\n */\nfn a() { 1 }\n/// * bullet\nfn b() { 1 }";
+        let src =
+            "/**\n * **bold** first\n *bare\n */\npub fn a() { 1 }\n/// * bullet\npub fn b() { 1 }";
         assert_eq!(doc(src, "a").unwrap(), "**bold** first\n*bare");
         assert_eq!(doc(src, "b").unwrap(), "* bullet");
     }
 
     #[test]
     fn arity_tells_overloads_apart() {
-        let src = "/// one\nfn f(a) { a }\n/// two\nfn f(a, b) { a }\n/// zero\nfn g() { 1 }";
+        let src =
+            "/// one\npub fn f(a) { a }\n/// two\npub fn f(a, b) { a }\n/// zero\npub fn g() { 1 }";
         let docs = fn_docs(src);
         assert_eq!(docs[0].arity, Some(1));
         assert_eq!(docs[1].arity, Some(2));

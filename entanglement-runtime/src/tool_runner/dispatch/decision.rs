@@ -17,7 +17,7 @@ use super::{Call, Dispatcher, Via};
 
 /// The card reason for a write the trusted-script floor carded (ADR-0228).
 const FLOOR_NOTE: &str =
-    "writes a trusted script or a skill's SKILL.md/lib.rhai — such a write always asks";
+    "writes a trusted script or a skill's SKILL.md/lib.rn — such a write always asks";
 
 /// Why a call is parked — decides the card text and what approval records.
 pub(super) enum Prompt {
@@ -87,10 +87,14 @@ impl Dispatcher {
         let graded = graded_name(&self.tools, &call.tool, &call.input);
         let (shown, reason) = card_text(&prompt, body, floored, &self.mode, &graded);
         // A script's nested call is carded as such; the script source rode
-        // the outer `rhai` launch card.
+        // the outer `script` launch card.
         let (kind, card_tool, detached) = match via {
             Via::Model => (ApprovalKind::Tool, graded.clone(), false),
-            Via::Script(sc) => (ApprovalKind::Rhai, format!("{graded} (rhai)"), sc.detached),
+            Via::Script(sc) => (
+                ApprovalKind::Script,
+                format!("{graded} (script)"),
+                sc.detached,
+            ),
         };
         let req = crate::pending::approval(
             &self.session,
@@ -118,10 +122,16 @@ impl Dispatcher {
             &call.request_id,
         );
         let secs = expiry.secs();
+        // A script's clock stops while its card waits on a human (#1019).
+        let parked = match via {
+            Via::Script(sc) => Some(sc.clock.paused()),
+            Via::Model => None,
+        };
         let decision = self
             .pending
             .await_timed(&self.session, &call.request_id, rx, expiry)
             .await;
+        drop(parked);
         let Some(decision) = decision else {
             // Silence is never consent (ADR-0207 §11).
             set_state(AgentState::Thinking);
@@ -174,7 +184,7 @@ mod tests {
 
     fn escape() -> Prompt {
         Prompt::Grade(Some(AskReason {
-            text: "accesses a path outside the project root: /elsewhere/s/x.rhai".into(),
+            text: "accesses a path outside the project root: /elsewhere/s/x.rn".into(),
             card: CardReason::RootEscape,
             grant: None,
         }))
@@ -186,7 +196,7 @@ mod tests {
         assert!(shown.contains("⚠ accesses a path outside"), "{shown}");
         assert_eq!(
             reason,
-            format!("accesses a path outside the project root: /elsewhere/s/x.rhai; {FLOOR_NOTE}")
+            format!("accesses a path outside the project root: /elsewhere/s/x.rn; {FLOOR_NOTE}")
         );
         let (_, plain) = card_text(&escape(), "{}", false, "build", "write");
         assert!(!plain.contains(FLOOR_NOTE), "{plain}");

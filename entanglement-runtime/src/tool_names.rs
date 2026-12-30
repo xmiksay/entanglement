@@ -17,10 +17,11 @@ pub const POLL_TOOL: &str = "poll";
 
 /// Tool name the model calls to run a sandboxed script (ADR-0046). The
 /// library binds no file or process function into it; a registered tool
-/// declares its own (`Tool::script_binding`, #933).
-pub const RHAI_TOOL: &str = "rhai";
+/// declares its own (`Tool::script_bindings`, #933). Rune since #1019,
+/// which renamed it from `rhai`.
+pub const SCRIPT_TOOL: &str = "script";
 
-/// The rhai `http(method, url, #{headers, body})` binding's tool (ADR-0227):
+/// The tool behind a script's `http` module (ADR-0227, #1019):
 /// registered but never advertised — reachable from a script only, graded as
 /// `Exec` on `"{METHOD} {url}"`, with hidden `http_auth` credentials.
 pub const HTTP_TOOL: &str = "http";
@@ -179,7 +180,7 @@ pub fn is_capability_name(name: &str) -> bool {
 /// `http`). An embedder's stale-rule check joins its own tools' names to
 /// this list.
 pub const LIBRARY_TOOL_NAMES: &[&str] = &[
-    RHAI_TOOL,
+    SCRIPT_TOOL,
     ASK_USER_TOOL,
     POLL_TOOL,
     PROPOSE_PLAN_TOOL,
@@ -207,7 +208,7 @@ mod tests {
             assert!(is_non_maskable(tool), "{tool} must be non-maskable");
             assert!(non_maskable_reason(tool).is_some(), "{tool} needs a reason");
         }
-        for maskable in [RHAI_TOOL, HTTP_TOOL, "mcp__gh__x", "mcp__*"] {
+        for maskable in [SCRIPT_TOOL, HTTP_TOOL, "mcp__gh__x", "mcp__*"] {
             assert!(non_maskable_reason(maskable).is_none(), "{maskable}");
         }
         let mcp = non_maskable_reason(MCP_TOOL).unwrap();

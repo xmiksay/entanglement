@@ -65,7 +65,7 @@ use crate::run_limits;
 
 // The dispatch seam (issue #451, ADR-0227): `Dispatcher::run` grades and
 // executes one call into an `Outcome`, `Dispatcher::dispatch` replies to core
-// with it, and a rhai binding (`crate::script`) takes it back over the
+// with it, and a script binding (`crate::script`) takes it back over the
 // bridge; `resolve_effective` lives in `dispatch::grade`.
 mod dispatch;
 pub(crate) use dispatch::grade::resolve_effective;
@@ -115,10 +115,11 @@ fn spawn_executor(b: ToolExecutorBuilder) -> tokio::task::JoinHandle<()> {
         discovery,
         workdirs,
         http_gate,
-        rhai_trusted,
+        script_trusted,
         skill_dirs,
         attendance,
         host_namespaces,
+        script_limits,
         request_mode: _,
         mode_ladder,
     } = b;
@@ -162,7 +163,7 @@ fn spawn_executor(b: ToolExecutorBuilder) -> tokio::task::JoinHandle<()> {
                 .write()
                 .expect("tool registry lock poisoned")
                 .register(tool),
-            Err(e) => tracing::warn!("rhai http() unavailable: {e:#}"),
+            Err(e) => tracing::warn!("script http module unavailable: {e:#}"),
         }
     }
     let http_gate = http_gate.unwrap_or_default();
@@ -218,13 +219,13 @@ fn spawn_executor(b: ToolExecutorBuilder) -> tokio::task::JoinHandle<()> {
         // for an already-granted call.
         // In-flight tool tasks per session (#167). A `Stop` on the inbound
         // fan-out aborts every task registered for that session, so a running
-        // `bash` command or `rhai` script is actually cancelled — core
+        // `bash` command or `script` run is actually cancelled — core
         // only clears the parked turn state, it never owns the execution.
         let cancels = CancelRegistry::default();
-        // Aborts every session's in-flight dispatch/rhai task (#545) when this
+        // Aborts every session's in-flight dispatch/script task (#545) when this
         // executor's own task future drops — a `Stop` only cancels one session's
         // registered tasks; process shutdown must cancel all of them, since a
-        // long-running `bash`, a parked approval, or a blocking rhai
+        // long-running `bash`, a parked approval, or a running
         // script each hold a `Holly` clone for as long as they run.
         let _cancel_all_on_drop = CancelAllOnDrop(cancels.clone());
         // Lag-proof decision delivery (#156): parked approvals await a oneshot
@@ -272,8 +273,9 @@ fn spawn_executor(b: ToolExecutorBuilder) -> tokio::task::JoinHandle<()> {
             catalog,
             workdirs,
             http_gate,
-            trust: Arc::new(crate::rhai_trust::Trust::new(rhai_trusted, &skill_dirs)),
+            trust: Arc::new(crate::script_trust::Trust::new(script_trusted, &skill_dirs)),
             host_namespaces,
+            script_limits,
             request_mode,
             mode_ladder: mode_ladder.into(),
         };

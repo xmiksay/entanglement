@@ -98,7 +98,7 @@ async fn a_detached_card_moves_and_answers_under_either_key() {
 async fn the_successors_own_park_of_a_moved_cards_id_is_refused() {
     let pending = PendingDecisions::default();
     let (p, s) = (SessionId::new("p"), SessionId::new("s"));
-    let rid = "rhai#0:rhai:edit";
+    let rid = "script#0:script:edit";
     let moved = pending.register_approval(detached_card(&p, rid), "edit");
     move_cards(&pending, &p, &s);
 

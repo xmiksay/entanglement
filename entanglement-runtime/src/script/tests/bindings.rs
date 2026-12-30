@@ -1,0 +1,310 @@
+//! Tool bindings, the `http` module and the generated namespaces.
+
+use super::{binding, Harness};
+use crate::host_ns::ScriptArg;
+use crate::script::namespaces::{HostEntry, McpView};
+use crate::skills::{lib_rn, SkillMeta, SkillRegistry};
+
+const RUN_PARAMS: &[(&str, ScriptArg)] = &[
+    ("command", ScriptArg::Str),
+    ("n", ScriptArg::Int),
+    ("quiet", ScriptArg::Bool),
+    ("opts", ScriptArg::Map),
+];
+
+fn with(bindings: &[(&str, crate::host_ns::ScriptBinding)]) -> Harness {
+    Harness {
+        tool_bindings: bindings
+            .iter()
+            .map(|(tool, b)| (tool.to_string(), *b))
+            .collect(),
+        ..Harness::default()
+    }
+}
+
+/// #933/#1019: positional args marshal under their keys, a `Map` merges in,
+/// the budget key carries the run's remaining whole seconds, and the
+/// binding resolves to `Ok(text)`.
+#[tokio::test]
+async fn a_tool_binding_marshals_positional_args_by_key() {
+    let mut run = binding("host::run", RUN_PARAMS);
+    run.budget_key = Some("timeout");
+    let ran = with(&[("bash", run)])
+        .run(
+            r#"host::run("echo hi", 3, true, #{workdir: "/tmp", list: ["a", 1]}).await?"#,
+            |_, _| Ok("ok".into()),
+        )
+        .await;
+    assert_eq!(ran.result.unwrap(), r#""ok""#);
+    let (tool, mut input, path) = ran.calls.into_iter().next().unwrap();
+    assert_eq!((tool.as_str(), path), ("bash", None));
+    let secs = input["timeout"].as_u64().unwrap();
+    assert!((1..=5).contains(&secs), "{secs}");
+    input.as_object_mut().unwrap().remove("timeout");
+    assert_eq!(
+        input,
+        serde_json::json!({
+            "command": "echo hi", "n": 3, "quiet": true,
+            "workdir": "/tmp", "list": ["a", 1]
+        })
+    );
+}
+
+#[tokio::test]
+async fn a_wrong_argument_type_and_a_failed_call_are_errs() {
+    let h = with(&[("fetch", binding("docs::fetch", &[("path", ScriptArg::Str)]))]);
+    let ran = h
+        .run(
+            r#"match docs::fetch(1).await { Ok(_) => "ran", Err(e) => e }"#,
+            |_, _| Ok(String::new()),
+        )
+        .await;
+    assert!(ran.result.unwrap().contains("`path` must be a string"));
+    assert!(ran.calls.is_empty(), "a bad call never reaches the seam");
+    let ran = h
+        .run(
+            r#"match docs::fetch("a").await { Ok(_) => "ran", Err(e) => e }"#,
+            |_, _| Err("denied".into()),
+        )
+        .await;
+    assert_eq!(ran.result.unwrap(), r#""denied""#);
+}
+
+/// A `json` binding resolves to the parsed reply; a non-JSON reply is an Err.
+#[tokio::test]
+async fn a_json_binding_parses_its_reply() {
+    let mut find = binding("host::find", &[("pattern", ScriptArg::Str)]);
+    find.json = true;
+    let h = with(&[("glob", find)]);
+    let ran = h
+        .run(r#"host::find("*").await?.files[0]"#, |_, _| {
+            Ok(r#"{"files":["a"]}"#.into())
+        })
+        .await;
+    assert_eq!(ran.result.unwrap(), r#""a""#);
+    let ran = h
+        .run(r#"host::find("*").await.is_err()"#, |_, _| Ok("no".into()))
+        .await;
+    assert_eq!(ran.result.unwrap(), "true");
+}
+
+/// #1019: the compat module shape — `fs::write(path, contents).await`.
+#[tokio::test]
+async fn a_compat_module_binding_is_called_at_its_path() {
+    let write = binding(
+        "fs::write",
+        &[("path", ScriptArg::Str), ("content", ScriptArg::Str)],
+    );
+    let ran = with(&[("write", write)])
+        .run(r#"fs::write("a.txt", "x").await?; 1"#, |_, _| {
+            Ok("wrote".into())
+        })
+        .await;
+    assert_eq!(ran.result.unwrap(), "1");
+    assert_eq!(
+        ran.calls[0].1,
+        serde_json::json!({"path": "a.txt", "content": "x"})
+    );
+}
+
+/// ADR-0227/#1019: the `http` module marshals into the `http` tool's input.
+#[tokio::test]
+async fn the_http_module_marshals_method_url_headers_and_body() {
+    let h = Harness {
+        http: true,
+        ..Harness::default()
+    };
+    let ran = h
+        .run(
+            r#"let a = http::get("https://a.io/x").await?.text().await?;
+               let c = http::Client::new();
+               let b = c.post("https://a.io/y").header("X-A", "1").json(#{q: 1})
+                   .send().await?.json().await?;
+               [a, b]"#,
+            |_, input| {
+                Ok(if input["method"] == "GET" {
+                    "body".into()
+                } else {
+                    r#"{"ok":true}"#.into()
+                })
+            },
+        )
+        .await;
+    assert_eq!(ran.result.unwrap(), r#"["body",{"ok":true}]"#);
+    assert!(ran.calls.iter().all(|(tool, _, _)| tool == "http"));
+    let post = &ran.calls[1].1;
+    assert_eq!(post["method"], "POST");
+    assert_eq!(post["headers"]["X-A"], "1");
+    assert_eq!(post["headers"]["Content-Type"], "application/json");
+    assert_eq!(post["body"], r#"{"q":1}"#);
+}
+
+#[tokio::test]
+async fn a_failed_request_is_an_err() {
+    let h = Harness {
+        http: true,
+        ..Harness::default()
+    };
+    let ran = h
+        .run(
+            r#"match http::get("https://a.io").await { Ok(_) => "ok", Err(e) => e }"#,
+            |_, _| Err("HTTP 404 from https://a.io/".into()),
+        )
+        .await;
+    assert_eq!(ran.result.unwrap(), r#""HTTP 404 from https://a.io/""#);
+}
+
+fn mcp(entries: &[(&str, &str)]) -> McpView {
+    let servers: Vec<&str> = entries.iter().map(|(s, _)| *s).collect();
+    McpView::for_test_tools(&servers, entries)
+}
+
+#[tokio::test]
+async fn mcp_tools_are_called_under_their_registered_name() {
+    let h = Harness {
+        mcp: mcp(&[("my-gh", "search.issues"), ("my-gh", "match")]),
+        ..Harness::default()
+    };
+    let ran = h
+        .run(
+            r#"mcp::my_gh::search_issues(#{q: "x"}).await?; mcp::my_gh::match_(#{}).await?; 1"#,
+            |_, _| Ok(String::new()),
+        )
+        .await;
+    assert_eq!(ran.result.unwrap(), "1");
+    let names: Vec<_> = ran
+        .calls
+        .iter()
+        .map(|(t, i, p)| (t.as_str(), i.to_string(), p.clone().unwrap()))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            (
+                entanglement_core::mcp_tool_name("my-gh", "search.issues").as_str(),
+                r#"{"q":"x"}"#.to_string(),
+                "mcp::my_gh::search_issues".to_string()
+            ),
+            (
+                "mcp__my-gh__match",
+                "{}".to_string(),
+                "mcp::my_gh::match_".to_string()
+            )
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_host_namespace_wraps_its_call() {
+    let h = Harness {
+        host: vec![HostEntry {
+            ns: "infra".into(),
+            fn_name: "page-edit".into(),
+            tool: "invoke".into(),
+        }],
+        ..Harness::default()
+    };
+    let ran = h
+        .run(r#"infra::page_edit(#{id: 1}).await?"#, |_, _| {
+            Ok("done".into())
+        })
+        .await;
+    assert_eq!(ran.result.unwrap(), r#""done""#);
+    assert_eq!(ran.calls[0].0, "invoke");
+    assert_eq!(
+        ran.calls[0].1,
+        serde_json::json!({"tool": "page-edit", "args": {"id": 1}})
+    );
+    assert_eq!(ran.calls[0].2.as_deref(), Some("infra::page_edit"));
+}
+
+fn skill(name: &str, source: &str) -> SkillMeta {
+    SkillMeta {
+        name: name.into(),
+        description: "d".into(),
+        root_dir: None,
+        body: String::new(),
+        lib: Some(lib_rn::compile(name, source).unwrap()),
+    }
+}
+
+/// A skill lib is the `skill::<skill>` module: its `pub fn`s call the
+/// bindings and each other's libs; a private `fn` stays private.
+#[tokio::test]
+async fn skill_libs_are_modules_calling_the_bindings() {
+    let mut skills = SkillRegistry::default();
+    skills.insert(skill(
+        "git-tools",
+        "pub async fn search(q) { helper(q).await }\n\
+         async fn helper(q) { mcp::gh::find(#{q}).await }\n\
+         pub fn twice(n) { skill::num::dbl(n) }",
+    ));
+    skills.insert(skill("num", "pub fn dbl(n) { n * 2 }"));
+    let h = Harness {
+        mcp: mcp(&[("gh", "find")]),
+        skills,
+        ..Harness::default()
+    };
+    let ran = h
+        .run(
+            r#"[skill::git_tools::search("bug").await?, skill::git_tools::twice(21)]"#,
+            |tool, input| Ok(format!("{tool} {input}")),
+        )
+        .await;
+    assert_eq!(
+        ran.result.unwrap(),
+        r#"["mcp__gh__find {\"q\":\"bug\"}",42]"#
+    );
+    let err = h
+        .run(r#"skill::git_tools::helper(1)"#, |_, _| Ok(String::new()))
+        .await
+        .result
+        .unwrap_err();
+    assert!(err.contains("private"), "{err}");
+}
+
+#[tokio::test]
+async fn colliding_skill_namespaces_keep_the_first() {
+    let mut skills = SkillRegistry::default();
+    skills.insert(skill("a-b", r#"pub fn who() { "dash" }"#));
+    skills.insert(skill("a.b", r#"pub fn who() { "dot" }"#));
+    let h = Harness {
+        skills,
+        ..Harness::default()
+    };
+    // Name-sorted: `a-b` claims `skill::a_b` first.
+    let ran = h.run("skill::a_b::who()", |_, _| Ok(String::new())).await;
+    assert_eq!(ran.result.unwrap(), r#""dash""#);
+}
+
+/// #1019: `process::Command` runs the command tool once, its words
+/// shell-quoted into one graded command line.
+#[tokio::test]
+async fn process_command_runs_the_command_tool() {
+    let h = Harness {
+        command: Some((
+            "bash".into(),
+            crate::host_ns::ScriptCommand {
+                command_key: "command",
+                workdir_key: Some("workdir"),
+                budget_key: None,
+            },
+        )),
+        ..Harness::default()
+    };
+    let ran = h
+        .run(
+            r#"let c = process::Command::new("git");
+               c.arg("log"); c.args(["-n", "1 2"]); c.current_dir("sub");
+               let out = c.output().await?;
+               [out.status.success(), out.status.code(), out.stdout, out.stderr]"#,
+            |_, _| Ok("abc".into()),
+        )
+        .await;
+    assert_eq!(ran.result.unwrap(), r#"[true,0,"abc",""]"#);
+    assert_eq!(ran.calls[0].0, "bash");
+    assert_eq!(
+        ran.calls[0].1,
+        serde_json::json!({"command": "git log -n '1 2'", "workdir": "sub"})
+    );
+}

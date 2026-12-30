@@ -107,10 +107,10 @@ pub enum Variant {
     Invoke,
     /// V4 — `mcp(server, tool, args)` envelope (#818).
     Mcp,
-    /// V5 — rhai script; the listing carries rhai signatures only.
-    RhaiSig,
-    /// V6 — rhai script; the listing carries JSON schemas + a call example.
-    RhaiSchema,
+    /// V5 — a script; the listing carries script signatures only.
+    ScriptSig,
+    /// V6 — a script; the listing carries JSON schemas + a call example.
+    ScriptSchema,
 }
 
 impl Variant {
@@ -119,8 +119,8 @@ impl Variant {
         Variant::Undeclared,
         Variant::Invoke,
         Variant::Mcp,
-        Variant::RhaiSig,
-        Variant::RhaiSchema,
+        Variant::ScriptSig,
+        Variant::ScriptSchema,
     ];
 
     pub fn name(self) -> &'static str {
@@ -129,8 +129,8 @@ impl Variant {
             Variant::Undeclared => "undeclared",
             Variant::Invoke => "invoke",
             Variant::Mcp => "mcp",
-            Variant::RhaiSig => "rhai_sig",
-            Variant::RhaiSchema => "rhai_schema",
+            Variant::ScriptSig => "script_sig",
+            Variant::ScriptSchema => "script_schema",
         }
     }
 
@@ -153,9 +153,9 @@ impl Variant {
                 "Call an MCP tool through mcp {\"server\": \"<server>\", \"tool\": \"<tool>\", \"args\": {...}}; \
                  it cannot be called directly."
             }
-            Variant::RhaiSig | Variant::RhaiSchema => {
-                "Call MCP tools from a rhai script: mcp::<server>::<tool>(#{...}) returns the tool's \
-                 result as a string; the script's last expression is returned to you. One script may \
+            Variant::ScriptSig | Variant::ScriptSchema => {
+                "Call MCP tools from a script: mcp::<server>::<tool>(#{...}).await returns Ok(the tool's \
+                 result as a string) — unwrap it with ?; the script's last expression is returned to you. One script may \
                  chain several calls."
             }
         };
@@ -193,10 +193,10 @@ impl Variant {
                 "Call a tool on an MCP server: server and tool are names from the server listing, args the tool's arguments object.",
                 json!({ "type": "object", "properties": { "server": { "type": "string" }, "tool": { "type": "string" }, "args": { "type": "object" } }, "required": ["server", "tool"] }),
             )),
-            Variant::RhaiSig | Variant::RhaiSchema => tools.push(function(
-                "rhai",
-                "Run a Rhai script (Rust-like: let, fn, if, for; maps are #{key: value}; strings in double quotes). \
-                 MCP tools are callable as namespaced functions mcp::<server>::<tool>(#{...}) and return a string. \
+            Variant::ScriptSig | Variant::ScriptSchema => tools.push(function(
+                "script",
+                "Run a Rune script (Rust-like: let, fn, if, for; maps are #{key: value}; strings in double quotes). \
+                 MCP tools are callable as async namespaced functions mcp::<server>::<tool>(#{...}).await and return Ok(a string). \
                  The value of the script's last expression is returned; print(x) output is included.",
                 json!({ "type": "object", "properties": { "script": { "type": "string" } }, "required": ["script"] }),
             )),
@@ -239,9 +239,9 @@ impl Variant {
                 s.name,
                 t.name
             ),
-            Variant::RhaiSig => format!("- {}: {}\n  {}\n", t.name, t.description, t.signature),
-            Variant::RhaiSchema => format!(
-                "- {}: {}\n{}\ncall as (rhai): mcp::{}::{}(#{{...}})\n",
+            Variant::ScriptSig => format!("- {}: {}\n  {}\n", t.name, t.description, t.signature),
+            Variant::ScriptSchema => format!(
+                "- {}: {}\n{}\ncall as (script): mcp::{}::{}(#{{...}}).await?\n",
                 t.name,
                 t.description,
                 (t.schema)(),
@@ -282,9 +282,9 @@ impl Variant {
                 "mcp".to_string(),
                 json!({ "server": server_name, "tool": tool, "args": args }),
             ),
-            Variant::RhaiSig | Variant::RhaiSchema => (
-                "rhai".to_string(),
-                json!({ "script": format!("mcp::{server_name}::{tool}({})", rhai_map(args)) }),
+            Variant::ScriptSig | Variant::ScriptSchema => (
+                "script".to_string(),
+                json!({ "script": format!("mcp::{server_name}::{tool}({}).await?", script_map(args)) }),
             ),
         };
         tool_call(id, &name, arguments)
@@ -314,19 +314,19 @@ pub fn tool_call(id: &str, name: &str, args: Value) -> Value {
     })
 }
 
-/// A JSON object rendered as a rhai map literal (`#{city: "Prague"}`).
-fn rhai_map(v: &Value) -> String {
+/// A JSON object rendered as a Rune object literal (`#{city: "Prague"}`).
+fn script_map(v: &Value) -> String {
     match v {
         Value::Object(m) => {
             let fields: Vec<String> = m
                 .iter()
-                .map(|(k, v)| format!("{k}: {}", rhai_map(v)))
+                .map(|(k, v)| format!("{k}: {}", script_map(v)))
                 .collect();
             format!("#{{{}}}", fields.join(", "))
         }
         Value::Array(a) => format!(
             "[{}]",
-            a.iter().map(rhai_map).collect::<Vec<_>>().join(", ")
+            a.iter().map(script_map).collect::<Vec<_>>().join(", ")
         ),
         other => other.to_string(),
     }

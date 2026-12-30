@@ -81,7 +81,7 @@ pub(crate) fn revert_note(
         ));
     }
     note.push_str(
-        " Changes made through bash, call or rhai commands were not reverted. \
+        " Changes made through bash, call or script commands were not reverted. \
          Re-read any of these files before relying on or editing them.",
     );
     Some(note)
@@ -122,7 +122,7 @@ mod tests {
             note.contains("Not restored (still as they are now): b.rs"),
             "{note}"
         );
-        assert!(note.contains("bash, call or rhai"), "{note}");
+        assert!(note.contains("bash, call or script"), "{note}");
     }
 
     #[test]

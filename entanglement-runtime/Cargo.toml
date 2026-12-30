@@ -52,13 +52,13 @@ libc = { workspace = true }
 async-trait = { workspace = true }
 # `FileChange` audit content hash (#202). Pure Rust — rides in the lean library.
 sha2 = { workspace = true }
-# The `rhai` script tool's engine (ADR-0046) — native, no feature gate
-# (#933): pure Rust, so it stays lean-build/cross-compile clean.
-# `internals` for `AST::statements` — a skill `lib.rhai` must be fn-only
-# (ADR-0227). Not `metadata`: it makes the parser reject any doc-style
-# comment not followed by `fn`; lib doc comments are read as text
-# (`skills::lib_docs`, ADR-0228).
-rhai = { workspace = true, features = ["internals"] }
+# The `script` tool's engine (#1019): Rune's async VM, native, no feature
+# gate — pure Rust, so it stays lean-build/cross-compile clean. The safe
+# `rune-modules` (json, toml, time, rand, base64) are the script std extras;
+# the IO ones (fs, process, http) stay off — seam-routed equivalents replace
+# them.
+rune = { workspace = true }
+rune-modules = { workspace = true, features = ["json", "toml", "time", "rand", "base64"] }
 # The debounced file-watch primitive (`watch`, #329) behind `plan_watch`.
 # Pure-Rust/inotify, no transport deps — rides in the lean library.
 notify = { workspace = true }

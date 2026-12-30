@@ -1,6 +1,6 @@
 //! Per-write file backups and the undo/rewind they enable (#731, ADR-0212).
 //!
-//! Before `write`/`edit`/`apply_patch` (and the `rhai` `write`/`edit`
+//! Before `write`/`edit`/`apply_patch` (and the `script` `write`/`edit`
 //! bindings, which run those same tools) replace a file, the tool hands its
 //! prior bytes to [`FileBackups::record`], which keeps them under the root
 //! session's [`SessionStore::backups_dir`]: a content-addressed `blobs/`
@@ -14,7 +14,7 @@
 //! from before the *first* such change, but only if the file still holds what
 //! the *last* one left. A file the user (or a `bash` command) changed since is
 //! never clobbered; it is reported as skipped. Changes made through
-//! `bash`/`rhai` exec are not tracked at all.
+//! `bash`/`script` exec are not tracked at all.
 //!
 //! Backups live and die with the root's session log: [`SessionStore::delete`]
 //! and [`SessionStore::prune`] remove them alongside it.
@@ -94,7 +94,7 @@ struct Inner {
     /// any session of the target's sub-tree is in here.
     busy: Mutex<HashSet<SessionId>>,
     /// Extra "still working" check for detached work no `Status` reflects
-    /// (background jobs, detached `rhai` scripts).
+    /// (background jobs, detached scripts).
     probe: OnceLock<BusyProbe>,
     /// The live tree a change is recorded in (ADR-0236).
     ancestry: OnceLock<AncestryProbe>,
@@ -180,7 +180,7 @@ pub fn summary(to_turn: u32, restored: &[String], skipped: &[RevertSkip]) -> Str
     for skip in skipped {
         out.push_str(&format!("; can't restore {}: {}", skip.path, skip.reason));
     }
-    out.push_str(" (bash/rhai exec changes are not tracked)");
+    out.push_str(" (bash/script exec changes are not tracked)");
     out
 }
 

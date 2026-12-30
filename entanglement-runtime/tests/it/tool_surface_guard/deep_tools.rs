@@ -143,8 +143,8 @@ impl Tool for GroupTool {
 /// `load_skill` returns.
 pub fn skill(name: &str, nouns: &[&str]) -> SkillMeta {
     let mut body = format!(
-        "Call these from ONE `rhai` script as `{name}::<fn>(#{{...}})`; \
-         each returns JSON text (parse_json it):\n"
+        "Call these from ONE `script` run as `{name}::<fn>(#{{...}}).await`; \
+         each returns JSON text (json::from_string it):\n"
     );
     for noun in nouns {
         for verb in VERBS {

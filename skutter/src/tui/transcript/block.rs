@@ -61,7 +61,7 @@ pub(super) fn render_block(
                 *expanded,
                 nested.iter().map(|n| n.calls).sum(),
             );
-            // A `rhai` op's nested calls sit right under its header
+            // A `script` op's nested calls sit right under its header
             // (ADR-0233): all of them while expanded, only the latest while
             // collapsed — the header counts them. Lines 0/1 are padding +
             // header.
@@ -94,7 +94,7 @@ pub(super) fn render_block(
 }
 
 /// A script's nested call (ADR-0233): one dim `↳` line indented under the
-/// `rhai` call's header, in the tool-call colors so it reads as part of it.
+/// `script` call's header, in the tool-call colors so it reads as part of it.
 fn render_nested_call(
     nested: &NestedLine,
     theme: Theme,

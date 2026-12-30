@@ -14,7 +14,7 @@ use crate::capability::Capability;
 use crate::permission::min_permission;
 use crate::permission_path::grading_arg;
 use crate::policy::{AskReason, Grade, GrantStore, PermissionResolver, ResolveCtx};
-use crate::rhai_trust::Trust;
+use crate::script_trust::Trust;
 use crate::tools::ToolRegistry;
 
 /// Everything a call's grade depends on besides the call itself — what
@@ -48,8 +48,8 @@ pub(crate) struct GradeInputs<'a> {
 /// resolver's reasoned one) upgraded to `Allow` by an existing mode-scoped
 /// grant on the same `(tool, argument)`, or on the key the resolver named
 /// for its ask ([`grant_key`]). Last, a write
-/// ([`crate::rhai_trust::floored_write`]) of a `*.rhai` file inside a
-/// `rhai.trusted` folder, or of a skill's `SKILL.md`/`lib.rhai`, is floored
+/// ([`crate::script_trust::floored_write`]) of a `*.rn` file inside a
+/// `script.trusted` folder, or of a skill's `SKILL.md`/`lib.rn`, is floored
 /// at `Ask` whatever allowed it (ADR-0228: such a file later runs or loads
 /// unasked, so authoring one is never unseen); a `Deny` stays `Deny`.
 pub(crate) async fn grade_call(
@@ -67,7 +67,7 @@ pub(crate) async fn grade_call(
         };
     let floored = || {
         g.floor.is_some_and(|(trust, root)| {
-            crate::rhai_trust::floored_write(g.tools, tool, input, root, trust)
+            crate::script_trust::floored_write(g.tools, tool, input, root, trust)
         })
     };
     if grade == Grade::Allow && floored() {

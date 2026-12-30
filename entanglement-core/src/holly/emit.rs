@@ -84,7 +84,7 @@ impl Holly {
             .with_next(session, |seq| self.outlets.emit(make(seq)));
     }
 
-    /// Broadcast a runtime-authored live-only event — a `rhai` script's
+    /// Broadcast a runtime-authored live-only event — a `script` run's
     /// [`OutEvent::NestedCall`]/[`OutEvent::NestedCallSummary`] (#821,
     /// ADR-0233). No `seq` and no counter touched: it is display data, never
     /// persisted or replayed, so it must not consume the content sequence.

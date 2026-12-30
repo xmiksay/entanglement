@@ -202,7 +202,7 @@ mod tests {
         spawn_session(&holly, &child2, None, Some(&child)).await;
         let _rx = r
             .pending
-            .register_approval(detached_card(&child, "x-1:rhai:edit"), "edit");
+            .register_approval(detached_card(&child, "x-1:script:edit"), "edit");
 
         super::super::run_poll(holly, r.clone(), root, "p1".into(), "{}".into()).await;
         let listed = r.pending.snapshot(None);

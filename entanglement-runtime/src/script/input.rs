@@ -1,4 +1,4 @@
-//! The `rhai` tool's input (ADR-0228): exactly one of `script` (inline
+//! The `script` tool's input (ADR-0228): exactly one of `script` (inline
 //! source) or `path` (a predefined script the runtime reads — the model never
 //! does), an optional `args` object every run sees as a constant, and the
 //! `timeout`/`background` knobs. Validated before the launch gate, so an
@@ -10,9 +10,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
-/// The largest script file `path` may name — the engine's own string cap,
-/// so a file is never larger than a script the model could have inlined.
-const MAX_SCRIPT_BYTES: u64 = super::MAX_STRING_SIZE as u64;
+/// The largest script file `path` may name.
+const MAX_SCRIPT_BYTES: u64 = 256 * 1024;
 
 /// Where a run's source comes from.
 #[derive(Debug, PartialEq, Eq)]
@@ -22,7 +21,7 @@ pub(super) enum Source {
     Path(String),
 }
 
-/// A validated `rhai` call.
+/// A validated `script` call.
 #[derive(Debug)]
 pub(super) struct ScriptInput {
     pub source: Source,
@@ -31,11 +30,11 @@ pub(super) struct ScriptInput {
     pub background: bool,
 }
 
-const USAGE: &str = r#"pass {"script": "<rhai source>"} or {"path": "scripts/x.rhai"}, either with an optional "args": {"name": value, ...} map"#;
+const USAGE: &str = r#"pass {"script": "<rune source>"} or {"path": "scripts/x.rn"}, either with an optional "args": {"name": value, ...} map"#;
 
 /// Parse and validate `input`; `Err` is the whole decline text.
 pub(super) fn parse(input: &str) -> Result<ScriptInput, String> {
-    let decline = |why: &str| format!("rhai: invalid input — {why}; {USAGE}");
+    let decline = |why: &str| format!("script: invalid input — {why}; {USAGE}");
     let value: Value = serde_json::from_str(input).map_err(|e| decline(&e.to_string()))?;
     let Value::Object(mut obj) = value else {
         return Err(decline("the input must be a JSON object"));
@@ -50,8 +49,8 @@ pub(super) fn parse(input: &str) -> Result<ScriptInput, String> {
         (None, Some(path)) if path.trim().is_empty() => {
             return Err(decline("`path` must not be empty"));
         }
-        (None, Some(path)) if !crate::rhai_trust::is_script(Path::new(&path)) => {
-            return Err(decline("`path` must name a `.rhai` script file"));
+        (None, Some(path)) if !crate::script_trust::is_script(Path::new(&path)) => {
+            return Err(decline("`path` must name a `.rn` script file"));
         }
         (None, Some(path)) => Source::Path(path),
         (Some(_), Some(_)) => {
@@ -113,7 +112,7 @@ pub(super) async fn read_script(path: &str, abs: PathBuf) -> Result<ScriptFile, 
     let shown = format!("{path:?}");
     tokio::task::spawn_blocking(move || read_capped(&shown, &abs))
         .await
-        .unwrap_or_else(|e| Err(format!("rhai: reading the script failed: {e}")))
+        .unwrap_or_else(|e| Err(format!("script: reading the script failed: {e}")))
 }
 
 /// Canonicalize once and read from the canonical file, refusing when the
@@ -125,31 +124,31 @@ pub(super) async fn read_script(path: &str, abs: PathBuf) -> Result<ScriptFile, 
 /// `(dev, ino)` check alone only covers the final component). Elsewhere, or
 /// without `/proc`, that residual window remains: the canonical path and the
 /// inode are both checked, but an intermediate swap racing both is not seen.
-/// Only a `.rhai` target is read — a `x.rhai` symlink to `x.txt` is refused.
+/// Only a `.rn` target is read — a `x.rn` symlink to `x.txt` is refused.
 /// Opened non-blocking and without following a final symlink: a FIFO would
 /// otherwise block the open forever, and the `is_file` check rejects it.
 /// The cap is enforced on the bytes actually read, not the metadata length:
 /// a file can grow between the two, and `/proc`-style files report zero.
 fn read_capped(shown: &str, abs: &Path) -> Result<ScriptFile, String> {
-    let cannot = |e: std::io::Error| format!("rhai: cannot read {shown}: {e}");
+    let cannot = |e: std::io::Error| format!("script: cannot read {shown}: {e}");
     let canon = abs.canonicalize().map_err(cannot)?;
     let named = std::fs::metadata(&canon).map_err(cannot)?;
     let file = open_nonblocking(&canon).map_err(cannot)?;
     let opened = file.metadata().map_err(cannot)?;
     if !opened.is_file() {
-        return Err(format!("rhai: {shown} is not a file"));
+        return Err(format!("script: {shown} is not a file"));
     }
     if !same_file(&named, &opened) {
         return Err(format!(
-            "rhai: {shown} changed while it was being opened — refusing to run it"
+            "script: {shown} changed while it was being opened — refusing to run it"
         ));
     }
     let canon = opened_path(&file).unwrap_or(canon);
     // The resolved target is not echoed: for an out-of-root path this text
     // reaches the card before approval.
-    if !crate::rhai_trust::is_script(&canon) {
+    if !crate::script_trust::is_script(&canon) {
         return Err(format!(
-            "rhai: {shown} does not resolve to a `.rhai` script file"
+            "script: {shown} does not resolve to a `.rn` script file"
         ));
     }
     let mut bytes = Vec::new();
@@ -158,10 +157,11 @@ fn read_capped(shown: &str, abs: &Path) -> Result<ScriptFile, String> {
         .map_err(cannot)?;
     if bytes.len() as u64 > MAX_SCRIPT_BYTES {
         return Err(format!(
-            "rhai: {shown} is over the {MAX_SCRIPT_BYTES}-byte script cap"
+            "script: {shown} is over the {MAX_SCRIPT_BYTES}-byte script cap"
         ));
     }
-    let text = String::from_utf8(bytes).map_err(|_| format!("rhai: {shown} is not UTF-8 text"))?;
+    let text =
+        String::from_utf8(bytes).map_err(|_| format!("script: {shown} is not UTF-8 text"))?;
     Ok(ScriptFile { canon, text })
 }
 
@@ -215,8 +215,8 @@ mod tests {
         let p = parse(r#"{"script":"1","args":{"n":3}}"#).unwrap();
         assert_eq!(p.source, Source::Inline("1".into()));
         assert_eq!(p.args["n"], 3);
-        let p = parse(r#"{"path":"s/x.rhai","background":true,"timeout":9}"#).unwrap();
-        assert_eq!(p.source, Source::Path("s/x.rhai".into()));
+        let p = parse(r#"{"path":"s/x.rn","background":true,"timeout":9}"#).unwrap();
+        assert_eq!(p.source, Source::Path("s/x.rn".into()));
         assert!(p.args.is_empty() && p.background);
         assert_eq!(p.timeout, Some(9));
     }
@@ -231,17 +231,17 @@ mod tests {
         assert!(err(r#"{"script":"1","timeout":"5"}"#).contains("`timeout`"));
         assert!(err(r#"{"script":"1","background":"yes"}"#).contains("`background`"));
         assert!(err("[]").contains("JSON object"));
-        for not_script in ["notes.txt", "scripts/x", "x.rhai.txt", "dir.rhai/x"] {
+        for not_script in ["notes.txt", "scripts/x", "x.rn.txt", "dir.rn/x", "x.rhai"] {
             let input = serde_json::json!({ "path": not_script }).to_string();
-            assert!(err(&input).contains("`.rhai` script file"), "{not_script}");
+            assert!(err(&input).contains("`.rn` script file"), "{not_script}");
         }
-        assert!(parse(r#"{"path":"S/X.RHAI"}"#).is_ok(), "any case");
+        assert!(parse(r#"{"path":"S/X.RN"}"#).is_ok(), "any case");
         assert!(err("{").contains(USAGE));
     }
 
     #[test]
     fn unknown_keys_are_declined_with_the_usage() {
-        let e = err(r#"{"path":"x.rhai","arguments":{"n":1}}"#);
+        let e = err(r#"{"path":"x.rn","arguments":{"n":1}}"#);
         assert!(
             e.contains("unknown key `arguments`") && e.contains(USAGE),
             "{e}"
@@ -255,10 +255,10 @@ mod tests {
         assert!(read_capped("d", dir.path())
             .unwrap_err()
             .contains("not a file"));
-        let big = dir.path().join("big.rhai");
+        let big = dir.path().join("big.rn");
         std::fs::write(&big, "x".repeat(MAX_SCRIPT_BYTES as usize + 1)).unwrap();
         assert!(read_capped("big", &big).unwrap_err().contains("cap"));
-        let exact = dir.path().join("exact.rhai");
+        let exact = dir.path().join("exact.rn");
         std::fs::write(&exact, "x".repeat(MAX_SCRIPT_BYTES as usize)).unwrap();
         let read = read_capped("exact", &exact).unwrap();
         assert_eq!(read.canon, exact.canonicalize().unwrap());
@@ -266,11 +266,11 @@ mod tests {
         std::fs::write(&txt, "1").unwrap();
         assert!(read_capped("txt", &txt)
             .unwrap_err()
-            .contains("does not resolve to a `.rhai`"));
-        let upper = dir.path().join("UP.RHAI");
+            .contains("does not resolve to a `.rn`"));
+        let upper = dir.path().join("UP.RN");
         std::fs::write(&upper, "1").unwrap();
         assert_eq!(read_capped("up", &upper).unwrap().text, "1");
-        let bin = dir.path().join("bin.rhai");
+        let bin = dir.path().join("bin.rn");
         std::fs::write(&bin, [0xff, 0xfe]).unwrap();
         assert!(read_capped("bin", &bin).unwrap_err().contains("UTF-8"));
         assert!(read_capped("nope", &dir.path().join("nope"))
@@ -281,9 +281,9 @@ mod tests {
     #[tokio::test]
     async fn read_script_reads_off_the_runtime_and_quotes_the_path() {
         let dir = tempfile::tempdir().unwrap();
-        let ok = dir.path().join("ok.rhai");
+        let ok = dir.path().join("ok.rn");
         std::fs::write(&ok, "40 + 2").unwrap();
-        assert_eq!(read_script("ok.rhai", ok).await.unwrap().text, "40 + 2");
+        assert_eq!(read_script("ok.rn", ok).await.unwrap().text, "40 + 2");
         let e = read_script("a\nb", dir.path().join("missing"))
             .await
             .unwrap_err();
@@ -295,7 +295,7 @@ mod tests {
     #[test]
     fn read_capped_refuses_a_fifo_without_blocking() {
         let dir = tempfile::tempdir().unwrap();
-        let fifo = dir.path().join("pipe.rhai");
+        let fifo = dir.path().join("pipe.rn");
         let c = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
         assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0, "mkfifo");
         assert!(read_capped("pipe", &fifo)
@@ -308,24 +308,24 @@ mod tests {
     #[test]
     fn read_capped_reports_the_canonical_target_of_a_symlink() {
         let dir = tempfile::tempdir().unwrap();
-        let real = dir.path().join("real.rhai");
+        let real = dir.path().join("real.rn");
         std::fs::write(&real, "1").unwrap();
-        std::os::unix::fs::symlink(&real, dir.path().join("link.rhai")).unwrap();
-        let read = read_capped("link", &dir.path().join("link.rhai")).unwrap();
+        std::os::unix::fs::symlink(&real, dir.path().join("link.rn")).unwrap();
+        let read = read_capped("link", &dir.path().join("link.rn")).unwrap();
         assert_eq!(read.canon, real.canonicalize().unwrap());
         assert_eq!(read.text, "1");
     }
 
-    /// Trust needs a script: a `.rhai` name pointing at a `.txt` is refused,
+    /// Trust needs a script: a `.rn` name pointing at a `.txt` is refused,
     /// judged on the target, not the name the model passed.
     #[cfg(unix)]
     #[test]
-    fn read_capped_refuses_a_rhai_symlink_to_a_non_script() {
+    fn read_capped_refuses_an_rn_symlink_to_a_non_script() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("a.txt"), "1").unwrap();
-        std::os::unix::fs::symlink(dir.path().join("a.txt"), dir.path().join("a.rhai")).unwrap();
-        let e = read_capped("a", &dir.path().join("a.rhai")).unwrap_err();
-        assert!(e.contains("does not resolve to a `.rhai`"), "{e}");
+        std::os::unix::fs::symlink(dir.path().join("a.txt"), dir.path().join("a.rn")).unwrap();
+        let e = read_capped("a", &dir.path().join("a.rn")).unwrap_err();
+        assert!(e.contains("does not resolve to a `.rn`"), "{e}");
         assert!(!e.contains("a.txt"), "target not disclosed: {e}");
     }
 
@@ -334,7 +334,7 @@ mod tests {
     #[test]
     fn opened_path_is_the_descriptor_s_own_path() {
         let dir = tempfile::tempdir().unwrap();
-        let real = dir.path().join("real.rhai");
+        let real = dir.path().join("real.rn");
         std::fs::write(&real, "1").unwrap();
         let file = std::fs::File::open(&real).unwrap();
         assert_eq!(opened_path(&file), Some(real.canonicalize().unwrap()));

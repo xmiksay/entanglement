@@ -15,7 +15,7 @@ library change is that a resolver's `Deny` carries its reason (`Grade`).
 | point | fires | can block? | payload |
 | --- | --- | --- | --- |
 | `pre_tool_use` | while a call is graded: `HookResolver` wraps `skutter`'s `ModeResolver`, so it runs wherever the executor asks the resolver — every graded model call (the `agent`/`agent_send` gate and `propose_plan` included), a script's launch and each nested binding call, a redirect hop's in-call grade | **yes** — a non-zero exit grades the call `Deny` carrying the hook's reason: the tool neither prompts nor runs and the model gets `tool X blocked by pre_tool_use hook: <output>` (as in 0.7), not the mode-deny text; the reason is also logged (`warn`) | `{event, session, tool, input}` |
-| `post_tool_use` | after a tool call ran. `skutter`'s own tools run it inside the call, before their result returns (#968, `hooks::wrap_host_tools`), a script's calls to them included; any other registered tool (an MCP server's) fires it on the `ToolOutput` of a call the runtime ran (`ToolExec`, matched by `(session, request_id)`, with a measured `duration_ms` — ADR-0176's "it ran" mark; `update_tasks`'s ack is the one unmeasured run). A refused call fires nothing, nor does a call declined at the door by argument validation. The executor's own routes fire nothing, as in 0.7: `agent`, `agent_send`, `poll`, `ask_user`, `propose_plan`, `request_mode`, the `rhai` launch and the discovery tools but `load_skill` | no — observe-only (exit code logged, never fed to the model); it cannot rewrite the result | `{event, session, tool, input, output, is_error, exit_code}` — `tool` the graded name (`read_raw` → `read` inside the root, as for `pre_tool_use`); `input` as the executor ran it: a `/cd` session's relative path arguments joined onto its workdir before the tool runs (`path_grading::rewrite`, as `pre_tool_use` grades it), since the hook runs from the project root; `is_error` (#636, ADR-0176) is the same structured classification that rides `OutEvent::ToolOutput`; `exit_code` (#681, ADR-0186) is the observed process exit status for `bash` (JSON `null` for every other tool and for a killed process) |
+| `post_tool_use` | after a tool call ran. `skutter`'s own tools run it inside the call, before their result returns (#968, `hooks::wrap_host_tools`), a script's calls to them included; any other registered tool (an MCP server's) fires it on the `ToolOutput` of a call the runtime ran (`ToolExec`, matched by `(session, request_id)`, with a measured `duration_ms` — ADR-0176's "it ran" mark; `update_tasks`'s ack is the one unmeasured run). A refused call fires nothing, nor does a call declined at the door by argument validation. The executor's own routes fire nothing, as in 0.7: `agent`, `agent_send`, `poll`, `ask_user`, `propose_plan`, `request_mode`, the `script` launch and the discovery tools but `load_skill` | no — observe-only (exit code logged, never fed to the model); it cannot rewrite the result | `{event, session, tool, input, output, is_error, exit_code}` — `tool` the graded name (`read_raw` → `read` inside the root, as for `pre_tool_use`); `input` as the executor ran it: a `/cd` session's relative path arguments joined onto its workdir before the tool runs (`path_grading::rewrite`, as `pre_tool_use` grades it), since the hook runs from the project root; `is_error` (#636, ADR-0176) is the same structured classification that rides `OutEvent::ToolOutput`; `exit_code` (#681, ADR-0186) is the observed process exit status for `bash` (JSON `null` for every other tool and for a killed process) |
 | `user_prompt_submit` | on an inbound `InMsg::Prompt` (run when the first event it causes arrives) | no — observational | `{event, session, prompt}` |
 | `session_start` | on `OutEvent::SessionStarted` — every session, root or child, incl. a compaction successor and each session a resume re-announces | no | `{event, session, source, parent, predecessor, agent, model, root}` — `source` is `resume` when an `InMsg::Resume`'s records name the id, else `compact` when it has a `predecessor`, else `fresh` |
 | `session_end` | on `OutEvent::SessionEnded` / `SessionHibernated` | no | `{event, session, reason, parent, agent}` — `reason`: `hibernated`, `compacted` (the source after its `Compacted`), else `closed` |
@@ -64,7 +64,7 @@ pluggable decision every call passes.
   call's **grade identity**, not the raw call: `read_raw`/`glob_json`/
   `grep_json` arrive as `read`/`glob`/`grep` (an out-of-root `read_raw`,
   which only fails, as itself), a `Tool::call_grading` override
-  as its target, a rhai launch with its root-rewritten graded input — so a
+  as its target, a `script` launch with its root-rewritten graded input — so a
   `tools:` filter (and `ENTANGLEMENT_TOOL_NAME`) must name the graded tool.
 - **`post_tool_use` runs inside `skutter`'s own tools (#968).** Each host
   tool runs its hooks before its result returns, so a formatter
@@ -114,7 +114,7 @@ resolver: Arc<dyn PermissionResolver>, sink).grants(Arc<dyn GrantStore>)`
 (#935; traits in `entanglement-runtime::policy`) drives two trait objects, so a multi-tenant
 embedder that stores rules per user in its own DB swaps both without forking the
 ~350-line executor — keeping the shared interception ladder, spawn bounds,
-rhai, and plan/tasks tools.
+`script`, and plan/tasks tools.
 
 - **`PermissionResolver::resolve(ctx, tool, input) → Grade`** decides one
   session's `Allow|Ask|Deny` grade (async — a real embedder hits a DB, and the
@@ -124,7 +124,7 @@ rhai, and plan/tasks tools.
   the call's per-call `capabilities` (ADR-0249 `Tool::call_grading`; `None`
   means the registered tool's own). A `Grade::Deny(Some(reason))`
   reaches the model verbatim as the call's result — from the dispatch gate,
-  the `rhai` launch and `propose_plan`; a redirect hop's refusal quotes it —
+  the `script` launch and `propose_plan`; a redirect hop's refusal quotes it —
   in place of the `denied by mode … use /mode to switch` text a `Deny(None)`
   gets (#964);
   across the ancestor chain the first deny, leaf first, gives the reason.
@@ -138,7 +138,7 @@ rhai, and plan/tasks tools.
   card }))` — a resolver that asks for its own reason, as `skutter`'s
   escape-root check does for a path outside the root (#968) — puts `text`
   and the `CardReason` on the approval card (a plain `Ask(None)` card says
-  the mode graded it `Ask`); a reasoned `rhai` launch is refused when its
+  the mode graded it `Ask`); a reasoned `script` launch is refused when its
   card times out, where a plain one runs Ask per command. Across the chain
   a reasoned `Ask` replaces a plain one, so the card says why. The executor
   wraps every resolver, default or custom, in the agent narrowing (#936,
@@ -159,7 +159,7 @@ rhai, and plan/tasks tools.
   clamps the result to the config ceiling internally, so `resolve_effective`'s
   outer chain-fold needs no separate `clamp_to_base` call. The grant default
   is `InMemoryGrantStore`; `skutter` passes its file-backed
-  `state::FileGrantStore` (#966). Every `rhai`
+  `state::FileGrantStore` (#966). Every `script`
   binding call grades through this *same* resolver + ancestor chain — it runs
   the executor's own dispatch seam (ADR-0227).
 
@@ -189,7 +189,7 @@ owned snapshot before spawning its detached task — `std::sync::RwLock`, not
 same `SharedRegistry` handle it hands the executor, reproducing
 `cfg.tool_specs`' composition: registry tools plus the executor's own route
 specs that aren't `ToolRegistry` entries (`discover::runtime_owned_specs(&registry)` —
-`update_tasks`/`ask_user`/`poll`/`rhai` (listing the registry's script
+`update_tasks`/`ask_user`/`poll`/`script` (listing the registry's script
 bindings, #933)/discovery/`mcp`/… — and
 `subagent::agent_specs`), sorted by name and deduped.
 The resolver keeps the registry tools that set **`Tool::advertised`** (plus
@@ -206,4 +206,4 @@ off the static `tool_specs` fallback, stayed green.
 
 ---
 
-Previous: [§8 — Script surface](script-surface.md) · Next: [§10 — MCP client: transports, OAuth, scopes & proxy](mcp.md)
+Previous: [§8 — Script launch, trust & background runs](script-launch.md) · Next: [§10 — MCP client: transports, OAuth, scopes & proxy](mcp.md)

@@ -1,4 +1,4 @@
-//! Hidden credentials the rhai `http()` binding injects at send time
+//! Hidden credentials the script `http` module injects at send time
 //! (ADR-0227): a map of host → headers/cookies whose values may reference
 //! `${VAR}`; the script and the model never see the resolved values. Plain
 //! data the embedder hands the executor — `skutter` reads it from the user

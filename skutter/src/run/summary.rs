@@ -102,7 +102,7 @@ fn orchestration_arg(tool: &str, value: &Value) -> Option<String> {
         "update_tasks" => Some("snapshot".to_string()),
         "load_skill" => text(value, "skill_name").map(String::from),
         "mcp_tools" => text(value, "name").map(String::from),
-        "rhai" => text(value, "script")?
+        "script" => text(value, "script")?
             .lines()
             .map(str::trim)
             .find(|line| !line.is_empty())
@@ -173,7 +173,7 @@ pub(crate) fn call_line(tools: &ToolRegistry, tool: &str, input: &str) -> String
     format!("{name}  {first}{more}")
 }
 
-/// One compact line for a `rhai` script's nested call (ADR-0233), shared by
+/// One compact line for a script's nested call (ADR-0233), shared by
 /// the `run` text head and the TUI: `#3 read  src/main.rs  12ms`. `args` is
 /// already the runtime's bounded, credential-free summary.
 pub(crate) fn nested_call_line(index: u64, tool: &str, args: &str, duration_ms: u64) -> String {
@@ -364,7 +364,7 @@ mod tests {
         );
         assert_eq!(arg("list_mcp", "{}").as_deref(), None);
         assert_eq!(
-            arg("rhai", r#"{"script":"\n let x = 1;\nx"}"#).as_deref(),
+            arg("script", r#"{"script":"\n let x = 1;\nx"}"#).as_deref(),
             Some("let x = 1;")
         );
         assert_eq!(

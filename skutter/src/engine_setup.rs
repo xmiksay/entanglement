@@ -45,7 +45,7 @@ pub(crate) struct Setup {
 ///
 /// The root-contained host quintet (`read`/`glob`/`grep`/`edit`/`write`),
 /// `load_skill`, and `bash` are always registered, rooted at the current
-/// working directory (`glob`/`grep` registered but only reachable as rhai
+/// working directory (`glob`/`grep` registered but only reachable as script
 /// bindings, ADR-0226), so the permission modes gate something real out of
 /// the box (ADR-0195 retired the old `ENTANGLEMENT_ENABLE_BASH` opt-in —
 /// registration is not where `bash`'s security story lives; the permission
@@ -109,7 +109,7 @@ pub(crate) async fn build_setup(
     // shape `jobs` above uses.
     let retained = retained_output::RetainedOutputRegistry::new();
     // The one `ScriptRegistry` for this process's whole lifetime (#637,
-    // ADR-0185): the executor's `rhai` arm writes a `background: true`
+    // ADR-0185): the executor's `script` arm writes a `background: true`
     // script's handle/output there, `poll`'s `x-` path reads it back.
     let scripts = script_ops::ScriptRegistry::new();
     // Undo/rewind (ADR-0212): the file tools back up what they replace;

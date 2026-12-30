@@ -1,14 +1,10 @@
 use super::*;
 
-fn stop_flag() -> Arc<AtomicBool> {
-    Arc::new(AtomicBool::new(false))
+fn stop_flag() -> StopSignal {
+    StopSignal::new()
 }
 
-fn register(
-    reg: &ScriptRegistry,
-    owner: &SessionId,
-    stop: Arc<AtomicBool>,
-) -> (String, Arc<ScriptOp>) {
+fn register(reg: &ScriptRegistry, owner: &SessionId, stop: StopSignal) -> (String, Arc<ScriptOp>) {
     reg.register(
         "let x = 1".to_string(),
         Some(owner.clone()),
@@ -76,8 +72,8 @@ async fn wrong_owner_reads_as_unknown() {
     assert!(reg.poll("x-nonexistent", &owner, false, 1).await.is_none());
 }
 
-/// `kill: true` trips the cooperative stop flag and returns immediately —
-/// the script itself terminates later, at its next engine operation.
+/// `kill: true` trips the stop signal and returns immediately —
+/// the script itself terminates later, when its driver sees the signal.
 #[tokio::test]
 async fn kill_trips_the_stop_flag_and_returns_buffered_output() {
     let reg = ScriptRegistry::new();
@@ -87,12 +83,12 @@ async fn kill_trips_the_stop_flag_and_returns_buffered_output() {
     op.append_output("partial\n");
 
     let p = reg.poll(&id, &session, true, 60).await.unwrap();
-    assert!(stop.load(Ordering::SeqCst));
-    assert!(p.running, "kill returns before the engine notices the flag");
+    assert!(stop.is_tripped());
+    assert!(p.running, "kill returns before the driver sees the signal");
     assert!(String::from_utf8_lossy(&p.output).contains("partial"));
 
-    // The engine notices the flag: `finish` derives the `stopped` cause.
-    op.finish("rhai error: script stopped", true);
+    // The driver sees the signal: `finish` derives the `stopped` cause.
+    op.finish("script error: script stopped", true);
     let p2 = reg.poll(&id, &session, false, 1).await.unwrap();
     assert!(!p2.running);
     assert!(p2.is_error);
@@ -109,8 +105,8 @@ async fn timed_out_takes_precedence_over_stopped() {
     let (id, op) = register(&reg, &session, stop.clone());
 
     op.mark_timed_out();
-    stop.store(true, Ordering::SeqCst);
-    op.finish("rhai error: script exceeded the 120s time limit", true);
+    stop.trip();
+    op.finish("script error: script exceeded the 120s time limit", true);
 
     let p = reg.poll(&id, &session, false, 1).await.unwrap();
     assert!(p.timed_out);

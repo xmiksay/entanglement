@@ -31,7 +31,7 @@ pub const MODE_SUMMARIES: [(&str, &str); 4] = [
         "build",
         "implement changes: read/write/exec allowed; plan authorship and a \
          short destructive-command list (rm -rf /, force-push, hard reset, \
-         ...) denied; a rhai script launch and everything else prompts.",
+         ...) denied; a script launch and everything else prompts.",
     ),
     (
         "auto",

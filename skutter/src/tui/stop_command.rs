@@ -39,7 +39,7 @@ mod tests {
             session: session.clone(),
             seq: 1,
             request_id: "bg".into(),
-            tool: "edit (rhai)".into(),
+            tool: "edit (script)".into(),
             input: "{}".into(),
             reason: None,
             scopes: Vec::new(),

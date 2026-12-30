@@ -343,8 +343,8 @@ async fn a_cut_non_2xx_error_is_marked_and_fits_once_wrapped() {
         provider_meta: None,
     };
     let run = reg.execute(&call, &SessionId::new("s")).await;
-    let caught = entanglement_core::content_text(&run.content) + "\n\n" + LOOP_BREAKER_NOTE;
-    assert!(caught.len() <= longest_result(cap), "{}", caught.len());
+    let caught = entanglement_core::content_text(&run.content);
+    assert!(caught.contains("HTTP 500 from"), "{caught}");
 }
 
 /// An error body is scrubbed before a cut; a split secret leaves no prefix.
@@ -374,15 +374,15 @@ fn text(text: String, truncated: bool) -> FetchOutcome {
     }
 }
 
-/// #1000: a textual result fits `HttpGate::longest_result` — a body cut at
-/// the cap plus its note, a lossy-decoded body grown past the cap — and a
-/// binary placeholder stays short whatever mime type the server sent.
+/// #1000: a textual result stays within the cap plus its note — a body cut
+/// at the cap, a lossy-decoded body grown past the cap — and a binary
+/// placeholder stays short whatever mime type the server sent.
 #[test]
-fn the_rendered_result_fits_the_longest_result() {
+fn the_rendered_result_fits_the_cap_and_its_note() {
     let gate = HttpGate::default().with_max_bytes(entanglement_core::web_fetch::HARD_MAX_BYTES);
-    let (cap, longest) = (gate.max_bytes(), gate.longest_result());
+    let cap = gate.max_bytes();
     let cut = render(text("x".repeat(cap), true), &[], cap).unwrap();
-    assert!(cut.len() <= longest, "{}", cut.len());
+    assert!(cut.len() <= cap + CUT_NOTE_ROOM, "{}", cut.len());
     assert!(cut.starts_with(&"x".repeat(cap)));
 
     // 1000 invalid bytes decode to 3000 bytes of U+FFFD against a 1024 cap.

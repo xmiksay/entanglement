@@ -14,10 +14,10 @@ use crate::layers::{Strictness, UserLayer};
 /// Embedded stock skills, parsed through the same loader as user/project files.
 /// `(filename, contents)` — the filename only feeds parse-error messages; the
 /// skill's identity is its frontmatter `name`.
-pub(super) const BUILT_INS: &[(&str, &str)] = &[("rhai.md", include_str!("rhai.md"))];
+pub(super) const BUILT_INS: &[(&str, &str)] = &[("script.md", include_str!("script.md"))];
 
 /// A discovered `SKILL.md` *before* parsing: which layer it came from (#186), a
-/// display label for its origin (`built-in (rhai.md)` or the file path), the
+/// display label for its origin (`built-in (script.md)` or the file path), the
 /// pre-resolved `root_dir`, and the raw file content.
 pub(super) struct RawSkill {
     pub(super) layer: SkillLayer,
@@ -49,7 +49,7 @@ pub(super) fn discover(root: &Path, user: &UserLayer) -> Result<Vec<RawSkill>> {
 }
 
 /// Every user and project skill layer dir [`discover`] reads, existing or
-/// not — what the write floor protects (ADR-0228): a `SKILL.md`/`lib.rhai`
+/// not — what the write floor protects (ADR-0228): a `SKILL.md`/`lib.rn`
 /// written under one is a skill every later session loads.
 pub fn skill_dirs(root: &Path, user: &UserLayer) -> Vec<PathBuf> {
     let record = |_: SkillLayer, dir: &Path, _: Strictness, acc: &mut Vec<PathBuf>| {

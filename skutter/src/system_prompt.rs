@@ -17,7 +17,7 @@
 //!    model never has to guess them.
 //! 5. **tool conventions** — one line naming the call conventions (ADR-0226):
 //!    native calls for the advertised tools, `mcp(server, tool, args)` for
-//!    MCP, `rhai` for everything else. The skill roster that used to sit here
+//!    MCP, `script` for everything else. The skill roster that used to sit here
 //!    moved to the `list_skills` tool.
 //! 6. **preloaded skill bodies** — full bodies of the skills an agent names in its
 //!    `skills:` frontmatter (#117), resolved through the same substitution
@@ -101,7 +101,7 @@ impl EnvBlock {
 /// cached system block never varies by session.
 pub const TOOL_CONVENTIONS: &str = "Tool conventions: call the advertised tools directly; reach \
      every MCP tool by calling the `mcp` tool with {server, tool, args} — list_mcp and mcp_tools \
-     show what exists; use rhai for anything else.";
+     show what exists; use script for anything else.";
 
 /// Shared inputs for [`assemble`], loaded once at startup. Each part is optional;
 /// the [`Default`] value is an identity composition (`assemble` returns just the

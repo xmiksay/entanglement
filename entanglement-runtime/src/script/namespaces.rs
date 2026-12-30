@@ -1,6 +1,8 @@
-//! The per-run generated namespaces (ADR-0227): `mcp::<server>::<tool>(#{…})`
-//! for every MCP tool the session can see, and `skill::<skill>::<fn>(…)` for
-//! every skill's compiled `lib.rhai`. Generated from the session's MCP scope
+//! The per-run generated namespaces (ADR-0227, async since #1019):
+//! `mcp::<server>::<tool>(#{…}).await` for every MCP tool the session can
+//! see, host `<ns>::<fn>(#{…}).await` namespaces, and the `skill::<skill>`
+//! modules every skill's `lib.rn` becomes ([`skill_source`]). Generated from
+//! the session's MCP scope
 //! at launch — a server's tools are there once it is connected (the launch
 //! connects the servers the script names, [`super::mcp_launch`]; `mcp_tools`
 //! or an `mcp(...)` call connects one too); each MCP call is graded under its
@@ -10,16 +12,17 @@
 //! is never listed under a name that reaches another tool.
 
 use std::collections::BTreeMap;
+use std::future::Future;
 
-use rhai::{Dynamic, Engine, EvalAltResult, Module};
-use tokio::sync::mpsc::UnboundedSender;
+use rune::runtime::Value;
+use rune::{ContextError, Module};
 
-use crate::rhai_ident::{plan_mcp, plan_skills, rhai_ident, RhaiName};
+use crate::script_ident::{plan_mcp, plan_skills, script_ident, ScriptName};
 use crate::skills::SkillRegistry;
 use crate::tool_runner::Dispatcher;
 
-use super::bindings::runtime_err;
-use super::BindingCall;
+use super::bridge::Bridge;
+use super::value::to_json;
 
 /// One MCP tool a script may call.
 #[derive(Clone)]
@@ -42,7 +45,25 @@ pub(super) struct McpView {
 impl McpView {
     /// Whether a connected server's tools sit under `mcp::<seg>`.
     pub(super) fn connected_segment(&self, seg: &str) -> bool {
-        self.entries.iter().any(|e| rhai_ident(&e.server) == seg)
+        self.entries.iter().any(|e| script_ident(&e.server) == seg)
+    }
+
+    /// `servers` with these `(server, tool)` entries.
+    #[cfg(test)]
+    pub(super) fn for_test_tools(servers: &[&str], tools: &[(&str, &str)]) -> Self {
+        let mut servers: Vec<String> = servers.iter().map(|s| s.to_string()).collect();
+        servers.dedup();
+        McpView {
+            servers,
+            entries: tools
+                .iter()
+                .map(|(s, t)| McpEntry {
+                    server: s.to_string(),
+                    tool: t.to_string(),
+                    registered: entanglement_core::mcp_tool_name(s, t),
+                })
+                .collect(),
+        }
     }
 
     /// `servers`, of which `connected` hold one tool `t` each.
@@ -103,14 +124,14 @@ pub(super) struct HostEntry {
     pub tool: String,
 }
 
-/// Register the `mcp::…`, `skill::…` and host `<ns>::…` modules on `engine`.
-pub(super) fn register(
-    engine: &mut Engine,
-    tx: UnboundedSender<BindingCall>,
+/// The `mcp::<server>` and host `<ns>` modules of one run. Each function
+/// takes one argument map — Rune has no overloading, so an argument-less
+/// tool is called with `#{}`.
+pub(super) fn modules(
+    bridge: &Bridge,
     mcp: &McpView,
-    skills: &SkillRegistry,
     host_entries: &[HostEntry],
-) {
+) -> Result<Vec<Module>, ContextError> {
     let pairs: Vec<(String, String)> = mcp
         .entries
         .iter()
@@ -121,164 +142,129 @@ pub(super) fn register(
     let mut modules: BTreeMap<String, Module> = BTreeMap::new();
     for entry in &mcp.entries {
         let path = match &plan[&(entry.server.clone(), entry.tool.clone())] {
-            RhaiName::Path(path) => path.clone(),
-            RhaiName::Collides(other) => {
-                tracing::warn!(tool = %entry.registered, "no rhai name: collides with {other}");
+            ScriptName::Path(path) => path.clone(),
+            ScriptName::Collides(other) => {
+                tracing::warn!(tool = %entry.registered, "no script name: collides with {other}");
                 continue;
             }
         };
-        let Some((module_path, tool_id)) = path.rsplit_once("::") else {
+        let Some((server_path, tool_id)) = path.rsplit_once("::") else {
             continue;
         };
-        let module = modules.entry(module_path.to_string()).or_default();
-        let (t, name, at) = (tx.clone(), entry.registered.clone(), path.clone());
-        module.set_native_fn(tool_id, move |args: rhai::Map| {
-            call_mcp(&t, &name, &at, args)
-        });
-        let (t, name, at) = (tx.clone(), entry.registered.clone(), path.clone());
-        module.set_native_fn(tool_id, move || call_mcp(&t, &name, &at, rhai::Map::new()));
-    }
-    for (module_path, module) in modules {
-        engine.register_static_module(module_path, module.into());
-    }
-    let with_lib: Vec<String> = skills
-        .iter()
-        .filter(|s| s.lib.is_some())
-        .map(|s| s.name.clone())
-        .collect();
-    let plan = plan_skills(&with_lib);
-    for skill in skills.iter() {
-        let Some(lib) = &skill.lib else { continue };
-        match &plan[&skill.name] {
-            RhaiName::Path(ns) => {
-                engine.register_static_module(ns.clone(), lib.module.clone());
-            }
-            RhaiName::Collides(other) => {
-                tracing::warn!(skill = %skill.name, "no rhai namespace: collides with {other}")
+        let Some(server_id) = server_path.strip_prefix("mcp::") else {
+            continue;
+        };
+        let (server_id, tool_id) = (server_id.to_string(), tool_id.to_string());
+        let module = match modules.entry(server_id.clone()) {
+            std::collections::btree_map::Entry::Occupied(m) => m.into_mut(),
+            std::collections::btree_map::Entry::Vacant(v) => {
+                v.insert(Module::with_crate_item("mcp", [server_id.as_str()])?)
             }
         };
+        let (b, name) = (bridge.clone(), entry.registered.clone());
+        module
+            .function(tool_id.as_str(), move |args: Value| {
+                call(&b, &name, path.clone(), args, |args| args)
+            })
+            .build()?;
     }
     // Host namespaces (ADR-0249): `<ns>::<fn>(#{...})` dispatches to the
     // backing tool with `{"tool": "<fn>", "args": {...}}`.
     let mut host_modules: BTreeMap<String, Module> = BTreeMap::new();
     for entry in host_entries {
-        let ns_id = rhai_ident(&entry.ns);
-        let fn_id = rhai_ident(&entry.fn_name);
-        let module = host_modules.entry(ns_id.clone()).or_default();
-        let (t, tool, fn_name, path) = (
-            tx.clone(),
-            entry.tool.clone(),
-            entry.fn_name.clone(),
-            format!("{ns_id}::{fn_id}"),
-        );
-        module.set_native_fn(&fn_id, move |args: rhai::Map| {
-            call_host(&t, &tool, &fn_name, &path, args)
-        });
-        let (t, tool, fn_name, path) = (
-            tx.clone(),
-            entry.tool.clone(),
-            entry.fn_name.clone(),
-            format!("{ns_id}::{fn_id}"),
-        );
-        module.set_native_fn(&fn_id, move || {
-            call_host(&t, &tool, &fn_name, &path, rhai::Map::new())
-        });
+        let ns_id = script_ident(&entry.ns);
+        if super::context::LIBRARY_MODULES.contains(&ns_id.as_str()) {
+            tracing::warn!(ns = %entry.ns, "host namespace skipped: a library module's name");
+            continue;
+        }
+        let fn_id = script_ident(&entry.fn_name);
+        let module = match host_modules.entry(ns_id.clone()) {
+            std::collections::btree_map::Entry::Occupied(m) => m.into_mut(),
+            std::collections::btree_map::Entry::Vacant(v) => v.insert(Module::with_crate(&ns_id)?),
+        };
+        let (b, tool, fn_name) = (bridge.clone(), entry.tool.clone(), entry.fn_name.clone());
+        let path = format!("{ns_id}::{fn_id}");
+        module
+            .function(fn_id.as_str(), move |args: Value| {
+                let fn_name = fn_name.clone();
+                call(
+                    &b,
+                    &tool,
+                    path.clone(),
+                    args,
+                    move |args| serde_json::json!({ "tool": fn_name, "args": args }),
+                )
+            })
+            .build()?;
     }
-    for (ns_path, module) in host_modules {
-        engine.register_static_module(ns_path, module.into());
-    }
+    Ok(modules
+        .into_values()
+        .chain(host_modules.into_values())
+        .collect())
 }
 
-/// One MCP call: the argument map as the tool's JSON input; the text result.
-fn call_mcp(
-    tx: &UnboundedSender<BindingCall>,
+/// One namespace call: the argument map, shaped by `wrap`, as the tool's
+/// JSON input; resolves to the tool's text.
+fn call(
+    bridge: &Bridge,
     tool: &str,
-    path: &str,
-    args: rhai::Map,
-) -> Result<String, Box<EvalAltResult>> {
-    let input: serde_json::Value =
-        rhai::serde::from_dynamic(&Dynamic::from_map(args)).map_err(|e| {
-            runtime_err(&format!(
-                "{tool}: arguments are not JSON-representable: {e}"
-            ))
-        })?;
-    super::send_binding(tx, tool, Some(path), input)
+    path: String,
+    args: Value,
+    wrap: impl FnOnce(serde_json::Value) -> serde_json::Value,
+) -> impl Future<Output = Result<String, String>> {
+    let input = match to_json(&args) {
+        Ok(serde_json::Value::Object(map)) => Ok(wrap(serde_json::Value::Object(map))),
+        Ok(serde_json::Value::Null) => Ok(wrap(serde_json::json!({}))),
+        Ok(_) => Err(format!(
+            "{path}: pass the arguments as a map, #{{name: value}}"
+        )),
+        Err(e) => Err(format!("{path}: arguments are {e}")),
+    };
+    let (bridge, tool) = (bridge.clone(), tool.to_string());
+    async move { bridge.call(&tool, Some(path), input?).await }
 }
 
-/// One host namespace call: wraps the args into `{"tool": "<fn>", "args": {...}}`
-/// and dispatches to the backing tool.
-fn call_host(
-    tx: &UnboundedSender<BindingCall>,
-    tool: &str,
-    fn_name: &str,
-    path: &str,
-    args: rhai::Map,
-) -> Result<String, Box<EvalAltResult>> {
-    let args_value: serde_json::Value = rhai::serde::from_dynamic(&Dynamic::from_map(args))
-        .map_err(|e| {
-            runtime_err(&format!(
-                "{path}: arguments are not JSON-representable: {e}"
-            ))
-        })?;
-    let input = serde_json::json!({
-        "tool": fn_name,
-        "args": args_value,
-    });
-    super::send_binding(tx, tool, Some(path), input)
+/// Every skill lib as one `skill` module source, appended to the run's
+/// script (#1019): `mod skill { pub mod <ns> { … } }`. Items are hoisted,
+/// so the script's own lines keep their numbers. A lib that calls another
+/// skill gets `use crate::skill;` — inside `skill::<ns>` a bare
+/// `skill::other::f()` would otherwise resolve relative to the lib.
+pub(super) fn skill_source(skills: &SkillRegistry) -> String {
+    let with_lib: Vec<String> = skills
+        .iter()
+        .filter(|s| s.lib.is_some())
+        .map(|s| s.name.clone())
+        .collect();
+    if with_lib.is_empty() {
+        return String::new();
+    }
+    let plan = plan_skills(&with_lib);
+    let mut out = String::from("\nmod skill {\n");
+    for skill in skills.iter() {
+        let Some(lib) = &skill.lib else { continue };
+        match &plan[&skill.name] {
+            ScriptName::Path(ns) => {
+                let id = ns.trim_start_matches("skill::");
+                let uses = if lib.source.contains("skill::") {
+                    "use crate::skill;\n"
+                } else {
+                    ""
+                };
+                out.push_str(&format!("pub mod {id} {{\n{uses}{}\n}}\n", lib.source));
+            }
+            ScriptName::Collides(other) => {
+                tracing::warn!(skill = %skill.name, "no script namespace: collides with {other}")
+            }
+        };
+    }
+    out.push_str("}\n");
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::skills::{lib_rhai, SkillMeta};
-
-    fn entry(server: &str, tool: &str) -> McpEntry {
-        McpEntry {
-            server: server.into(),
-            tool: tool.into(),
-            registered: entanglement_core::mcp_tool_name(server, tool),
-        }
-    }
-
-    fn skill_with_lib(name: &str, source: &str) -> SkillMeta {
-        SkillMeta {
-            name: name.into(),
-            description: "d".into(),
-            root_dir: None,
-            body: String::new(),
-            lib: Some(lib_rhai::compile(name, source).unwrap()),
-        }
-    }
-
-    /// Run `script` against the generated namespaces, answering each bridge
-    /// call with its tool name + input (+ ` @<rhai path>` for a namespace
-    /// call) so the script can return them.
-    fn eval(mcp: &[McpEntry], skills: &SkillRegistry, script: &str) -> Result<String, String> {
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<BindingCall>();
-        let mut engine = Engine::new_raw();
-        let mut servers: Vec<String> = mcp.iter().map(|e| e.server.clone()).collect();
-        servers.dedup();
-        let view = McpView {
-            servers,
-            entries: mcp.to_vec(),
-        };
-        register(&mut engine, tx, &view, skills, &[]);
-        let responder = std::thread::spawn(move || {
-            while let Some(call) = rx.blocking_recv() {
-                let at = call.rhai_path.map(|p| format!(" @{p}")).unwrap_or_default();
-                let _ = call
-                    .reply
-                    .send(Ok(format!("{} {}{at}", call.tool, call.input)));
-            }
-        });
-        let out = engine
-            .eval::<Dynamic>(script)
-            .map(|d| d.to_string())
-            .map_err(|e| e.to_string());
-        drop(engine);
-        responder.join().unwrap();
-        out
-    }
+    use crate::script::tests::Harness;
 
     fn row(name: &str, connected: bool, tools: &[&str]) -> crate::mcp::ServerRow {
         crate::mcp::ServerRow {
@@ -303,133 +289,49 @@ mod tests {
     #[test]
     fn entries_come_from_connected_tools_only() {
         let rows = || vec![row("gh", true, &["mcp__gh__search"]), row("kb", false, &[])];
-        let names = |v: McpView| {
-            v.entries
-                .into_iter()
-                .map(|e| e.registered)
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(names(entries_from(rows())), vec!["mcp__gh__search"]);
         let view = entries_from(rows());
         assert_eq!(view.servers, vec!["gh", "kb"]);
+        assert_eq!(view.entries.len(), 1);
+        assert_eq!(view.entries[0].registered, "mcp__gh__search");
         assert_eq!(view.entries[0].tool, "search");
-    }
-
-    #[test]
-    fn mcp_tools_are_called_under_their_registered_name() {
-        let mcp = [entry("my-gh", "search.issues"), entry("my-gh", "call")];
-        let out = eval(
-            &mcp,
-            &SkillRegistry::default(),
-            r#"mcp::my_gh::search_issues(#{q: "x"}) + " | " + mcp::my_gh::call_()"#,
-        )
-        .unwrap();
-        assert_eq!(
-            out,
-            r#"mcp__my-gh__search_issues {"q":"x"} @mcp::my_gh::search_issues | mcp__my-gh__call {} @mcp::my_gh::call_"#
-        );
-    }
-
-    /// The call carries the path it was made through, which a decline shows
-    /// (#844): a server named `a__b` can't be split back out of
-    /// `mcp__a__b__x`.
-    #[test]
-    fn a_namespace_call_carries_its_own_rhai_path() {
-        let out = eval(
-            &[entry("a__b", "x")],
-            &SkillRegistry::default(),
-            "mcp::a__b::x()",
-        )
-        .unwrap();
-        assert_eq!(out, "mcp__a__b__x {} @mcp::a__b::x");
-    }
-
-    #[test]
-    fn a_collision_after_mapping_keeps_the_first_and_skips_the_later() {
-        // `a-b` and `a.b` both map to `a_b`; the second server is skipped.
-        let mcp = [
-            entry("a-b", "t"),
-            entry("a.b", "u"),
-            entry("s", "x-y"),
-            entry("s", "x.y"),
-        ];
-        let skills = SkillRegistry::default();
-        assert!(eval(&mcp, &skills, "mcp::a_b::t()").is_ok());
-        assert!(eval(&mcp, &skills, "mcp::a_b::u()").is_err());
-        let out = eval(&mcp, &skills, "mcp::s::x_y()").unwrap();
-        assert!(out.starts_with("mcp__s__x-y"), "the first tool won: {out}");
-    }
-
-    #[test]
-    fn skill_libs_register_as_static_modules_calling_the_bindings() {
-        let mut skills = SkillRegistry::default();
-        skills.insert(skill_with_lib(
-            "git-tools",
-            "fn search(q) { helper(q) }\nprivate fn helper(q) { mcp::gh::find(#{q: q}) }",
-        ));
-        let out = eval(
-            &[entry("gh", "find")],
-            &skills,
-            r#"skill::git_tools::search("bug")"#,
-        )
-        .unwrap();
-        assert_eq!(out, r#"mcp__gh__find {"q":"bug"} @mcp::gh::find"#);
-        assert!(
-            eval(&[], &skills, "skill::git_tools::helper(1)").is_err(),
-            "a private fn stays private"
-        );
     }
 
     /// The listing and the registration come from one plan: every listed
     /// path reaches exactly the tool it is listed for, and a tool listed as
     /// colliding is reachable under no name of its own.
-    #[test]
-    fn listing_and_registration_agree_under_collision() {
-        let mcp = [
-            entry("s", "delete.item"),
-            entry("s", "delete-item"),
-            entry("s", "t_2fa"),
-            entry("s", "2fa"),
+    #[tokio::test]
+    async fn listing_and_registration_agree_under_collision() {
+        let tools = [
+            ("s", "delete.item"),
+            ("s", "delete-item"),
+            ("s", "t_2fa"),
+            ("s", "2fa"),
         ];
-        let pairs: Vec<(String, String)> = mcp
+        let h = Harness {
+            mcp: McpView::for_test_tools(&["s"], &tools),
+            ..Harness::default()
+        };
+        let pairs: Vec<(String, String)> = tools
             .iter()
-            .map(|e| (e.server.clone(), e.tool.clone()))
+            .map(|(s, t)| (s.to_string(), t.to_string()))
             .collect();
         let plan = plan_mcp(&["s".to_string()], &pairs);
-        let skills = SkillRegistry::default();
         let mut listed = 0;
-        for e in &mcp {
-            match &plan[&(e.server.clone(), e.tool.clone())] {
-                RhaiName::Path(path) => {
+        for (server, tool) in tools {
+            let registered = entanglement_core::mcp_tool_name(server, tool);
+            match &plan[&(server.to_string(), tool.to_string())] {
+                ScriptName::Path(path) => {
                     listed += 1;
-                    let out = eval(&mcp, &skills, &format!("{path}()")).unwrap();
-                    assert!(
-                        out.starts_with(&format!("{} ", e.registered)),
-                        "{path}: {out}"
-                    );
+                    let ran = h
+                        .run(&format!("{path}(#{{}}).await?"), |t, _| Ok(t.to_string()))
+                        .await;
+                    assert_eq!(ran.result.unwrap(), format!("{registered:?}"), "{path}");
                 }
-                RhaiName::Collides(other) => {
-                    assert_ne!(other, &format!("`{}`", e.registered));
+                ScriptName::Collides(other) => {
+                    assert_ne!(other, &format!("`{registered}`"));
                 }
             }
         }
         assert_eq!(listed, 2, "one winner per colliding pair");
-    }
-
-    /// A skill lib keeps its typed methods: `int.dbl()` is callable on a value.
-    #[test]
-    fn a_skill_lib_typed_method_is_callable() {
-        let mut skills = SkillRegistry::default();
-        skills.insert(skill_with_lib("num", "fn int.dbl() { this * 2 }"));
-        assert_eq!(eval(&[], &skills, "21.dbl()").unwrap(), "42");
-    }
-
-    #[test]
-    fn colliding_skill_namespaces_keep_the_first() {
-        let mut skills = SkillRegistry::default();
-        skills.insert(skill_with_lib("a-b", "fn who() { \"dash\" }"));
-        skills.insert(skill_with_lib("a.b", "fn who() { \"dot\" }"));
-        // Name-sorted iteration: `a-b` registers first.
-        assert_eq!(eval(&[], &skills, "skill::a_b::who()").unwrap(), "dash");
     }
 }

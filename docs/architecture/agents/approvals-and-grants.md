@@ -21,7 +21,7 @@
   capability class exactly like a real mode and still clamps
   least-privilege over every mode's own grade.
 - **Lag-proof decision delivery (✅ #156, [ADR-0070](../../adr/archive/0070-authoritative-tool-exec-profile-and-fail-closed-fallback.md)):**
-  the `Ask` park (and `ask_user`/`propose_plan`/each `rhai` binding) no longer holds
+  the `Ask` park (and `ask_user`/`propose_plan`/each `script` binding) no longer holds
   its own `broadcast` subscription of the inbound fan-out — that per-task subscriber
   could *lag* under burst and silently drop the `Approve`/`Reject`/`AnswerQuestion`
   it waited for, parking the request forever. Instead each registers a `oneshot` in
@@ -94,8 +94,8 @@
   stays single-user (ADR-0048).
 - **Escape-root access via approval (✅ #escape-root, [ADR-0109](../../adr/archive/0109-escape-root-access-via-approval.md), moved to `skutter` by #968):**
   the library keeps no root containment. `skutter` wraps its resolver in
-  `host::EscapeResolver`: a call whose `Tool::escape_target` (a `rhai`
-  script `path` for a launch) resolves **outside** the root grades
+  `host::EscapeResolver`: a call whose `Tool::escape_target` (a `script`
+  `path` for a launch) resolves **outside** the root grades
   `Grade::Ask(Some(AskReason))` — reason text and `CardReason::RootEscape`
   (`LaunchEscape` for a launch) on the card — even when the mode would
   `Allow` (a `Deny` still wins). The ask names its own grant key

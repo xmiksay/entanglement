@@ -279,7 +279,7 @@ fn wire_engine(inputs: WireInputs<'_>) -> Result<Wired> {
         &mut tools.write().expect("tool registry lock poisoned"),
         hooks,
     );
-    // The credentialed-`http()` gate (ADR-0227): `http_auth:` is user-layer
+    // The credentialed-`http` gate (ADR-0227): `http_auth:` is user-layer
     // only; the executor registers the script-only `http` tool over it.
     let http_gate = Arc::new(http_gate(user_config));
     let attendance = entanglement_runtime::attendance::Attendance::new();
@@ -309,7 +309,7 @@ fn wire_engine(inputs: WireInputs<'_>) -> Result<Wired> {
     .file_reverter(file_backups.reverter())
     .attendance(attendance.clone())
     .http_gate(http_gate)
-    .rhai_trusted(user_config.rhai_trusted.clone())
+    .script_trusted(user_config.script_trusted.clone())
     .skill_dirs(skills::skill_dirs(cwd, &crate::user_dirs::skills_layer()))
     .jobs(jobs.clone())
     .retained(retained)
@@ -370,7 +370,7 @@ fn build_then_check_scopes(
     Ok((engine, warned))
 }
 
-/// The credentialed-`http()` gate over `config.yml`'s `http_auth:`. Its
+/// The credentialed-`http` gate over `config.yml`'s `http_auth:`. Its
 /// `${VAR}`s resolve from this process's env, where the managed `.env`
 /// lands at startup — the library takes the lookup from us (#976).
 fn http_gate(user_config: &config::Config) -> entanglement_runtime::http_gate::HttpGate {

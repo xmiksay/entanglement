@@ -293,10 +293,10 @@ pub(crate) enum Reader<'a> {
     /// holds the tool's schema (the delivered-schema dedup, ADR-0196 §6).
     Model { schema_delivered: bool },
     /// A running script (ADR-0227), which never sees the model's context.
-    /// `rhai_path` is the `mcp::<server>::<tool>` path the script called an
+    /// `script_path` is the `mcp::<server>::<tool>` path the script called an
     /// MCP tool by — the binding's own, since a server's name can't be split
     /// back out of the registered `mcp__<server>__<tool>` reliably.
-    Script { rhai_path: Option<&'a str> },
+    Script { script_path: Option<&'a str> },
 }
 
 /// Build the full schema-violation decline: what was wrong, plus — unless
@@ -304,7 +304,7 @@ pub(crate) enum Reader<'a> {
 /// ([`crate::discover::spec_to_json`], the one rendering `mcp_tools` also
 /// shows) and one minimal example call. An MCP tool's example is shaped as
 /// the call that reaches it from `reader` — the `mcp` envelope for the
-/// model, the rhai path for a script; a native-shaped one would teach a call
+/// model, the `mcp::…` path for a script; a native-shaped one would teach a call
 /// neither can make.
 pub(crate) fn decline_text(spec: &ToolSpec, violation: &Violation, reader: Reader) -> String {
     let mut msg = format!(
@@ -324,10 +324,10 @@ pub(crate) fn decline_text(spec: &ToolSpec, violation: &Violation, reader: Reade
     msg.push_str(&pretty(&crate::discover::spec_to_json(spec)));
     let args = minimal_example(&spec.schema);
     let (label, example) = match reader {
-        Reader::Script { rhai_path } => match rhai_path {
+        Reader::Script { script_path } => match script_path {
             Some(path) => (
-                "example call (in rhai)",
-                format!("{path}({})", script_args(&args)),
+                "example call (in a script)",
+                format!("{path}({}).await", script_args(&args)),
             ),
             // A native binding takes positional arguments; this is the
             // tool input it builds from them.
@@ -345,7 +345,7 @@ pub(crate) fn decline_text(spec: &ToolSpec, violation: &Violation, reader: Reade
 }
 
 fn script_args(args: &Value) -> String {
-    crate::rhai_ident::rhai_literal(args)
+    crate::script_ident::script_literal(args)
 }
 
 #[cfg(test)]

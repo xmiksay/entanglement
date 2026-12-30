@@ -12,7 +12,7 @@ use crate::retained_output::RetainedOutputRegistry;
 /// Render a sub-agent's completion reply: the "completed in Xs" status line
 /// (kept verbatim) followed by its `answer`, bounded to
 /// [`crate::output::MAX_OUTPUT_BYTES`] with a head+tail split so a long answer's
-/// conclusion survives truncation — the same shape `bash`/`rhai` now
+/// conclusion survives truncation — the same shape `bash`/`script` now
 /// share instead of returning an unbounded answer (#622). Shared by the
 /// blocking `agent` path ([`launch`]) and `poll`.
 ///

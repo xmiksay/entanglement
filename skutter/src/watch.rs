@@ -132,7 +132,7 @@ type FileStamp = (Option<SystemTime>, u64, String);
 struct Fingerprint(BTreeMap<PathBuf, FileStamp>);
 
 /// Whether a path is a definition/config file worth hashing. Agent/skill
-/// sources are `*.md`; of the `*.rhai` files only a skill's `lib.rhai` — a
+/// sources are `*.md`; of the `*.rn` files only a skill's `lib.rn` — a
 /// scratch or trusted script feeds no loader; the managed catalog/config files are
 /// `*.yml` (`.yaml` tolerated); the managed key file is `.env` (no extension).
 fn is_definition_file(path: &Path) -> bool {
@@ -144,7 +144,7 @@ fn is_definition_file(path: &Path) -> bool {
     }
     match path.extension().and_then(|e| e.to_str()) {
         Some("md") | Some("yml") | Some("yaml") => true,
-        Some("rhai") => path.file_name().is_some_and(|n| n == "lib.rhai"),
+        Some("rn") => path.file_name().is_some_and(|n| n == "lib.rn"),
         _ => path.file_name().and_then(|n| n.to_str()) == Some(".env"),
     }
 }
@@ -338,30 +338,30 @@ mod tests {
         );
     }
 
-    /// Only a `lib.rhai` is a definition; a scratch script or a
+    /// Only a `lib.rn` is a definition; a scratch script or a
     /// trusted-folder script under a watched tree is not.
     #[test]
-    fn only_lib_rhai_counts_among_rhai_files() {
+    fn only_lib_rn_counts_among_rn_files() {
         let cwd = tempfile::tempdir().unwrap();
         let ent = cwd.path().join(".entanglement");
         for dir in ["tmp", "skills/git/scripts"] {
             std::fs::create_dir_all(ent.join(dir)).unwrap();
         }
         let fp1 = fingerprint(&project_paths(cwd.path()), &Fingerprint::default());
-        std::fs::write(ent.join("tmp/scratch.rhai"), "1").unwrap();
-        std::fs::write(ent.join("skills/git/scripts/run.rhai"), "1").unwrap();
+        std::fs::write(ent.join("tmp/scratch.rn"), "1").unwrap();
+        std::fs::write(ent.join("skills/git/scripts/run.rn"), "1").unwrap();
         let fp2 = fingerprint(&project_paths(cwd.path()), &fp1);
         assert!(
             !definitions_changed(&fp1, &fp2),
             "scripts are not definitions"
         );
-        std::fs::write(ent.join("skills/git/lib.rhai"), "fn f() { 1 }").unwrap();
+        std::fs::write(ent.join("skills/git/lib.rn"), "fn f() { 1 }").unwrap();
         let fp3 = fingerprint(&project_paths(cwd.path()), &fp2);
         assert!(definitions_changed(&fp2, &fp3), "a skill lib is");
         assert!(!is_definition_file(Path::new(
-            "/c/entanglement/rhai/modules/a/b.rhai"
+            "/c/entanglement/script/modules/a/b.rn"
         )));
-        assert!(!is_definition_file(Path::new("/p/rhai/x.rhai")));
+        assert!(!is_definition_file(Path::new("/p/script/x.rn")));
     }
 
     /// The grants file feeds no loader (#966): an `Always` approval must

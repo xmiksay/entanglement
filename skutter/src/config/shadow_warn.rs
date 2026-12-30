@@ -1,7 +1,7 @@
 //! Startup warning for a `config.yml` `modes:` tuning rule a shipped bare
 //! same-tool rule already outranks (#936). Under deny > prompt > allow a
-//! bare `rhai` prompt in `build` matches every launch, so a tuned
-//! `allow: ["rhai(scripts/*)"]` — the way to lift that prompt before #936 —
+//! bare `script` prompt in `build` matches every launch, so a tuned
+//! `allow: ["script(scripts/*)"]` — the way to lift that prompt before #936 —
 //! now loads and grades nothing. Only the bare same-tool case is checked: a
 //! scoped shipped rule (`bash(rm -r*)`) would need a pattern-overlap test,
 //! and a class deny is already a hard error in `mode::tune`.
@@ -113,8 +113,8 @@ mod tests {
     /// The pre-#936 way to lift `build`'s script prompt is now inert.
     #[test]
     fn an_allow_under_a_shipped_bare_prompt_warns() {
-        let yaml = "modes:\n  build:\n    allow: [\"rhai(scripts/*)\", \"rhai\"]\n";
-        assert_eq!(entries(yaml), ["rhai(scripts/*)", "rhai"]);
+        let yaml = "modes:\n  build:\n    allow: [\"script(scripts/*)\", \"script\"]\n";
+        assert_eq!(entries(yaml), ["script(scripts/*)", "script"]);
         assert_eq!(
             shadowed_tuning_rules(&layers(yaml))[0].3,
             Permission::Ask,
@@ -124,16 +124,16 @@ mod tests {
 
     #[test]
     fn a_rule_no_bare_shipped_rule_outranks_does_not_warn() {
-        // `auto` ships no bare `rhai` rule; a prompt does not shadow a
+        // `auto` ships no bare `script` rule; a prompt does not shadow a
         // prompt; a class key and a scoped-only shipped rule are out of scope.
-        let yaml = "modes:\n  auto:\n    allow: [\"rhai(x)\"]\n  build:\n    \
-                    prompt: [\"rhai(x)\"]\n    allow: [write, \"bash(git push origin x)\"]\n";
+        let yaml = "modes:\n  auto:\n    allow: [\"script(x)\"]\n  build:\n    \
+                    prompt: [\"script(x)\"]\n    allow: [write, \"bash(git push origin x)\"]\n";
         assert!(entries(yaml).is_empty(), "{:?}", entries(yaml));
     }
 
     #[test]
     fn a_repeated_load_warns_once() {
-        let l = layers("modes:\n  build:\n    allow: [\"rhai(shadow_once/*)\"]\n");
+        let l = layers("modes:\n  build:\n    allow: [\"script(shadow_once/*)\"]\n");
         assert_eq!(warn_shadowed_tuning_rules(&l, None), 1);
         assert_eq!(warn_shadowed_tuning_rules(&l, None), 0);
     }

@@ -138,8 +138,8 @@ fn write_call(id: &str, path: &str, content: &str) -> LlmResponse {
 
 /// Spawn a `Holly` + real tool executor rooted at `root`, with the given
 /// per-session `llm_factory`, graded against the always-`Allow` single-mode
-/// fixture (`mode_support::allow_all_table`). Mirrors `tests/rhai.rs`'s
-/// `spawn_with_rhai_escape` harness: a real `EscapeRoot` (so `propose_plan`
+/// fixture (`mode_support::allow_all_table`). Mirrors `tests/script.rs`'s
+/// `spawn_with_script_escape` harness: a real `EscapeRoot` (so `propose_plan`
 /// can resolve a project root) and the root-contained host registry (so a
 /// `write`/`edit` a test scripts against the bound plan file actually lands
 /// and fires `FileChange`).

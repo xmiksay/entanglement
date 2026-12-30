@@ -1,4 +1,4 @@
-# Per-session engine §5 — Sub-agents, ask-user, plan acceptance & `rhai`
+# Per-session engine §5 — Sub-agents, ask-user, plan acceptance & `script`
 
 > Part of the [per-session engine module](../engine.md) of the [architecture overview](../../architecture.md).
 
@@ -273,45 +273,35 @@ rejected (plan file: <path>): <reason>` back, still naming the file
 (materialized either way — rejection is about the *proposal*, not the file);
 the model revises and re-proposes in the same turn.
 
-**Sandboxed script tool — `rhai`** (✅ #122,
-[ADR-0046](../../adr/archive/0046-rhai-sandboxed-script-tool.md)). The model calls
-`rhai { script, timeout? }` to run multi-step logic in one call — the sanctioned
-replacement for shelling out to `python3`/`node`. The engine
-(`script/bindings.rs`, `rhai::Engine::new_raw()` + the IO-free `StandardPackage`) has **no**
-filesystem/network/process/env access and no module resolver (so `import` can't
-escape); `eval` is disabled. It is resource-bounded by construction:
-`max_operations`, `max_call_levels`, string/array/map size caps, and a wall-clock
-timeout (default 5s, max 30s) via the `on_progress` interrupt — a runaway script
-dies deterministically, never OOMs. `print(...)` is captured; the last-expression
-value is serialized (JSON, display-form fallback), the whole output bounded to the
+**Sandboxed script tool — `script`** (✅ #122, Rune since #1019,
+[ADR-0260](../../adr/0260-native-sandboxed-rhai-scripting.md) amended by
+[ADR-0269](../../adr/0269-rune-script-engine.md)). The model calls
+`script {script | path, args?, timeout?, background?}` to run multi-step
+logic in one call — the sanctioned replacement for shelling out to
+`python3`/`node`. The script is [Rune](https://rune-rs.github.io); a fresh
+run has **no** filesystem/network/process/env access, no module loading and
+no `eval`. It is bounded per run by an instruction budget and a memory limit
+(`ScriptLimits`, default 10M instructions / 64 MiB, set by the embedder) and
+a wall-clock timeout (default 5 s, max 30 s) that pauses while a nested
+call's card waits on a human. `print`/`println` are captured; the
+last-expression value is serialized as JSON, the whole output bounded to the
 §8 32 KiB cap.
 
-The only capabilities bound are the root-contained quintet as script functions —
-`read`/`glob`/`grep`/`edit`/`write` (with the tools' overloads) — each
-**delegating to the registered `Tool` impl** (so root containment + bounded output
-come for free) and resolving permission **per call exactly like a `ToolExec`**:
-a `Deny` from the session's permission mode throws a catchable script
-exception; `Allow` runs; `Ask` parks the script on the standard `ToolRequest`
-→ `Approve`/`Reject` round-trip, **resolved once per function per run** (the
-first `edit` asks; approval covers the rest). Because the bindings *are* the
-always-registered quintet, `rhai` is precisely as privileged as those tools —
-so it is registered by default in the shared `tool_specs`, and it is itself a
-multi-`Capability` tool (`Read`+`Write`+`Exec`,
+Every capability is a module whose async functions the script `.await`s —
+`http`, `process`, the generated `mcp::`/`skill::`/host namespaces and each
+registered tool's `ScriptBinding`s (`skutter`'s `fs::read_to_string`,
+`fs::write`, `host::…`). Each call **climbs the dispatch seam** exactly like
+a direct `ToolExec`: a `Deny` resolves to an `Err` the script can handle;
+`Allow` runs; `Ask` parks the script on the standard `ToolRequest` →
+`Approve`/`Reject` round-trip. Calls are served one at a time by the
+executor task that drives the VM future — there is no blocking thread and no
+bridge thread. `script` is a multi-`Capability` tool (`Read`+`Write`+`Exec`,
 [ADR-0207](../../adr/archive/0207-permission-modes-replace-agent-borne-authority.md)
-§3), so a mode denying any of those classes declines it, and `research`
-mode's curated posture grades it `Ask` like the exec tools rather than
-outright denying it. The executor intercepts `rhai`
-before the generic dispatch (it needs the session's live mode
-to snapshot each binding's grade); its *own* Allow/Ask/Deny is resolved
-the same way as any host tool. Rhai's engine is sync, so the script runs under
-`spawn_blocking` and each binding crosses a small **bridge** — `mpsc` request +
-`oneshot` reply — to the async resolver on the executor task; the timeout is
-enforced inside the engine, not by aborting the blocking task. A session `Stop`
-(#167) reaches the blocking engine the same way: it trips a cooperative flag the
-progress callback polls, terminating the script with an uncatchable
-`ErrorTerminated` (unlike a thrown binding error, a script can't `try`/`catch` it
-and continue). The one exec binding is `bash(command[, workdir])`, graded
-through the dispatch seam exactly like a direct `bash` call.
+§3), so a mode denying any of those classes declines it. The executor
+intercepts `script` before the generic dispatch; its own launch is graded
+like any tool on its `path`. A session `Stop` (#167) drops the run's future
+— a parked approval and an in-flight call included — so no script code can
+catch it. Detail: [gates §8 script surface](../gates/script-surface.md).
 
 ---
 

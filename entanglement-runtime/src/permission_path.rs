@@ -19,7 +19,7 @@
 use std::path::{Component, Path, PathBuf};
 
 use crate::permission::{permission_arg, permission_scope};
-use crate::tool_names::RHAI_TOOL;
+use crate::tool_names::SCRIPT_TOOL;
 use crate::tools::{ArgKind, ToolRegistry};
 
 /// Fold `.`/`..`/`//` out of `path` **lexically** — no filesystem access, so a
@@ -93,7 +93,7 @@ fn root_relative(root: &Path, normalized: String) -> String {
 }
 
 /// The grading-time argument for a permission/grant decision:
-/// [`permission_arg`] mapped through [`rooted_path`] (a `rhai` script path
+/// [`permission_arg`] mapped through [`rooted_path`] (a `script` `path`
 /// through [`rooted_script`]) when the tool declares a [`ArgKind::Path`]
 /// argument and a project `root` is wired. `root: None` — a
 /// `ToolExecutor::builder` with no `.root(..)` — yields the verbatim
@@ -109,7 +109,7 @@ pub fn grading_arg(
 ) -> Option<String> {
     let verbatim = permission_arg(tools, tool, input)?;
     Some(match root {
-        Some(root) if tool == RHAI_TOOL => rooted_script(root, &verbatim),
+        Some(root) if tool == SCRIPT_TOOL => rooted_script(root, &verbatim),
         Some(root) if permission_scope(tools, tool).arg == ArgKind::Path => {
             rooted_path(root, &verbatim)
         }
@@ -188,35 +188,32 @@ mod tests {
         let base = tmp.path().canonicalize().unwrap();
         let root = base.join("proj");
         std::fs::create_dir_all(root.join("scripts/deploy")).unwrap();
-        std::fs::write(root.join("scripts/real.rhai"), "1").unwrap();
-        std::fs::write(base.join("out.rhai"), "1").unwrap();
+        std::fs::write(root.join("scripts/real.rn"), "1").unwrap();
+        std::fs::write(base.join("out.rn"), "1").unwrap();
         std::os::unix::fs::symlink(
-            root.join("scripts/real.rhai"),
-            root.join("scripts/deploy/x.rhai"),
+            root.join("scripts/real.rn"),
+            root.join("scripts/deploy/x.rn"),
         )
         .unwrap();
-        std::os::unix::fs::symlink(base.join("out.rhai"), root.join("scripts/out.rhai")).unwrap();
+        std::os::unix::fs::symlink(base.join("out.rn"), root.join("scripts/out.rn")).unwrap();
         assert_eq!(
-            rooted_script(&root, "scripts/deploy/x.rhai"),
-            "scripts/real.rhai"
+            rooted_script(&root, "scripts/deploy/x.rn"),
+            "scripts/real.rn"
         );
-        let abs = root.join("scripts/./real.rhai");
+        let abs = root.join("scripts/./real.rn");
         assert_eq!(
             rooted_script(&root, abs.to_str().unwrap()),
-            "scripts/real.rhai"
+            "scripts/real.rn"
         );
         assert_eq!(
-            rooted_script(&root, "scripts/out.rhai"),
-            base.join("out.rhai").to_string_lossy()
+            rooted_script(&root, "scripts/out.rn"),
+            base.join("out.rn").to_string_lossy()
         );
-        assert_eq!(
-            rooted_script(&root, "scripts/./gone.rhai"),
-            "scripts/gone.rhai"
-        );
+        assert_eq!(rooted_script(&root, "scripts/./gone.rn"), "scripts/gone.rn");
         // A plain path stays lexical (ADR-0125).
         assert_eq!(
-            rooted_path(&root, "scripts/deploy/x.rhai"),
-            "scripts/deploy/x.rhai"
+            rooted_path(&root, "scripts/deploy/x.rn"),
+            "scripts/deploy/x.rn"
         );
     }
 

@@ -3,7 +3,7 @@
 //! There is no advertising *mode* any more: every session on every wire gets
 //! the same surface ([`surface::build_surface`]) — the registered tools that
 //! set [`Tool::advertised`][crate::Tool::advertised], the six discovery tools,
-//! `rhai`, and the `mcp` envelope (`{server, tool, args}`) — snapshotted at
+//! `script`, and the `mcp` envelope (`{server, tool, args}`) — snapshotted at
 //! its first resolution and never changed afterwards, so the provider's
 //! cached `tools` prefix holds for the whole session. MCP tool
 //! schemas are never advertised; `mcp_tools` delivers them as a tool result.

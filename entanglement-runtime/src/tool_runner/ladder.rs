@@ -35,7 +35,7 @@ use crate::questions::OpenQuestions;
 use crate::skills::SessionSkills;
 use crate::subagent::SpawnGuard;
 use crate::tool_advertising::SharedAdvertisingState;
-use crate::tool_names::RHAI_TOOL;
+use crate::tool_names::SCRIPT_TOOL;
 use crate::tool_names::{
     AGENT_SEND_TOOL, AGENT_TOOL, ASK_USER_TOOL, LIST_AGENTS_TOOL, LIST_MCP_TOOL, LIST_MODELS_TOOL,
     LIST_SKILLS_TOOL, MCP_TOOLS_TOOL, POLL_TOOL, PROPOSE_PLAN_TOOL,
@@ -86,9 +86,9 @@ pub(super) enum Intercept {
     /// the registry's tool, or the executor's own when a skill resolver is
     /// set — `graded::dispatcher` lays it over the call's snapshot.)
     Discover,
-    /// `rhai`: a sandboxed script tool (#122, ADR-0046) that resolves its own
+    /// `script`: a sandboxed script tool (#122, ADR-0046) that resolves its own
     /// permission live against the loop's profile snapshot inside the script task.
-    Rhai,
+    Script,
     /// Every other host tool: the generic `Allow | Ask | Deny` dispatch.
     Permission,
 }
@@ -106,7 +106,7 @@ impl Intercept {
             PROPOSE_PLAN_TOOL => Self::ProposePlan,
             LIST_AGENTS_TOOL | LIST_MODELS_TOOL | LIST_SKILLS_TOOL | LIST_MCP_TOOL
             | MCP_TOOLS_TOOL => Self::Discover,
-            RHAI_TOOL => Self::Rhai,
+            SCRIPT_TOOL => Self::Script,
             _ => Self::Permission,
         }
     }
@@ -115,7 +115,7 @@ impl Intercept {
     /// The poll/prompt/plan/discover routes touch no host resource, so
     /// permission does not apply (`propose_plan` grades only its own `plan`
     /// class); the spawning routes climb the dispatch ladder before launching
-    /// (ADR-0232); `Rhai` resolves permission itself inside the script task;
+    /// (ADR-0232); `Script` resolves permission itself inside the script task;
     /// the generic `Permission` route *is* the permission decision.
     pub(super) fn bypasses_permission(self) -> bool {
         matches!(
@@ -174,10 +174,12 @@ pub(super) struct LadderCtx {
     pub workdirs: crate::path_grading::SessionWorkdirs,
     /// The credentialed-`http()` gate (ADR-0227).
     pub http_gate: Arc<crate::http_gate::HttpGate>,
-    /// `rhai.trusted` folders and skill dirs (ADR-0228), canonical.
-    pub trust: Arc<crate::rhai_trust::Trust>,
-    /// Host script namespaces (ADR-0249): only read by the `rhai` arm.
+    /// `script.trusted` folders and skill dirs (ADR-0228), canonical.
+    pub trust: Arc<crate::script_trust::Trust>,
+    /// Host script namespaces (ADR-0249): only read by the `script` arm.
     pub host_namespaces: Vec<crate::host_ns::HostNamespace>,
+    /// A script run's instruction budget and memory limit (#1019).
+    pub script_limits: crate::script::ScriptLimits,
 }
 
 impl LadderCtx {
@@ -241,8 +243,8 @@ pub(super) async fn route_tool_exec(
         Intercept::Discover => {
             orchestration::discover(ctx, tool, session, request_id, input).await;
         }
-        Intercept::Rhai => {
-            graded::rhai(ctx, spawn_guard, session, seq, request_id, input).await;
+        Intercept::Script => {
+            graded::script(ctx, spawn_guard, session, seq, request_id, input).await;
         }
         Intercept::Permission => {
             graded::permission(
@@ -263,7 +265,7 @@ pub(super) async fn route_tool_exec(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tool_names::RHAI_TOOL;
+    use crate::tool_names::SCRIPT_TOOL;
     use crate::tool_names::{
         AGENT_SEND_TOOL, AGENT_TOOL, ASK_USER_TOOL, DISCOVERY_TOOLS, LOAD_SKILL_TOOL, MCP_TOOL,
         POLL_TOOL, PROPOSE_PLAN_TOOL,
@@ -282,7 +284,7 @@ mod tests {
         for tool in DISCOVERY_TOOLS.iter().filter(|t| **t != LOAD_SKILL_TOOL) {
             assert_eq!(Intercept::classify(tool), Intercept::Discover, "{tool}");
         }
-        assert_eq!(Intercept::classify(RHAI_TOOL), Intercept::Rhai);
+        assert_eq!(Intercept::classify(SCRIPT_TOOL), Intercept::Script);
     }
 
     #[test]
@@ -311,7 +313,7 @@ mod tests {
     #[test]
     fn only_bookkeeping_routes_bypass_permission() {
         // The poll/prompt/plan routes touch no host resource; spawning is
-        // graded (ADR-0232); `rhai` resolves permission itself and the
+        // graded (ADR-0232); `script` resolves permission itself and the
         // generic path *is* the decision.
         assert!(!Intercept::Spawn.bypasses_permission());
         assert!(!Intercept::AgentSend.bypasses_permission());
@@ -319,7 +321,7 @@ mod tests {
         assert!(Intercept::AskUser.bypasses_permission());
         assert!(Intercept::ProposePlan.bypasses_permission());
         assert!(Intercept::Discover.bypasses_permission());
-        assert!(!Intercept::Rhai.bypasses_permission());
+        assert!(!Intercept::Script.bypasses_permission());
         assert!(!Intercept::Permission.bypasses_permission());
     }
 }

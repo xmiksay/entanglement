@@ -1,7 +1,7 @@
 //! Shared seam plumbing for the runtime-owned tool orchestrators (#205).
 //!
 //! Every runtime-owned tool — the generic `tool_runner` dispatch plus
-//! `ask_user`, `propose_plan`, `rhai`, `agent`, `poll` —
+//! `ask_user`, `propose_plan`, `script`, `agent`, `poll` —
 //! speaks the same #58 round-trip: it emits a request event, parks for the
 //! head's decision, and folds the outcome back as an [`InMsg::ToolResult`]. Two
 //! steps of that round-trip were copied across every module:
@@ -24,7 +24,7 @@ use entanglement_core::{ApprovalScope, ContentPart, Holly, InMsg, SessionId};
 
 /// Fold a **text** tool result back to core as the #58 `ToolResult`, completing
 /// the parked `ToolExec` round-trip. The text-producing tools (denials, refusals,
-/// `rhai`, `ask_user`, …) all end here; an empty string folds to no content
+/// `script`, `ask_user`, …) all end here; an empty string folds to no content
 /// parts, matching a text-only tool message. `is_error` (#636, ADR-0176) is the
 /// caller's own classification of whether the call ran to completion — denials,
 /// refusals, and unknown/masked-tool messages pass `true`; acks and answers pass
@@ -86,7 +86,7 @@ pub enum Decision {
     Approve {
         scope: ApprovalScope,
         mode: Option<String>,
-        /// A `rhai` launch card's **Run all** (ADR-0228,
+        /// A `script` launch card's **Run all** (ADR-0228,
         /// [`InMsg::Approve::run_all`]); every other orchestrator ignores it.
         run_all: bool,
     },
@@ -103,7 +103,7 @@ pub enum Decision {
 }
 
 /// What an approval park (a permission `Ask`, `propose_plan`,
-/// `request_mode`, a `rhai` card) receives: [`Decision`] narrowed by the
+/// `request_mode`, a `script` card) receives: [`Decision`] narrowed by the
 /// registry, which delivers it an `Approve`/`Reject` or a `Stop` and
 /// refuses a question decision aimed at its id (ADR-0245).
 #[derive(Debug)]

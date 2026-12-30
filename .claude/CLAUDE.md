@@ -33,7 +33,7 @@ Four crates, dependency direction `provider (leaf) ← core ← runtime ← skut
 | --- | --- | --- |
 | `entanglement-provider` | leaf: the `Llm` trait + DTOs, all LLM clients (OpenAI-compat, Anthropic, Gemini, Responses — crate-private; a backend is built only by `factory_for`/`resolve_model` from a catalog entry + key, #940), per-endpoint pool/retry/rate-limit, the YAML catalog, the MCP client mechanism (HTTP transport + OAuth). [provider](../docs/architecture/provider.md) | no `entanglement-*` deps; owns `reqwest`. |
 | `entanglement-core` | actor engine: `Holly`, protocol, turn loop, `Context`. Advertises tool *schemas* only — no executable tools, no policy. Re-exports the provider ABI. [engine](../docs/architecture/engine.md) | no UI/web-server deps (`clap`/`axum`/`crossterm`/`ratatui`); `make tree` enforces. |
-| `entanglement-runtime` | embedder library: `Engine::builder(llm, tools, resolver, sink)` — engine + executor + persistence tap in one chain (#935), `Tool`/`ToolRegistry`, permission dispatch, sub-agents, the persistence tap over a `RecordSink` + the log record types. Ships no host tool and keeps no filesystem-root logic (#968). Reads no config/env file and resolves no user dir — the embedder hands it plain values (#967). Stores no session log, loads no agent/skill file, runs no aux model, keeps no global MCP roster (#932) — MCP servers attach only through a session's scope (#941). No binary. One feature, `provider` (default, the throttle relay) ([ADR-0025](../docs/adr/archive/0025-runtime-cargo-feature-gates.md), changed by #931, #968, #932, #933, #942); both MCP transports and `rhai` are native (#942, #933). [gates & host tools](../docs/architecture/gates-and-host-tools.md) | default and `--no-default-features` stay CLI/TUI/web-server-free; `make check-lean` enforces. |
+| `entanglement-runtime` | embedder library: `Engine::builder(llm, tools, resolver, sink)` — engine + executor + persistence tap in one chain (#935), `Tool`/`ToolRegistry`, permission dispatch, sub-agents, the persistence tap over a `RecordSink` + the log record types. Ships no host tool and keeps no filesystem-root logic (#968). Reads no config/env file and resolves no user dir — the embedder hands it plain values (#967). Stores no session log, loads no agent/skill file, runs no aux model, keeps no global MCP roster (#932) — MCP servers attach only through a session's scope (#941). No binary. One feature, `provider` (default, the throttle relay) ([ADR-0025](../docs/adr/archive/0025-runtime-cargo-feature-gates.md), changed by #931, #968, #932, #933, #942); both MCP transports and the `script` tool (Rune, #1019) are native (#942, #933); no Rune type in its public API (ADR-0269). [gates & host tools](../docs/architecture/gates-and-host-tools.md) | default and `--no-default-features` stay CLI/TUI/web-server-free; `make check-lean` enforces. |
 | `skutter` | the coding CLI (binary `skutter`, `publish = false`): `run`/`pipe`/`tui`/`serve` + `sessions`/`inspect`/`config set-key`, the host tools with their containment, escape-root check, `/cd` and bwrap sandbox (#968), user slash commands, lifecycle hooks (#964), the file-backed grants/MCP/escape-root stores (#966), the layered `config.yml` + managed pin files + definitions watcher + key writer (#967), the on-disk session store + file sink + `ReplayFrom` answerer + per-write backups, file-based agents/skills + system-prompt assembly, the aux models (titles, narrator), its one MCP scope over the `mcp:` map + live add/remove + OAuth flows (#932, #941), its coding protocol extension — the MCP admin and `ReplayFrom` frames on a `CodingBus` (#939), log setup. Built on the runtime's public API. [heads & persistence](../docs/architecture/heads-and-persistence.md) | the only crate allowed `clap`/`axum`/`ratatui`/`crossterm`. |
 
 ## Commands — drive through `make`
@@ -208,18 +208,21 @@ doc, never here**:
   tracked; replay never touches the disk; each change records the live tree
   it was made in, so a successor's rewind reaches its moved sub-agents' writes
   ([gates §undo](../docs/architecture/gates/web-fetch-and-undo.md), [ADR-0212](../docs/adr/archive/0212-undo-rewind-via-per-write-file-backups.md)/[ADR-0236](../docs/adr/archive/0236-rewind-follows-adopted-sub-agents.md)).
-- **`rhai` is a sandboxed script tool whose every binding runs the executor's
-  dispatch seam** — `mcp::<server>::<tool>`/`skill::<skill>::<fn>`
-  namespaces, `http()` with user-layer-only `http_auth` credentials; the
-  library binds no file or process function — a registered tool declares
-  its own (`Tool::script_binding`; `skutter`'s host tools, #933); inline
-  `script` or a script file `path`, `args` a constant map; the launch is
-  graded like any tool on its `path` (Allow → Ask per command, Ask → one Run
-  all / Ask per command / Reject card); a `rhai.trusted` folder's script runs
-  force-allowed with no card; `import`/`eval` are disabled (a script is
-  one file); writes of trusted scripts and skill files always ask, in every
-  mode
-  ([gates §script surface](../docs/architecture/gates/script-surface.md), [ADR-0046](../docs/adr/archive/0046-rhai-sandboxed-script-tool.md)/[ADR-0185](../docs/adr/archive/0185-rhai-joins-background-and-poll.md)/[ADR-0227](../docs/adr/archive/0227-one-binding-path-namespaces-http-skill-libraries.md)/[ADR-0228](../docs/adr/archive/0228-rhai-path-and-args-skill-tools-frontmatter-removed.md)).
+- **`script` is a sandboxed Rune tool whose every binding is an async
+  call (one in flight) through the executor's dispatch seam** —
+  `mcp::<server>::<tool>`/`skill::<skill>::<fn>` namespaces, the `http`
+  module with user-layer-only `http_auth` credentials, `process::Command`;
+  the library binds no file or process function — a registered tool
+  declares its own at module paths (`Tool::script_bindings`/`script_command`;
+  `skutter`'s `fs::`/`host::` tools, #933); bounded by an instruction budget
+  + memory limit (`ScriptLimits`) and a wall clock paused while a card
+  waits; `Stop` drops the run; inline `script` or a `.rn` file `path`; the
+  launch is graded like any tool on its `path` (Allow → Ask per command,
+  Ask → one Run all / Ask per command / Reject card); a `script.trusted`
+  folder's script runs force-allowed with no card; no module loading or
+  `eval` (a script is one file); writes of trusted scripts and skill files
+  always ask, in every mode
+  ([gates §script surface](../docs/architecture/gates/script-surface.md), [ADR-0260](../docs/adr/0260-native-sandboxed-rhai-scripting.md)/[ADR-0269](../docs/adr/0269-rune-script-engine.md)/[ADR-0046](../docs/adr/archive/0046-rhai-sandboxed-script-tool.md)/[ADR-0185](../docs/adr/archive/0185-rhai-joins-background-and-poll.md)/[ADR-0227](../docs/adr/archive/0227-one-binding-path-namespaces-http-skill-libraries.md)/[ADR-0228](../docs/adr/archive/0228-rhai-path-and-args-skill-tools-frontmatter-removed.md)).
 - **MCP** — called only through `mcp(server, tool, args)` (core unwraps to
   `mcp__<server>__<tool>`), schemas never advertised; registered = available
   (`disabled: true` the one opt-out), lazy connect; attached only through a
@@ -237,7 +240,7 @@ doc, never here**:
   graded like any tool
   ([gates §one surface](../docs/architecture/gates/one-surface.md), [ADR-0226](../docs/adr/archive/0226-one-advertised-surface-mcp-envelope-registered-is-available.md)/[ADR-0232](../docs/adr/archive/0232-spawning-is-graded-bookkeeping-control-tools-non-maskable.md)).
 - **Skills are additive-only and all model-visible; slash commands are
-  head-side templates** — a skill ships `lib.rhai` functions and script
+  head-side templates** — a skill ships `lib.rn` functions and script
   files; `tools:`/`user_only` frontmatter removed (a parse error, #920)
   ([agents & permissions](../docs/architecture/agents-and-permissions.md), [ADR-0194](../docs/adr/archive/0194-skills-are-additive-only.md)/[ADR-0221](../docs/adr/archive/0221-user-slash-commands-are-head-side-prompt-templates.md)/[ADR-0228](../docs/adr/archive/0228-rhai-path-and-args-skill-tools-frontmatter-removed.md)/[ADR-0229](../docs/adr/archive/0229-every-skill-is-model-visible-user-only-removed.md)).
 - **Definitions are data, layered** embedded < user < project (project

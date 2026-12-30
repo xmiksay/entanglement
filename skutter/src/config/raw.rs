@@ -56,7 +56,7 @@ pub(super) struct RawConfig {
     /// registry. Absent ⇒ no servers.
     #[serde(default)]
     pub(super) mcp: HashMap<String, McpServerConfig>,
-    /// Hidden `http()` credentials (ADR-0227), host → headers/cookies.
+    /// Hidden `http` credentials (ADR-0227), host → headers/cookies.
     /// Stripped from the project layer before the merge.
     #[serde(default)]
     pub(super) http_auth: entanglement_runtime::http_auth::HttpAuth,

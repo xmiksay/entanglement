@@ -11,8 +11,8 @@
 // did inside `entanglement-runtime`.
 use entanglement_runtime::{
     attendance, capability, discover, env_date, exec, exec_scope, file_change, jobs, mode, output,
-    path_grading, permission, policy, rhai_trust, script_ops, secret_env, tool_names, tool_runner,
-    tools,
+    path_grading, permission, policy, script_ops, script_trust, secret_env, tool_names,
+    tool_runner, tools,
 };
 
 // File-based agent and skill definitions (#932): the layered dirs, the

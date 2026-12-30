@@ -66,10 +66,11 @@ and [ADR-0007](../adr/archive/0007-streaming-llm-and-provider-crate.md)): provid
   ([ADR-0025](../adr/archive/0025-runtime-cargo-feature-gates.md), changed by
   #931, #968, #932, #933, #942): `default = ["provider"]`;
   `--no-default-features` drops only the throttle relay. Both MCP
-  transports are in every build (#942). The `rhai` script tool is native in
-  both (#933) and binds no
+  transports are in every build (#942). The `script` tool (Rune, #1019) is
+  native in both (#933) and binds no
   file or process function of its own — a registered tool declares its
-  script function (`Tool::script_binding`). Neither build pulls a CLI, TUI or
+  script functions (`Tool::script_bindings`, `Tool::script_command`); no
+  Rune type is in the public API. Neither build pulls a CLI, TUI or
   web-server crate (`make check-lean` gates both, §7); `reqwest` rides in
   transitively via core → provider.
 - **skutter** — the coding CLI (#931, `publish = false`): every head (`run`/

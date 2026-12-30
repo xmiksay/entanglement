@@ -12,7 +12,7 @@ fn card(session: &SessionId, seq: u64, request_id: &str, detached: bool) -> LogR
             session: session.clone(),
             seq,
             request_id: request_id.into(),
-            tool: "edit (rhai)".into(),
+            tool: "edit (script)".into(),
             input: "{}".into(),
             reason: None,
             scopes: Vec::new(),
@@ -135,7 +135,7 @@ fn an_expired_cards_notice_renders_on_replay() {
     let notices = approval_notices(&reg);
     assert_eq!(notices.len(), 1, "{notices:?}");
     assert!(
-        notices[0].contains("approval for `edit (rhai)` expired"),
+        notices[0].contains("approval for `edit (script)` expired"),
         "{}",
         notices[0]
     );

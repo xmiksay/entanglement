@@ -39,8 +39,8 @@ prompt:
   # A script launch asks (ADR-0228): the card shows the source and offers
   # Run all / Ask per command. A prompt wins over the class allows above
   # (`write`/`exec`), so this one line is enough; a launch grant or a
-  # `rhai.trusted` folder lifts it — an `allow` rule cannot (#936).
-  - rhai
+  # `script.trusted` folder lifts it — an `allow` rule cannot (#936).
+  - script
   - "bash(git push*)"
   - "bash(gh pr create*)"
   - "bash(gh pr merge*)"

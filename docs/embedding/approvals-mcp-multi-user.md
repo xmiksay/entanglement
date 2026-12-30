@@ -52,7 +52,7 @@ each session to an `McpScope` — a cache key, a server set in the config
 [ADR-0080](../adr/archive/0080-mcp-streamable-http-transport.md); per-server
 `headers`, an `oauth:` block, `capabilities:` hints) and an optional
 credential slice. Nothing connects until a session's first `mcp_tools` read,
-`mcp(...)` call or `rhai` script naming a server
+`mcp(...)` call or `script` run naming a server
 ([ADR-0067](../adr/archive/0067-mcp-client-as-runtime-tool-provider.md),
 [ADR-0226](../adr/archive/0226-one-advertised-surface-mcp-envelope-registered-is-available.md)),
 which connects it for that scope over the shared endpoint pool. A session
@@ -196,18 +196,26 @@ seam implementations over it. Per seam:
   model is never shown its schema
   ([one surface](../architecture/gates/one-surface.md)).
 - **Host script namespaces** — `EngineBuilder::host_namespace(ns)` with
-  `HostNamespace { name, tool, resolver }`: a Rhai `<ns>::<fn>(#{...})`
+  `HostNamespace { name, tool, resolver }`: a script `<ns>::<fn>(#{...}).await`
   surface backed by your registered tool, with `HostFnResolver` listing the
   callable function names per session. Each call dispatches as
   `{"tool": "<fn>", "args": {...}}`, graded by the tool's `call_grading`.
-- **Plain script functions** (#933) — the library's `rhai` binds no file or
-  process function. Return a `host_ns::ScriptBinding` from your tool's
-  `Tool::script_binding` and a script calls it by name with positional
-  arguments (`fetch_doc(path)`), each marshalled under its input key; its
-  `doc` line joins the `rhai` spec. A wrapping tool must forward it.
+- **Script functions at module paths** (#933, #1019) — the library's
+  `script` tool binds no file or process function. Return
+  `&'static [host_ns::ScriptBinding]` from your tool's
+  `Tool::script_bindings` and a script calls each as an async function at
+  its module path with positional arguments
+  (`docs::fetch(path).await?`), each marshalled under its input key (a
+  trailing `ScriptArg::Map` carries the optional keys); its `doc` line joins
+  the `script` spec. Return a `host_ns::ScriptCommand` from
+  `Tool::script_command` to back `process::Command` with your command tool.
+  A wrapping tool must forward both. Bound the sandbox with
+  `EngineBuilder::script_limits(ScriptLimits { instructions, memory })`
+  (default 10M / 64 MiB). Details:
+  [script surface](../architecture/gates/script-surface.md).
 - **Per-session skills** — build skills in code with
   `SkillMeta::new(name, description, body)` (and `.with_lib(source)` for a
-  `lib.rhai`), collect them in a `SkillRegistry`, and serve each session its
+  `lib.rn`, Rune, `pub fn` items only), collect them in a `SkillRegistry`, and serve each session its
   own through one `SkillResolver`:
   `Engine::builder(..).skill_resolver(r)` (or a bare
   `ToolExecutor::builder(..).skill_resolver(r)`) serves `list_skills`, the

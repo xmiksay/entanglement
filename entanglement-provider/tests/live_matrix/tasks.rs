@@ -4,7 +4,7 @@
 use serde_json::{json, Value};
 
 /// One tool call the model reached, in dispatch form — whatever shape it was
-/// emitted in (native name, `invoke`, `mcp`, or a line in a rhai script).
+/// emitted in (native name, `invoke`, `mcp`, or a line in a script).
 #[derive(Debug, Clone)]
 pub struct Observed {
     pub server: String,
@@ -16,7 +16,7 @@ pub struct ToolDef {
     pub name: &'static str,
     pub description: &'static str,
     pub schema: fn() -> Value,
-    /// The rhai-signature rendering (variants V5/V6).
+    /// The script-signature rendering (variants V5/V6).
     pub signature: &'static str,
 }
 
@@ -85,7 +85,7 @@ pub const SERVERS: &[Server] = &[
             name: "get_weather",
             description: "Current weather for a city.",
             schema: weather_schema,
-            signature: "mcp::weather::get_weather(#{city: string, units: \"metric\" | \"imperial\"}) -> string",
+            signature: "mcp::weather::get_weather(#{city: string, units: \"metric\" | \"imperial\"}).await -> string",
         }],
     },
     Server {
@@ -95,7 +95,7 @@ pub const SERVERS: &[Server] = &[
             name: "create_event",
             description: "Create a calendar event.",
             schema: event_schema,
-            signature: "mcp::calendar::create_event(#{event: #{title: string, when: #{start: string, end: string}}}) -> string  // ISO 8601 local times, no zone",
+            signature: "mcp::calendar::create_event(#{event: #{title: string, when: #{start: string, end: string}}}).await -> string  // ISO 8601 local times, no zone",
         }],
     },
     Server {
@@ -106,13 +106,13 @@ pub const SERVERS: &[Server] = &[
                 name: "search_docs",
                 description: "Full-text search; returns matching doc ids as JSON.",
                 schema: search_schema,
-                signature: "mcp::docs::search_docs(#{query: string}) -> string  // JSON: {\"ids\": [..]}",
+                signature: "mcp::docs::search_docs(#{query: string}).await -> string  // JSON: {\"ids\": [..]}",
             },
             ToolDef {
                 name: "read_doc",
                 description: "The full text of one doc by id.",
                 schema: read_doc_schema,
-                signature: "mcp::docs::read_doc(#{id: string}) -> string",
+                signature: "mcp::docs::read_doc(#{id: string}).await -> string",
             },
         ],
     },

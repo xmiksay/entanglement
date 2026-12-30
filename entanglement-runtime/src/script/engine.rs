@@ -1,74 +1,82 @@
-//! One engine run, shared by the blocking and the background path: build
-//! the sandboxed engine with its bindings and namespaces on the blocking
-//! pool, and service its bridge through the dispatch seam on this task until
-//! the engine finishes.
+//! One run, shared by the blocking and the background path (#1019): build
+//! the run's context, compile, and drive the VM future on this task —
+//! serving its binding calls one at a time between polls, under the
+//! instruction budget and memory limit, until it ends, its wall clock runs
+//! out, or its stop signal trips. Dropping the VM future is the only way a
+//! run is cut short: no script code runs after it, so none can catch it.
 
-use std::sync::atomic::AtomicBool;
+use std::future::Future;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use rhai::serde::to_dynamic;
-use rhai::{Dynamic, Engine, EvalAltResult, Scope};
-use tokio::sync::mpsc;
+use rune::alloc::limit;
+use rune::runtime::{budget, Value, VmError};
+use rune::{Hash, Vm};
 
+use crate::script_ops::StopSignal;
 use crate::tool_names::HTTP_TOOL;
 use crate::tool_runner::{Dispatcher, Posture, ScriptCall};
 
-use super::{
-    configure_engine, data, mcp_launch, namespaces, register_bindings, service, BindingCall, Launch,
-};
+use super::activity::NestedCalls;
+use super::bridge::Bridge;
+use super::context::{self, Capabilities, PrintSink};
+use super::service::Service;
+use super::source::Compiled;
+use super::{mcp_launch, namespaces, source, value, Launch, RunClock, ScriptLimits};
 
 pub(super) struct RunSpec {
     pub script: String,
-    /// Bound as the constant map `args` (ADR-0228).
+    /// Bound as `args` (ADR-0228).
     pub args: serde_json::Map<String, serde_json::Value>,
     pub timeout: Duration,
-    pub stop: Arc<AtomicBool>,
-    /// Set when the deadline fires — the background path reports it.
-    pub timed_out: Arc<AtomicBool>,
+    /// A background run's kill; a foreground run is stopped by aborting
+    /// its task instead.
+    pub stop: StopSignal,
     /// A background run (#637): no session state transitions.
     pub detached: bool,
     /// How nested calls are cleared (ADR-0228).
     pub posture: Posture,
 }
 
-pub(super) type EvalResult = Result<Result<Dynamic, Box<EvalAltResult>>, tokio::task::JoinError>;
+/// How a run ended.
+#[derive(Debug)]
+pub(super) enum Ended {
+    /// The script's value, rendered.
+    Value(String),
+    /// It failed: a compile error, a runtime error, a budget/memory trip,
+    /// or a top-level `Err`. `names` says whether the error is about an
+    /// unknown name — the binding reference helps then.
+    Error { text: String, names: bool },
+    /// Its wall clock ran out.
+    TimedOut(String),
+    /// A `Stop` unwound a nested approval, or the stop signal tripped.
+    Stopped,
+}
 
-/// Run `spec.script` to completion. Returns the engine's result and whether a
-/// `Stop` unwound a nested approval.
+/// Run `spec.script` to its end.
 pub(super) async fn run_engine(
     dispatcher: &mut Dispatcher,
     launch: &Launch,
     request_id: &str,
     spec: RunSpec,
-    on_print: impl Fn(&str) + Send + Sync + 'static,
-) -> (EvalResult, bool) {
+    on_print: PrintSink,
+) -> Ended {
     let RunSpec {
         script,
         args,
         timeout,
         stop,
-        timed_out,
         detached,
         posture,
     } = spec;
-    let (tx, rx) = mpsc::unbounded_channel::<BindingCall>();
-    let start = Instant::now();
-    // Plain values for the blocking closure: the registry stays here.
-    let tool_bindings = super::spec::tool_bindings(&dispatcher.tools);
-    let http_enabled = dispatcher.tools.contains(HTTP_TOOL);
-    // The gate the builder registered the `http` tool over (#1000).
-    let string_cap = super::bindings::max_string_size(
-        http_enabled.then(|| dispatcher.http_gate.longest_result()),
-    );
+    let clock = Arc::new(RunClock::start(timeout));
     let skills = launch.skills.clone();
-    // Inside the budget (`start` is already set), and only half of it: a
-    // server too slow to connect must leave the script the time to run and
-    // report the `mcp_tools` hint, not time out before its first statement.
+    // Inside the budget, and only half of it: a server too slow to connect
+    // must leave the script the time to run and report the `mcp_tools`
+    // hint, not time out before its first statement.
     mcp_launch::connect_referenced(dispatcher, &script, &skills, timeout / 2).await;
-    let mcp = Arc::new(namespaces::mcp_entries(&*dispatcher));
-    let view = mcp.clone();
-    let host_entries: Vec<namespaces::HostEntry> = launch
+    let mcp = namespaces::mcp_entries(dispatcher);
+    let host: Vec<namespaces::HostEntry> = launch
         .host_namespaces
         .iter()
         .flat_map(|(ns, tool, fns)| {
@@ -79,47 +87,168 @@ pub(super) async fn run_engine(
             })
         })
         .collect();
-    let handle = tokio::task::spawn_blocking(move || {
-        let mut engine = Engine::new_raw();
-        configure_engine(
-            &mut engine,
-            timeout,
-            start,
-            on_print,
-            stop,
-            timed_out,
-            string_cap,
-        );
-        register_bindings(
-            &mut engine,
-            tx.clone(),
-            &tool_bindings,
-            http_enabled,
-            start,
-            timeout,
-        );
-        namespaces::register(&mut engine, tx, &mcp, &skills, &host_entries);
-        data::register_data_functions(&mut engine);
-        // A constant, so `args = …`/`args.n = …` fails: the caller's input
-        // is not the script's scratch space. Compiled *without* the scope:
-        // given it, the optimizer inlines the constant and Rhai panics on
-        // `args.n = …` ("cannot assign to expression") instead of refusing.
-        let mut scope = Scope::new();
-        scope.push_constant("args", to_dynamic(serde_json::Value::Object(args))?);
-        let ast = engine.compile(&script)?;
-        engine.eval_ast_with_scope::<Dynamic>(&mut scope, &ast)
-    });
-    let script_call = ScriptCall::new(detached, posture, start + timeout);
-    let stopped = service::service_bindings(
-        rx,
+    let (bridge, mut rx) = Bridge::new(clock.clone());
+    let tool_bindings = super::spec::tool_bindings(&dispatcher.tools);
+    let caps = Capabilities {
+        bridge,
+        tool_bindings: &tool_bindings,
+        http: dispatcher.tools.contains(HTTP_TOOL),
+        command: super::spec::command_tool(&dispatcher.tools),
+        mcp: &mcp,
+        host: &host,
+    };
+    let ctx = match context::build(on_print, args, &caps) {
+        Ok(ctx) => ctx,
+        Err(e) => return error(format!("the script context failed to build: {e}")),
+    };
+    drop(caps);
+    let compiled = match source::compile(&ctx, &script, &namespaces::skill_source(&skills)) {
+        Ok(c) => c,
+        Err(e) => {
+            let names = unknown_name(&e);
+            return Ended::Error {
+                text: mcp_launch::explain_missing(e, &mcp),
+                names,
+            };
+        }
+    };
+    let runtime = match ctx.runtime() {
+        Ok(r) => Arc::new(r),
+        Err(e) => return error(format!("the script runtime failed to build: {e}")),
+    };
+    let vm = Vm::new(runtime.clone(), compiled.unit.clone());
+    let execution = match vm.send_execute(Hash::EMPTY, ()) {
+        Ok(e) => e,
+        Err(e) => return error(e.to_string()),
+    };
+    let limits = launch.limits;
+    let vm_run = limit::with(
+        limits.memory,
+        budget::with(limits.instructions, execution.async_complete()),
+    );
+    // The value is rendered as the VM future ends: a script value is not
+    // `Send`, so it must never live across this task's next await.
+    let Compiled { unit, sources } = compiled;
+    let vm_run = async move {
+        let result = vm_run.await.into_result();
+        finish(result, &runtime, &unit, &sources, limits)
+    };
+    let script_call = ScriptCall::new(detached, posture, clock.clone());
+    let service = Service {
+        report: NestedCalls::new(
+            dispatcher.holly.clone(),
+            dispatcher.session.clone(),
+            request_id,
+        ),
         dispatcher,
-        launch.workdir.as_ref(),
-        &script_call,
+        workdir: launch.workdir.as_ref(),
+        script: &script_call,
         request_id,
-    )
-    .await;
-    let result = handle
-        .await
-        .map(|r| r.map_err(|e| mcp_launch::explain_missing(e, &view)));
-    (result, stopped)
+        adopted: false,
+    };
+    match drive(vm_run, &mut rx, service, &clock, &stop).await {
+        Driven::Done(ended) => ended,
+        Driven::TimedOut => Ended::TimedOut(format!(
+            "script exceeded the {}s time limit",
+            clock.budget().as_secs()
+        )),
+        Driven::Stopped => Ended::Stopped,
+    }
+}
+
+/// How a VM run that ran to its end ended.
+fn finish(
+    result: Result<Value, VmError>,
+    runtime: &Arc<rune::runtime::RuntimeContext>,
+    unit: &Arc<rune::runtime::Unit>,
+    sources: &rune::Sources,
+    limits: ScriptLimits,
+) -> Ended {
+    // Rendering a value JSON cannot carry needs the run's VM environment.
+    let debug = |v: &Value| Vm::new(runtime.clone(), unit.clone()).with(|| format!("{v:?}"));
+    match result {
+        Ok(value) => match value::render_return(value, debug) {
+            Ok(text) => Ended::Value(text),
+            Err(text) => error(text),
+        },
+        Err(e) => {
+            let text = vm_error_text(&e, sources, limits);
+            Ended::Error {
+                names: unknown_name(&text),
+                text,
+            }
+        }
+    }
+}
+
+enum Driven {
+    Done(Ended),
+    TimedOut,
+    Stopped,
+}
+
+/// Poll the VM, serving its binding calls in between, until it ends, the
+/// clock runs out (checked whenever the VM yields — a CPU-bound stretch is
+/// bounded by the instruction budget instead), or `stop` trips.
+async fn drive(
+    vm_run: impl Future<Output = Ended>,
+    rx: &mut tokio::sync::mpsc::UnboundedReceiver<super::bridge::BindingCall>,
+    mut service: Service<'_>,
+    clock: &RunClock,
+    stop: &StopSignal,
+) -> Driven {
+    tokio::pin!(vm_run);
+    loop {
+        // `None` while parked; never parked between calls, so the fallback
+        // is only a guard.
+        let deadline = clock
+            .deadline()
+            .unwrap_or_else(|| tokio::time::Instant::now() + clock.budget());
+        tokio::select! {
+            biased;
+            () = stop.tripped() => return Driven::Stopped,
+            ended = &mut vm_run => return Driven::Done(ended),
+            Some(call) = rx.recv() => {
+                // One call at a time: the next waits in the channel.
+                let served = tokio::select! {
+                    biased;
+                    () = stop.tripped() => false,
+                    served = service.serve(call) => served,
+                };
+                if !served {
+                    return Driven::Stopped;
+                }
+            }
+            () = tokio::time::sleep_until(deadline) => {
+                if clock.expired() {
+                    return Driven::TimedOut;
+                }
+            }
+        }
+    }
+}
+
+fn error(text: String) -> Ended {
+    Ended::Error { text, names: false }
+}
+
+/// Whether a compile or runtime error is about a name the context lacks.
+fn unknown_name(text: &str) -> bool {
+    text.contains("Missing item") || text.contains("Missing function")
+}
+
+/// A runtime error as the script's author should read it: the sandbox
+/// bounds by name, anything else with its source location.
+fn vm_error_text(error: &VmError, sources: &rune::Sources, limits: ScriptLimits) -> String {
+    let plain = error.to_string();
+    if plain.contains("unexpected reason `limited`") {
+        format!(
+            "script exceeded its instruction budget ({} instructions)",
+            limits.instructions
+        )
+    } else if plain.contains("Failed to allocate") || plain.contains("allocation failed") {
+        format!("script exceeded its memory limit ({} bytes)", limits.memory)
+    } else {
+        source::render_vm_error(error, sources)
+    }
 }

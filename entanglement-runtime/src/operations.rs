@@ -140,17 +140,17 @@ mod tests {
         let scripts = ScriptRegistry::new();
         let session = SessionId::new("s1");
         let (id, _op) = scripts.register(
-            "rhai: print(1)".to_string(),
+            "script: print(1)".to_string(),
             Some(session.clone()),
             Duration::from_secs(120),
-            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            crate::script_ops::StopSignal::new(),
         );
 
         let ops = list_operations(&jobs, &agents, &scripts, Some(&session));
         assert_eq!(ops.len(), 1);
         assert_eq!(ops[0].kind, OperationKind::Script);
         assert_eq!(ops[0].handle, id);
-        assert_eq!(ops[0].launched_by, "rhai: print(1)");
+        assert_eq!(ops[0].launched_by, "script: print(1)");
         assert_eq!(ops[0].status, OperationStatus::Running);
 
         let text = format_operations(&ops);

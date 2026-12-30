@@ -252,7 +252,7 @@ graded by the same permission modes as `read`/`bash`. Their schemas are **never 
   never an image `ContentPart`. WHY: binary through MCP bloats the context,
   and a part the provider rejects is replayed on every later request (and on
   resume), poisoning the session; an agent that needs the bytes fetches them
-  through rhai's `http()` binding or `web_fetch` instead. `isError: true` sets
+  through a script's `http` module or `web_fetch` instead. `isError: true` sets
   `ToolRun::is_error`, so the call
   reaches `OutEvent::ToolOutput`/hooks with the structured `is_error` flag
   ([ADR-0176](../../adr/archive/0176-structured-tool-result-is-error-and-duration-fields.md));

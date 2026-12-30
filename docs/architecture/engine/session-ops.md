@@ -187,17 +187,18 @@ between turns no longer causes amnesia. The supervisor map entry is only
 removed on global inbox close (engine shutdown).
 
 Clearing `TurnState` cancels the *turn*, but core never owns the executing tool,
-so a `Stop` that lands while a `bash` command or a `rhai` script is
+so a `Stop` that lands while a `bash` command or a `script` run is
 already running would leave that work going (✅ #167). The **runtime executor**
 closes this: it registers each in-flight tool task per session
 (`runtime::cancel::CancelRegistry`) and an inbound-fan-out watcher aborts every
 one of them on that session's `Stop`. Aborting the async task drops its future —
 which for `bash` fires the exec tool's process-group SIGKILL guard so
-grandchildren don't orphan (matching the timeout path, #168) — while a `rhai`
-task pairs the abort with a cooperative stop flag the (un-abortable
-`spawn_blocking`) engine's progress callback polls, terminating it with an
-uncatchable `ErrorTerminated` the script can't `try`/`catch` and continue past.
+grandchildren don't orphan (matching the timeout path, #168) — while a `script`
+run's future is its VM plus the nested call it is serving, so the abort drops
+both, a parked approval included; no script code can catch it (#1019,
+[ADR-0269](../../adr/0269-rune-script-engine.md)). A CPU-bound loop that
+never yields still runs on until the instruction budget trips.
 
 ---
 
-Previous: [§5 — Re-offer, idle TTL, loop bounds & compaction](bounds-and-compaction.md) · Next: [§5 — Sub-agents, ask-user, plan acceptance & `rhai`](subagents-and-plans.md)
+Previous: [§5 — Re-offer, idle TTL, loop bounds & compaction](bounds-and-compaction.md) · Next: [§5 — Sub-agents, ask-user, plan acceptance & `script`](subagents-and-plans.md)

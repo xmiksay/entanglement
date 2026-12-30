@@ -5,7 +5,7 @@
 # and waits for the answer with no `question_timeout`.
 # `default: allow` — `auto` lets everything run that its `deny` list below
 # does not refuse: direct calls and a script's nested calls alike (one rule
-# set, ADR-0228), a `rhai` launch included (no card, Ask per command — and
+# set, ADR-0228), a `script` launch included (no card, Ask per command — and
 # with nothing left to ask, every nested call that is not denied runs).
 #
 # ADR-0209 had `default: prompt`, so an unlisted call collapsed to a refusal
@@ -21,7 +21,7 @@
 #     unattended it is refused unless an explicit user-layer `http(...)`
 #     allow rule names it;
 #   - a `write`/`edit`/`apply_patch` of a trusted script or a skill's
-#     `SKILL.md`/`lib.rhai` (ADR-0228's write floor, every mode).
+#     `SKILL.md`/`lib.rn` (ADR-0228's write floor, every mode).
 # A `prompt` rule's call follows ADR-0207 §11's ladder: unattended, the first
 # call collapses to a refusal and a repeat graded by the same rule (ADR-0247:
 # `rm -r x` then `rm -r x 2>&1` both hit `bash(rm -r*)`) parks up to

@@ -32,9 +32,9 @@ fn built_ins_parse() {
         let s = parse(contents).unwrap_or_else(|e| panic!("{file}: {e}"));
         reg.insert(s);
     }
-    let rhai = reg.get("rhai").expect("rhai built-in");
-    assert_eq!(rhai.root_dir, None);
-    assert!(rhai.body.contains("Rhai"));
+    let script = reg.get("script").expect("script built-in");
+    assert_eq!(script.root_dir, None);
+    assert!(script.body.contains("Rune"));
 }
 
 /// A minimal [`tracing::Subscriber`] that counts WARN-level events whose
@@ -156,37 +156,37 @@ fn user_skill_overrides_built_in() {
     let user = root.join("user-skills");
     write_skill(
         &user,
-        "rhai",
-        "---\nname: rhai\ndescription: my override\n---\nx",
+        "script",
+        "---\nname: script\ndescription: my override\n---\nx",
     );
     let reg = load_registry(root, &UserLayer::Dir(user.clone())).unwrap();
 
-    assert_eq!(reg.get("rhai").unwrap().description, "my override");
+    assert_eq!(reg.get("script").unwrap().description, "my override");
 }
 
 #[test]
 fn resolve_registry_surfaces_layer_winner_and_shadowed() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    // A user override of the built-in `rhai` skill: project wins nothing
+    // A user override of the built-in `script` skill: project wins nothing
     // here, so `user` is the winner and the built-in is shadowed.
     let user = root.join("user-skills");
     write_skill(
         &user,
-        "rhai",
-        "---\nname: rhai\ndescription: user rhai\n---\nx",
+        "script",
+        "---\nname: script\ndescription: user script\n---\nx",
     );
     let resolved = resolve_registry(root, &UserLayer::Dir(user.clone())).unwrap();
 
-    let rhai = resolved
+    let script = resolved
         .iter()
-        .find(|r| r.meta.name == "rhai")
-        .expect("rhai resolved");
-    assert_eq!(rhai.layer, SkillLayer::User);
-    assert_eq!(rhai.meta.description, "user rhai");
+        .find(|r| r.meta.name == "script")
+        .expect("script resolved");
+    assert_eq!(script.layer, SkillLayer::User);
+    assert_eq!(script.meta.description, "user script");
     // The built-in it overrode is recorded, not swallowed.
-    assert_eq!(rhai.shadowed.len(), 1, "built-in should be shadowed");
-    assert_eq!(rhai.shadowed[0].0, SkillLayer::BuiltIn);
+    assert_eq!(script.shadowed.len(), 1, "built-in should be shadowed");
+    assert_eq!(script.shadowed[0].0, SkillLayer::BuiltIn);
 }
 
 #[test]
@@ -197,9 +197,9 @@ fn resolve_registry_is_name_sorted_and_records_no_shadow_when_unique() {
     write_skill(&project, "zzz", "---\nname: zzz\ndescription: last\n---\nb");
     let resolved = resolve_registry(root, &no_user(root)).unwrap();
 
-    // Name-sorted: the built-in `rhai` sorts before the project `zzz`.
+    // Name-sorted: the built-in `script` sorts before the project `zzz`.
     let names: Vec<&str> = resolved.iter().map(|r| r.meta.name.as_str()).collect();
-    assert_eq!(names, vec!["rhai", "zzz"]);
+    assert_eq!(names, vec!["script", "zzz"]);
     let zzz = resolved.iter().find(|r| r.meta.name == "zzz").unwrap();
     assert_eq!(zzz.layer, SkillLayer::Project);
     assert!(zzz.shadowed.is_empty(), "unique skill shadows nothing");
@@ -296,9 +296,9 @@ fn a_native_pre_0_8_key_aborts_the_load() {
     }
 }
 
-/// ADR-0227: a foreign (cross-vendor) skill dir's `lib.rhai` loads too.
+/// ADR-0227: a foreign (cross-vendor) skill dir's `lib.rn` loads too.
 #[test]
-fn a_foreign_skill_dir_lib_rhai_is_loaded() {
+fn a_foreign_skill_dir_lib_rn_is_loaded() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let skill_dir = write_skill(
@@ -306,7 +306,7 @@ fn a_foreign_skill_dir_lib_rhai_is_loaded() {
         "foreign",
         "---\nname: foreign\ndescription: d\n---\nbody",
     );
-    std::fs::write(skill_dir.join(lib_rhai::LIB_FILE), "fn hi() { 1 }").unwrap();
+    std::fs::write(skill_dir.join(lib_rn::LIB_FILE), "pub fn hi() { 1 }").unwrap();
     let reg = load_registry(root, &no_user(root)).unwrap();
     let lib = reg
         .get("foreign")

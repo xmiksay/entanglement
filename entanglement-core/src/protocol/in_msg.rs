@@ -44,7 +44,7 @@ pub enum InMsg {
         scope: ApprovalScope,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         mode: Option<String>,
-        /// Meaningful only on a `rhai` launch card (ADR-0228): `true` is
+        /// Meaningful only on a `script` launch card (ADR-0228): `true` is
         /// **Run all** — the script's nested calls run force-allowed for this
         /// run (explicit denies still win); `false`, the wire default an
         /// older head sends, is **Ask per command**. Every other approval

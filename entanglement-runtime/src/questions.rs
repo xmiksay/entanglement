@@ -2,7 +2,7 @@
 //!
 //! [`crate::pending::PendingDecisions`] tracks *who* is waiting for a
 //! decision (a bare `oneshot::Sender`) but not *what* was asked — fine for its
-//! generic use (permission `Ask`, `propose_plan`, `rhai` bindings), but
+//! generic use (permission `Ask`, `propose_plan`, `script` bindings), but
 //! [`InMsg::ListQuestions`][entanglement_core::InMsg::ListQuestions] needs the
 //! actual question content to answer a snapshot query. This registry is
 //! `ask_user`-specific: [`crate::ask_user::run_ask_user`] inserts before

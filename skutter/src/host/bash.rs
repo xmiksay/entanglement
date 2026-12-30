@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 const MAX_BASH_TIMEOUT_SECONDS: u64 = 600;
 
 /// The `bash` spec description. Its last paragraph is the **single** home of
-/// the bash-vs-`rhai` decision rule (#740): `bash` is the one exec tool, so
+/// the bash-vs-`script` decision rule (#740): `bash` is the one exec tool, so
 /// its description is the exec guidance every agent sees — and it rides the
 /// cached tools block instead of being re-sent in every agent body.
 const DESCRIPTION: &str = "Run a shell command (`sh -c`) rooted at the working directory (or \
@@ -38,7 +38,7 @@ const DESCRIPTION: &str = "Run a shell command (`sh -c`) rooted at the working d
      default 120s.\n\n\
      Choosing an exec tool: use `bash` for shell commands (pipes, `&&`, \
      redirects, globs, `$VAR`). For multi-step logic or JSON/YAML transforms, \
-     use `rhai`. Every tool is graded by the same session permission mode — a \
+     use `script`. Every tool is graded by the same session permission mode — a \
      prompt or refusal is that policy, and switching tools does not route \
      around it.";
 
@@ -165,8 +165,11 @@ impl Tool for BashTool {
         crate::path_grading::str_arg(input, "command")
     }
 
-    fn script_binding(&self) -> Option<entanglement_runtime::host_ns::ScriptBinding> {
-        Some(super::script_bindings::BASH)
+    fn script_bindings(&self) -> &'static [entanglement_runtime::host_ns::ScriptBinding] {
+        super::script_bindings::BASH
+    }
+    fn script_command(&self) -> Option<entanglement_runtime::host_ns::ScriptCommand> {
+        Some(super::script_bindings::BASH_COMMAND)
     }
     fn name(&self) -> Cow<'static, str> {
         Cow::Borrowed("bash")
@@ -369,7 +372,7 @@ mod tests {
         let desc = tool.description();
         assert!(desc.contains("Choosing an exec tool"), "{desc}");
         assert!(!desc.contains("describe"), "{desc}");
-        assert!(desc.contains("`rhai`"), "{desc}");
+        assert!(desc.contains("`script`"), "{desc}");
     }
 
     #[test]

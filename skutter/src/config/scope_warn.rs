@@ -255,7 +255,7 @@ mod tests {
             "apply_patch(src/*)",
             "glob(src/**)",
             "grep(src/*)",
-            "rhai(scripts/*)",
+            "script(scripts/*)",
             "web_fetch(https://docs.rs/*)",
             "http(GET https://api.github.com/*)",
             "*(*.pem)",

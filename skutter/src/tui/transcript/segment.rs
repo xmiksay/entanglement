@@ -32,7 +32,7 @@ pub(super) enum Block {
         input: String,
         output: Option<String>,
         is_error: bool,
-        /// A `rhai` op's nested-call lines, shown only when expanded.
+        /// A `script` op's nested-call lines, shown only when expanded.
         nested: Vec<NestedLine>,
         block_id: usize,
         expanded: bool,
@@ -44,7 +44,7 @@ pub(super) enum Block {
     Error {
         message: String,
     },
-    /// A nested-call line with no `rhai` op to fold under (ADR-0233).
+    /// A nested-call line with no `script` op to fold under (ADR-0233).
     NestedCall(NestedLine),
     Done,
 }

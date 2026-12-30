@@ -1,45 +1,41 @@
-//! `rhai` — embedded, capability-sandboxed script engine (ADR-0046, amended by
-//! ADR-0227 (one binding path, namespaces, `http()`, skill libraries),
-//! ADR-0228 (`path`/`args`) and #933 (no file or process binding of its own)).
+//! `script` — embedded, sandboxed script engine (ADR-0046; Rune since #1019,
+//! amending ADR-0227 (one binding path, namespaces, `http`, skill
+//! libraries), ADR-0228 (`path`/`args`) and #933 (no file or process
+//! binding of its own)).
 //!
-//! A runtime-owned tool that runs a [Rhai](https://rhai.rs) script in one
-//! call — inline `script` source, or a predefined script file named by
-//! `path` (read by the runtime; a `rhai.trusted` folder's scripts run with no
-//! launch card, any other script is shown once on a Run all / Ask per command
-//! / Reject card — [`gate`]) — with an optional `args` object bound as the
-//! constant map `args`. A fresh engine has **no** filesystem, network, process or env
-//! access: every capability is a function registered here, so the sandbox is
-//! deny-by-default. The bindings are `http()`, per-run generated
-//! `mcp::<server>::<tool>` and host `<ns>::<fn>` namespaces, each skill's
-//! `lib.rhai` as `skill::<skill>`, and each registered tool that declares a
-//! [`crate::host_ns::ScriptBinding`] (a head's file and shell tools) — and every
-//! binding call climbs the **same dispatch seam** as a model-issued call
-//! ([`crate::tool_runner`]'s `Dispatcher`): mode grade, ceiling,
-//! grants, argument validation, lazy MCP connect,
-//! `FileChange` capture. Nested `rhai`, the `mcp` envelope and every
-//! runtime-owned tool are unreachable from a script.
+//! A runtime-owned tool that runs a [Rune](https://rune-rs.github.io) script
+//! in one call — inline `script` source, or a predefined `.rn` file named by
+//! `path` (read by the runtime; a trusted folder's scripts run with no launch
+//! card, any other script is shown once on a Run all / Ask per command /
+//! Reject card — [`gate`]) — with an optional `args` object bound as `args`.
+//! A fresh context has **no** filesystem, network, process or env access:
+//! Rune's std plus the pure `rune-modules` (`json`, `toml`, `time`, `rand`,
+//! `base64`) and our `yaml`. Every capability is a module registered here:
+//! the `http` module, per-run generated `mcp::<server>::<tool>` and host
+//! `<ns>::<fn>` namespaces, each skill's `lib.rn` as `skill::<skill>`, and
+//! each registered tool's [`crate::host_ns::ScriptBinding`]s at their module
+//! paths (a head's `fs`/`process`/`host` tools). Every binding is an async
+//! function the script `.await`s, and every call climbs the **same dispatch
+//! seam** as a model-issued call ([`crate::tool_runner`]'s `Dispatcher`).
+//! Nested `script`, the `mcp` envelope and every runtime-owned tool are
+//! unreachable from a script.
 //!
-//! The engine is sync and the seam async, so the script runs under
-//! [`tokio::task::spawn_blocking`] and each binding call crosses a bridge:
-//! the blocking thread sends a [`BindingCall`] over an `mpsc` and blocks on a
-//! `oneshot` reply that [`service`] fills from the seam's outcome — a refusal
-//! is a catchable exception, a result a value. Core never sees a nested
-//! call: only the outer `rhai` call is parked on a `ToolExec`. Heads see
-//! each nested call through a live-only `NestedCall` event instead
-//! ([`activity`], ADR-0233).
+//! The VM runs on the executor's task as one future ([`engine`]); its
+//! binding calls are served, one at a time, by the same task between polls
+//! — so calls are serialized and core never sees a nested call (heads see
+//! each through a live-only `NestedCall`, [`activity`], ADR-0233).
 //!
-//! Resource bounds are by construction: `max_operations`, a wall-clock
-//! timeout enforced by the progress callback (and clamped onto each nested
-//! call), `max_call_levels`, string/array/map size caps. `import`/`eval` are
-//! disabled.
+//! Bounds per run: an instruction budget and a memory limit
+//! ([`ScriptLimits`]), and a wall-clock `timeout` that pauses while a nested
+//! call's card waits on a human ([`clock`]). A `Stop` (or a background
+//! `kill`) drops the future: no script code can catch it. A script is one
+//! file: no module loading, no `eval`.
 
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use tokio::sync::oneshot;
-
+use crate::script_ops::StopSignal;
 use crate::seam;
 use crate::skills::SkillRegistry;
 use crate::tool_runner::Dispatcher;
@@ -48,34 +44,46 @@ use crate::tool_runner::Dispatcher;
 mod activity;
 // The detached `background: true` path (#637, ADR-0185).
 mod background;
-// Pure JSON/YAML (de)serialization script functions — no IO, no permission
-// check.
-mod data;
-// The shared engine run behind both the blocking and the background path.
+// Each registered tool's `ScriptBinding`s as async module functions.
+mod bindings;
+// Binding calls from the VM to the dispatch seam.
+mod bridge;
+// The run's pausable wall clock.
+mod clock;
+// The per-run Rune context: std, safe modules, bindings, namespaces.
+mod context;
+// One run: compile, drive the VM, serve its calls.
 mod engine;
-// `rhai`'s own launch: trusted folders, the launch card, the unattended posture.
+// The script's own launch: trusted folders, the card, the unattended posture.
 mod gate;
+// The `http` module over the `http` tool (ADR-0227).
+mod http_module;
 // The validated input: `script` XOR `path`, `args` (ADR-0228).
 mod input;
-// The model-facing tool spec and its binding reference.
-mod spec;
-// The sandboxed engine and its registered fixed bindings.
-mod bindings;
-// The per-run `mcp::…`/`skill::…` namespaces (ADR-0227).
-mod namespaces;
-// The launch's connect of the MCP servers a script names, and the hint for
-// one it could not reach (#941).
+// The launch's connect of the MCP servers a script names (#941).
 mod mcp_launch;
+// The per-run `mcp::…`/host namespaces and the `skill::…` source.
+mod namespaces;
 // Print + return-value composition into the tool output.
 mod output;
-// The async side of the bridge: each binding call through the seam.
+// The `process` module over a host's command tool.
+mod process_module;
+// Serving one binding call through the seam.
 mod service;
+// Assembling and compiling the run's source.
+mod source;
+// The model-facing tool spec and its binding reference.
+mod spec;
+// Script values <-> JSON.
+mod value;
+// The `yaml` module.
+mod yaml;
 
-pub use spec::rhai_spec;
+pub(crate) use clock::RunClock;
+pub use spec::script_spec;
 
-use bindings::{configure_engine, register_bindings};
 use gate::Verdict;
-use output::{format_output, result_line};
+use output::format_output;
 
 /// Default wall-clock budget for a script, in seconds, when the model omits
 /// `timeout`. Clamped to [`MAX_TIMEOUT_SECS`].
@@ -87,16 +95,28 @@ const MAX_TIMEOUT_SECS: u64 = 30;
 const BG_DEFAULT_TIMEOUT_SECS: u64 = 120;
 const BG_MAX_TIMEOUT_SECS: u64 = 600;
 
-// Resource limits (see module docs).
-const MAX_OPERATIONS: u64 = 10_000_000;
-const MAX_CALL_LEVELS: usize = 64;
-/// Also the `http` tool's default body cap (`http_gate::DEFAULT_HTTP_MAX_BYTES`).
-pub(crate) const MAX_STRING_SIZE: usize = 256 * 1024;
-const MAX_ARRAY_SIZE: usize = 100_000;
-const MAX_MAP_SIZE: usize = 100_000;
+/// A script run's sandbox bounds (#1019), set by the embedder with
+/// `script_limits` on the executor or engine builder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScriptLimits {
+    /// VM instructions one run may execute — what ends a runaway loop.
+    pub instructions: usize,
+    /// Bytes the run's script values may hold at once.
+    pub memory: usize,
+}
 
-/// Whether a `rhai` call's input requests the detached path (#637) — read by
-/// the executor to skip the session-Stop canceller registration: a
+impl Default for ScriptLimits {
+    /// 10M instructions, 64 MiB.
+    fn default() -> Self {
+        Self {
+            instructions: 10_000_000,
+            memory: 64 * 1024 * 1024,
+        }
+    }
+}
+
+/// Whether a `script` call's input requests the detached path (#637) — read
+/// by the executor to skip the session-Stop canceller registration: a
 /// background script survives a session `Stop`, like a background job.
 pub fn is_background(input: &str) -> bool {
     serde_json::from_str::<serde_json::Value>(input)
@@ -105,47 +125,13 @@ pub fn is_background(input: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// One binding call crossing the bridge: the registered tool to run, its
-/// JSON input, and the channel the blocking thread parks on for the output
-/// (`Ok`) or a refusal the script sees as a thrown exception (`Err`).
-struct BindingCall {
-    tool: String,
-    input: String,
-    /// The generated `mcp::…` path a namespace call came through.
-    rhai_path: Option<String>,
-    reply: oneshot::Sender<Result<String, String>>,
-}
-
-/// Send one binding call across the bridge — `rhai_path` the generated
-/// namespace path it came through, if any — and block for the reply.
-fn send_binding(
-    tx: &tokio::sync::mpsc::UnboundedSender<BindingCall>,
-    tool: &str,
-    rhai_path: Option<&str>,
-    input: serde_json::Value,
-) -> Result<String, Box<rhai::EvalAltResult>> {
-    let (reply, wait) = oneshot::channel();
-    tx.send(BindingCall {
-        tool: tool.to_string(),
-        input: input.to_string(),
-        rhai_path: rhai_path.map(str::to_string),
-        reply,
-    })
-    .map_err(|_| bindings::runtime_err("rhai host bridge closed"))?;
-    match wait.blocking_recv() {
-        Ok(Ok(out)) => Ok(out),
-        Ok(Err(msg)) => Err(bindings::runtime_err(&msg)),
-        Err(_) => Err(bindings::runtime_err("rhai host bridge dropped")),
-    }
-}
-
 /// What a run needs beyond the [`Dispatcher`], snapshotted by the executor
 /// at launch.
 pub(crate) struct Launch {
     /// The project root a relative script `path` resolves under when the
     /// executor has none wired (its own root wins otherwise).
     pub root: PathBuf,
-    /// The skill registry whose `lib.rhai` modules this run registers.
+    /// The skill registry whose `lib.rn` modules this run compiles in.
     pub skills: Arc<SkillRegistry>,
     /// `(project root, session workdir)` when the session works below the
     /// root (#764): a binding's relative path is rewritten onto it before it
@@ -155,17 +141,18 @@ pub(crate) struct Launch {
     /// Host namespaces resolved for this session (ADR-0249): `(namespace,
     /// backing tool, function entries)`.
     pub host_namespaces: Vec<(String, String, Vec<crate::host_ns::HostFn>)>,
+    pub limits: ScriptLimits,
 }
 
-/// Orchestrate one `rhai` call: validate the input, gate the launch through
-/// the same gates as a direct call, then run the source with every binding
-/// going through `dispatcher`.
-pub(crate) async fn run_rhai(
+/// Orchestrate one `script` call: validate the input, gate the launch
+/// through the same gates as a direct call, then run the source with every
+/// binding going through `dispatcher`. A `Stop` aborts the task running
+/// this future — nothing here has to watch for it.
+pub(crate) async fn run_script(
     mut dispatcher: Dispatcher,
     launch: Launch,
     request_id: String,
     input: String,
-    stop: Arc<AtomicBool>,
 ) {
     let holly = dispatcher.holly.clone();
     let session = dispatcher.session.clone();
@@ -199,15 +186,14 @@ pub(crate) async fn run_rhai(
             Verdict::Stopped => return,
         };
     let label = match &parsed.source {
-        input::Source::Path(path) => format!("rhai: {path}"),
+        input::Source::Path(path) => format!("script: {path}"),
         input::Source::Inline(_) => background::script_label(&script),
     };
     let run = engine::RunSpec {
         script,
         args: parsed.args,
         timeout,
-        stop: stop.clone(),
-        timed_out: Arc::new(AtomicBool::new(false)),
+        stop: StopSignal::new(),
         detached: parsed.background,
         posture,
     };
@@ -219,22 +205,50 @@ pub(crate) async fn run_rhai(
     }
     let prints = Arc::new(Mutex::new(String::new()));
     let sink = prints.clone();
-    let (eval_result, stopped) =
-        engine::run_engine(&mut dispatcher, &launch, &request_id, run, move |text| {
-            if let Ok(mut buf) = sink.lock() {
-                buf.push_str(text);
-                buf.push('\n');
-            }
-        })
-        .await;
-    // A `Stop` (#167) unwound the engine: the turn is being cancelled, so no
+    let on_print = Arc::new(move |text: &str| {
+        if let Ok(mut buf) = sink.lock() {
+            buf.push_str(text);
+        }
+    });
+    let ended = engine::run_engine(&mut dispatcher, &launch, &request_id, run, on_print).await;
+    // A `Stop` unwound a nested approval: the turn is being cancelled, so no
     // reply is owed.
-    if stopped || stop.load(std::sync::atomic::Ordering::SeqCst) {
+    if matches!(ended, engine::Ended::Stopped) {
         return;
     }
     let prints = prints.lock().map(|p| p.clone()).unwrap_or_default();
-    let (output, is_error) = format_output(prints, eval_result, &dispatcher.tools);
+    let (output, is_error) = format_output(prints, ended, &dispatcher.tools);
     seam::reply(&holly, session, request_id, output, is_error).await;
+}
+
+/// Evaluate `source` in a bare sandboxed context (std + the safe modules,
+/// no bindings) and return its value as JSON — the literal and converter
+/// tests' oracle.
+#[cfg(test)]
+pub(crate) fn eval_for_test(source: &str) -> Result<serde_json::Value, String> {
+    eval_with_modules_for_test(source, &[])
+}
+
+/// [`eval_for_test`] with extra native `modules` installed.
+#[cfg(test)]
+pub(crate) fn eval_with_modules_for_test(
+    source: &str,
+    modules: &[rune::Module],
+) -> Result<serde_json::Value, String> {
+    let mut ctx = context::base(Arc::new(|_: &str| {})).map_err(|e| e.to_string())?;
+    for module in modules {
+        ctx.install(module).map_err(|e| e.to_string())?;
+    }
+    let compiled = source::compile(&ctx, source, "")?;
+    let runtime = Arc::new(ctx.runtime().map_err(|e| e.to_string())?);
+    let mut vm = rune::Vm::new(runtime, compiled.unit.clone());
+    let value = vm
+        .execute(rune::Hash::EMPTY, ())
+        .map_err(|e| e.to_string())?
+        .complete()
+        .into_result()
+        .map_err(|e| e.to_string())?;
+    value::to_json(&value)
 }
 
 #[cfg(test)]

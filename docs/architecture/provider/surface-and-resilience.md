@@ -21,7 +21,7 @@ what belongs here, the full wire contracts (request/response JSON, streaming
 event shapes, per-provider quirks) live in
 `scratch/tool-search-wire-reference.md`.
 
-**The general request behind `web_fetch` and `http()`** (`web_fetch::request`,
+**The general request behind `web_fetch` and the script `http` module** (`web_fetch::request`,
 [ADR-0227](../../adr/archive/0227-one-binding-path-namespaces-http-skill-libraries.md)) —
 `WebFetcher::request(HttpRequest{method, url, headers, body, max_bytes},
 check_hop, credentials)`: any method from the closed `HTTP_METHODS` set, the

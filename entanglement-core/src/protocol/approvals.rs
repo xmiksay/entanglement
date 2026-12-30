@@ -23,10 +23,11 @@ pub enum ApprovalKind {
     Plan,
     /// `request_mode` (always parks; approving switches the session's mode).
     Mode,
-    /// A `rhai` script binding whose own call graded `Ask` (tool
-    /// `<name> (rhai)`), or a `rhai` **launch card** (tool exactly `rhai`,
-    /// ADR-0228) — the one answered with `Approve.run_all`.
-    Rhai,
+    /// A `script` binding whose own call graded `Ask` (tool
+    /// `<name> (script)`), or a `script` **launch card** (tool exactly
+    /// `script`, ADR-0228) — the one answered with `Approve.run_all`. The
+    /// 0.8 `rhai` spelling is an unknown variant (#1019).
+    Script,
 }
 
 /// Why an approval card is not an ordinary graded `Ask` — the structured
@@ -42,15 +43,15 @@ pub enum ApprovalKind {
 pub enum CardReason {
     /// A host/MCP call reaching a path outside the project root (ADR-0109).
     RootEscape,
-    /// A write of a trusted script or a skill's `SKILL.md`/`lib.rhai`
+    /// A write of a trusted script or a skill's `SKILL.md`/`lib.rn`
     /// (ADR-0228): it always asks, so an approval is once only.
     FlooredWrite,
-    /// A `rhai` launch card for a `path` script inside the project root.
+    /// A `script` launch card for a `path` script inside the project root.
     ScriptLaunch,
-    /// A `rhai` launch card for an inline script: no path to key a grant
+    /// A `script` launch card for an inline script: no path to key a grant
     /// on, so an approval is once only.
     InlineLaunch,
-    /// A `rhai` launch card for a `path` script outside the project root —
+    /// A `script` launch card for a `path` script outside the project root —
     /// a head with nobody to ask must refuse it.
     LaunchEscape,
 }
@@ -111,7 +112,7 @@ mod tests {
             session: SessionId::new("s1"),
             seq: 3,
             request_id: "r1".into(),
-            tool: "rhai".into(),
+            tool: "script".into(),
             input: "1".into(),
             reason,
             scopes,
@@ -134,9 +135,20 @@ mod tests {
     fn a_tool_request_without_reason_or_scopes_keeps_the_old_shape() {
         let ev = request(None, Vec::new());
         let json = serde_json::to_string(&ev).unwrap();
-        let old = r#"{"kind":"tool_request","session":"s1","seq":3,"request_id":"r1","tool":"rhai","input":"1"}"#;
+        let old = r#"{"kind":"tool_request","session":"s1","seq":3,"request_id":"r1","tool":"script","input":"1"}"#;
         assert_eq!(json, old);
         assert_eq!(serde_json::from_str::<OutEvent>(old).unwrap(), ev);
+    }
+
+    /// #1019: the kind is `script`; the 0.8 `rhai` spelling is refused, no
+    /// alias.
+    #[test]
+    fn the_script_kind_is_spelled_script_and_rhai_is_refused() {
+        assert_eq!(
+            serde_json::to_string(&ApprovalKind::Script).unwrap(),
+            r#""script""#
+        );
+        assert!(serde_json::from_str::<ApprovalKind>(r#""rhai""#).is_err());
     }
 
     /// ADR-0237: `detached` is omitted when false (every turn-owned card

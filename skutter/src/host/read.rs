@@ -87,8 +87,8 @@ impl Tool for ReadTool {
         PermissionScope::arg(ArgKind::Path)
     }
 
-    fn script_binding(&self) -> Option<entanglement_runtime::host_ns::ScriptBinding> {
-        Some(super::script_bindings::READ)
+    fn script_bindings(&self) -> &'static [entanglement_runtime::host_ns::ScriptBinding] {
+        super::script_bindings::READ
     }
     fn name(&self) -> Cow<'static, str> {
         Cow::Borrowed("read")
@@ -207,7 +207,7 @@ impl ReadRawTool {
 /// no line-number prefix. Never advertised to the model: registered into the
 /// `ToolRegistry` *after* `cfg.tool_specs` is snapshotted (`engine_setup.rs`'s
 /// `build_setup`), so it's present for execution but invisible to the model's
-/// tool list. The sole reason it exists is so a `rhai` script's `parse_json`/
+/// tool list. The sole reason it exists is so a script's `parse_json`/
 /// `parse_yaml` has raw source to parse — `read`'s `"{lineno}: {line}"` format
 /// isn't valid JSON/YAML.
 #[async_trait]
@@ -220,8 +220,8 @@ impl Tool for ReadRawTool {
         crate::path_grading::join(args, "path", base)
     }
 
-    fn script_binding(&self) -> Option<entanglement_runtime::host_ns::ScriptBinding> {
-        Some(super::script_bindings::READ_RAW)
+    fn script_bindings(&self) -> &'static [entanglement_runtime::host_ns::ScriptBinding] {
+        super::script_bindings::READ_RAW
     }
     fn name(&self) -> Cow<'static, str> {
         Cow::Borrowed("read_raw")
@@ -248,12 +248,12 @@ impl Tool for ReadRawTool {
     }
     fn description(&self) -> &str {
         "Read a file's raw UTF-8 content with no line-number prefix. Internal — \
-         only reachable from a rhai script, never advertised as a standalone tool."
+         only reachable from a script, never advertised as a standalone tool."
     }
     async fn run(&self, input: &str) -> Result<String> {
         let parsed: ReadRawInput = serde_json::from_str(input)
             .context("invalid input to read_raw: expected {\"path\": string}")?;
-        // `read_raw` is rhai-internal; it stays strictly root-contained even
+        // `read_raw` is script-internal; it stays strictly root-contained even
         // when a path checked as contained at grading resolves outside now.
         let full = resolve_under_root(&self.root, &parsed.path)?;
         let bytes = tokio::fs::read(&full)

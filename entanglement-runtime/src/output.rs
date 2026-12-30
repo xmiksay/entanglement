@@ -1,5 +1,5 @@
 //! Output bounding shared by every tool result that can grow without limit
-//! (ADR-0008, #170, #622): host tools, `poll`, `rhai`, `agent` answers and
+//! (ADR-0008, #170, #622): host tools, `poll`, `script`, `agent` answers and
 //! MCP results all cap through here, so one budget and one truncation shape
 //! hold everywhere.
 
@@ -95,7 +95,7 @@ pub fn tail_lines(s: &str, tail: u32) -> (String, bool) {
 /// dropping), followed by `body` byte-capped under [`MAX_OUTPUT_BYTES`] with
 /// the same head+tail split as [`truncate_head_tail`] so a trailing
 /// error/answer survives. The one shape every result-bounded exec/agent tool
-/// now shares — `bash`, `poll`, `rhai`, and `agent` —
+/// now shares — `bash`, `poll`, `script`, and `agent` —
 /// replacing the previous per-tool pick between head-only
 /// ([`truncate_output`]) and head+tail truncation with no stated rule (#622).
 pub fn bounded_result(status: &str, body: String) -> String {

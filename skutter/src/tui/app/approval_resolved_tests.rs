@@ -65,9 +65,9 @@ async fn settled() -> (Holly, PendingDecisions, App, Receiver<OutEvent>, Session
 fn background_card(s: &SessionId) -> entanglement_core::PendingApproval {
     approval(
         s,
-        "x:rhai:edit",
-        ApprovalKind::Rhai,
-        "edit (rhai)",
+        "x:script:edit",
+        ApprovalKind::Script,
+        "edit (script)",
         "{}",
         "why",
         None,
@@ -93,7 +93,7 @@ async fn an_expired_background_card_leaves_the_view() {
     let d = pending
         .await_timed(
             &s,
-            "x:rhai:edit",
+            "x:script:edit",
             rx,
             entanglement_runtime::attendance::Expiry::after(Some(Duration::from_millis(10))),
         )
@@ -122,7 +122,7 @@ async fn a_card_another_head_answered_leaves_the_view() {
         mode: None,
         run_all: false,
     };
-    let _ = pending.resolve(&s, "x:rhai:edit", approve);
+    let _ = pending.resolve(&s, "x:script:edit", approve);
     fold_until(&mut app, &mut sub, is_resolved).await;
     assert!(!has_card(&app, &s));
     assert!(!app.showing_approval_pager());
@@ -150,7 +150,7 @@ fn card(s: &SessionId, seq: u64, request_id: &str) -> OutEvent {
         session: s.clone(),
         seq,
         request_id: request_id.into(),
-        tool: "edit (rhai)".into(),
+        tool: "edit (script)".into(),
         input: "{}".into(),
         reason: None,
         scopes: Vec::new(),
@@ -259,7 +259,7 @@ fn an_expired_card_leaves_a_notice() {
         matches!(
             e,
             crate::tui::session_view::TranscriptEntry::ToolOutput { tool: Some(t), output }
-                if t == "approval" && output.contains("approval for `edit (rhai)` expired")
+                if t == "approval" && output.contains("approval for `edit (script)` expired")
         )
     });
     assert!(notice, "{:?}", view.transcript());

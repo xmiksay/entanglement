@@ -7,7 +7,7 @@
 //!
 //! On every [`OutEvent::ToolCall`] the engine broadcasts (display-only,
 //! emitted once per call before execution) — and the first live
-//! [`OutEvent::NestedCall`] of each `rhai` script run — asks the aux `narrate` LLM for a
+//! [`OutEvent::NestedCall`] of each script run — asks the aux `narrate` LLM for a
 //! short present-tense phrase describing what the agent is doing and sends it
 //! back via `InMsg::SetSessionMeta { action: Some(..), .. }` — the
 //! mid-turn-mutable half of session display metadata. Purely runtime-side,

@@ -49,7 +49,7 @@ pub fn render_tool_output(
 /// is in flight or awaiting approval (#519: an approval preview is never left
 /// blank). Every tool reads as what it did: `read` → the full path + the file
 /// body, `edit` → the path + a real diff, `write`/`apply_patch` → the path +
-/// the content/patch as a diff, `bash`/`rhai` → the full command or
+/// the content/patch as a diff, `bash`/`script` → the full command or
 /// script + its output, `glob`/`grep` → the full pattern/filter, the
 /// orchestration tools → readable prose, the discovery tools → a readable
 /// roster or per-tool schema summary (ADR-0226), and everything else (MCP,
@@ -104,7 +104,7 @@ fn input_body(
         Some("bash") => expansion::render_command_input(input, available_width),
         Some("glob") => expansion::render_glob_input(input),
         Some("grep") => expansion::render_grep_input(input),
-        Some("rhai") => expansion::render_rhai_input(input, available_width),
+        Some("script") => expansion::render_script_input(input, available_width),
         Some("mcp_tools") => discovery::render_mcp_tools_input(input),
         // The no-argument lists: the reply says it all.
         Some("list_agents" | "list_models" | "list_skills" | "list_mcp") => Vec::new(),

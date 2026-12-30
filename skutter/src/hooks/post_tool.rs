@@ -132,8 +132,11 @@ impl Tool for PostHooked {
     fn advertised(&self) -> bool {
         self.inner.advertised()
     }
-    fn script_binding(&self) -> Option<entanglement_runtime::host_ns::ScriptBinding> {
-        self.inner.script_binding()
+    fn script_bindings(&self) -> &'static [entanglement_runtime::host_ns::ScriptBinding] {
+        self.inner.script_bindings()
+    }
+    fn script_command(&self) -> Option<entanglement_runtime::host_ns::ScriptCommand> {
+        self.inner.script_command()
     }
 }
 
@@ -161,6 +164,7 @@ mod tests {
         let log = dir.path().join("log.json");
         std::fs::write(dir.path().join("a.txt"), "hi\n").unwrap();
         let mut tools = crate::host::host_tools(dir.path().to_path_buf());
+        tools.register(crate::host::BashTool::new(dir.path().to_path_buf()));
         let plain = tools.specs();
         wrap_host_tools(&mut tools, &hooks(format!("cat > {}", log.display()), &[]));
         assert_eq!(
@@ -173,8 +177,10 @@ mod tests {
             read.escape_target(r#"{"path":"a.txt"}"#).as_deref(),
             Some("a.txt")
         );
-        // A script's `read(...)` still reaches the wrapped tool (#933).
-        assert!(read.script_binding().is_some());
+        // A script's `host::read(...)` still reaches the wrapped tool (#933),
+        // and a wrapped `bash` still backs `process::Command` (#1019).
+        assert!(!read.script_bindings().is_empty());
+        assert!(tools.get("bash").unwrap().script_command().is_some());
         read.run_with_meta(&SessionId::new("s"), "r1", r#"{"path":"a.txt"}"#)
             .await
             .unwrap();

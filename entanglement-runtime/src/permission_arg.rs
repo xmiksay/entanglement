@@ -6,7 +6,7 @@
 //! the executor's own routes, which no registry holds, are answered here.
 
 use crate::path_grading::str_arg;
-use crate::tool_names::{AGENT_SEND_TOOL, AGENT_TOOL, RHAI_TOOL};
+use crate::tool_names::{AGENT_SEND_TOOL, AGENT_TOOL, SCRIPT_TOOL};
 use crate::tools::{ArgKind, PermissionScope, ToolRegistry};
 
 /// What `tool`'s calls offer the scoped rules: an executor route's fixed
@@ -14,7 +14,7 @@ use crate::tools::{ArgKind, PermissionScope, ToolRegistry};
 /// MCP tool not yet connected, a typo) offers nothing.
 pub fn permission_scope(tools: &ToolRegistry, tool: &str) -> PermissionScope {
     match tool {
-        RHAI_TOOL => PermissionScope::arg(ArgKind::Path),
+        SCRIPT_TOOL => PermissionScope::arg(ArgKind::Path),
         AGENT_TOOL | AGENT_SEND_TOOL => PermissionScope::arg(ArgKind::Text),
         _ => tools
             .get(tool)
@@ -29,8 +29,8 @@ pub fn permission_scope(tools: &ToolRegistry, tool: &str) -> PermissionScope {
 /// that carries none, or malformed input: an argument-scoped rule then never
 /// matches, so resolution falls through to the tool's bare rules.
 ///
-/// The executor routes: `rhai` takes its script `path` (ADR-0228; an inline
-/// script has none, so only a bare `rhai` rule matches it). `agent` takes
+/// The executor routes: `script` takes its script `path` (ADR-0228; an inline
+/// script has none, so only a bare `script` rule matches it). `agent` takes
 /// the profile the spawn will actually run (ADR-0235): an omitted, empty or
 /// non-JSON input resolves to the default profile exactly as the spawn
 /// does, so `agent(general)` also covers a call that names no agent.
@@ -38,7 +38,7 @@ pub fn permission_scope(tools: &ToolRegistry, tool: &str) -> PermissionScope {
 /// addresses, which survives the child's compactions (ADR-0234).
 pub fn permission_arg(tools: &ToolRegistry, tool: &str, input: &str) -> Option<String> {
     match tool {
-        RHAI_TOOL => str_arg(input, "path"),
+        SCRIPT_TOOL => str_arg(input, "path"),
         AGENT_TOOL => Some(crate::subagent::target_agent(input)),
         AGENT_SEND_TOOL => {
             Some(str_arg(input, "agent_id")?.trim().to_string()).filter(|id| !id.is_empty())
@@ -73,7 +73,7 @@ mod tests {
     use crate::tool_names::{is_non_maskable, LIBRARY_TOOL_NAMES};
 
     /// One input carrying every field any route's argument reads.
-    const EVERY_FIELD: &str = r#"{"agent":"plan","agent_id":"s-1","path":"s/a.rhai"}"#;
+    const EVERY_FIELD: &str = r#"{"agent":"plan","agent_id":"s-1","path":"s/a.rn"}"#;
 
     /// #878/#881/#962: what an executor route declares agrees with what it
     /// extracts; an unregistered tool declares and extracts nothing. (The
@@ -94,7 +94,7 @@ mod tests {
             );
             assert!(!scope.workdir, "{tool}");
         }
-        assert!(!is_non_maskable(RHAI_TOOL));
+        assert!(!is_non_maskable(SCRIPT_TOOL));
     }
 
     /// #962: an embedder tool becomes the target of `tool(path)` rules by
@@ -189,17 +189,17 @@ mod tests {
     }
 
     /// ADR-0228: a `path` run is graded on its path; an inline script has
-    /// no argument, so only a bare `rhai` rule matches it.
+    /// no argument, so only a bare `script` rule matches it.
     #[test]
-    fn rhai_path_is_its_permission_argument() {
+    fn script_path_is_its_permission_argument() {
         let none = crate::tools::ToolRegistry::new();
-        let path = r#"{"path":"scripts/x.rhai","args":{"n":1}}"#;
+        let path = r#"{"path":"scripts/x.rn","args":{"n":1}}"#;
         assert_eq!(
-            permission_arg(&none, "rhai", path).as_deref(),
-            Some("scripts/x.rhai")
+            permission_arg(&none, "script", path).as_deref(),
+            Some("scripts/x.rn")
         );
         let inline = r#"{"script":"read(\"/etc/x\")"}"#;
-        assert_eq!(permission_arg(&none, "rhai", inline), None);
+        assert_eq!(permission_arg(&none, "script", inline), None);
     }
 
     /// ADR-0235: `agent` grades on the profile the spawn runs — the default

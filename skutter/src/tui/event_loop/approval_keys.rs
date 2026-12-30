@@ -45,21 +45,21 @@ pub(super) async fn handle_waiting_for_approval(
         // letter rather than send an approval that silently means less.
         KeyCode::Char('s') if !offers(app, ApprovalScope::Session) => {}
         KeyCode::Char('a') if !offers(app, ApprovalScope::Always) => {}
-        // A `rhai` launch card (ADR-0228): `r` runs the whole script
+        // A `script` launch card (ADR-0228): `r` runs the whole script
         // force-allowed, this run only; `y`/`s`/`a` run it asking per
         // command, `s`/`a` also granting the script's path (a later launch
         // grades Allow — Ask per command, no card). `run_all` is never
         // part of a grant.
-        KeyCode::Char('r') if is_rhai_launch(app) => {
-            send_rhai_approval(app, holly, request_id.clone(), true, ApprovalScope::Once).await;
+        KeyCode::Char('r') if is_script_launch(app) => {
+            send_script_approval(app, holly, request_id.clone(), true, ApprovalScope::Once).await;
         }
-        KeyCode::Char(c @ ('y' | 's' | 'a')) if is_rhai_launch(app) => {
+        KeyCode::Char(c @ ('y' | 's' | 'a')) if is_script_launch(app) => {
             let scope = match c {
                 's' => ApprovalScope::Session,
                 'a' => ApprovalScope::Always,
                 _ => ApprovalScope::Once,
             };
-            send_rhai_approval(app, holly, request_id.clone(), false, scope).await;
+            send_script_approval(app, holly, request_id.clone(), false, scope).await;
         }
         // Approve scopes (#174): `y` this once, `s` for the rest of
         // the session, `a` always (persisted) — each only when the
@@ -249,17 +249,17 @@ fn offers(app: &App, scope: ApprovalScope) -> bool {
         .is_some_and(|req| req.offers(scope))
 }
 
-/// Whether the parked approval is a `rhai` launch card (ADR-0228) — a
-/// nested binding's card is tool `<tool> (rhai)`, never bare `rhai`.
-pub(super) fn is_rhai_launch(app: &App) -> bool {
+/// Whether the parked approval is a `script` launch card (ADR-0228) — a
+/// nested binding's card is tool `<tool> (script)`, never bare `script`.
+pub(super) fn is_script_launch(app: &App) -> bool {
     app.pending_tool_request()
-        .is_some_and(|req| req.tool == crate::tool_names::RHAI_TOOL)
+        .is_some_and(|req| req.tool == crate::tool_names::SCRIPT_TOOL)
 }
 
-/// Answer a `rhai` launch card: `run_all` is **Run all** (force-allow the
+/// Answer a `script` launch card: `run_all` is **Run all** (force-allow the
 /// run's nested calls), otherwise **Ask per command**; `scope` is the
 /// launch grant's lifetime.
-pub(super) async fn send_rhai_approval(
+pub(super) async fn send_script_approval(
     app: &mut App,
     holly: &Holly,
     request_id: String,
@@ -290,7 +290,7 @@ pub(super) async fn send_rhai_approval(
         ApprovalScope::Always => ", path granted always",
         ApprovalScope::Once => "",
     };
-    app.record_status("approval", format!("✓ approved rhai ({how}{grant})"));
+    app.record_status("approval", format!("✓ approved script ({how}{grant})"));
 }
 
 /// Send the `propose_plan`-specific [`InMsg::Approve`] (#560, ADR-0207 §7

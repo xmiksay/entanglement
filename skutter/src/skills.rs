@@ -3,7 +3,7 @@
 //!
 //! A skill on disk is a directory holding a `SKILL.md` (YAML frontmatter +
 //! markdown body) plus optional supporting files (`references/*.md`,
-//! `scripts/*`, a `lib.rhai`). Discovery mirrors the file-based agent loader
+//! `scripts/*`, a `lib.rn`). Discovery mirrors the file-based agent loader
 //! (#112) and the provider catalog (#118): embedded stock skills, then user,
 //! then project — later layers replace earlier ones on a `name` collision
 //! (**project > user > built-in**). A stock skill is edited by dropping a
@@ -86,7 +86,7 @@ pub struct SkillResolution {
     pub meta: SkillMeta,
     /// Which precedence layer the winner came from.
     pub layer: SkillLayer,
-    /// The winner's origin (`built-in (rhai.md)` or a file path).
+    /// The winner's origin (`built-in (script.md)` or a file path).
     pub source: String,
     /// Lower-layer definitions of the same name the winner overrode, in
     /// precedence order — `(layer, source)` each. Empty when nothing was shadowed.

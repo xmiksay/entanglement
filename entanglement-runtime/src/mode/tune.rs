@@ -228,18 +228,18 @@ mod tests {
             .expect_err("prompt widening must be guarded exactly like allow widening");
     }
 
-    /// ADR-0228: `research`/`plan` cannot be tuned to run scripts — `rhai`
+    /// ADR-0228: `research`/`plan` cannot be tuned to run scripts — `script`
     /// carries the write capability their class deny forbids.
     #[test]
     fn research_and_plan_cannot_be_tuned_to_run_scripts() {
         let caps = |name: &str| match name {
-            "rhai" => Some([Capability::Read, Capability::Write, Capability::Exec].as_slice()),
+            "script" => Some([Capability::Read, Capability::Write, Capability::Exec].as_slice()),
             other => capability_of(other),
         };
         let bare = HashMap::from([(
             "research".to_string(),
             ModeTuning {
-                allow: vec!["rhai".to_string()],
+                allow: vec!["script".to_string()],
                 ..Default::default()
             },
         )]);
@@ -247,7 +247,7 @@ mod tests {
         let scoped = HashMap::from([(
             "plan".to_string(),
             ModeTuning {
-                allow: vec!["rhai(scripts/*)".to_string()],
+                allow: vec!["script(scripts/*)".to_string()],
                 ..Default::default()
             },
         )]);

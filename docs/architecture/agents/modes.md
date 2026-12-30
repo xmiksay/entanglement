@@ -179,7 +179,7 @@ below realize one model:
   (`entanglement-runtime::capability`), never in core.
   Every registered `Tool` declares `fn capabilities(&self) -> &'static
   [Capability]` — `Read`/`Write`/`Exec`/`Plan`/`Control`, a **slice** because
-  `rhai` is genuinely multi-capability (`Read`+`Write`+`Exec`); the
+  `script` is genuinely multi-capability (`Read`+`Write`+`Exec`); the
   handful of runtime-owned pseudo-tools with no `ToolRegistry` entry
   (`agent`/`agent_send`/`poll`/`ask_user`/`list_agents`/`list_models`/
   `list_skills`/`list_mcp`/`mcp_tools`/`update_tasks`/`request_mode` ⇒
@@ -208,7 +208,7 @@ below realize one model:
   `Tool::permission_arg` (#962): the command for
   `bash`, the target path for `edit`/`write`/`read`/`apply_patch`,
   the `pattern` for `glob`, the file filter for `grep`, the script
-  `path` for `rhai` — canonicalized, so a link grades as where it points
+  `path` for `script` — canonicalized, so a link grades as where it points
   ([ADR-0228](../../adr/archive/0228-rhai-path-and-args-skill-tools-frontmatter-removed.md)),
   the normalized URL for `web_fetch`, `{METHOD} {url}` for `http`, the
   profile a spawn runs for `agent` (an omitted `agent` is the default
@@ -236,14 +236,14 @@ below realize one model:
   The same rule grades a mode, a `config.yml` `modes:` tuning, the
   `permissions:` ceiling and an agent's `disallowed_tools`. Key length,
   kind and order weigh nothing, so an `allow` never carves an exception out
-  of a `deny` or a `prompt`: `build`'s bare `prompt: [rhai]` asks for every
+  of a `deny` or a `prompt`: `build`'s bare `prompt: [script]` asks for every
   script although `write`/`exec` are class-allowed, and only a grant or a
-  `rhai.trusted` folder lifts it; `plan` mode has no plans-folder write
+  `script.trusted` folder lifts it; `plan` mode has no plans-folder write
   carve-out — its plan is written through `propose_plan` (the `plan`
   class). The tuning guard refuses an `allow`/`prompt` a class deny of the
-  same mode shadows, since it could never take effect. The `rhai` launch is graded like any tool, on its canonical
-  script `path` (`rhai(scripts/deploy/*)`; an inline script matches only a
-  bare `rhai` rule), and a script's nested calls by the same rules as direct
+  same mode shadows, since it could never take effect. The `script` launch is graded like any tool, on its canonical
+  script `path` (`script(scripts/deploy/*)`; an inline script matches only a
+  bare `script` rule; a 0.8 `rhai` rule never matches and warns at startup), and a script's nested calls by the same rules as direct
   calls — one rule set. A compound command — the argument of any tool
   that declares `ArgKind::Command`, such as `skutter`'s `bash` (#968;
   `&&`/`||`/`;`/`|`/`&`, ADR-0197) — grades **per segment**, folding to the most restrictive result, and

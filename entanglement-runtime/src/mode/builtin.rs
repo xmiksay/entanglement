@@ -523,11 +523,11 @@ mod tests {
         assert_eq!(auto.limits.question_timeout, 60);
     }
 
-    /// Unenumerated commands, other tools and a `rhai` launch all run in
+    /// Unenumerated commands, other tools and a `script` launch all run in
     /// `auto`; `build` asks for a launch, `research`/`plan` deny it (their
     /// class `write` deny covers a read+write+exec script).
     #[test]
-    fn unenumerated_calls_run_in_auto_and_rhai_is_graded_per_mode() {
+    fn unenumerated_calls_run_in_auto_and_script_is_graded_per_mode() {
         let modes = modes().expect("built-ins parse");
         let mode = |name: &str| modes.iter().find(|m| m.name == name).expect("exists");
         let auto = mode("auto");
@@ -570,7 +570,7 @@ mod tests {
         // The absolute denies win over the broader `rm` prompts.
         assert_eq!(bash("rm -rf /"), Permission::Deny);
         assert_eq!(bash("rm -rf ~/x"), Permission::Deny);
-        let rhai = [Capability::Read, Capability::Write, Capability::Exec];
+        let script = [Capability::Read, Capability::Write, Capability::Exec];
         assert_eq!(
             auto.resolve("web_fetch", &[Capability::Read], None, ArgKind::None, None),
             Permission::Allow
@@ -582,12 +582,12 @@ mod tests {
             ("research", Permission::Deny),
         ] {
             assert_eq!(
-                mode(name).resolve("rhai", &rhai, None, ArgKind::None, None),
+                mode(name).resolve("script", &script, None, ArgKind::None, None),
                 want,
                 "{name}"
             );
             assert_eq!(
-                mode(name).resolve("rhai", &rhai, Some("scripts/x.rhai"), ArgKind::Path, None),
+                mode(name).resolve("script", &script, Some("scripts/x.rn"), ArgKind::Path, None),
                 want,
                 "{name} path"
             );

@@ -94,11 +94,11 @@ impl SkillMeta {
         }
     }
 
-    /// Attach a `lib.rhai` compiled from `source` (registered in scripts as
+    /// Attach a `lib.rn` compiled from `source` (registered in scripts as
     /// `skill::<name>`). `Err` names why it was refused — only `fn`
     /// definitions are allowed.
     pub fn with_lib(mut self, source: &str) -> Result<Self, String> {
-        self.lib = Some(super::lib_rhai::compile(&self.name, source)?);
+        self.lib = Some(super::lib_rn::compile(&self.name, source)?);
         Ok(self)
     }
 }
@@ -153,7 +153,7 @@ mod tests {
     #[test]
     fn a_code_built_skill_carries_a_compiled_lib() {
         let skill = SkillMeta::new("inv", "d", "b")
-            .with_lib("/// Twice.\nfn twice(x) { x * 2 }")
+            .with_lib("/// Twice.\npub fn twice(x) { x * 2 }")
             .unwrap();
         let lib = skill.lib.expect("compiled");
         assert!(lib.functions[0].signature.contains("skill::inv::twice"));

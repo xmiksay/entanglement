@@ -333,16 +333,16 @@ async fn default_graded_different_commands_never_escalate() {
     assert_eq!(denials(&events), 2, "{events:?}");
 }
 
-/// An attended `rhai` launch card waits for its answer: it must not fall
+/// An attended `script` launch card waits for its answer: it must not fall
 /// through to Ask per command after `question_timeout`.
 #[tokio::test]
-async fn an_attended_rhai_launch_card_waits() {
+async fn an_attended_script_launch_card_waits() {
     let attendance = Attendance::new();
     let _tui = attendance.watch_all();
     let launch = entanglement_core::LlmResponse {
         tool_calls: vec![entanglement_core::ToolCall {
             id: "r1".into(),
-            name: entanglement_runtime::tool_names::RHAI_TOOL.into(),
+            name: entanglement_runtime::tool_names::SCRIPT_TOOL.into(),
             input: r#"{"script":"40 + 2"}"#.into(),
             provider_meta: None,
         }],

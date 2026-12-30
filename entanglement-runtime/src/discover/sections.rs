@@ -21,7 +21,7 @@ pub struct IndexRow {
 }
 
 /// First line of a description — some host-tool descriptions (`bash`,
-/// `rhai`) run to several paragraphs.
+/// `script`) run to several paragraphs.
 fn one_line(description: &str) -> String {
     description.lines().next().unwrap_or_default().to_string()
 }

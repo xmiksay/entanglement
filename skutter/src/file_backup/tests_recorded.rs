@@ -24,7 +24,7 @@ fn started_output(session: &SessionId, seq: u64) -> LogPayload {
         session: session.clone(),
         seq,
         request_id: "req".into(),
-        tool: "rhai".into(),
+        tool: "script".into(),
         output: "[background script started]".into(),
         content: Vec::new(),
         is_error: false,
@@ -60,7 +60,7 @@ fn compact(f: &Fixture, tree: &LiveTree, pred: &SessionId, succ: &SessionId, chi
     log(f, succ, succ, prompt(succ, "[Conversation summary]"));
 }
 
-/// A write on call `seq`'s task — what a background `rhai` script does.
+/// A write on call `seq`'s task — what a background script does.
 async fn write_on_task(f: &Fixture, session: &SessionId, seq: u64, rel: &str) {
     let abs = f.path(rel);
     std::fs::write(&abs, rel).unwrap();

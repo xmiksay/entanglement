@@ -230,21 +230,21 @@ fn render_config(resolved: &Resolved, hooks: &Hooks) -> String {
 
     let _ = writeln!(
         out,
-        "\nrhai.trusted (the layers' lists add up; canonical folder ← listing layer):"
+        "\nscript.trusted (the layers' lists add up; canonical folder ← listing layer):"
     );
-    if resolved.rhai_trusted.is_empty() {
+    if resolved.script_trusted.is_empty() {
         let _ = writeln!(out, "  (none)");
     }
-    for (dir, layer) in &resolved.rhai_trusted {
+    for (dir, layer) in &resolved.script_trusted {
         let _ = writeln!(out, "  {} ← {}", dir.display(), layer.label());
     }
-    let suppressed = &c.rhai_trusted.user_suppressed;
-    if !c.rhai_trusted.user.is_empty() && c.rhai_trusted.user_suppressed_everywhere {
+    let suppressed = &c.script_trusted.user_suppressed;
+    if !c.script_trusted.user.is_empty() && c.script_trusted.user_suppressed_everywhere {
         let _ = writeln!(
             out,
             "  user-layer trust suppressed in every mode — the project's `permissions:` asks for prompts"
         );
-    } else if !c.rhai_trusted.user.is_empty() && !suppressed.is_empty() {
+    } else if !c.script_trusted.user.is_empty() && !suppressed.is_empty() {
         let modes: Vec<&str> = suppressed.iter().map(String::as_str).collect();
         let _ = writeln!(
             out,

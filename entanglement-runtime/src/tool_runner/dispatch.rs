@@ -2,7 +2,7 @@
 //! tool call, whoever issued it. [`Dispatcher::run`] grades and executes a
 //! [`Call`] and hands back an [`Outcome`]; the caller decides what to do
 //! with it — [`Dispatcher::dispatch`] folds it back to core as the
-//! `ToolResult` a model call is owed, while a rhai binding returns it to the
+//! `ToolResult` a model call is owed, while a script binding returns it to the
 //! script over the bridge (`crate::script`), so core never sees a result for
 //! an id it never parked on.
 //!
@@ -75,9 +75,9 @@ pub(crate) struct Dispatcher {
     pub attendance: Attendance,
     pub denials: Arc<DenialTracker>,
     pub http_gate: Arc<HttpGate>,
-    /// `rhai.trusted` folders and skill dirs, canonical (ADR-0228): what a
+    /// `script.trusted` folders and skill dirs, canonical (ADR-0228): what a
     /// launch trusts and what a file-tool write is floored at `Ask` for.
-    pub trust: Arc<crate::rhai_trust::Trust>,
+    pub trust: Arc<crate::script_trust::Trust>,
     /// The project root a relative file-tool `path` resolves against.
     pub files_root: std::path::PathBuf,
     /// A background script's pins on the seq counters of every session it
@@ -98,7 +98,7 @@ pub(crate) struct Call {
     pub envelope: Option<ToolEnvelope>,
     /// The `mcp::<server>::<tool>` path a script called this by — what its
     /// arg-validate decline shows; `None` for every other call.
-    pub rhai_path: Option<String>,
+    pub script_path: Option<String>,
 }
 
 /// Who issued a call: the model (owed a `ToolResult`) or a running script.

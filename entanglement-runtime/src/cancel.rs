@@ -2,21 +2,19 @@
 //!
 //! Core parks a turn as data and, on [`InMsg::Stop`], simply clears that state —
 //! it never owns the executing tool. So a `Stop` that lands while a `bash`
-//! command or a `rhai` script is running left the work going: the detached
-//! executor task kept draining the child, and a CPU-bound Rhai engine (running
-//! under an un-abortable `spawn_blocking`) ran to completion.
+//! command or a `script` run is in flight left the work going: the detached
+//! executor task kept draining the child.
 //!
 //! This registry closes that gap. Each in-flight tool task registers a
 //! [`TaskCanceller`] under its session before it starts and the executor's
 //! inbound watcher aborts every one of them when a `Stop` for that session
 //! arrives on the fan-out. Aborting the async task drops its future, which for
 //! `bash` fires the exec tool's process-group SIGKILL guard (so
-//! grandchildren don't orphan — #168); for `rhai` the abort is paired with a
-//! cooperative stop flag the blocking engine's progress callback polls, because
-//! an aborted `spawn_blocking` keeps running otherwise.
+//! grandchildren don't orphan — #168); a `script` run is an async VM future
+//! (#1019), so the same abort drops it — a parked approval and an in-flight
+//! binding call with it.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use entanglement_core::SessionId;
@@ -25,38 +23,16 @@ use tokio::task::AbortHandle;
 /// Cancellation handle for one in-flight tool task.
 pub struct TaskCanceller {
     abort: AbortHandle,
-    /// A blocking script engine's cooperative stop flag ([`crate::script`]). An
-    /// aborted `spawn_blocking` keeps running, so the engine only unwinds once
-    /// its progress callback observes this — and, unlike a thrown binding error,
-    /// that termination cannot be `try`/`catch`-swallowed by the script (#167).
-    stop_flag: Option<Arc<AtomicBool>>,
 }
 
 impl TaskCanceller {
-    /// A regular async tool task: aborting its future is enough (the exec tools'
+    /// An async tool task: aborting its future is enough (the exec tools'
     /// own drop guard turns that into a process-group kill — #168).
     pub fn task(abort: AbortHandle) -> Self {
-        Self {
-            abort,
-            stop_flag: None,
-        }
-    }
-
-    /// A `rhai` script task: pair the abort with the engine's stop flag so the
-    /// un-abortable blocking thread also unwinds.
-    pub fn script(abort: AbortHandle, stop_flag: Arc<AtomicBool>) -> Self {
-        Self {
-            abort,
-            stop_flag: Some(stop_flag),
-        }
+        Self { abort }
     }
 
     fn cancel(&self) {
-        // Trip the cooperative flag first so the blocking engine is already
-        // unwinding by the time the async task's abort takes effect.
-        if let Some(flag) = &self.stop_flag {
-            flag.store(true, Ordering::SeqCst);
-        }
         self.abort.abort();
     }
 }
@@ -101,8 +77,8 @@ impl CancelRegistry {
 
     /// Abort every in-flight tool task across *every* session (#545): unlike
     /// [`Self::cancel_session`] (one session's `Stop`), this is the process-shutdown
-    /// path — a per-call dispatch/rhai task holds a `Holly` clone for as long as it
-    /// runs (an in-flight `bash`, a parked approval, a blocking rhai
+    /// path — a per-call dispatch/script task holds a `Holly` clone for as long as it
+    /// runs (an in-flight `bash`, a parked approval, a running
     /// script), and nothing else cancels it when the head is tearing down. Collect
     /// the session ids first so the removal loop doesn't hold the lock across
     /// `cancel()`.
@@ -130,6 +106,7 @@ impl Drop for CancelAllOnDrop {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     #[tokio::test]
     async fn cancel_session_aborts_registered_task() {
@@ -158,25 +135,6 @@ mod tests {
             !completed.load(Ordering::SeqCst),
             "cancelled task must not reach completion"
         );
-    }
-
-    #[tokio::test]
-    async fn script_canceller_trips_the_stop_flag() {
-        let reg = CancelRegistry::default();
-        let session = SessionId::new("s1");
-        let flag = Arc::new(AtomicBool::new(false));
-        let handle = tokio::spawn(async { std::future::pending::<()>().await });
-        reg.register(
-            &session,
-            TaskCanceller::script(handle.abort_handle(), flag.clone()),
-        );
-
-        reg.cancel_session(&session);
-        assert!(
-            flag.load(Ordering::SeqCst),
-            "a script canceller must trip the engine's stop flag"
-        );
-        handle.abort();
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! Moving a background script's parked cards to a compaction successor
 //! (#871, ADR-0238).
 //!
-//! WHY: a background `rhai` script outlives its session's compaction and
+//! WHY: a background `script` run outlives its session's compaction and
 //! follows the successor (ADR-0231), but its nested card belonged to the
 //! predecessor, so the successor's root-filtered `ListPending`, its
 //! handle-less `poll` and its `Stop` never reached it. A card's map key

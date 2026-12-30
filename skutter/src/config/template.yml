@@ -55,10 +55,10 @@
 # answers a prompt instead).
 # `auto` runs everything except its deny list; its prompt list (deletions
 # such as `gh … delete`, `cargo yank`, recursive `rm`) and writes of trusted
-# scripts or skill files still ask. `build` asks before a rhai script
-# starts. A `rhai` rule grades a script launch on its path, e.g.
-# `deny: ["rhai(scripts/deploy/*)"]`; an inline script matches only a bare
-# `rhai` rule. An `agent` rule grades a spawn on the profile it runs, e.g.
+# scripts or skill files still ask. `build` asks before a script
+# starts. A `script` rule grades a script launch on its path, e.g.
+# `deny: ["script(scripts/deploy/*)"]`; an inline script matches only a bare
+# `script` rule. An `agent` rule grades a spawn on the profile it runs, e.g.
 # `deny: ["agent(debug)"]` (a spawn naming no agent runs `general`), and an
 # `agent_send` rule on its `agent_id` handle. Prefer exact keys here — `*`
 # matches spaces too, so `bash(rm -rf target*)` would also match
@@ -152,8 +152,8 @@
 #    url: https://example.com/mcp
 #    oauth: {}
 
-# Hidden credentials for the rhai `http(method, url, #{headers, body})`
-# binding (ADR-0227). Maps a host to headers/cookies the runtime injects at
+# Hidden credentials for the script `http` module (`http::get(url)`,
+# `http::Client`, ADR-0227). Maps a host to headers/cookies the runtime injects at
 # send time; the script never sees them and neither does the model. USER LAYER
 # ONLY — a project `.entanglement/config.yml` declaring `http_auth:` is ignored
 # with a warning (a repo's script must not spend your tokens). Rules:
@@ -181,12 +181,12 @@
 #    cookies:
 #      session: "${EXAMPLE_SESSION}"
 
-# Trusted rhai script folders (ADR-0228). A `rhai {"path": ...}` script (a
-# `.rhai` file — nothing else runs by path) whose real (symlink-resolved)
+# Trusted script folders (ADR-0228). A `script {"path": ...}` script (a
+# `.rn` file — nothing else runs by path) whose real (symlink-resolved)
 # path lies inside one of these folders runs with NO approval card, and
 # every call it makes is allowed — prompts, paths outside the project root
-# and authenticated `http()` calls included. Only explicit denies still stop
-# it (a mode `deny:` rule — of `rhai` itself too — the `permissions:`
+# and authenticated `http::` calls included. Only explicit denies still stop
+# it (a mode `deny:` rule — of `script` itself too — the `permissions:`
 # ceiling, a pre_tool_use hook). Any other script is graded like any tool
 # call: allowed, it runs asking per command; asked, it is shown once: run
 # all, ask per command, or reject. Allowed in this file AND in a
@@ -199,13 +199,13 @@
 # SECURITY: anyone who can write into a trusted folder can run code as you,
 # with your `http_auth` credentials — trusting a repository's folder means
 # trusting every commit to it. That includes the agent: in every mode, a
-# write/edit/apply_patch of a `.rhai` file inside a trusted folder (or of a
-# skill's SKILL.md/lib.rhai) always asks, even inside a "run all" script —
+# write/edit/apply_patch of a `.rn` file inside a trusted folder (or of a
+# skill's SKILL.md/lib.rn) always asks, even inside a "run all" script —
 # but a `bash` command and an MCP filesystem server's writes cannot be
 # checked: if the agent can reach a trusted folder that way, anything it
 # writes there runs unasked. Keep trusted folders out of the agent's write
 # reach. Read at startup only.
-#rhai:
+#script:
 #  trusted:
 #    - ~/.config/entanglement/scripts
 
@@ -292,7 +292,7 @@
 #    #    "agent", "mode", "model":{"id","name"}, "cost_usd", "context_pct",
 #    #    "action", "tasks":{"done","total"}, "workdir"}
 #    # Runs at most once a second, when something in the payload changes or
-#    # a bash/rhai call finishes; killed after timeout_ms. A failure
+#    # a bash/script call finishes; killed after timeout_ms. A failure
 #    # shows the template again (one toast). Provider API keys are removed
 #    # from its environment.
 #    #command: jq -r '"\(.repo // .cwd) ⎇ \(.branch // "-")  \(.context_pct // 0)%"'

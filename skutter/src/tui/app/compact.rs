@@ -243,8 +243,8 @@ mod tests {
         OutEvent::ToolRequest {
             session: SessionId::new(session),
             seq,
-            request_id: "x-1:rhai:edit".into(),
-            tool: "edit (rhai)".into(),
+            request_id: "x-1:script:edit".into(),
+            tool: "edit (script)".into(),
             input: "{}".into(),
             reason: None,
             scopes: Vec::new(),
@@ -266,7 +266,7 @@ mod tests {
         app.handle_out_event(detached_card("s1", 1));
         app.handle_out_event(compacted("s1", 2, "summary", true));
         app.handle_out_event(started("s2", Some("s1")));
-        assert_eq!(card_on(&app, "s1").as_deref(), Some("x-1:rhai:edit"));
+        assert_eq!(card_on(&app, "s1").as_deref(), Some("x-1:script:edit"));
 
         app.handle_out_event(detached_card("s2", 1));
         assert_eq!(
@@ -274,10 +274,10 @@ mod tests {
             None,
             "the predecessor's copy is dropped"
         );
-        assert_eq!(card_on(&app, "s2").as_deref(), Some("x-1:rhai:edit"));
+        assert_eq!(card_on(&app, "s2").as_deref(), Some("x-1:script:edit"));
         assert!(matches!(
             app.approval_mode(),
-            ApprovalMode::WaitingForApproval { request_id } if request_id == "x-1:rhai:edit"
+            ApprovalMode::WaitingForApproval { request_id } if request_id == "x-1:script:edit"
         ));
 
         let holly = entanglement_core::Holly::spawn(entanglement_core::EngineConfig::default());
@@ -299,8 +299,8 @@ mod tests {
         app.handle_out_event(detached_card("other", 1));
         app.handle_out_event(started("s2", Some("s1")));
         app.handle_out_event(detached_card("s2", 1));
-        assert_eq!(card_on(&app, "other").as_deref(), Some("x-1:rhai:edit"));
-        assert_eq!(card_on(&app, "s2").as_deref(), Some("x-1:rhai:edit"));
+        assert_eq!(card_on(&app, "other").as_deref(), Some("x-1:script:edit"));
+        assert_eq!(card_on(&app, "s2").as_deref(), Some("x-1:script:edit"));
     }
 
     /// An ordinary session start (no lineage) is not a compaction hand-off.
@@ -365,7 +365,7 @@ mod tests {
             None,
             "the predecessor's copy is dropped"
         );
-        assert_eq!(card_on(&app, "s").as_deref(), Some("x-1:rhai:edit"));
+        assert_eq!(card_on(&app, "s").as_deref(), Some("x-1:script:edit"));
         assert_eq!(
             app.sessions
                 .view_for(&s)
@@ -379,7 +379,7 @@ mod tests {
         let end = OutEvent::ApprovalResolved {
             session: s.clone(),
             seq: 2,
-            request_id: "x-1:rhai:edit".into(),
+            request_id: "x-1:script:edit".into(),
             outcome: entanglement_core::ApprovalOutcome::Approved,
         };
         app.learn_lineage(&end, |s| holly.predecessors_of(s));
@@ -432,7 +432,7 @@ mod tests {
             app.learn_lineage(&moved, chain);
             app.handle_out_event(moved);
             assert_eq!(card_on(&app, "p0"), None, "p view: {with_p_view}");
-            assert_eq!(card_on(&app, "s").as_deref(), Some("x-1:rhai:edit"));
+            assert_eq!(card_on(&app, "s").as_deref(), Some("x-1:script:edit"));
         }
     }
 

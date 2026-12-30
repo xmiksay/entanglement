@@ -111,9 +111,13 @@ impl<'a> ExecIndex<'a> {
         if change.adopted {
             return None;
         }
-        // A `rhai` binding runs under `<outer request id>:rhai:<tool>`; the
-        // outer `rhai` call is the one in the log.
-        let call = change.request_id.split(":rhai:").next().unwrap_or_default();
+        // A `script` binding runs under `<outer request id>:script:<tool>`; the
+        // outer `script` call is the one in the log.
+        let call = change
+            .request_id
+            .split(":script:")
+            .next()
+            .unwrap_or_default();
         self.by_call
             .get(&(&change.session, call))?
             .iter()

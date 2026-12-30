@@ -12,9 +12,9 @@
 //!   more privileged than its ancestors. The main dispatch ladder
 //!   (`tool_runner::resolve_effective`) takes the least-privileged
 //!   [`crate::policy::PermissionResolver`] grade across exactly this chain,
-//!   and every `rhai` binding runs that same ladder (ADR-0227) — the old
+//!   and every `script` binding runs that same ladder (ADR-0227) — the old
 //!   `Agent`-chain grading path (`effective_permission`/
-//!   `permission_chain`/`permission_for`) that used to serve `rhai` alone is
+//!   `permission_chain`/`permission_for`) that used to serve `script` alone is
 //!   retired along with it, since nothing resolves a session's mode from
 //!   `Agent.permission` any more. Resolution takes the call's
 //!   tool-specific argument (#173) so an argument-scoped rule matches the
@@ -167,7 +167,7 @@ pub fn clamp_to_base(
 /// grade across exactly these sessions — the sub-agent privilege ceiling
 /// (ADR-0024) applied *on top of* whatever grade the resolver returns, so a
 /// pluggable tenant rule can never widen a child beyond its parent. Shared by
-/// `tool_runner`'s dispatch seam, which every `rhai` binding runs too
+/// `tool_runner`'s dispatch seam, which every `script` binding runs too
 /// (ADR-0227) — a binding resolves across the identical chain a direct tool
 /// call does.
 ///

@@ -185,7 +185,7 @@ impl SessionView {
     }
 
     /// `OutEvent::NestedCall`/`NestedCallSummary` (ADR-0233): live-only, no
-    /// `seq` to dedupe on. Folded into its `rhai` op like `fold_tool_output`
+    /// `seq` to dedupe on. Folded into its `script` op like `fold_tool_output`
     /// folds an output — by a reverse scan on `parent_request_id`, since two
     /// scripts can run at once and a background one reports after later
     /// turns — or kept standalone when that op is not in the transcript.

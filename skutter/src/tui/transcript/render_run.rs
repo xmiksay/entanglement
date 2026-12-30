@@ -280,7 +280,7 @@ pub(super) fn flush_tool_call(
     } else {
         (" ✓", theme.c(Slot::Success))
     });
-    // A `rhai` op's nested-call count (ADR-0233) sits before the status,
+    // A `script` op's nested-call count (ADR-0233) sits before the status,
     // its width taken off the arg budget so the header stays one line.
     let count = (nested_calls > 0).then(|| {
         let noun = if nested_calls == 1 { "call" } else { "calls" };

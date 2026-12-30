@@ -28,8 +28,8 @@ use crate::path_grading::SessionWorkdirs;
 use crate::plan_files::PlanFileRegistry;
 use crate::policy::GrantStore;
 use crate::retained_output::RetainedOutputRegistry;
-use crate::rhai_trust::TrustedFolders;
 use crate::script_ops::ScriptRegistry;
+use crate::script_trust::TrustedFolders;
 use crate::skills::{SkillRegistry, SkillResolver};
 
 /// The engine's knobs ([`EngineConfig`][entanglement_core::EngineConfig]).
@@ -270,15 +270,22 @@ impl EngineBuilder {
         self
     }
 
-    /// Enable the rhai `http()` binding over this gate. Default: off.
+    /// Enable the script `http` module over this gate. Default: off.
     pub fn http_gate(mut self, gate: Arc<HttpGate>) -> Self {
         self.executor = self.executor.http_gate(gate);
         self
     }
 
     /// Folders whose scripts run trusted. Default: none.
-    pub fn rhai_trusted(mut self, folders: impl Into<TrustedFolders>) -> Self {
-        self.executor = self.executor.rhai_trusted(folders);
+    pub fn script_trusted(mut self, folders: impl Into<TrustedFolders>) -> Self {
+        self.executor = self.executor.script_trusted(folders);
+        self
+    }
+
+    /// A script run's instruction budget and memory limit (#1019). Default:
+    /// 10M instructions, 64 MiB.
+    pub fn script_limits(mut self, limits: crate::script::ScriptLimits) -> Self {
+        self.executor = self.executor.script_limits(limits);
         self
     }
 

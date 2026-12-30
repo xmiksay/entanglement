@@ -16,7 +16,7 @@
   The universal, session-stable surface is every registered tool that sets
   `Tool::advertised` plus the executor's own routes
   ([ADR-0226](../../adr/archive/0226-one-advertised-surface-mcp-envelope-registered-is-available.md), #965; see [engine](../engine/turn-loop.md) §turn loop): `read`/`edit`/`write`/
-  `apply_patch`/`bash`/`web_fetch`, `rhai`,
+  `apply_patch`/`bash`/`web_fetch`, `script`,
   `update_tasks`, `ask_user`, `poll`, `propose_plan`, `request_mode`,
   `agent`/`agent_send`, the `mcp` envelope, and the six discovery tools
   `list_agents`/`list_models`/`list_skills`/`load_skill`/`list_mcp`/
@@ -26,7 +26,7 @@
   ones — the full non-maskable set (`tool_names::NON_MASKABLE_TOOLS`,
   §non-maskable names below) also holds the bookkeeping Control tools, and `agent`/`agent_send`
   are deliberately outside it ([ADR-0232](../../adr/archive/0232-spawning-is-graded-bookkeeping-control-tools-non-maskable.md)). `glob`/`grep` stay registered as
-  script-only `rhai` bindings, graded under their own names. With `Agent` carrying no more authority, **nothing
+  script-only `script` bindings (`host::glob`/`host::grep`), graded under their own names. With `Agent` carrying no more authority, **nothing
   varies the array by agent any more** — `agent_specs()` is provably
   identical regardless of which session asks (any agent may spawn any agent
   now, bounded only by the mode's `max_depth`/`max_agents`, neither of which

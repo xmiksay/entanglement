@@ -12,7 +12,7 @@
 //!
 //! One feature, `provider` (default): the throttle relay, which polls the
 //! `entanglement-provider` endpoint pool directly. Both MCP transports
-//! (stdio, streamable HTTP + OAuth) and the `rhai` script tool are in every
+//! (stdio, streamable HTTP + OAuth) and the `script` tool are in every
 //! build (#942, #933).
 //!
 //! The two sets embedders build — the default and `--no-default-features` —
@@ -56,14 +56,14 @@ pub mod host_ns;
 pub mod http_gate;
 // The credentials that gate injects (ADR-0227), as plain data.
 pub mod http_auth;
-// The rhai-only `http` tool behind that gate.
+// The script-only `http` tool behind that gate.
 pub mod http_tool;
 pub mod jobs;
-// The identifier mapping for generated rhai namespaces (ADR-0227).
-pub mod rhai_ident;
-// `rhai.trusted` folders on disk: containment and the trusted-script write
+// The identifier mapping for generated script namespaces (ADR-0227).
+pub mod script_ident;
+// `script.trusted` folders on disk: containment and the trusted-script write
 // floor (ADR-0228).
-pub mod rhai_trust;
+pub mod script_trust;
 // Env vars no child process may inherit — `http_auth`'s secrets (ADR-0227).
 pub mod secret_env;
 // MCP client — attach external tool servers as a runtime-side tool provider
@@ -103,9 +103,9 @@ pub mod retained_output;
 // stage 5c): the `Ask`-collapses-to-deny rule, its repeat-denial
 // escalation, and a timed-out `ask_user` call's default answers.
 pub mod run_limits;
-// Sandboxed `rhai` script tool (#122, ADR-0046), native in every build (#933).
+// Sandboxed `script` tool (#122, ADR-0046), native in every build (#933).
 pub mod script;
-// Background-script registry (#637, ADR-0185): shared by `rhai`'s
+// Background-script registry (#637, ADR-0185): shared by `script`'s
 // `background: true` launcher and `poll`'s `x-` handle path.
 pub mod script_ops;
 pub mod seam;

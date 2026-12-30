@@ -282,7 +282,7 @@ mod tests {
     /// `skill_detail` and the CLI's `inspect_agents`/`inspect_skills` helpers.
     #[test]
     fn detail_matches_cli_renderer_for_built_in_agent_and_skill() {
-        // The built-in `general` agent / `rhai` skill are always present
+        // The built-in `general` agent / `script` skill are always present
         // (embedded), so this is cwd-independent — but resolve against a temp
         // root and an empty user layer so a user definition can't perturb it.
         let dir = tempfile::tempdir().unwrap();
@@ -298,12 +298,12 @@ mod tests {
             "agent_detail should render the built-in `general` profile, got: {agent:?}"
         );
 
-        let skill = skill_detail(root, &user, "rhai");
+        let skill = skill_detail(root, &user, "script");
         assert!(
             skill
                 .as_ref()
-                .is_some_and(|s| s.contains("name:        rhai") && s.contains("layer:")),
-            "skill_detail should render the built-in `rhai` skill, got: {skill:?}"
+                .is_some_and(|s| s.contains("name:        script") && s.contains("layer:")),
+            "skill_detail should render the built-in `script` skill, got: {skill:?}"
         );
     }
 

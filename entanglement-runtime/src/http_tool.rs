@@ -1,5 +1,4 @@
-//! `http` — the tool behind the rhai `http(method, url, #{headers, body})`
-//! binding (ADR-0227). Registered, never advertised: a script reaches it,
+//! `http` — the tool behind a script's `http` module (ADR-0227, #1019). Registered, never advertised: a script reaches it,
 //! graded as `Exec` on `"{METHOD} {url}"` through the same dispatch seam as
 //! every other binding, and it rides `web_fetch`'s SSRF-guarded client.
 //!
@@ -25,7 +24,6 @@ use entanglement_core::web_fetch::{
 };
 use entanglement_core::{ContentPart, SessionId};
 
-use crate::arg_validate::LOOP_BREAKER_NOTE;
 use crate::capability::Capability;
 use crate::http_gate::{HttpGate, HttpHop};
 use crate::policy::Grade;
@@ -228,15 +226,6 @@ pub(crate) const CUT_NOTE_ROOM: usize = 64;
 /// Ends a non-2xx error that was cut to fit, so it does not read as whole.
 const ERROR_CUT_MARKER: &str = "\n[error cut]";
 
-/// The longest string a script sees from `http` under a `max_bytes` cap
-/// (`HttpGate::longest_result`): the result or error plus [`CUT_NOTE_ROOM`],
-/// plus what the dispatch path wraps a failed run in — the
-/// `ToolRegistry::execute` prefix and the loop breaker's appended note.
-pub(crate) fn longest_result(max_bytes: usize) -> usize {
-    let prefix = format!("tool `{HTTP_TOOL}` failed: ").len();
-    max_bytes + CUT_NOTE_ROOM + prefix + "\n\n".len() + LOOP_BREAKER_NOTE.len()
-}
-
 /// The longest mime type a binary placeholder shows: the header is the
 /// server's, and the placeholder must stay far below any string cap.
 const MAX_SHOWN_MIME: usize = 64;
@@ -279,7 +268,7 @@ fn render(outcome: FetchOutcome, secrets: &[String], max_bytes: usize) -> Result
     };
     if failed {
         // The URL and the `[redacted]` swaps can push the error past the
-        // body's bound; the script string cap must still fit it.
+        // body's bound; it is cut back to it.
         let mut err = scrub(
             &format!("HTTP {} from {}: ", outcome.status, outcome.final_url),
             secrets,

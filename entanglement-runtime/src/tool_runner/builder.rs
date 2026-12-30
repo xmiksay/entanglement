@@ -70,10 +70,11 @@ impl ToolExecutorBuilder {
             discovery: DiscoverySurface::default(),
             workdirs: crate::path_grading::SessionWorkdirs::default(),
             http_gate: None,
-            rhai_trusted: Default::default(),
+            script_trusted: Default::default(),
             skill_dirs: Vec::new(),
             attendance: crate::attendance::Attendance::new(),
             host_namespaces: Vec::new(),
+            script_limits: Default::default(),
             request_mode: true,
             mode_ladder: None,
         }
@@ -117,10 +118,11 @@ pub struct ToolExecutorBuilder {
     pub(super) discovery: DiscoverySurface,
     pub(super) workdirs: crate::path_grading::SessionWorkdirs,
     pub(super) http_gate: Option<Arc<crate::http_gate::HttpGate>>,
-    pub(super) rhai_trusted: crate::rhai_trust::TrustedFolders,
+    pub(super) script_trusted: crate::script_trust::TrustedFolders,
     pub(super) skill_dirs: Vec<std::path::PathBuf>,
     pub(super) attendance: crate::attendance::Attendance,
     pub(super) host_namespaces: Vec<crate::host_ns::HostNamespace>,
+    pub(super) script_limits: crate::script::ScriptLimits,
     pub(super) request_mode: bool,
     pub(super) mode_ladder: Option<Vec<String>>,
 }
@@ -149,9 +151,8 @@ impl ToolExecutorBuilder {
         self
     }
 
-    /// The background-`rhai` script registry (#637, ADR-0185). Default:
-    /// private — still reachable, since the executor's own `rhai` arm writes
-    /// it and its own `poll` arm reads it.
+    /// The background-script registry (#637, ADR-0185). Default: private —
+    /// the executor's own `script` and `poll` arms share it.
     pub fn scripts(mut self, scripts: ScriptRegistry) -> Self {
         self.scripts = scripts;
         self
@@ -281,7 +282,7 @@ impl ToolExecutorBuilder {
         self
     }
 
-    /// Enable the rhai `http()` binding (ADR-0227) over `gate`'s `http_auth`
+    /// Enable the script `http` module (ADR-0227) over `gate`'s `http_auth`
     /// credentials: `spawn` registers the `http` tool with this same gate, so
     /// injection and the forced per-host approval can never come from two
     /// different gates. Default: no `http` tool at all.
@@ -290,18 +291,26 @@ impl ToolExecutorBuilder {
         self
     }
 
-    /// `config.yml` `rhai.trusted` folders, canonical (ADR-0228): a
-    /// `rhai(path)` inside one runs with no launch card and every nested call
-    /// force-allowed (explicit denies still win). A plain `Vec` is trusted
-    /// unconditionally, like the project layer. Default: none.
-    pub fn rhai_trusted(mut self, folders: impl Into<crate::rhai_trust::TrustedFolders>) -> Self {
-        self.rhai_trusted = folders.into();
+    /// Trusted script folders, canonical (ADR-0228): a `script(path)` inside
+    /// one runs card-free, nested calls force-allowed (denies still win); a
+    /// plain `Vec` is trusted like the project layer. Default: none.
+    pub fn script_trusted(
+        mut self,
+        folders: impl Into<crate::script_trust::TrustedFolders>,
+    ) -> Self {
+        self.script_trusted = folders.into();
+        self
+    }
+
+    /// A script run's instruction budget and memory limit (#1019).
+    pub fn script_limits(mut self, limits: crate::script::ScriptLimits) -> Self {
+        self.script_limits = limits;
         self
     }
 
     /// The user and project skill layer dirs (`skutter`'s `skills::skill_dirs`
     /// is one source):
-    /// a `write`/`edit`/`apply_patch` of a `SKILL.md`/`lib.rhai` under one
+    /// a `write`/`edit`/`apply_patch` of a `SKILL.md`/`lib.rn` under one
     /// always asks (ADR-0228). Default: none.
     pub fn skill_dirs(mut self, dirs: Vec<std::path::PathBuf>) -> Self {
         self.skill_dirs = dirs;
@@ -326,7 +335,7 @@ impl ToolExecutorBuilder {
         self
     }
 
-    /// Register a host script namespace (ADR-0249): a rhai `<ns>::<fn>(#{…})`
+    /// Register a host script namespace (ADR-0249): a script `<ns>::<fn>(#{…})`
     /// surface backed by one of the caller's registered tools. Each run
     /// resolves the session's function set through
     /// [`HostNamespace::resolver`][crate::host_ns::HostNamespace::resolver]

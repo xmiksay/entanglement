@@ -1,19 +1,17 @@
-//! Background-script registry shared by `rhai` (the launcher) and `poll` (the
-//! joiner, #637, ADR-0185). A `rhai` call with `background: true` registers
+//! Background-script registry shared by `script` (the launcher) and `poll`
+//! (the joiner, #637, ADR-0185). A `script` call with `background: true` registers
 //! here owned by the launching session and returns immediately with an `x-`
 //! handle (ADR-0164); the detached script's `print` output streams into the
 //! entry and `poll` drains it incrementally — the same destructive-delta
 //! contract as a `j-` job handle.
 //!
 //! Deliberately its own registry rather than a task-backed
-//! [`crate::jobs::JobRegistry`] variant: a script is an in-process
-//! `spawn_blocking` task, not an OS process — there is no process group to
-//! SIGKILL, no exit code, and no stdout/stderr pipes to drain. "Kill" here is
-//! the **cooperative** stop flag the engine's progress callback polls (#167):
-//! a `poll` with `kill: true` trips it and the script terminates at its next
-//! engine operation — which means an in-flight binding call (a command, say)
-//! runs to its own budget-clamped timeout first (the documented ADR-0161 §5
-//! limit this design accepts).
+//! [`crate::jobs::JobRegistry`] variant: a script is an in-process async
+//! task, not an OS process — there is no process group to SIGKILL, no exit
+//! code, and no stdout/stderr pipes to drain. "Kill" is the [`StopSignal`]
+//! the run's driver selects on (#1019): a `poll` with `kill: true` trips it
+//! and the run's future is dropped — an in-flight binding call with it
+//! (whose own drop guard, e.g. a command's process-group kill, fires).
 //!
 //! Buffering, waiting, ownership, and eviction all mirror `JobRegistry`
 //! deliberately (#605/#621): a capped buffer dropping the oldest bytes, a
@@ -23,11 +21,10 @@
 //! finished entries from `register`/`poll`. Running scripts are never evicted.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use tokio::sync::Notify;
+use tokio::sync::{watch, Notify};
 
 use entanglement_core::{mint_id, IdKind, SessionId};
 
@@ -49,13 +46,46 @@ struct ScriptState {
     /// The script ended in an error (an uncaught exception, the deadline, or
     /// the stop flag) — mirrors the blocking path's `is_error` (ADR-0176).
     is_error: bool,
-    /// Terminated by the cooperative stop flag (a `poll` `kill: true`), not by
+    /// Terminated by its stop signal (a `poll` `kill: true`), not by
     /// its own completion or deadline.
     stopped: bool,
     /// Terminated by the engine-enforced wall-clock deadline.
     timed_out: bool,
     /// Set alongside `finished` — the eviction clock starts here.
     finished_at: Option<Instant>,
+}
+
+/// A run's stop request (#1019): tripped by a `poll` `kill: true`; the
+/// run's driver awaits [`tripped`](Self::tripped) and drops the script.
+#[derive(Clone, Debug)]
+pub struct StopSignal(Arc<watch::Sender<bool>>);
+
+impl Default for StopSignal {
+    fn default() -> Self {
+        Self(Arc::new(watch::Sender::new(false)))
+    }
+}
+
+impl StopSignal {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Request the stop. Idempotent.
+    pub fn trip(&self) {
+        self.0.send_replace(true);
+    }
+
+    pub fn is_tripped(&self) -> bool {
+        *self.0.borrow()
+    }
+
+    /// Resolves once [`trip`](Self::trip) was called (at once if it was).
+    pub async fn tripped(&self) {
+        let mut rx = self.0.subscribe();
+        // The sender lives in `self`, so the channel never closes here.
+        let _ = rx.wait_for(|stop| *stop).await;
+    }
 }
 
 /// One registered background script. The launcher holds an `Arc` to stream
@@ -67,9 +97,8 @@ pub struct ScriptOp {
     /// poller (mirrors an ownerless job). Locked only so a compaction
     /// successor can take it over (ADR-0231).
     owner: Mutex<Option<SessionId>>,
-    /// The same cooperative stop flag the engine's progress callback polls —
-    /// tripping it is the only kill primitive an in-process task has.
-    stop: Arc<AtomicBool>,
+    /// The stop signal the run's driver selects on.
+    stop: StopSignal,
     timeout: Duration,
     started: Instant,
     state: Mutex<ScriptState>,
@@ -93,17 +122,16 @@ impl ScriptOp {
         self.notify.notify_waiters();
     }
 
-    /// Record the engine-enforced deadline firing — called from the progress
-    /// callback so the terminal state can distinguish a timeout from an
-    /// ordinary script error.
+    /// Record the run's deadline firing, so the terminal state can
+    /// distinguish a timeout from an ordinary script error.
     pub fn mark_timed_out(&self) {
         self.state.lock().expect("script state poisoned").timed_out = true;
     }
 
     /// Record the terminal state: append the final result/error line, flip
     /// `finished`, and wake any parked poll. `stopped` is derived here — an
-    /// errored script whose stop flag is set (and whose deadline never fired)
-    /// was killed cooperatively.
+    /// errored script whose stop signal is tripped (and whose deadline never
+    /// fired) was killed.
     pub fn finish(&self, final_text: &str, is_error: bool) {
         {
             let mut st = self.state.lock().expect("script state poisoned");
@@ -115,7 +143,7 @@ impl ScriptOp {
             }
             st.finished = true;
             st.is_error = is_error;
-            st.stopped = is_error && !st.timed_out && self.stop.load(Ordering::SeqCst);
+            st.stopped = is_error && !st.timed_out && self.stop.is_tripped();
             st.finished_at = Some(Instant::now());
         }
         self.notify.notify_waiters();
@@ -146,7 +174,7 @@ pub struct ScriptOpInfo {
 }
 
 /// Shared, cheaply-cloned registry of background scripts. One instance is
-/// built at startup and handed to both the `rhai` launcher and the `poll`
+/// built at startup and handed to both the `script` launcher and the `poll`
 /// joiner.
 #[derive(Clone)]
 pub struct ScriptRegistry {
@@ -173,15 +201,15 @@ impl ScriptRegistry {
     }
 
     /// Register a background script owned by `owner`, returning its handle and
-    /// the entry the launcher streams output into. `stop` is the cooperative
-    /// kill flag shared with the engine's progress callback; `timeout` is the
-    /// engine-enforced deadline, kept here only for the poll header.
+    /// the entry the launcher streams output into. `stop` is the kill signal
+    /// the run's driver selects on; `timeout` is the run's wall-clock budget,
+    /// kept here only for the poll header.
     pub fn register(
         &self,
         label: String,
         owner: Option<SessionId>,
         timeout: Duration,
-        stop: Arc<AtomicBool>,
+        stop: StopSignal,
     ) -> (String, Arc<ScriptOp>) {
         self.evict_expired();
         let op = Arc::new(ScriptOp {
@@ -205,10 +233,10 @@ impl ScriptRegistry {
     /// Poll a script for output since the last poll, waiting up to
     /// `timeout_secs` (`0` = unbounded) for new output or finish. `caller`
     /// must own the script (or it must be ownerless) or this returns `None` —
-    /// indistinguishable from an unknown handle. `kill` trips the cooperative
-    /// stop flag and returns immediately with whatever is buffered — the
-    /// script terminates at its next engine operation, so a later poll (not
-    /// this one) reports the killed terminal state.
+    /// indistinguishable from an unknown handle. `kill` trips the stop
+    /// signal and returns immediately with whatever is buffered — the run's
+    /// driver drops the script, so a later poll (not this one) reports the
+    /// killed terminal state.
     pub async fn poll(
         &self,
         id: &str,
@@ -228,7 +256,7 @@ impl ScriptRegistry {
             return None;
         }
         if kill {
-            op.stop.store(true, Ordering::SeqCst);
+            op.stop.trip();
             return Some(snapshot(&op));
         }
         let deadline =

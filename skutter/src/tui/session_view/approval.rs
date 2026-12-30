@@ -135,7 +135,7 @@ mod tests {
             session: SessionId::new("s"),
             seq,
             request_id: request_id.into(),
-            tool: "bash (rhai)".into(),
+            tool: "bash (script)".into(),
             input: "{}".into(),
             reason: None,
             scopes: Vec::new(),

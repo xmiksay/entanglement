@@ -36,7 +36,7 @@ async fn gate(
         tool: tool.to_string(),
         input: input.to_string(),
         envelope: None,
-        rhai_path: None,
+        script_path: None,
     };
     match dispatcher.gate(&call).await {
         Some(Ok(())) => true,

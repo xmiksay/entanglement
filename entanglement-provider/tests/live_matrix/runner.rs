@@ -4,7 +4,7 @@
 use serde_json::{json, Value};
 
 use super::probe::{cached_share, completion_tokens, Probe};
-use super::rhai_exec::run_script;
+use super::script_exec::run_script;
 use super::tasks::{server, stub, Observed, Task};
 use super::variants::{Discovery, Variant};
 
@@ -182,9 +182,9 @@ fn handle(
             }
             _ => "error: mcp needs `server` and `tool`".to_string(),
         },
-        "rhai" => match s("/script") {
+        "script" => match s("/script") {
             Some(script) => run_script(&script, observed).unwrap_or_else(|e| e),
-            None => "error: rhai needs `script`".to_string(),
+            None => "error: script needs `script`".to_string(),
         },
         n if n.starts_with("mcp__") => dispatch_native(n, args, observed),
         other => format!("error: unknown tool `{other}`"),

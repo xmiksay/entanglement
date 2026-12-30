@@ -126,8 +126,8 @@ async fn a_deny_stays_a_deny() {
 #[tokio::test]
 async fn a_script_outside_the_root_is_a_launch_escape() {
     let f = fx();
-    let input = serde_json::json!({"path": f.outside.join("s.rhai")});
-    let graded = f.grade(Grade::Allow, RHAI_TOOL, input).await;
+    let input = serde_json::json!({"path": f.outside.join("s.rn")});
+    let graded = f.grade(Grade::Allow, SCRIPT_TOOL, input).await;
     let (card, text) = reason(&graded).unwrap();
     assert_eq!(card, CardReason::LaunchEscape);
     assert!(
@@ -135,7 +135,10 @@ async fn a_script_outside_the_root_is_a_launch_escape() {
         "{text}"
     );
     let inline = serde_json::json!({"script": "1"});
-    assert_eq!(f.grade(Grade::Allow, RHAI_TOOL, inline).await, Grade::Allow);
+    assert_eq!(
+        f.grade(Grade::Allow, SCRIPT_TOOL, inline).await,
+        Grade::Allow
+    );
 }
 
 /// A durable store entry (a `/cd`, the scratch dir) skips the ask — for

@@ -181,7 +181,7 @@ async fn a_change_is_placed_by_its_calls_log_position() {
     std::fs::write(&abs, "x").unwrap();
     with_exec_seq(1, async {
         f.backups
-            .record(&f.sid, "r1:rhai:write", &abs, "a.txt", None, Some(b"x"))
+            .record(&f.sid, "r1:script:write", &abs, "a.txt", None, Some(b"x"))
     })
     .await;
     f.prompt(&f.sid, "two");
@@ -191,7 +191,7 @@ async fn a_change_is_placed_by_its_calls_log_position() {
             session: f.sid.clone(),
             seq: 1,
             request_id: "r1".into(),
-            tool: "rhai".into(),
+            tool: "script".into(),
             input: "{}".into(),
             agent: "general".into(),
             envelope: None,

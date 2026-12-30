@@ -46,7 +46,7 @@ pub enum TranscriptEntry {
         /// the paired output arrives; stays `false` while running and for a
         /// head-side passthrough, which never carries the field.
         is_error: bool,
-        /// A `rhai` op's live nested-call lines (ADR-0233), folded in by
+        /// A `script` op's live nested-call lines (ADR-0233), folded in by
         /// `parent_request_id` so they stay under their own script — and
         /// collapse with it. Empty for every other op, and after a resume.
         nested: Vec<NestedLine>,
@@ -61,13 +61,13 @@ pub enum TranscriptEntry {
     Error {
         message: String,
     },
-    /// A nested-call line whose `rhai` op is not in the transcript (ADR-0233)
+    /// A nested-call line whose `script` op is not in the transcript (ADR-0233)
     /// — kept standalone rather than dropped, like an unmatched `ToolOutput`.
     NestedCall(NestedLine),
     Done,
 }
 
-/// One compact line of a `rhai` script's nested-call activity (ADR-0233): a
+/// One compact line of a script's nested-call activity (ADR-0233): a
 /// call, or the closing "+K more" summary. Live only — never in a resumed
 /// transcript or an export.
 #[derive(Debug, Clone, PartialEq, Hash)]

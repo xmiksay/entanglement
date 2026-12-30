@@ -11,7 +11,7 @@
 //! just a hardcoded name check. Naming them here is what lets a later stage
 //! grade every tool uniformly instead of special-casing the two families.
 
-use crate::tool_names::RHAI_TOOL;
+use crate::tool_names::SCRIPT_TOOL;
 use crate::tool_names::{
     AGENT_SEND_TOOL, AGENT_TOOL, ASK_USER_TOOL, LIST_AGENTS_TOOL, LIST_MCP_TOOL, LIST_MODELS_TOOL,
     LIST_SKILLS_TOOL, MCP_TOOLS_TOOL, POLL_TOOL, PROPOSE_PLAN_TOOL, REQUEST_MODE_TOOL,
@@ -33,7 +33,7 @@ pub enum Capability {
 
 /// Capabilities for the runtime-owned pseudo-tools `tool_runner::Intercept::classify`
 /// routes before they ever reach the [`ToolRegistry`] — they have no `impl Tool`
-/// to ask, so this is the only place their capability can live. `rhai` is the
+/// to ask, so this is the only place their capability can live. `script` is the
 /// one multi-capability member: a script may call any tool the host binds
 /// into it (#933), so it can do all three; `propose_plan` is `Plan`, not
 /// `Control`, because plan authorship is
@@ -44,7 +44,7 @@ pub enum Capability {
 /// unconditional approval park is orchestration `tool_runner::dispatch`'s
 /// `Control` bypass branch special-cases by name, not a second capability.
 pub fn runtime_owned(name: &str) -> Option<&'static [Capability]> {
-    if name == RHAI_TOOL {
+    if name == SCRIPT_TOOL {
         return Some(&[Capability::Read, Capability::Write, Capability::Exec]);
     }
     match name {
@@ -113,9 +113,9 @@ mod tests {
     }
 
     #[test]
-    fn rhai_is_multi_capability() {
+    fn script_is_multi_capability() {
         assert_eq!(
-            runtime_owned(RHAI_TOOL),
+            runtime_owned(SCRIPT_TOOL),
             Some([Capability::Read, Capability::Write, Capability::Exec].as_slice())
         );
     }

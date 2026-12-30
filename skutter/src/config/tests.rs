@@ -435,3 +435,20 @@ fn a_pre_0_8_key_is_a_plain_parse_error() {
         assert_eq!(kept, yaml, "the file is never rewritten");
     }
 }
+
+/// #1019: the trusted-folder key is `script:`; the 0.8 `rhai:` block is an
+/// unknown field, no alias.
+#[test]
+fn the_old_rhai_trusted_key_is_a_parse_error() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("mine")).unwrap();
+    let user_file = dir.path().join("user-config.yml");
+    std::fs::write(&user_file, "rhai:\n  trusted: [mine]\n").unwrap();
+    let err = Config::resolve_with(dir.path(), Some(&user_file))
+        .err()
+        .expect("`rhai:` must not load");
+    assert!(format!("{err:#}").contains("unknown field"), "{err:#}");
+    std::fs::write(&user_file, "script:\n  trusted: [mine]\n").unwrap();
+    let resolved = Config::resolve_with(dir.path(), Some(&user_file)).unwrap();
+    assert_eq!(resolved.config.script_trusted.user.len(), 1);
+}

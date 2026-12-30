@@ -67,10 +67,11 @@ name:
 | `root(PathBuf)` | none — path arguments grade verbatim and plans resolve against the cwd. The library keeps no containment: a tool that must stay inside a root checks it itself or through your resolver (`skutter`'s `host::EscapeResolver` returns `Grade::ask_keyed(..)` for an out-of-root path, #968) |
 | `jobs` / `retained` / `scripts` / `plan_files` | private registries (share them with your exec tool/plans watcher if you wire those) |
 | `mcp_scopes(Arc<McpScopes>)` | none — no session sees an MCP server; this is the one MCP attach route (#941) |
-| `http_gate(Arc<HttpGate>)` | no `http` tool — set it to enable the script `http()` binding; the builder registers the tool over this gate (ADR-0227). `HttpGate::new(auth, secrets)` takes the lookup its `${VAR}` credentials resolve through (#976); `with_hop_check`/`with_max_bytes` tighten it ([below](#tightening-http--hop-check-and-body-cap)) |
+| `http_gate(Arc<HttpGate>)` | no `http` tool — set it to enable the script `http` module; the builder registers the tool over this gate (ADR-0227). `HttpGate::new(auth, secrets)` takes the lookup its `${VAR}` credentials resolve through (#976); `with_hop_check`/`with_max_bytes` tighten it ([below](#tightening-http--hop-check-and-body-cap)) |
 | `workdirs(SessionWorkdirs)` | private — share it with your search tools so they list relative to a session's workdir (ADR-0224) |
 | `catalog(Arc<Catalog>)` | none — `list_models` and `agent`'s `model` validation report "no catalog configured" |
-| `skill_dirs(Vec<PathBuf>)` / `rhai_trusted(..)` / `host_namespace(..)` | none |
+| `skill_dirs(Vec<PathBuf>)` / `script_trusted(..)` / `host_namespace(..)` | none |
+| `script_limits(ScriptLimits)` | `ScriptLimits::default()` — 10M instructions and 64 MiB of heap per `script` run; a run that hits either ends with an error naming the bound (#1019, [ADR-0269](../adr/0269-rune-script-engine.md)) |
 | `attendance(Attendance)` | private — nobody watches, so a mode's `question_timeout` alone decides. Share it with your heads: a head that answers cards registers a `Watcher` (`watch_all()`, or `watcher()` + `attend(&session)`) for as long as it is attached, and that session and its sub-agents then park every `Ask` with no deadline (ADR-0247); pass the same value to `serve::router` |
 
 `engine.advertising()` is the shared advertising state, for a head that
@@ -143,9 +144,9 @@ over: the fork's id is minted in its source's lineage.
 chain; the positional `spawn_tool_executor{,_with_policy}` are gone — see
 [engine builder](migrations/0.7-to-0.8/engine-builder.md).
 
-### Tightening `http()` — hop check and body cap
+### Tightening `http` — hop check and body cap
 
-The script `http()` binding always runs the built-in checks on every hop
+The script `http` module always runs the built-in checks on every hop
 (the script's request and each of at most 5 redirects): the SSRF guard
 (public addresses only, re-validated per hop, enforced again by the DNS
 resolver at connect time) and the session's grading of the hop as a fresh
@@ -175,7 +176,7 @@ let gate = HttpGate::new(auth, secrets)
   one to unit-test your closure. It is consulted only for a hop the built-in checks
   let through, so it can refuse but never allow what they refuse.
   `Err(reason)` fails the call with a tool error naming the embedder's http
-  policy and `reason` — the script can `catch` it; it is never turned into
+  policy and `reason` — the script gets it as an `Err`; it is never turned into
   an approval card. Hop 0 is checked when the tool runs, *after* the
   dispatcher graded the call: in a mode that asks, the user may approve a
   card for a request your check then refuses. Mirror the policy in the
@@ -183,15 +184,11 @@ let gate = HttpGate::new(auth, secrets)
 - **`with_max_bytes`** — the response body cap; a longer textual body is cut
   with a `[response cut at N bytes]` note. Clamped to
   `1..=web_fetch::HARD_MAX_BYTES` (10 MiB): 0 becomes 1, anything above
-  10 MiB becomes 10 MiB. `max_bytes()` reads the effective value. A run
-  that can call `http()` sets its engine's string cap to the gate's
-  `longest_result()` (the cap plus 64 bytes of room for the cut note, plus
-  room for the ``tool `http` failed:`` prefix a caught error carries, plus
-  spare room for the loop-breaker note), never
-  below the sandbox's 256 KiB — so with any `http` tool registered it is at
-  least 256 KiB plus room for the cut note, and the 5 MiB above reaches the
-  script whole. The raised cap is per run and per value, but
-  applies to every string that run builds, not only `http()` results.
+  10 MiB becomes 10 MiB. `max_bytes()` reads the effective value. The cap is the `http` tool's
+  alone: a script has no string cap to follow it (`HttpGate::longest_result`
+  is removed, #1019, [ADR-0269](../adr/0269-rune-script-engine.md) §9), so
+  the 5 MiB above reaches the script whole as long as the run stays within
+  its memory limit (`script_limits`, default 64 MiB).
 
 **Or replace the tool.** A policy that needs more than a sync yes/no per hop
 (async lookups, DNS pinning of its own, response headers) registers its own
@@ -202,8 +199,7 @@ the same SSRF-guarded resolver, at most 5 redirects, a `max_bytes` clamped to
 the SSRF guard passed the target; `web_fetch::validate_target` runs the same
 URL check for the first hop) and a per-hop `credentials(url)` seam. You then
 own credential injection, scrubbing and the once-per-host approval the gate
-gives `HttpTool`; the script engine's string cap stays the default gate's,
-256 KiB plus room for the cut note. See
+gives `HttpTool`. See
 [ADR-0268](../adr/0268-http-gate-hop-check-and-body-cap.md).
 
 ### The policy seams
@@ -212,7 +208,7 @@ The builder's required `resolver` and its `.grants(..)` (#311,
 [ADR-0079](../adr/archive/0079-pluggable-permission-resolver-and-grant-store.md)) are the
 seam: two trait objects instead of the CLI's file-backed defaults, so a
 per-tenant DB-backed policy plugs in without forking the executor
-(spawn bounds, `rhai`, the plan/tasks tools all stay shared). A
+(spawn bounds, `script`, the plan/tasks tools all stay shared). A
 resolver can also wrap another to add a veto — `skutter`'s `pre_tool_use`
 hooks are exactly that (`skutter::hooks::HookResolver`, #964):
 

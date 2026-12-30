@@ -14,7 +14,7 @@
   build/test output, a script's return value, or a sub-agent's answer put the
   load-bearing part (the error, the result, the conclusion) at the end, so
   head-only truncation would drop exactly what the model needs (#170, unified
-  across `bash`/`rhai`/`agent`/`agent_send`/`poll`
+  across `bash`/`script`/`agent`/`agent_send`/`poll`
   as one shape with a stated rule, #622); a `bounded_result` status line (an
   exit/job header, a "completed in Ns" line) is kept verbatim and uncounted
   against the cap, only the body is split. `grep`'s per-file **scan** cap (how
@@ -77,10 +77,10 @@
   [ADR-0197](../../adr/archive/0197-compound-bash-commands-grade-per-segment.md). See
   [agents & permissions](../agents/approvals-and-grants.md) §permission ceiling.
   **Advertisement ([ADR-0226](../../adr/archive/0226-one-advertised-surface-mcp-envelope-registered-is-available.md)):** `glob`/`grep` are registered but
-  **never advertised** — script-only `rhai` bindings, still graded under
+  **never advertised** — script-only bindings (`host::glob`/`host::grep`), still graded under
   their own names; `bash` is advertised (`Tool::advertised`) and is the one
   exec tool.
-  A `bash()` binding run from inside a `rhai` script grades identically to
+  A `host::bash`/`process::Command` call from inside a `script` run grades identically to
   a direct `bash` call — both run the same seam (ADR-0227).
 
 Every session is advertised the same tool set — there is no more per-agent
@@ -113,7 +113,7 @@ again, #606, ADR-0161 §1 — one tool, `background: bool` picks the return
 shape) blocks by default (spawn-and-wait in one call) and, with `background:
 true`, hands back a handle immediately instead — both paths reply with `` sub-agent `id` completed in Ns:\n\n{answer} `` bounded by
 `bounded_result` (#622): the "completed in Ns" status line is kept verbatim,
-the answer gets the same head + tail byte cap as `bash`/`rhai` so a
+the answer gets the same head + tail byte cap as `bash`/`script` so a
 long answer's conclusion survives instead of growing the reply unbounded. A
 truncated answer also mints a retained-output handle (#614), so the dropped
 middle isn't silently lost — `poll` pages it back. (`propose_plan`'s own approval reply is a much smaller
@@ -155,7 +155,7 @@ the engine-wide `SessionStarted`/`SessionHibernated`/`SessionEnded` broadcast
 §1-4, replacing `bash_output`/`agent_poll` outright — no aliases) is the
 single join tool for all four: it dispatches on the handle's kind prefix
 (ADR-0164) to the job registry (`j-`), the background-script registry (`x-`,
-a `rhai background=true` launch — #637,
+a `script background=true` launch — #637,
 [ADR-0185](../../adr/archive/0185-rhai-joins-background-and-poll.md)), the
 retained-output registry (`o-`, a
 completed operation whose result overflowed its cap — #608, ADR-0161 §7), or
@@ -295,10 +295,10 @@ open question (`InMsg::ListQuestions`), tracked by a runtime-owned
 `propose_plan { plan }`, the plan agent's finalize step, force-parked on the
 user-approval round-trip since acceptance *is* its semantics (#141,
 [ADR-0042](../../adr/archive/0042-plan-acceptance-via-propose-plan-approval-roundtrip.md);
-advertised only to a profile that explicitly allowlists it, #231). The `rhai`
-script tool (table in [host tools](host-tools.md)) is intercepted the same way but is **not** a bypass:
+advertised only to a profile that explicitly allowlists it, #231). The `script`
+tool (table in [host tools](host-tools.md)) is intercepted the same way but is **not** a bypass:
 it resolves its own `Allow`/`Ask`/`Deny` live inside the sandboxed script task
-(#122, [ADR-0046](../../adr/archive/0046-rhai-sandboxed-script-tool.md)).
+(#122, [ADR-0046](../../adr/archive/0046-rhai-sandboxed-script-tool.md), Rune since [ADR-0269](../../adr/0269-rune-script-engine.md)).
 
 ---
 

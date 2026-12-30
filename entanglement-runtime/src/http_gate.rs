@@ -26,10 +26,9 @@ use crate::tool_names::HTTP_TOOL;
 type SecretLookup = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
 /// The `http` tool's response body cap unless [`HttpGate::with_max_bytes`]
-/// sets another — equal to the script engine's default string cap; a body
-/// plus its cut note fits because a run with an `http` tool raises the
-/// engine's string cap to [`HttpGate::longest_result`].
-pub const DEFAULT_HTTP_MAX_BYTES: usize = crate::script::MAX_STRING_SIZE;
+/// sets another. Independent of any script value size: a run's memory limit
+/// is what bounds the values it holds (#1019).
+pub const DEFAULT_HTTP_MAX_BYTES: usize = 256 * 1024;
 
 /// One request target the `http` tool is about to send, as an embedder's
 /// [`HttpGate::with_hop_check`] sees it.
@@ -131,9 +130,7 @@ impl HttpGate {
     /// The response body cap (default [`DEFAULT_HTTP_MAX_BYTES`]; a longer
     /// textual body is cut with a note). Clamped to
     /// `1..=`[`entanglement_core::web_fetch::HARD_MAX_BYTES`] — 0 becomes 1,
-    /// anything above the hard cap becomes the hard cap. A script engine
-    /// run with this gate's `http` tool raises its string cap to fit
-    /// [`Self::longest_result`], never below its own 256 KiB default.
+    /// anything above the hard cap becomes the hard cap.
     pub fn with_max_bytes(mut self, max_bytes: usize) -> Self {
         self.max_bytes = max_bytes.clamp(1, entanglement_core::web_fetch::HARD_MAX_BYTES);
         self
@@ -142,13 +139,6 @@ impl HttpGate {
     /// The effective response body cap.
     pub fn max_bytes(&self) -> usize {
         self.max_bytes
-    }
-
-    /// The longest string a script sees from the `http` tool over this
-    /// gate: the body cap plus room for the cut note and for the dispatch
-    /// path's wrapping of a failed call.
-    pub fn longest_result(&self) -> usize {
-        crate::http_tool::longest_result(self.max_bytes)
     }
 
     /// Run the embedder's hop check, if one is set.

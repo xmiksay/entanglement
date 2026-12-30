@@ -41,7 +41,7 @@ pub(super) async fn setup() -> (Holly, Router, SessionId, oneshot::Receiver<Deci
 
 fn park_detached(r: &Router, on: &SessionId) -> oneshot::Receiver<Decision> {
     r.pending
-        .register_approval(detached_card(on, "x-1:rhai:edit"), "edit")
+        .register_approval(detached_card(on, "x-1:script:edit"), "edit")
 }
 
 /// What the router emitted since `sub` subscribed: the sessions each
@@ -82,7 +82,7 @@ async fn a_decision_on_the_successor_heals_without_announcing_its_card() {
     let mut sub = holly.subscribe();
     r.route(InMsg::Approve {
         session: succ.clone(),
-        request_id: "x-1:rhai:edit".into(),
+        request_id: "x-1:script:edit".into(),
         scope: ApprovalScope::Once,
         mode: None,
         run_all: false,
@@ -153,7 +153,7 @@ fn requests(sub: &mut Receiver<OutEvent>) -> Vec<(SessionId, String)> {
 }
 
 fn card_with(on: &SessionId, input: &str) -> PendingApproval {
-    let mut card = detached_card(on, "x-1:rhai:edit");
+    let mut card = detached_card(on, "x-1:script:edit");
     card.input = input.into();
     card
 }
@@ -203,7 +203,7 @@ async fn the_successors_park_heals_first_and_is_refused() {
     );
     r.route(InMsg::Approve {
         session: succ,
-        request_id: "x-1:rhai:edit".into(),
+        request_id: "x-1:script:edit".into(),
         scope: ApprovalScope::Session,
         mode: None,
         run_all: false,
@@ -221,7 +221,7 @@ async fn the_successors_turn_card_with_a_moved_id_is_refused() {
     assert!(matches!(decided(own).await, Decision::Reject { .. }));
     r.route(InMsg::Reject {
         session: succ,
-        request_id: "x-1:rhai:edit".into(),
+        request_id: "x-1:script:edit".into(),
         reason: None,
     });
     assert!(matches!(decided(moved).await, Decision::Reject { .. }));
@@ -305,7 +305,7 @@ async fn a_decision_on_an_ended_session_finds_nothing_to_move() {
     .expect("the successor ends");
     r.route(InMsg::Approve {
         session: succ,
-        request_id: "x-1:rhai:edit".into(),
+        request_id: "x-1:script:edit".into(),
         scope: ApprovalScope::Once,
         mode: None,
         run_all: false,
@@ -334,7 +334,7 @@ async fn a_decision_heal_announces_a_card_moved_past_its_session() {
     let mut sub = holly.subscribe();
     r.route(InMsg::Approve {
         session: succ,
-        request_id: "x-1:rhai:edit".into(),
+        request_id: "x-1:script:edit".into(),
         scope: ApprovalScope::Once,
         mode: None,
         run_all: false,

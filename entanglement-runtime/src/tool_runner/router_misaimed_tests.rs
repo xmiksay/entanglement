@@ -36,7 +36,7 @@ fn drain(sub: &mut Receiver<OutEvent>) -> (Vec<(SessionId, String)>, Vec<Session
 async fn an_answer_aimed_at_an_approval_card_is_refused_and_the_card_stays() {
     let (holly, r, succ, mut rx) = setup().await;
     let mut sub = holly.subscribe();
-    let rid = "x-1:rhai:edit";
+    let rid = "x-1:script:edit";
     r.route(InMsg::answer_question(succ.clone(), rid, vec![]));
     let (errors, cards) = drain(&mut sub);
     assert_eq!(

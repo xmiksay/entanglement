@@ -133,7 +133,7 @@ pub fn registry_specs(registry: &crate::tools::ToolRegistry) -> impl Iterator<It
 /// [`crate::tools::ToolRegistry`] — so their schema exists only as one of
 /// these pure functions. The single place that builds this list (ADR-0190's
 /// original `poll`-omission bug was exactly this kind of drift). `tools` is
-/// the registry whose script bindings the `rhai` spec lists (#933);
+/// the registry whose script bindings the `script` spec lists (#933);
 /// `request_mode` is what the executor serves, `None` when it serves
 /// nothing — then it is left out; `propose_plan` points at it only when it
 /// offers `plan` as a target (ADR-0267).
@@ -160,7 +160,7 @@ pub fn runtime_owned_specs(
         list_mcp_spec(),
         mcp_tools_spec(),
         mcp_spec(),
-        crate::script::rhai_spec(tools),
+        crate::script::script_spec(tools),
     ]);
     specs
 }
@@ -220,7 +220,7 @@ mod tests {
         ] {
             assert!(names.iter().any(|n| n == expected), "{expected}: {names:?}");
         }
-        assert!(names.contains(&"rhai".to_string()));
+        assert!(names.contains(&"script".to_string()));
     }
 
     /// ADR-0267: `propose_plan` points at `request_mode` only when the

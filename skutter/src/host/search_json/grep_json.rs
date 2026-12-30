@@ -60,8 +60,8 @@ impl Tool for GrepJsonTool {
         crate::path_grading::join_or_default(args, "path", base)
     }
 
-    fn script_binding(&self) -> Option<entanglement_runtime::host_ns::ScriptBinding> {
-        Some(crate::host::script_bindings::GREP_JSON)
+    fn script_bindings(&self) -> &'static [entanglement_runtime::host_ns::ScriptBinding] {
+        crate::host::script_bindings::GREP_JSON
     }
     fn name(&self) -> Cow<'static, str> {
         Cow::Borrowed("grep_json")
@@ -78,7 +78,7 @@ impl Tool for GrepJsonTool {
         &[Capability::Read]
     }
     fn description(&self) -> &str {
-        "Script-facing structured variant of `grep` (rhai binding layer only, \
+        "Script-facing structured variant of `grep` (script binding layer only, \
          never model-advertised — ADR-0206): matches as a JSON document \
          `{\"matches\": [{\"path\": …, \"lineno\": …, \"line\": …}, …], \"notices\": […]}`."
     }

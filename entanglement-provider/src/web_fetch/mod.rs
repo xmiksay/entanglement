@@ -1,6 +1,6 @@
 //! The `web_fetch` mechanism (#736, ADR-0220): one SSRF-guarded HTTP request
 //! with manual, re-validated redirects and a streamed byte cap — a GET for
-//! `web_fetch`, any method for the rhai `http()` binding (ADR-0227,
+//! `web_fetch`, any method for the script `http` module (ADR-0227,
 //! [`request`]). Provider-owned
 //! like every other outbound request (ADR-0053: `reqwest` lives here) — the
 //! runtime's `web_fetch` tool parses arguments and renders the result, and

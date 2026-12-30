@@ -95,12 +95,12 @@ pub(crate) fn render_body_lines(app: &mut App, available_width: u16) -> Rendered
 }
 
 /// The approve keys a card offers, read off its `scopes` (ADR-0230) — never
-/// a letter whose scope the runtime would not honor. A `rhai` launch card
+/// a letter whose scope the runtime would not honor. A `script` launch card
 /// (ADR-0228) adds `[r]` run all (this run only) and reads `[y]` as ask per
 /// command; its `s`/`a` also grant the script's path.
 fn scope_footer(req: &PendingRequest, theme: &Theme) -> Vec<Span<'static>> {
     let key = |k: &'static str| Span::styled(k, theme.fg(Slot::Success).bold());
-    let launch = req.tool == crate::tool_names::RHAI_TOOL;
+    let launch = req.tool == crate::tool_names::SCRIPT_TOOL;
     let mut footer = Vec::new();
     if launch {
         footer.extend([key("[r]"), Span::raw(" run all  ")]);

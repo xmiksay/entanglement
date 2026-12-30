@@ -8,7 +8,7 @@
 //! [`rewrite`] turns a call's relative path arguments into root-relative
 //! ones for a session working in a workdir (#764, ADR-0224), so permission
 //! rules, grants and a head's own containment check see exactly what they
-//! would see with no workdir. `rhai`'s script `path` (ADR-0228) is answered
+//! would see with no workdir. `script`'s script `path` (ADR-0228) is answered
 //! here: the script tool is the executor's own route, not a registry tool.
 //! The library keeps no root containment of its own (#968).
 
@@ -20,7 +20,7 @@ use entanglement_core::SessionId;
 use serde_json::{Map, Value};
 
 use crate::permission_path::normalize_lexical;
-use crate::tool_names::RHAI_TOOL;
+use crate::tool_names::SCRIPT_TOOL;
 use crate::tools::{Tool, ToolRegistry};
 
 /// What `tool`'s input becomes for a session working in `workdir` (absolute)
@@ -50,7 +50,7 @@ pub(crate) fn rewrite_with(
     let base = base(root, workdir?)?;
     let mut value: Value = serde_json::from_str(input).ok()?;
     let args = value.as_object_mut()?;
-    let changed = if tool == RHAI_TOOL {
+    let changed = if tool == SCRIPT_TOOL {
         join(args, "path", &base)
     } else {
         owner?.join_workdir(args, &base)
@@ -143,12 +143,12 @@ impl SessionWorkdirs {
 mod tests {
     use super::*;
 
-    fn rhai(workdir: &str, input: Value) -> Option<Value> {
+    fn script(workdir: &str, input: Value) -> Option<Value> {
         rewrite(
             &ToolRegistry::new(),
             Path::new("/p"),
             Some(Path::new(workdir)),
-            RHAI_TOOL,
+            SCRIPT_TOOL,
             &input.to_string(),
         )
         .map(|s| serde_json::from_str(&s).expect("rewritten input is JSON"))
@@ -157,12 +157,12 @@ mod tests {
     /// ADR-0228: a script file's `path` joins like a file tool's; an inline
     /// script has no path to rewrite.
     #[test]
-    fn a_rhai_script_path_joins_and_an_inline_script_is_untouched() {
+    fn a_script_script_path_joins_and_an_inline_script_is_untouched() {
         assert_eq!(
-            rhai("/p/sub", serde_json::json!({"path": "a.rs", "x": 1})),
+            script("/p/sub", serde_json::json!({"path": "a.rs", "x": 1})),
             Some(serde_json::json!({"path": "sub/a.rs", "x": 1}))
         );
-        assert_eq!(rhai("/p/sub", serde_json::json!({"script": "1"})), None);
+        assert_eq!(script("/p/sub", serde_json::json!({"script": "1"})), None);
     }
 
     /// A tool the registry doesn't hold has no path arguments to rewrite.

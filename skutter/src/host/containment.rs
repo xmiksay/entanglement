@@ -9,7 +9,7 @@ use anyhow::{Context, Result};
 
 /// Resolve `rel` against `root` and refuse anything outside it — for a tool
 /// that never leaves the root, whatever the escape-root check decided
-/// (`read_raw`, rhai-internal, stays strictly contained as in 0.7).
+/// (`read_raw`, script-internal, stays strictly contained as in 0.7).
 pub fn resolve_under_root(root: &Path, rel: &str) -> Result<PathBuf> {
     let (resolved, contained) = resolve_and_contained(root, rel)?;
     if !contained {

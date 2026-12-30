@@ -59,13 +59,13 @@ own `Deny`/`Ask` grading and the discovery tools).
 ADR-0204): there is no advertising mode, wire encoding or discovery knob. The
 runtime's resolver yields the registered tools that set `Tool::advertised`
 plus the executor's own routes (#965: the file/exec tools, `web_fetch`, `poll`/`ask_user`/`update_tasks`,
-`propose_plan`/`request_mode`, `agent`/`agent_send`, `rhai`, the six
+`propose_plan`/`request_mode`, `agent`/`agent_send`, `script`, the six
 discovery tools `list_agents`/`list_models`/`list_skills`/`load_skill`/
 `list_mcp`/`mcp_tools`, and the `mcp` envelope), snapshotted at the session's
 first resolution and returned byte-identical every later round, on every
 wire. Nothing else is advertised: MCP tools are reached only through
 `mcp(server, tool, args)`, their schemas delivered by `mcp_tools` as a tool
-result; `glob`/`grep`/`http` are script-only `rhai` bindings. Core
+result; `host::glob`/`host::grep`/`http` are script-only `script` bindings. Core
 still advertises
 whatever the `tool_spec_resolver` yields, re-consulted every round; that it
 never changes is the runtime's snapshot, not a core rule. The system prompt

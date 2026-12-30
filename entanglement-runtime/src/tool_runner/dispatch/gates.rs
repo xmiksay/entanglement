@@ -150,7 +150,7 @@ impl Dispatcher {
     }
 
     /// The grade (mode grade, grants, the write floor) — the first rung of
-    /// every call, shared with `rhai`'s own launch (ADR-0228).
+    /// every call, shared with `script`'s own launch (ADR-0228).
     ///
     /// A tool returning [`CallGrading`][crate::tools::CallGrading] from its
     /// `call_grading(input)` is graded under the target name and capabilities
@@ -191,7 +191,7 @@ impl Dispatcher {
     /// Whether this call is a write the floor carries at `Ask` (ADR-0228) —
     /// in every mode, `auto` included.
     pub(super) fn floored(&self, tools: &ToolRegistry, tool: &str, input: &str) -> bool {
-        crate::rhai_trust::floored_write(tools, tool, input, &self.files_root, &self.trust)
+        crate::script_trust::floored_write(tools, tool, input, &self.files_root, &self.trust)
     }
 
     /// What makes a retry of `call` the same call (ADR-0247): the session

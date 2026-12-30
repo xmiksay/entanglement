@@ -77,7 +77,7 @@ pub(super) fn kill_refused_message(handle: &str) -> String {
 pub(super) fn unknown_handle(handle: &str) -> String {
     format!(
         "poll: unknown handle `{handle}` — it was never launched from this \
-         session (use the id returned by bash/rhai/agent background=true, \
+         session (use the id returned by bash/script/agent background=true, \
          or the retained-output id returned alongside a truncated call \
          result)."
     )
@@ -128,8 +128,8 @@ pub(super) fn format_job_poll(id: &str, poll: JobPoll) -> String {
 
 /// Classify + render a script poll (#637, ADR-0185; classification #695):
 /// the `error` terminal state (uncaught exception or deadline — the same
-/// classification the blocking `rhai` path reports, #636) is an error; a
-/// cooperative stop ("stopped (killed)") is a state report, like a killed
+/// classification the blocking `script` path reports, #636) is an error; a
+/// stop ("stopped (killed)") is a state report, like a killed
 /// job. Mirrors [`format_script_poll`]'s status choice.
 pub(super) fn script_poll_outcome(id: &str, poll: ScriptPoll, killed: bool) -> PollOutcome {
     let is_error = !poll.running && !poll.stopped && poll.is_error;
@@ -165,9 +165,8 @@ fn format_script_poll(id: &str, poll: ScriptPoll, killed: bool) -> String {
     }
     if killed && poll.running {
         header.push_str(
-            "[cooperative stop requested — the script ends at its next \
-             operation; an in-flight bash binding finishes first. Poll \
-             again for the terminal state.]\n",
+            "[stop requested — the script is dropped with its in-flight \
+             binding call. Poll again for the terminal state.]\n",
         );
     }
     let mut body = String::new();

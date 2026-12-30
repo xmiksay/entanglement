@@ -48,7 +48,7 @@ struct Retired {
 
 /// A pin on one session's seq counter (#891, ADR-0244). While any lease for
 /// an id lives, the registry never evicts that id's retired counter, so
-/// detached work that outlives its session (a background `rhai` script)
+/// detached work that outlives its session (a background `script` run)
 /// keeps minting real seqs however many other sessions retire meanwhile. The
 /// runtime takes one when the work starts and drops it when the work ends;
 /// dropping is the release (RAII). A lease of an id that never started pins

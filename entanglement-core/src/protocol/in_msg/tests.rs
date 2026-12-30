@@ -259,7 +259,7 @@ fn approve_mode_roundtrips_when_set() {
     );
 }
 
-/// ADR-0228: `run_all` (a `rhai` launch card's **Run all**) is additive —
+/// ADR-0228: `run_all` (a `script` launch card's **Run all**) is additive —
 /// omitted when false, and an older head's frame means Ask per command.
 #[test]
 fn approve_run_all_is_additive() {

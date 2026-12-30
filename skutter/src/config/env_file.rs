@@ -79,8 +79,8 @@ pub(super) fn template(key_names: &[String]) -> String {
          # A matching variable already set in the real environment always wins over\n\
          # this file (env > file).\n\
          #\n\
-         # Secrets that config.yml `http_auth:` references as ${VAR} (the rhai\n\
-         # http() binding's hidden credentials, ADR-0227) belong here too, e.g.\n\
+         # Secrets that config.yml `http_auth:` references as ${VAR} (the script\n\
+         # `http` module's hidden credentials, ADR-0227) belong here too, e.g.\n\
          # GITHUB_TOKEN=...\n\
          #\n",
     );

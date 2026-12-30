@@ -1,104 +1,117 @@
-//! The model-facing `rhai` tool spec and its binding reference.
+//! The model-facing `script` tool spec and its binding reference.
 //!
-//! Split out of the (grandfathered over-cap) `script.rs` along a natural seam:
-//! everything here is *what the model is told*, nothing here runs a script.
-//!
-//! The spec description carries the **full signature list** ([`reference`]).
-//! It used to be a deliberate stub pointing at the embedded `rhai` skill (#619),
-//! on the grounds that a per-request re-send of the catalogue was waste — but the
-//! tool surface is now advertised universally and cache-stably, so spec *content*
-//! is cached, costs nothing per turn, and is the model's primary guidance. The
-//! stub's observed failure mode was models skipping (or half-remembering) the
-//! `load_skill` step and writing scripts against guessed binding names. The
-//! signatures of the host's bindings come from the registered tools
-//! themselves ([`ScriptBinding::doc`], #933), so the list names exactly what
-//! a run binds.
-//!
-//! The same reference is appended to an *unknown name* script error
-//! ([`binding_hint`]), so a model that still guesses wrong self-corrects from the
+//! Everything here is *what the model is told*; nothing here runs a script.
+//! The spec description carries the **full signature list** ([`reference`]):
+//! the tool surface is advertised cache-stably, so its content costs nothing
+//! per turn and is the model's primary guidance. The signatures of the
+//! host's bindings come from the registered tools themselves
+//! ([`ScriptBinding::doc`], #933), so the list names exactly what a run
+//! binds. The same reference is appended to an *unknown name* script error
+//! ([`binding_hint`]), so a model that guesses wrong self-corrects from the
 //! tool result instead of burning another turn.
 
 use entanglement_core::ToolSpec;
-use rhai::EvalAltResult;
 
-use super::data::DATA_FUNCTIONS;
-use crate::host_ns::ScriptBinding;
-use crate::tool_names::{HTTP_TOOL, RHAI_TOOL};
+use super::bindings::MAX_PARAMS;
+use super::context::LIBRARY_MODULES;
+use crate::host_ns::{ScriptBinding, ScriptCommand};
+use crate::script_ident::is_ident;
+use crate::tool_names::SCRIPT_TOOL;
 use crate::tools::ToolRegistry;
 
-/// The reference's opening: what Rhai is and how every binding is checked.
-const INTRO: &str = "Rhai is Rust-like (fn, let) but is NOT Rust: no use/crates/std; its own stdlib (strings, arrays, maps, math, loops) is built in; import/eval are disabled. Only the functions below exist; anything else throws.
+/// The reference's opening: what Rune is and how every binding behaves.
+const INTRO: &str = "Rune (https://rune-rs.github.io) is Rust-like but dynamic: let, fn, if/match/loops, vectors [..], objects #{..}, closures, template strings `x=${x}`. Statements run top to bottom; the value of the last expression is the result. A script is one file: no mod files, no use of crates, no eval.
 
-Every binding call passes the same checks as the equivalent direct tool call (permission mode, approval, and any check the host adds); a refusal throws, catchable with try/catch.
+Errors are values: every binding resolves to Ok(value) or Err(why) — handle it with ? (a top-level ? on an Err ends the script with that error) or match. Every binding is async: call it with .await. Each call passes the same checks as the equivalent direct tool call (permission mode, approval, and any check the host adds); a refusal is an Err. Calls run one at a time.
+
+Built in, no IO: Rune's std, json::from_string/to_string, toml::from_string/to_string, yaml::from_string/to_string, time (Duration, sleep), rand, base64.
 
 Host bindings:";
 
-/// The library's own `http()` line and the budget rule for every nested call.
-const HTTP_AND_BUDGET: &str = r#"  http(method, url) / http(method, url, #{headers: #{...}, body: text-or-map}) -> response body text; a non-2xx status throws; graded as `http(METHOD url)`; credentials for a host come from the user's config, never from the script (an Authorization/Cookie/Host header or user@ in the URL is refused); a map/array body is sent as JSON
-  nested calls are clamped to the script's remaining budget (a cut call throws: its outcome is unknown); a call that bounds itself or must not be cut runs to its end."#;
+/// The `process` module's lines, when a command tool backs it.
+const PROCESS: &str = "  let c = process::Command::new(program); c.arg(a); c.args([..]); c.current_dir(dir); c.output().await (or c.status().await, c.spawn()?.wait_with_output().await) -> Ok(Output) with .status.code() / .status.success() and .stdout (the combined output text); runs once, graded on the shell-quoted command line; a non-zero exit is still Ok";
 
-/// Everything after the host bindings: namespaces, input, converters.
+/// The `http` module's lines and the budget rule for every nested call.
+const HTTP_AND_BUDGET: &str = r#"  http::get(url).await / http::Client::new().post(url).header(k, v).body(text).send().await (also .get/.put/.patch/.delete/.head, .json(value) for a JSON body) -> Ok(Response) whose .text().await / .json().await read the body; a non-2xx status is an Err; graded as `http(METHOD url)`; credentials for a host come from the user's config, never from the script (an Authorization/Cookie/Host header or user@ in the URL is refused)
+  nested calls are clamped to the script's remaining time (a cut call is an Err: its outcome is unknown); a call that bounds itself or must not be cut runs to its end; time parked on an approval does not count."#;
+
+/// Everything after the host bindings: namespaces, input, output.
 const NAMESPACES_AND_REST: &str = r#"Generated namespaces:
-  mcp::<server>::<tool>(#{arg: value, ...}) / mcp::<server>::<tool>() -> the MCP tool's text result (parse_json it if JSON); a failure throws. Names map to identifiers: other characters become _, a name not starting with a letter gets a t_ prefix (2fa -> t_2fa), a reserved word a _ suffix — mcp_tools shows each tool's rhai name. A server's functions exist only once it is connected: the launch connects the servers the script (and the skill libs it calls) names; mcp_tools {"name": "<server>"} connects one the launch could not.
-  <host>::<fn>(#{arg: value, ...}) / <host>::<fn>() -> a host-registered namespace; each call dispatches to the backing tool with {"tool": "<fn>", "args": {...}} and is graded as the target function. Available functions depend on the session.
-  skill::<skill>::<fn>(...) -> a function from a skill's lib.rhai; load_skill lists them.
-  Nested rhai, the mcp envelope and the session tools (agent, ask_user, poll, list_*, load_skill, ...) cannot be called from a script.
+  mcp::<server>::<tool>(#{arg: value, ...}).await -> Ok(the MCP tool's text result) (json::from_string it if JSON); pass #{} for no arguments. Names map to identifiers: other characters become _, a name starting with a digit gets a t_ prefix (2fa -> t_2fa), a keyword a _ suffix — mcp_tools shows each tool's script name. A server's functions exist only once it is connected: the launch connects the servers the script (and the skill libs it calls) names; mcp_tools {"name": "<server>"} connects one the launch could not.
+  <host>::<fn>(#{arg: value, ...}).await -> a host-registered namespace; each call dispatches to the backing tool with {"tool": "<fn>", "args": {...}} and is graded as the target function. Available functions depend on the session.
+  skill::<skill>::<fn>(...) -> a pub fn from a skill's lib.rn; load_skill lists them (an async one needs .await).
+  A nested script, the mcp envelope and the session tools (agent, ask_user, poll, list_*, load_skill, ...) cannot be called from a script.
 
 Input:
-  args -> the call's `args` object as a constant map (#{} when none): read args.n or args["n"]; assigning to it throws. Functions defined in the script do not see it — pass values in.
-
-Pure converters — no IO, no permission check:
-  parse_json(text) / to_json(value) / parse_yaml(text) / to_yaml(value); parse_* throws on invalid input; JSON/YAML null becomes ().
+  args -> the call's `args` object (#{} when none): read args.n or args["n"]. Functions defined in the script do not see it — pass values in.
 
 Chain calls in ONE script — pass one call's result to the next instead of spending a round per call:
-  let hits = mcp::docs::search(#{query: "retry policy"}).parse_json();
-  let page = mcp::docs::read(#{id: hits[0].id});
+  let hits = json::from_string(mcp::docs::search(#{query: "retry policy"}).await?)?;
+  let page = mcp::docs::read(#{id: hits[0].id}).await?;
   page
 
-Every function is also callable as a method: parse_json(text) is text.parse_json().
-Result: the value of the last expression, serialized, with any print(x) output returned above it (a background run streams prints to `poll` as they happen)."#;
+Result: the value of the last expression, as JSON (an Err ends it as an error), with any print/println output above it (a background run streams prints to `poll` as they happen)."#;
 
-/// Every registered tool that binds itself into scripts, name-sorted: what a
-/// run registers and what the reference lists. A binding a script could not
-/// call by that name (not a Rhai function name) or that would shadow the
-/// library's own `http`/converters is skipped with a warning.
+/// Every registered tool's bindings a run binds and the reference lists,
+/// path-sorted. A binding a script could not call by its path (not
+/// `<module>::<fn>` of identifiers), one in a library module, one with more
+/// than [`MAX_PARAMS`] parameters, or a second claim on a path is skipped
+/// with a warning.
 pub(crate) fn tool_bindings(tools: &ToolRegistry) -> Vec<(String, ScriptBinding)> {
-    let mut out: Vec<_> = tools
-        .names()
-        .into_iter()
-        .filter_map(|name| {
-            let binding = tools.get(&name)?.script_binding()?;
-            bindable(&name).then_some((name, binding))
-        })
-        .collect();
-    out.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut out: Vec<(String, ScriptBinding)> = Vec::new();
+    let mut names = tools.names();
+    names.sort();
+    for name in names {
+        let Some(tool) = tools.get(&name) else {
+            continue;
+        };
+        for binding in tool.script_bindings() {
+            if let Some(why) = unbindable(binding) {
+                tracing::warn!(tool = %name, path = binding.path, "script binding skipped: {why}");
+            } else if out.iter().any(|(_, b)| b.path == binding.path) {
+                tracing::warn!(tool = %name, path = binding.path, "script binding skipped: path taken");
+            } else {
+                out.push((name.clone(), *binding));
+            }
+        }
+    }
+    out.sort_by(|a, b| a.1.path.cmp(b.1.path));
     out
 }
 
-fn bindable(name: &str) -> bool {
-    if !rhai::is_valid_function_name(name) {
-        tracing::warn!(
-            tool = name,
-            "script binding skipped: not a Rhai function name"
-        );
-        false
-    } else if name == HTTP_TOOL || DATA_FUNCTIONS.contains(&name) {
-        tracing::warn!(
-            tool = name,
-            "script binding skipped: shadows a library function"
-        );
-        false
+/// The tool backing `process::Command`: the name-first that declares a
+/// [`ScriptCommand`].
+pub(crate) fn command_tool(tools: &ToolRegistry) -> Option<(String, ScriptCommand)> {
+    let mut names = tools.names();
+    names.sort();
+    names
+        .into_iter()
+        .find_map(|name| Some((name.clone(), tools.get(&name)?.script_command()?)))
+}
+
+/// Why `binding` cannot be bound, if it cannot.
+fn unbindable(binding: &ScriptBinding) -> Option<&'static str> {
+    let segments: Vec<&str> = binding.path.split("::").collect();
+    if segments.len() < 2 || !segments.iter().all(|s| is_ident(s)) {
+        Some("not a `<module>::<fn>` path of identifiers")
+    } else if LIBRARY_MODULES.contains(&segments[0]) {
+        Some("lands in a library module")
+    } else if binding.params.len() > MAX_PARAMS {
+        Some("too many parameters")
     } else {
-        true
+        None
     }
 }
 
-/// Every function a `rhai` script run over `tools` can call,
-/// signature-per-line. Ground truth is the registration code —
-/// [`super::register_bindings`] binds exactly [`tool_bindings`] plus `http`,
-/// [`super::data::register_data_functions`] the converters.
+/// Every function a `script` run over `tools` can call, signature-per-line.
+/// Ground truth is the registration code — [`super::bindings::modules`]
+/// binds exactly [`tool_bindings`], [`super::http_module`] the `http` lines.
 pub(crate) fn reference(tools: &ToolRegistry) -> String {
     let mut out = INTRO.to_string();
+    if command_tool(tools).is_some() {
+        out.push('\n');
+        out.push_str(PROCESS);
+    }
     for (_, binding) in tool_bindings(tools) {
         for line in binding.doc.lines() {
             out.push_str("\n  ");
@@ -108,27 +121,26 @@ pub(crate) fn reference(tools: &ToolRegistry) -> String {
     format!("{out}\n{HTTP_AND_BUDGET}\n\n{NAMESPACES_AND_REST}")
 }
 
-/// The `rhai` tool schema advertised to the model (an executor route, always
-/// advertised, ADR-0226), listing the bindings `tools` adds.
-pub fn rhai_spec(tools: &ToolRegistry) -> ToolSpec {
+/// The `script` tool schema advertised to the model (an executor route,
+/// always advertised, ADR-0226), listing the bindings `tools` adds.
+pub fn script_spec(tools: &ToolRegistry) -> ToolSpec {
     ToolSpec::with_schema(
-        RHAI_TOOL,
+        SCRIPT_TOOL,
         format!(
-            "Run a Rhai script (https://rhai.rs) in a capability-sandboxed \
+            "Run a Rune script (https://rune-rs.github.io) in a sandboxed \
              engine — multi-step logic (loops, branching, JSON/YAML parsing) \
              in one call instead of several separate tool calls or shelling \
              out to python/node. Prefer it whenever a task needs more than one \
              conditional or a transform over structured data; prefer a direct \
              tool call for a single simple operation.\n\n\
              Pass exactly one of `script` (inline source) or `path` (a predefined \
-             .rhai file — a project script, or one a skill ships; the runtime reads \
+             .rn file — a project script, or one a skill ships; the runtime reads \
              it). The launch is permission-graded like any tool (on its `path`); \
              a script in a folder the user trusts runs without asking. When it \
              asks, the user runs it whole, has each command asked, or rejects \
-             it. `args` is bound in the script as the constant map `args`, for \
-             either kind: {{\"path\": \"scripts/report.rhai\", \"args\": \
-             {{\"days\": 7}}}}.\n\n{}\n\n\
-             Load the `rhai` skill for worked examples and detail.",
+             it. `args` is bound in the script as `args`, for either kind: \
+             {{\"path\": \"scripts/report.rn\", \"args\": {{\"days\": 7}}}}.\n\n{}\n\n\
+             Load the `script` skill for worked examples and detail.",
             reference(tools)
         ),
         serde_json::json!({
@@ -136,32 +148,31 @@ pub fn rhai_spec(tools: &ToolRegistry) -> ToolSpec {
             "properties": {
                 "script": {
                     "type": "string",
-                    "description": "Inline Rhai source. The value of its last expression \
+                    "description": "Inline Rune source. The value of its last expression \
                         is returned. Exactly one of script/path."
                 },
                 "path": {
                     "type": "string",
-                    "description": "A .rhai script file to run instead of inline source \
+                    "description": "A .rn script file to run instead of inline source \
                         (project-relative or absolute). Exactly one of script/path."
                 },
                 "args": {
                     "type": "object",
-                    "description": "Named values the script reads as the constant map \
-                        `args` (args.name). Works with script and path."
+                    "description": "Named values the script reads as `args` (args.name). \
+                        Works with script and path."
                 },
                 "timeout": {
                     "type": "integer",
-                    "description": "Wall-clock budget in seconds (default 5, max 30; \
-                        with background: true, default 120, max 600)."
+                    "description": "Wall-clock budget in seconds, not counting time parked \
+                        on an approval (default 5, max 30; with background: true, default \
+                        120, max 600)."
                 },
                 "background": {
                     "type": "boolean",
                     "description": "Run detached and return a handle immediately \
                         instead of the result — join with `poll`, which drains \
-                        print output incrementally and reports the final value. \
-                        kill via poll is cooperative: the script stops at its \
-                        next operation, after any in-flight binding call \
-                        finishes. Default false."
+                        print output incrementally and reports the final value; \
+                        kill via poll stops it at once. Default false."
                 }
             },
             "required": []
@@ -169,42 +180,22 @@ pub fn rhai_spec(tools: &ToolRegistry) -> ToolSpec {
     )
 }
 
-/// The binding reference to append to a failed script's result, or `None` when
-/// the failure has nothing to do with a name.
-///
-/// Only the "guessed the wrong binding" error kinds qualify — an unknown
-/// function/method (Rhai's UFCS makes `x.foo()` a function call too) or an
-/// unknown variable. Every other failure (a thrown value, a denial, a timeout,
-/// an operation-cap trip) already says what went wrong, and repeating the
-/// catalogue there would be noise on the model's next read.
-pub(super) fn binding_hint(err: &EvalAltResult, tools: &ToolRegistry) -> Option<String> {
-    unknown_name(err).then(|| format!("\n\nAvailable script functions:\n{}", reference(tools)))
-}
-
-fn unknown_name(err: &EvalAltResult) -> bool {
-    match err {
-        EvalAltResult::ErrorFunctionNotFound(..) | EvalAltResult::ErrorVariableNotFound(..) => true,
-        // A failure raised inside a script-defined function is wrapped.
-        EvalAltResult::ErrorInFunctionCall(.., inner, _) => unknown_name(inner),
-        _ => false,
-    }
+/// The binding reference appended to a failed script's result when the
+/// failure is an unknown name — the "guessed the wrong binding" case.
+pub(super) fn binding_hint(tools: &ToolRegistry) -> String {
+    format!("\n\nAvailable script functions:\n{}", reference(tools))
 }
 
 #[cfg(test)]
 mod tests {
     use std::borrow::Cow;
-    use std::time::{Duration, Instant};
-
-    use rhai::{Dynamic, Engine};
-    use tokio::sync::mpsc;
 
     use super::*;
     use crate::host_ns::ScriptArg;
-    use crate::script::{register_bindings, result_line, BindingCall};
     use crate::tools::Tool;
 
-    /// A stub tool binding itself as `<name>(path)`.
-    struct Bound(&'static str, &'static str);
+    /// A stub tool binding itself at `path` with one `path` parameter.
+    struct Bound(&'static str, &'static [ScriptBinding]);
 
     #[async_trait::async_trait]
     impl Tool for Bound {
@@ -214,205 +205,124 @@ mod tests {
         async fn run(&self, _input: &str) -> anyhow::Result<String> {
             Ok(String::new())
         }
-        fn script_binding(&self) -> Option<ScriptBinding> {
-            Some(ScriptBinding {
-                overloads: &[&[("path", ScriptArg::Str)]],
-                json: false,
-                budget_key: None,
-                doc: self.1,
-            })
+        fn script_bindings(&self) -> &'static [ScriptBinding] {
+            self.1
         }
     }
 
-    /// The library's own functions: `http` and the pure converters.
-    fn library_names() -> Vec<&'static str> {
-        let mut names = vec!["http"];
-        names.extend(DATA_FUNCTIONS);
-        names
-    }
-
-    /// A minimal well-typed call for one library function — the probe that
-    /// proves the documented name is really registered.
-    fn probe(name: &str) -> &'static str {
-        match name {
-            "http" => r#"http("GET", "https://a.io")"#,
-            "parse_json" => r#"parse_json("{}")"#,
-            "to_json" => r#"to_json("x")"#,
-            "parse_yaml" => r#"parse_yaml("a: 1")"#,
-            "to_yaml" => r#"to_yaml("x")"#,
-            other => panic!("no probe for `{other}` — add one here and a line in the reference"),
+    const fn one(path: &'static str, doc: &'static str) -> ScriptBinding {
+        ScriptBinding {
+            path,
+            params: &[("path", ScriptArg::Str)],
+            json: false,
+            budget_key: None,
+            doc,
         }
     }
 
     /// The spec description is the model's only always-present binding
-    /// reference, so it must name every function the engine registers.
+    /// reference, so it must name the library's own modules.
     #[test]
-    fn spec_description_lists_every_library_function() {
-        let desc = rhai_spec(&ToolRegistry::new()).description;
-        for name in library_names() {
+    fn spec_description_lists_the_library_modules() {
+        let desc = script_spec(&ToolRegistry::new()).description;
+        for name in [
+            "http::get(",
+            "http::Client::new()",
+            "json::from_string",
+            "yaml::from_string",
+            "toml::from_string",
+            "mcp::<server>::<tool>(",
+            "skill::<skill>::<fn>(",
+        ] {
             assert!(
-                desc.contains(&format!("{name}(")),
+                desc.contains(name),
                 "spec description never mentions `{name}`"
             );
         }
-        // Return-value semantics + print streaming, the two things a model
-        // gets wrong without a signature to look at.
-        assert!(desc.contains("print(x)"), "print output undocumented");
+        assert!(desc.contains("print"), "print output undocumented");
         assert!(
             desc.contains("last expression"),
             "return value undocumented"
         );
-        // The skill pointer survives, demoted to examples-and-detail.
-        assert!(desc.contains("`rhai` skill"), "skill pointer lost");
+        assert!(desc.contains(".await"), "async bindings undocumented");
+        assert!(desc.contains("`script` skill"), "skill pointer lost");
         // #826: without an explicit chained example GLM models call one tool
         // per round even inside a script (ADR-0227).
         assert!(
             desc.contains("Chain calls in ONE script"),
             "chained example lost"
         );
-        assert!(
-            desc.contains("mcp::<server>::<tool>("),
-            "mcp namespace undocumented"
-        );
-        assert!(
-            desc.contains("skill::<skill>::<fn>("),
-            "skill namespace undocumented"
-        );
-        // ADR-0228: the two run kinds and the constant `args` map.
         assert!(desc.contains("exactly one of `script`"), "XOR undocumented");
-        assert!(desc.contains("constant map"), "args undocumented");
         assert!(
             desc.contains("trusts runs without asking") && desc.contains("graded like any tool"),
             "trusted folders undocumented"
         );
-        let schema = rhai_spec(&ToolRegistry::new()).schema;
+        let schema = script_spec(&ToolRegistry::new()).schema;
         for key in ["script", "path", "args", "timeout", "background"] {
             assert!(schema["properties"][key].is_object(), "{key} missing");
         }
         assert_eq!(schema["required"], serde_json::json!([]));
     }
 
-    /// #933: a registered tool's binding joins the host bindings, name-sorted;
-    /// a tool without one adds nothing.
+    /// #933: a registered tool's bindings join the host bindings,
+    /// path-sorted; a tool without one adds nothing.
     #[test]
     fn registered_bindings_join_the_reference_sorted() {
+        const PUT: &[ScriptBinding] = &[one("zz::put", "zz::put(path) -> stores it")];
+        const GET: &[ScriptBinding] = &[one("aa::get", "aa::get(path) -> its text\nsecond line")];
         let mut tools = ToolRegistry::new();
-        tools.register(Bound("zz_put", "zz_put(path) -> stores it"));
-        tools.register(Bound("aa_get", "aa_get(path) -> its text\nsecond line"));
-        let desc = rhai_spec(&tools).description;
+        tools.register(Bound("put", PUT));
+        tools.register(Bound("get", GET));
+        let desc = script_spec(&tools).description;
         let (a, z) = (
-            desc.find("  aa_get(path)").unwrap(),
-            desc.find("  zz_put(path)").unwrap(),
+            desc.find("  aa::get(path)").unwrap(),
+            desc.find("  zz::put(path)").unwrap(),
         );
-        assert!(a < z && z < desc.find("  http(").unwrap(), "{desc}");
+        assert!(a < z && z < desc.find("  http::get(").unwrap(), "{desc}");
         assert!(desc.contains("\n  second line\n"), "{desc}");
     }
 
-    /// A binding no script could call by its name, or one that would shadow
-    /// the library's own `http`/converters, is dropped from both the run and
-    /// the reference.
+    /// #1019: a binding no script could call by its path, one landing in a
+    /// library module, a flat global function and a second claim on a path
+    /// are dropped from both the run and the reference.
     #[test]
     fn an_uncallable_or_shadowing_binding_is_skipped() {
+        const BAD: &[ScriptBinding] = &[
+            one("fetch-doc::x", "bad name"),
+            one("fetch_doc", "flat global"),
+            one("http::get", "shadows http"),
+            one("json::from_string", "shadows json"),
+            one("fs::match", "kw-doc"),
+            one("docs::fetch", "its text"),
+        ];
+        const DUP: &[ScriptBinding] = &[one("docs::fetch", "second claim")];
         let mut tools = ToolRegistry::new();
-        tools.register(Bound("fetch-doc", "fetch-doc(path) -> bad name"));
-        tools.register(Bound("fn", "fn(path) -> keyword"));
-        tools.register(Bound("http", "http(path) -> shadows http"));
-        tools.register(Bound("parse_json", "parse_json(path) -> shadows"));
-        tools.register(Bound("fetch_doc", "fetch_doc(path) -> its text"));
-        let names: Vec<_> = tool_bindings(&tools).into_iter().map(|(n, _)| n).collect();
-        assert_eq!(names, ["fetch_doc"]);
-        let desc = rhai_spec(&tools).description;
-        for doc in ["bad name", "keyword", "shadows"] {
+        tools.register(Bound("a", BAD));
+        tools.register(Bound("b", DUP));
+        let paths: Vec<_> = tool_bindings(&tools)
+            .into_iter()
+            .map(|(_, b)| b.path)
+            .collect();
+        assert_eq!(paths, ["docs::fetch"]);
+        let desc = script_spec(&tools).description;
+        for doc in [
+            "bad name",
+            "flat global",
+            "shadows",
+            "kw-doc",
+            "second claim",
+        ] {
             assert!(!desc.contains(doc), "{doc}: {desc}");
         }
     }
 
-    /// The other direction: nothing in the reference is invented — each
-    /// library name resolves against a real engine built by the registration
-    /// code.
     #[test]
-    fn every_documented_library_function_is_actually_registered() {
-        let (tx, mut rx) = mpsc::unbounded_channel::<BindingCall>();
-        let mut engine = Engine::new_raw();
-        register_bindings(
-            &mut engine,
-            tx,
-            &[],
-            true,
-            Instant::now(),
-            Duration::from_secs(5),
-        );
-        crate::script::data::register_data_functions(&mut engine);
-        // Answer every bridge call so a probe fails only on a missing name.
-        let responder = std::thread::spawn(move || {
-            while let Some(call) = rx.blocking_recv() {
-                let _ = call.reply.send(Ok(String::new()));
-            }
-        });
-
-        for name in library_names() {
-            if let Err(e) = engine.eval::<Dynamic>(probe(name)) {
-                assert!(
-                    !matches!(*e, EvalAltResult::ErrorFunctionNotFound(..)),
-                    "documented function `{name}` is not registered: {e}"
-                );
-            }
-        }
-
-        // Dropping the engine drops every closure's sender, ending the loop.
-        drop(engine);
-        responder.join().unwrap();
-    }
-
-    /// The guessed-wrong-binding case: the failing result carries the reference
-    /// so the next call can be right without another lookup turn.
-    #[test]
-    fn an_unknown_function_error_carries_the_binding_reference() {
+    fn the_hint_carries_the_reference() {
+        const GET: &[ScriptBinding] = &[one("docs::fetch", "docs::fetch(path) -> text")];
         let mut tools = ToolRegistry::new();
-        tools.register(Bound("fetch_doc", "fetch_doc(path) -> its text"));
-        let engine = Engine::new_raw();
-        let err = engine
-            .eval::<Dynamic>(r#"read_file("Cargo.toml")"#)
-            .unwrap_err();
-        let (line, is_error) = result_line(Ok(Err(err)), &tools);
-        assert!(is_error);
-        assert!(line.contains("Function not found"), "{line}");
-        assert!(line.contains("Available script functions"), "{line}");
-        assert!(line.contains("fetch_doc(path)"), "{line}");
-        assert!(line.contains("parse_json(text)"), "{line}");
-    }
-
-    #[test]
-    fn an_unknown_variable_error_carries_the_binding_reference() {
-        let engine = Engine::new_raw();
-        let err = engine.eval::<Dynamic>("no_such_binding").unwrap_err();
-        let (line, _) = result_line(Ok(Err(err)), &ToolRegistry::new());
-        assert!(line.contains("Available script functions"), "{line}");
-    }
-
-    /// An unknown name nested inside a script-defined function is wrapped by
-    /// Rhai — the hint still fires.
-    #[test]
-    fn a_wrapped_unknown_function_error_carries_the_binding_reference() {
-        let engine = Engine::new_raw();
-        let err = engine
-            .eval::<Dynamic>(r#"fn helper() { read_file("x") } helper()"#)
-            .unwrap_err();
-        let (line, _) = result_line(Ok(Err(err)), &ToolRegistry::new());
-        assert!(line.contains("Available script functions"), "{line}");
-    }
-
-    /// Every other failure keeps the bare message: the catalogue would be noise
-    /// where the script's own names were fine.
-    #[test]
-    fn an_ordinary_script_error_stays_bare() {
-        let engine = Engine::new_raw();
-        let err = engine.eval::<Dynamic>(r#"throw "boom""#).unwrap_err();
-        let (line, is_error) = result_line(Ok(Err(err)), &ToolRegistry::new());
-        assert!(is_error);
-        assert!(
-            !line.contains("Available script functions"),
-            "a thrown value got the binding catalogue: {line}"
-        );
+        tools.register(Bound("fetch", GET));
+        let hint = binding_hint(&tools);
+        assert!(hint.contains("Available script functions"), "{hint}");
+        assert!(hint.contains("docs::fetch(path)"), "{hint}");
     }
 }

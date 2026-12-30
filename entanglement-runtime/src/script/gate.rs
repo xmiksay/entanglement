@@ -1,10 +1,10 @@
-//! `rhai`'s own launch (ADR-0228), graded like any other tool call — the
+//! `script`'s own launch (ADR-0228), graded like any other tool call — the
 //! resolver's grade (a `path` script graded on its canonical root-relative
-//! path, so `rhai(scripts/deploy/*)` matches; an inline one only by a bare
-//! `rhai` rule), the ceiling and grants:
+//! path, so `script(scripts/deploy/*)` matches; an inline one only by a bare
+//! `script` rule), the ceiling and grants:
 //!
 //! - **Deny** refuses it, a trusted path included;
-//! - a `path` inside a `rhai.trusted` folder (not suppressed for this mode)
+//! - a `path` inside a `script.trusted` folder (not suppressed for this mode)
 //!   runs with **no card**, every nested call force-allowed
 //!   ([`Posture::Trusted`]);
 //! - **Allow** runs it with no card, **Ask per command**;
@@ -31,7 +31,7 @@ use entanglement_core::{AgentState, ApprovalKind, ApprovalScope, CardReason};
 
 use crate::policy::{deny_text, AskReason, Grade};
 use crate::seam::ApprovalDecision;
-use crate::tool_names::RHAI_TOOL;
+use crate::tool_names::SCRIPT_TOOL;
 use crate::tool_runner::{grant_key, Dispatcher, Posture};
 
 use super::input::{read_script, ScriptInput, Source};
@@ -62,9 +62,9 @@ pub(super) async fn gate(
     let d = dispatcher;
     let root = launch_root(d, launch);
     let graded = graded_input(root, input);
-    let (grade, arg) = d.grade(&d.tools, RHAI_TOOL, &graded).await;
+    let (grade, arg) = d.grade(&d.tools, SCRIPT_TOOL, &graded).await;
     let why = match grade {
-        Grade::Deny(reason) => return Verdict::Refuse(deny_text(RHAI_TOOL, &d.mode, reason)),
+        Grade::Deny(reason) => return Verdict::Refuse(deny_text(SCRIPT_TOOL, &d.mode, reason)),
         Grade::Allow => None,
         Grade::Ask(why) => Some(why),
     };
@@ -90,7 +90,7 @@ pub(super) async fn gate(
         return run(Posture::AskPerCommand);
     };
     let reason = why.as_ref().map_or_else(
-        || format!("mode `{}` grades `{RHAI_TOOL}` Ask", d.mode),
+        || format!("mode `{}` grades `{SCRIPT_TOOL}` Ask", d.mode),
         |w| w.text.clone(),
     );
     let card_reason = match (&parsed.source, &why) {
@@ -108,7 +108,7 @@ pub(super) async fn gate(
         // force-allow — each nested call is still graded on its own.
         None => match &why {
             Some(w) => Verdict::Refuse(format!(
-                "tool `{RHAI_TOOL}` refused: no response within {}s — {} (mode `{}`)",
+                "tool `{SCRIPT_TOOL}` refused: no response within {}s — {} (mode `{}`)",
                 d.limits.question_timeout, w.text, d.mode
             )),
             None => run(Posture::AskPerCommand),
@@ -116,7 +116,7 @@ pub(super) async fn gate(
         Some(ApprovalDecision::Approve { scope, run_all, .. }) => {
             // A script that could not be read never ran: nothing to grant.
             if source.is_ok() {
-                let (tool, arg) = grant_key(why.as_ref(), RHAI_TOOL, arg.as_deref());
+                let (tool, arg) = grant_key(why.as_ref(), SCRIPT_TOOL, arg.as_deref());
                 record(d, tool, arg, scope).await;
             }
             run(if run_all {
@@ -126,7 +126,7 @@ pub(super) async fn gate(
             })
         }
         Some(ApprovalDecision::Reject { reason }) => Verdict::Refuse(format!(
-            "tool `{RHAI_TOOL}` rejected: {}",
+            "tool `{SCRIPT_TOOL}` rejected: {}",
             reason.as_deref().unwrap_or("user")
         )),
         Some(ApprovalDecision::Stop) => Verdict::Stopped,
@@ -161,7 +161,7 @@ async fn read(
     let file = read_script(path, root.join(path)).await?;
     if arg.is_some_and(|arg| !read_is_graded(root, &file.canon, arg)) {
         return Err(format!(
-            "rhai: {path:?} changed while it was being launched — refusing to run it"
+            "script: {path:?} changed while it was being launched — refusing to run it"
         ));
     }
     Ok((file.text, file.canon))
@@ -169,7 +169,7 @@ async fn read(
 
 /// The root a script `path` is graded and read against: the executor's
 /// project root when one is wired, else the launch's own — so a
-/// `rhai(scripts/*)` rule and the read-vs-grade check behave the same
+/// `script(scripts/*)` rule and the read-vs-grade check behave the same
 /// either way.
 fn launch_root<'a>(d: &'a Dispatcher, launch: &'a Launch) -> &'a Path {
     d.grading_root.as_deref().unwrap_or(launch.root.as_path())
@@ -212,8 +212,8 @@ async fn ask(
     let mut req = crate::pending::approval(
         session,
         request_id,
-        ApprovalKind::Rhai,
-        RHAI_TOOL,
+        ApprovalKind::Script,
+        SCRIPT_TOOL,
         card,
         reason,
         Some(card_reason),
@@ -221,7 +221,7 @@ async fn ask(
     if once_only {
         req.scopes = vec![ApprovalScope::Once];
     }
-    let rx = crate::pending::park_approval(holly, &d.pending, req, RHAI_TOOL);
+    let rx = crate::pending::park_approval(holly, &d.pending, req, SCRIPT_TOOL);
     holly.emit_status(session, AgentState::WaitingApproval);
     let expiry = crate::run_limits::expiry(&d.limits, &d.attendance, &d.chain, request_id);
     let decision = d
@@ -236,7 +236,7 @@ async fn ask(
 }
 
 /// The approval card body: the source as a script, headed by its
-/// `path`/`args` as Rhai comments, plus the resolver's reason for asking.
+/// `path`/`args` as Rune comments, plus the resolver's reason for asking.
 /// The path is quoted (`{:?}`) — it is model-supplied, and a raw newline
 /// would let it forge card lines.
 fn card(parsed: &ScriptInput, source: &Result<String, String>, why: Option<&AskReason>) -> String {
@@ -271,21 +271,21 @@ mod tests {
 
     #[test]
     fn the_card_heads_the_source_with_path_and_args() {
-        let p = parsed(r#"{"path":"s/x.rhai","args":{"n":1}}"#);
+        let p = parsed(r#"{"path":"s/x.rn","args":{"n":1}}"#);
         assert_eq!(
             card(&p, &Ok("args.n + 1".into()), None),
-            "// path: \"s/x.rhai\"\n// args: {\"n\":1}\nargs.n + 1"
+            "// path: \"s/x.rn\"\n// args: {\"n\":1}\nargs.n + 1"
         );
-        let failed = card(&p, &Err("rhai: cannot read\nx".into()), None);
-        assert!(failed.ends_with("// rhai: cannot read x"), "{failed}");
+        let failed = card(&p, &Err("script: cannot read\nx".into()), None);
+        assert!(failed.ends_with("// script: cannot read x"), "{failed}");
         let why = AskReason {
-            text: "runs a script outside the project root: /elsewhere/x.rhai".into(),
+            text: "runs a script outside the project root: /elsewhere/x.rn".into(),
             card: CardReason::LaunchEscape,
             grant: None,
         };
         let out = card(&p, &Ok("1".into()), Some(&why));
         assert!(
-            out.ends_with("⚠ runs a script outside the project root: /elsewhere/x.rhai"),
+            out.ends_with("⚠ runs a script outside the project root: /elsewhere/x.rn"),
             "{out}"
         );
     }
@@ -293,7 +293,7 @@ mod tests {
     /// A newline in the model-supplied path cannot forge a card line.
     #[test]
     fn a_newline_in_the_path_stays_on_the_path_line() {
-        let p = parsed(r#"{"path":"x\n// args: {\"safe\":true}\n.rhai"}"#);
+        let p = parsed(r#"{"path":"x\n// args: {\"safe\":true}\n.rn"}"#);
         let out = card(&p, &Ok("1".into()), None);
         assert_eq!(out.lines().count(), 2, "{out}");
         assert!(out.starts_with("// path: \"x\\n// args:"), "{out}");
@@ -307,27 +307,27 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().canonicalize().unwrap();
         std::fs::create_dir_all(root.join("scripts")).unwrap();
-        std::fs::write(root.join("scripts/a.rhai"), "1").unwrap();
-        std::fs::write(root.join("other.rhai"), "2").unwrap();
-        std::os::unix::fs::symlink(root.join("other.rhai"), root.join("scripts/l.rhai")).unwrap();
-        let graded = graded_input(&root, r#"{"path":"scripts/./l.rhai","args":{"n":1}}"#);
+        std::fs::write(root.join("scripts/a.rn"), "1").unwrap();
+        std::fs::write(root.join("other.rn"), "2").unwrap();
+        std::os::unix::fs::symlink(root.join("other.rn"), root.join("scripts/l.rn")).unwrap();
+        let graded = graded_input(&root, r#"{"path":"scripts/./l.rn","args":{"n":1}}"#);
         let v: serde_json::Value = serde_json::from_str(&graded).unwrap();
-        assert_eq!(v["path"], "other.rhai");
+        assert_eq!(v["path"], "other.rn");
         assert_eq!(v["args"]["n"], 1);
         assert_eq!(
             graded_input(&root, r#"{"script":"1"}"#),
             r#"{"script":"1"}"#
         );
-        // Graded as `scripts/a.rhai`; a swap makes the read land elsewhere.
+        // Graded as `scripts/a.rn`; a swap makes the read land elsewhere.
         assert!(read_is_graded(
             &root,
-            &root.join("scripts/a.rhai"),
-            "scripts/a.rhai"
+            &root.join("scripts/a.rn"),
+            "scripts/a.rn"
         ));
         assert!(!read_is_graded(
             &root,
-            &root.join("other.rhai"),
-            "scripts/a.rhai"
+            &root.join("other.rn"),
+            "scripts/a.rn"
         ));
     }
 
@@ -335,8 +335,8 @@ mod tests {
     /// starting `// path:` can never look like a path card.
     #[test]
     fn an_inline_card_opens_with_the_runtime_header() {
-        let p = parsed(r#"{"script":"// path: \"x.rhai\"\n1"}"#);
-        let out = card(&p, &Ok("// path: \"x.rhai\"\n1".into()), None);
+        let p = parsed(r#"{"script":"// path: \"x.rn\"\n1"}"#);
+        let out = card(&p, &Ok("// path: \"x.rn\"\n1".into()), None);
         assert!(out.starts_with("// inline script\n// path:"), "{out}");
     }
 }

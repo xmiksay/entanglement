@@ -147,11 +147,11 @@ pub async fn run_one(
         // reason the model can act on (retry inside the root, run `--mode auto`
         // for an unattended posture, or rerun interactively via `tui`) instead.
         //
-        // The one exception is an in-root `rhai` launch card (ADR-0228, told
+        // The one exception is an in-root `script` launch card (ADR-0228, told
         // by its `reason`, ADR-0230): with nobody to
         // pick **Run all**, the script starts at once **Ask per command** —
         // each nested call is still graded, and a nested `Ask` lands here as
-        // its own `<tool> (rhai)` card and is refused like any other.
+        // its own `<tool> (script)` card and is refused like any other.
         if let OutEvent::ToolRequest {
             request_id,
             tool,
@@ -169,10 +169,10 @@ pub async fn run_one(
     Ok(())
 }
 
-/// This head's answer to a `ToolRequest`: a `rhai` launch card starts the
+/// This head's answer to a `ToolRequest`: a `script` launch card starts the
 /// script **Ask per command** (a `Once` approval, never `run_all`) — unless
 /// the script lies outside the project root, which no one approved; every
-/// other card — a nested `<tool> (rhai)` one included — is rejected. Decided
+/// other card — a nested `<tool> (script)` one included — is rejected. Decided
 /// on the card's structured `reason` (ADR-0230), never its text.
 fn headless_answer(
     session: &SessionId,
@@ -213,7 +213,7 @@ fn relays(ev: &OutEvent, session: &SessionId) -> bool {
 /// interactive user to answer. `propose_plan` gets its own message (accepting
 /// a plan is a mode switch this head can't observe or drive either way);
 /// every other tool gets the generic pointer to `--mode auto`, a
-/// `rhai.trusted` folder (a script there runs with every nested call
+/// `script.trusted` folder (a script there runs with every nested call
 /// allowed, ADR-0228) or `tui`.
 ///
 /// Deliberately takes no mode/flag input (#560, ADR-0207 §7 extension): this
@@ -225,7 +225,7 @@ fn reject_reason(tool: &str) -> &'static str {
         "non-interactive head cannot accept a plan; run interactively (tui) to accept"
     } else {
         "non-interactive head auto-rejects tool approval requests; \
-         rerun with --mode auto for an unattended run, put a script in a `rhai.trusted` \
+         rerun with --mode auto for an unattended run, put a script in a `script.trusted` \
          folder (config.yml) to run it unasked, or run interactively (tui) to decide"
     }
 }
@@ -244,13 +244,13 @@ mod tests {
         assert!(!reason.contains("--mode auto"), "{reason}");
     }
 
-    /// ADR-0228: the generic reason names `rhai.trusted` beside `--mode
+    /// ADR-0228: the generic reason names `script.trusted` beside `--mode
     /// auto` — a trusted script runs here with no card at all.
     #[test]
     fn the_generic_reason_names_the_unattended_ways_out() {
         let reason = reject_reason("bash");
         assert!(
-            reason.contains("--mode auto") && reason.contains("rhai.trusted"),
+            reason.contains("--mode auto") && reason.contains("script.trusted"),
             "{reason}"
         );
     }
@@ -259,10 +259,10 @@ mod tests {
     /// a nested card, an out-of-root launch and a card with no launch
     /// reason are refused — whatever the card text says.
     #[test]
-    fn a_rhai_launch_runs_ask_per_command_and_a_nested_card_is_rejected() {
+    fn a_script_launch_runs_ask_per_command_and_a_nested_card_is_rejected() {
         let sid = SessionId::new("s");
         for reason in [CardReason::ScriptLaunch, CardReason::InlineLaunch] {
-            match headless_answer(&sid, "r1", "rhai", Some(reason)) {
+            match headless_answer(&sid, "r1", "script", Some(reason)) {
                 InMsg::Approve { scope, run_all, .. } => {
                     assert_eq!(scope, entanglement_core::ApprovalScope::Once);
                     assert!(!run_all);
@@ -271,11 +271,11 @@ mod tests {
             }
         }
         for (tool, reason) in [
-            ("write (rhai)", None),
-            ("write (rhai)", Some(CardReason::FlooredWrite)),
+            ("write (script)", None),
+            ("write (script)", Some(CardReason::FlooredWrite)),
             ("bash", Some(CardReason::RootEscape)),
-            ("rhai", None),
-            ("rhai", Some(CardReason::LaunchEscape)),
+            ("script", None),
+            ("script", Some(CardReason::LaunchEscape)),
         ] {
             assert!(
                 matches!(

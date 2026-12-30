@@ -2,10 +2,10 @@
 //!
 //! Replaces `bash_output` and `agent_poll` outright — no aliases (and, with
 //! #606, is the only way to join a `background: true` `bash`/`agent`/
-//! `rhai` launch — `agent_spawn` is gone). Dispatches on
+//! `script` launch — `agent_spawn` is gone). Dispatches on
 //! the handle's kind prefix (ADR-0164) to [`crate::jobs::JobRegistry`]
 //! (`j-`, a background `bash` job),
-//! [`crate::script_ops::ScriptRegistry`] (`x-`, a background `rhai` script —
+//! [`crate::script_ops::ScriptRegistry`] (`x-`, a background `script` run —
 //! #637, ADR-0185),
 //! [`crate::retained_output::RetainedOutputRegistry`] (`o-`, a completed
 //! operation's output that overflowed its cap — #608, ADR-0161 §7), or
@@ -25,11 +25,9 @@
 //!   final answer — idempotent, a later poll of the same handle repeats it
 //!   (mirrors `agent_poll`'s `watch`-channel wait).
 //!
-//! `kill: true` SIGKILLs a job's process group; on a script handle it is
-//! **cooperative** — it trips the stop flag the engine's progress callback
-//! polls, so the script ends at its next operation (an in-flight `bash`
-//! binding finishes its own budget-clamped timeout first, the documented
-//! ADR-0161 §5 limit). Refused on an agent or
+//! `kill: true` SIGKILLs a job's process group; on a script handle it trips
+//! the run's stop signal, and its driver drops the script — an in-flight
+//! binding call with it (#1019). Refused on an agent or
 //! retained-output handle — cancelling a child is a distinct authorization
 //! gate ADR-0033 deferred, and a retained-output entry has nothing running to
 //! kill. An unknown (or not-the-caller's-own) handle is an *error*, adopting
@@ -102,7 +100,7 @@ pub fn poll_spec() -> ToolSpec {
     ToolSpec::with_schema(
         POLL_TOOL,
         "Wait on a handle from a background bash job (background=true), a \
-         background rhai script (background=true), a \
+         background script (script background=true), a \
          sub-agent launched with agent (background=true), or a completed \
          operation's retained output (returned alongside a truncated call \
          result). Blocks up to timeout_secs for something to report — new \
@@ -118,9 +116,8 @@ pub fn poll_spec() -> ToolSpec {
          text with offset/tail — offset (default 0) is a 0-based line index, \
          tail (default 30, matching bash's own default) is how many lines to \
          return from there, 0 meaning the rest (still byte-capped). Pass \
-         kill: true to SIGKILL a job's process group, or to cooperatively \
-         stop a script — it ends at its next operation, after any in-flight \
-         bash binding finishes \
+         kill: true to SIGKILL a job's process group, or to stop a script \
+         at once, its in-flight binding call included \
          (refused for a sub-agent or retained-output handle — \
          not supported). Pass timeout_secs: 0 to block until the handle \
          reaches a terminal state. Call with no handle at all to instead list \
@@ -135,7 +132,7 @@ pub fn poll_spec() -> ToolSpec {
                 "handle": {
                     "type": "string",
                     "description": "The handle to await: a job id from bash \
-                        background=true, a script id from rhai background=true, an \
+                        background=true, a script id from script background=true, an \
                         agent_id from agent background=true, or a \
                         retained-output id returned alongside a truncated call result. \
                         Omit to list this session's pending operations instead."
@@ -150,8 +147,7 @@ pub fn poll_spec() -> ToolSpec {
                 "kill": {
                     "type": "boolean",
                     "description": "Terminate a background job's process group \
-                        before reading, or request a background script's \
-                        cooperative stop. Refused for a sub-agent or retained-output \
+                        before reading, or stop a background script. Refused for a sub-agent or retained-output \
                         handle. Default false."
                 },
                 "offset": {
@@ -471,10 +467,10 @@ mod tests {
         let scripts = ScriptRegistry::new();
         let session = SessionId::new("s-script");
         let (id, op) = scripts.register(
-            "rhai: print(1)".to_string(),
+            "script: print(1)".to_string(),
             Some(session.clone()),
             Duration::from_secs(120),
-            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            crate::script_ops::StopSignal::new(),
         );
 
         op.append_output("streamed\n");
@@ -516,18 +512,18 @@ mod tests {
     }
 
     /// #695: a script that died in an error (uncaught exception / deadline)
-    /// classifies as `is_error` — the same call the blocking `rhai` path
-    /// would have reported as an error (#636). Contrast with the cooperative
+    /// classifies as `is_error` — the same call the blocking `script` path
+    /// would have reported as an error (#636). Contrast with the
     /// stop below, which stays a state report.
     #[tokio::test]
     async fn script_terminal_error_sets_is_error() {
         let scripts = ScriptRegistry::new();
         let session = SessionId::new("s-script3");
         let (id, op) = scripts.register(
-            "rhai: boom()".to_string(),
+            "script: boom()".to_string(),
             Some(session.clone()),
             Duration::from_secs(120),
-            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            crate::script_ops::StopSignal::new(),
         );
 
         op.finish("error: boom", true);
@@ -549,15 +545,15 @@ mod tests {
         assert_eq!(out.exit_code, None);
     }
 
-    /// #637: `kill: true` on a script handle is accepted (cooperative), not
+    /// #637: `kill: true` on a script handle is accepted, not
     /// refused like an agent handle — and says the stop was *requested*.
     #[tokio::test]
-    async fn script_kill_is_cooperative_not_refused() {
+    async fn script_kill_is_accepted_not_refused() {
         let scripts = ScriptRegistry::new();
         let session = SessionId::new("s-script2");
-        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop = crate::script_ops::StopSignal::new();
         let (id, _op) = scripts.register(
-            "rhai: loop {}".to_string(),
+            "script: loop {}".to_string(),
             Some(session.clone()),
             Duration::from_secs(120),
             stop.clone(),
@@ -573,13 +569,9 @@ mod tests {
         )
         .await;
         assert!(!out.text.contains("not supported"), "{}", out.text);
-        assert!(
-            out.text.contains("cooperative stop requested"),
-            "{}",
-            out.text
-        );
-        assert!(stop.load(std::sync::atomic::Ordering::SeqCst));
-        // #695: an accepted cooperative stop is a state report, not an error.
+        assert!(out.text.contains("stop requested"), "{}", out.text);
+        assert!(stop.is_tripped());
+        // #695: an accepted stop is a state report, not an error.
         assert!(!out.is_error);
     }
 

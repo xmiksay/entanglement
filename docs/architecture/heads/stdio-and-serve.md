@@ -35,7 +35,7 @@ split, pluggable persistence/policy, approval-across-restart) is covered in
   approval, so both are settled immediately instead of parking until the relay
   loop's 60s `recv` timeout kills the whole run (#554): `propose_plan` always
   auto-rejects (accepting hands off to a `build` child with its own review loop,
-  which a headless run can't drive either way). A `rhai` launch card whose
+  which a headless run can't drive either way). A `script` launch card whose
   `reason` is `script_launch`/`inline_launch` starts Ask per command (a `Once`
   approval). Every other `ToolRequest` auto-rejects with a reason, including an
   out-of-root `launch_escape` and every nested card. The decision is read off

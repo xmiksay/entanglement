@@ -144,7 +144,7 @@ unchanged, since a connect restores registration only, never permission.
 - **A script's call waits no longer than its budget.** On the `Via::Script`
   path an `mcp__*` call's resolution — its lazy connect included — is cut at
   the remaining-budget-less-grace clock its nested calls run under
-  (`Via::budget`), with a catchable error naming the server ("mcp server
+  (`Via::budget`), with an `Err` naming the server ("mcp server
   `<server>` was still connecting when the script's time budget ran out —
   a later call connects it again"). A script's `mcp::<server>::<tool>`
   namespaces are generated from the servers connected at launch (the launch

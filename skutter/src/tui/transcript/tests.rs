@@ -349,7 +349,7 @@ fn feed_card(
 ) {
     let kind = match tool {
         crate::tool_names::PROPOSE_PLAN_TOOL => ApprovalKind::Plan,
-        crate::tool_names::RHAI_TOOL => ApprovalKind::Rhai,
+        crate::tool_names::SCRIPT_TOOL => ApprovalKind::Script,
         _ => ApprovalKind::Tool,
     };
     app.handle_out_event(OutEvent::ToolRequest {
@@ -392,7 +392,7 @@ fn approval_tail_footer_offers_only_the_scopes_the_card_honors() {
         &mut app,
         &sid,
         (1, "t1"),
-        crate::tool_names::RHAI_TOOL,
+        crate::tool_names::SCRIPT_TOOL,
         "1",
         inline,
     );
@@ -461,10 +461,10 @@ fn approval_tail_footer_shows_session_and_always_shortcuts() {
     );
 }
 
-/// ADR-0228: a `rhai` launch card offers Run all / Ask per command / Reject,
+/// ADR-0228: a `script` launch card offers Run all / Ask per command / Reject,
 /// plus the scope letters that also grant the script's path.
 #[test]
-fn approval_tail_footer_shows_the_rhai_launch_choices() {
+fn approval_tail_footer_shows_the_script_launch_choices() {
     let sid = SessionId::new("s1");
     let mut app = App::new_for_test(sid.clone());
     feed_tool_request(
@@ -472,7 +472,7 @@ fn approval_tail_footer_shows_the_rhai_launch_choices() {
         &sid,
         1,
         "t1",
-        crate::tool_names::RHAI_TOOL,
+        crate::tool_names::SCRIPT_TOOL,
         "40 + 2",
     );
     let body = render_body_lines(&mut app, 100);
@@ -1583,14 +1583,14 @@ fn shows(body: &RenderedBody, needle: &str) -> bool {
 }
 
 #[test]
-fn nested_script_calls_fold_under_their_own_rhai_op_latest_line_when_collapsed() {
+fn nested_script_calls_fold_under_their_own_script_op_latest_line_when_collapsed() {
     // ADR-0233: two scripts at once (`c1`, `c2`) interleave their reports;
     // each line lands under its own op — the latest one while collapsed,
     // every one while expanded.
     let sid = SessionId::new("s1");
     let mut app = App::new_for_test(sid.clone());
-    feed_tool_call(&mut app, &sid, 1, "rhai", r#"{"script":"a"}"#);
-    feed_tool_call(&mut app, &sid, 2, "rhai", r#"{"script":"b"}"#);
+    feed_tool_call(&mut app, &sid, 1, "script", r#"{"script":"a"}"#);
+    feed_tool_call(&mut app, &sid, 2, "script", r#"{"script":"b"}"#);
     nested(&mut app, &sid, "c1", 1, false);
     nested(&mut app, &sid, "c2", 1, false);
     nested(&mut app, &sid, "c1", 2, true);
@@ -1607,7 +1607,7 @@ fn nested_script_calls_fold_under_their_own_rhai_op_latest_line_when_collapsed()
     // The count is calls, not lines: two reported plus ten held back.
     let c1 = line_index_of(&collapsed, "· 12 calls");
     let c2 = line_index_of(&collapsed, "· 1 call");
-    assert!(line_text(&collapsed.lines[c1]).contains("▸ rhai"));
+    assert!(line_text(&collapsed.lines[c1]).contains("▸ script"));
     let c1_latest = line_index_of(&collapsed, "+10 more calls, 1 error");
     let c2_latest = line_index_of(&collapsed, "c2-1.txt");
     assert!(c1 < c1_latest && c1_latest < c2 && c2 < c2_latest);
@@ -1616,11 +1616,11 @@ fn nested_script_calls_fold_under_their_own_rhai_op_latest_line_when_collapsed()
     // Expanded: every line, in order, under the op's header.
     app.toggle_block(0);
     let body = render_body_lines(&mut app, 80);
-    let header = line_index_of(&body, "▾ rhai");
+    let header = line_index_of(&body, "▾ script");
     let first = line_index_of(&body, "#1 read  c1-1.txt  7ms");
     let second = line_index_of(&body, "#2 read  c1-2.txt  7ms");
     let summary = line_index_of(&body, "+10 more calls, 1 error");
-    let other_op = line_index_of(&body, "▸ rhai");
+    let other_op = line_index_of(&body, "▸ script");
     assert!(header < first && first < second && second < summary && summary < other_op);
     assert!(line_text(&body.lines[first]).contains('↳'));
     assert!(
@@ -1645,14 +1645,14 @@ fn a_background_scripts_late_reports_still_attach_to_its_op() {
         &mut app,
         &sid,
         1,
-        "rhai",
+        "script",
         r#"{"script":"a","background":true}"#,
     );
     app.handle_out_event(OutEvent::ToolOutput {
         session: sid.clone(),
         seq: 2,
         request_id: "c1".into(),
-        tool: "rhai".into(),
+        tool: "script".into(),
         output: "[background script x-1 started]".into(),
         content: vec![],
         is_error: false,
@@ -1684,11 +1684,11 @@ fn a_running_script_under_the_cap_counts_its_calls() {
     // Three calls, no summary yet: the collapsed header says three.
     let sid = SessionId::new("s1");
     let mut app = App::new_for_test(sid.clone());
-    feed_tool_call(&mut app, &sid, 1, "rhai", r#"{"script":"a"}"#);
+    feed_tool_call(&mut app, &sid, 1, "script", r#"{"script":"a"}"#);
     for index in 1..=3 {
         nested(&mut app, &sid, "c1", index, false);
     }
     let body = render_body_lines(&mut app, 80);
-    assert!(line_text(&body.lines[line_index_of(&body, "· 3 calls")]).contains("▸ rhai"));
+    assert!(line_text(&body.lines[line_index_of(&body, "· 3 calls")]).contains("▸ script"));
     assert!(shows(&body, "c1-3.txt") && !shows(&body, "c1-2.txt"));
 }

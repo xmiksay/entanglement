@@ -1,5 +1,5 @@
 # 0268. `HttpGate` takes an embedder hop check and a body cap
-- Status: Proposed
+- Status: Proposed — Amended by ADR-0269
 - Date: 2026-12-29
 
 Amends [ADR-0260](0260-native-sandboxed-rhai-scripting.md) §4 (`http()`

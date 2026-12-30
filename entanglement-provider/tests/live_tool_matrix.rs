@@ -1,7 +1,7 @@
 //! Opt-in live tool-use matrix against z.ai (`make test-live-matrix`, #826).
 //!
 //! WHY: #818's choice of a single `mcp(server, tool, args)` envelope plus
-//! `rhai` as the pluggable surface, and of `list_mcp`/`mcp_tools` over
+//! `script` as the pluggable surface, and of `list_mcp`/`mcp_tools` over
 //! `explore`/`describe`, rests on how the models actually behave, not on an
 //! estimate. Every GLM model in the catalog × thinking on/off × six call
 //! encodings × four tasks, plus the `mcp` encoding × two discovery shapes

@@ -22,7 +22,7 @@ use std::collections::{HashMap, HashSet};
 use entanglement_core::{AgentState, CompactionMode, InMsg, OutEvent, SessionId};
 use entanglement_runtime::tool_names::{
     AGENT_SEND_TOOL, AGENT_TOOL, ASK_USER_TOOL, LIST_AGENTS_TOOL, LIST_MCP_TOOL, LIST_MODELS_TOOL,
-    LIST_SKILLS_TOOL, MCP_TOOLS_TOOL, POLL_TOOL, PROPOSE_PLAN_TOOL, REQUEST_MODE_TOOL, RHAI_TOOL,
+    LIST_SKILLS_TOOL, MCP_TOOLS_TOOL, POLL_TOOL, PROPOSE_PLAN_TOOL, REQUEST_MODE_TOOL, SCRIPT_TOOL,
     UPDATE_TASKS_TOOL,
 };
 use serde_json::{json, Value};
@@ -58,7 +58,7 @@ const ROUTE_TOOLS: [&str; 12] = [
     ASK_USER_TOOL,
     PROPOSE_PLAN_TOOL,
     REQUEST_MODE_TOOL,
-    RHAI_TOOL,
+    SCRIPT_TOOL,
     LIST_AGENTS_TOOL,
     LIST_MODELS_TOOL,
     LIST_SKILLS_TOOL,

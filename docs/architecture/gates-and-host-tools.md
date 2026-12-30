@@ -11,7 +11,9 @@ This module is split into the pages below, one per seam; each stays under the 40
 | [host-tools-contracts](gates/host-tools-contracts.md) | §8 — Host tools: output, wiring, orchestration & `poll` |
 | [web-fetch-and-undo](gates/web-fetch-and-undo.md) | §8 — `web_fetch` and undo/rewind |
 | [one-surface](gates/one-surface.md) | §8 — One advertised surface, error taxonomy & removed sources |
-| [script-surface](gates/script-surface.md) | §8 — Script surface |
+| [script-surface](gates/script-surface.md) | §8 — Script surface: the Rune `script` tool, modules, limits, bindings |
+| [script-http](gates/script-http.md) | §8 — Script `http` module & credentials |
+| [script-launch](gates/script-launch.md) | §8 — Script launch, trust & background runs |
 | [hooks-and-seams](gates/hooks-and-seams.md) | §9 — Lifecycle hooks & pluggable policy seams |
 | [mcp](gates/mcp.md) | §10 — MCP client: transports, OAuth, scopes & proxy |
 | [mcp-config-and-live](gates/mcp-config-and-live.md) | §10 — MCP client: config, live management & lazy connect |
@@ -45,9 +47,9 @@ Now in [§8 — One advertised surface, error taxonomy & removed sources](gates/
 
 Now in [§8 — One advertised surface, error taxonomy & removed sources](gates/one-surface.md#definition-driven-tool-sources--removed).
 
-### Script surface — namespaces, `http()`, skill libraries — [ADR-0227](../adr/archive/0227-one-binding-path-namespaces-http-skill-libraries.md) (#819)
+### Script surface — namespaces, `http`, skill libraries — [ADR-0227](../adr/archive/0227-one-binding-path-namespaces-http-skill-libraries.md) (#819), Rune since [ADR-0269](../adr/0269-rune-script-engine.md) (#1019)
 
-Now in [§8 — Script surface](gates/script-surface.md#script-surface--namespaces-http-skill-libraries--adr-0227-819).
+Now in [§8 — Script surface](gates/script-surface.md#script-surface--namespaces-http-skill-libraries--adr-0227-819-rune-since-adr-0269-1019); continued in [§8 — Script `http` module & credentials](gates/script-http.md) and [§8 — Script launch, trust & background runs](gates/script-launch.md).
 
 ## 9. Lifecycle hooks — [ADR-0066](../adr/archive/0066-lifecycle-hooks-as-runtime-interceptors.md) (#199)
 

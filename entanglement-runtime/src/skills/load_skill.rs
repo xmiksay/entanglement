@@ -93,10 +93,10 @@ impl Tool for LoadSkillTool {
     fn description(&self) -> &str {
         "Load a skill's full instructions by name (list_skills shows them). \
          Returns the skill body with every file path \
-         resolved to an absolute path, the script functions its lib.rhai adds \
+         resolved to an absolute path, the script functions its lib.rn adds \
          (signatures with their docs), plus a list of its supporting reference \
-         files — read those on demand with the `read` tool, run a .rhai one with \
-         `rhai` `path`. Deterministic: the skill_name must match an indexed skill \
+         files — read those on demand with the `read` tool, run a .rn one with \
+         `script` `path`. Deterministic: the skill_name must match an indexed skill \
          exactly."
     }
     fn schema(&self) -> serde_json::Value {
@@ -157,7 +157,7 @@ fn load(registry: &SkillRegistry, skill_name: &str) -> Result<String> {
 
 /// Render one skill's full instructions the way `load_skill` returns them
 /// (ADR-0228): under a `skill_id` header, the path-substituted body, its
-/// `lib.rhai` function signatures with their doc comments, then the
+/// `lib.rn` function signatures with their doc comments, then the
 /// `available_refs` listing.
 /// Shared by the model-facing [`load`] and the agent-definition **preload**
 /// (#117), so a preloaded skill reads identically to one the model loads itself.
@@ -197,13 +197,13 @@ fn render_skill_with(skill: &super::SkillMeta, collision: Option<String>) -> Str
 /// indented below it — signature first, as #826 found that listing shape
 /// the most accurate. A lib whose `skill::` segment another skill claimed
 /// first lists nothing callable.
-fn lib_listing(functions: &[super::lib_rhai::LibFn], collision: Option<String>) -> String {
+fn lib_listing(functions: &[super::lib_rn::LibFn], collision: Option<String>) -> String {
     if let Some(other) = collision {
         return format!(
-            "script functions: no rhai name (collides with {other}) — not callable from a script"
+            "script functions: no script name (collides with {other}) — not callable from a script"
         );
     }
-    let mut out = String::from("script functions (call from a `rhai` script):");
+    let mut out = String::from("script functions (call from a `script` run):");
     for f in functions {
         out.push_str(&format!("\n  {}", f.signature));
         for line in f.doc.lines() {
@@ -312,8 +312,8 @@ fn render(
         out.push_str("available_refs: none");
     } else {
         out.push_str(
-            "available_refs (read on demand with the `read` tool; run a `.rhai` script \
-             with `rhai` {\"path\": ..., \"args\": {...}}):\n",
+            "available_refs (read on demand with the `read` tool; run a `.rn` script \
+             with `script` {\"path\": ..., \"args\": {...}}):\n",
         );
         for r in refs {
             out.push_str(&format!("- {}\n", r.display()));
@@ -329,19 +329,19 @@ mod tests {
     use super::*;
     use crate::skills::SkillMeta;
 
-    /// ADR-0227/0228: a skill's `lib.rhai` functions are listed after its
+    /// ADR-0227/0228: a skill's `lib.rn` functions are listed after its
     /// body, each with its doc comment, before the refs.
     #[test]
     fn a_loaded_skill_lists_its_lib_signatures() {
         let mut s = skill("git", None, "Body.");
         s.lib = Some(
-            crate::skills::lib_rhai::compile("git", "/// Last n commits.\nfn log(n) { n }")
+            crate::skills::lib_rn::compile("git", "/// Last n commits.\npub fn log(n) { n }")
                 .unwrap(),
         );
         let out = render_skill(&s);
         assert!(
             out.contains(
-                "Body.\n\nscript functions (call from a `rhai` script):\n  skill::git::log(n)\n      \
+                "Body.\n\nscript functions (call from a `script` run):\n  skill::git::log(n)\n      \
                  Last n commits.\n\navailable_refs: none"
             ),
             "{out}"
@@ -350,9 +350,9 @@ mod tests {
         // A lib that lost its `skill::` segment lists no callable names.
         let mut reg = SkillRegistry::default();
         let mut other = skill("git-x", None, "B.");
-        other.lib = Some(crate::skills::lib_rhai::compile("git-x", "fn a() { 1 }").unwrap());
+        other.lib = Some(crate::skills::lib_rn::compile("git-x", "pub fn a() { 1 }").unwrap());
         let mut loser = skill("git.x", None, "B.");
-        loser.lib = Some(crate::skills::lib_rhai::compile("git.x", "fn b() { 1 }").unwrap());
+        loser.lib = Some(crate::skills::lib_rn::compile("git.x", "pub fn b() { 1 }").unwrap());
         reg.insert(other);
         reg.insert(loser.clone());
         let out = render_skill_in(&reg, &loser);

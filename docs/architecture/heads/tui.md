@@ -186,7 +186,7 @@
   is a linked worktree named after the main repo (the common dir's parent),
   without one a submodule; `HEAD` `ref: refs/heads/x` → `x`, an object id →
   short sha, anything else (reftable's `.invalid` stub) → `?`; no dirty flag.
-  It re-probes when a `bash`/`rhai` `ToolOutput` lands and otherwise
+  It re-probes when a `bash`/`script` `ToolOutput` lands and otherwise
   only stats `HEAD`'s mtime every 2 s. Its colours are the
   `status.repo/path/branch/worktree/text/dim/attention` theme slots.
   **Status command** (#762 part B, `tui::statusline::command`):

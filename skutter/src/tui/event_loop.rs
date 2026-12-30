@@ -306,7 +306,7 @@ mod tests {
     }
 
     fn park_request(app: &mut App, sid: &SessionId, request_id: &str, tool: &str, input: &str) {
-        let reason = (tool == crate::tool_names::RHAI_TOOL).then_some(CardReason::ScriptLaunch);
+        let reason = (tool == crate::tool_names::SCRIPT_TOOL).then_some(CardReason::ScriptLaunch);
         park_card(app, sid, (request_id, tool, input), reason);
     }
 
@@ -318,7 +318,7 @@ mod tests {
         reason: Option<CardReason>,
     ) {
         let kind = match tool {
-            crate::tool_names::RHAI_TOOL => ApprovalKind::Rhai,
+            crate::tool_names::SCRIPT_TOOL => ApprovalKind::Script,
             _ => ApprovalKind::Tool,
         };
         app.handle_out_event(OutEvent::ToolRequest {
@@ -589,11 +589,11 @@ mod tests {
     #[tokio::test]
     async fn only_a_path_card_claims_a_grant() {
         for (input, reason, granted) in [
-            ("// path: \"s/x.rhai\"\n1", CardReason::ScriptLaunch, true),
+            ("// path: \"s/x.rn\"\n1", CardReason::ScriptLaunch, true),
             ("// inline script\n40 + 2", CardReason::InlineLaunch, false),
             // Inline source that starts like a path card stays inline.
             (
-                "// inline script\n// path: \"s/x.rhai\"\n1",
+                "// inline script\n// path: \"s/x.rn\"\n1",
                 CardReason::InlineLaunch,
                 false,
             ),
@@ -602,7 +602,7 @@ mod tests {
             let mut app = App::new_for_test(sid.clone());
             let holly = engine();
             let mut attention = Attention::new(false);
-            park_card(&mut app, &sid, ("t1", "rhai", input), Some(reason));
+            park_card(&mut app, &sid, ("t1", "script", input), Some(reason));
             handle_event(
                 &mut app,
                 &holly,
@@ -650,10 +650,10 @@ mod tests {
         }
     }
 
-    /// ADR-0228: on a `rhai` launch card `r` is Run all (once) and
+    /// ADR-0228: on a `script` launch card `r` is Run all (once) and
     /// `y`/`s`/`a` are Ask per command with that grant scope.
     #[tokio::test]
-    async fn rhai_launch_keys_choose_run_all_or_ask_per_command() {
+    async fn script_launch_keys_choose_run_all_or_ask_per_command() {
         use entanglement_core::ApprovalScope::{Always, Once, Session};
         for (ch, want) in [
             ('r', Some((true, Once))),
@@ -668,7 +668,7 @@ mod tests {
             let holly = engine();
             let mut rx = holly.subscribe_inbound();
             let mut attention = Attention::new(false);
-            park_request(&mut app, &sid, "t1", "rhai", "40 + 2");
+            park_request(&mut app, &sid, "t1", "script", "40 + 2");
             handle_event(
                 &mut app,
                 &holly,

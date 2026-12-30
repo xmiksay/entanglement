@@ -54,7 +54,11 @@ async fn tool_round_then_text_round() {
 /// every session event) replays the same history: replay ignores them.
 #[tokio::test]
 async fn live_only_nested_call_events_do_not_change_replay() {
-    let script = tool_round(vec![call("c1", "rhai", r#"{"script":"read(\"a\")"}"#)]);
+    let script = tool_round(vec![call(
+        "c1",
+        "script",
+        r#"{"script":"fs::read_to_string(\"a\").await"}"#,
+    )]);
     let mut live = Run::start(vec![script, text_round("done")], no_specs());
     live.prompt("run it").await;
     live.until_exec("c1").await;

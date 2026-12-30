@@ -299,15 +299,26 @@ mod tests {
     }
 
     /// ADR-0228: the launch grades on its script `path`, so a scoped
-    /// `rhai(...)` rule is as valid as a bare `rhai`. (Whether `build`'s
-    /// shipped bare `rhai` prompt outranks it is `shadow_warn`'s check.)
+    /// `script(...)` rule is as valid as a bare `script`. (Whether `build`'s
+    /// shipped bare `script` prompt outranks it is `shadow_warn`'s check.)
     #[test]
-    fn scoped_and_bare_rhai_rules_do_not_warn() {
+    fn scoped_and_bare_script_rules_do_not_warn() {
+        let layers = vec![layer(
+            ConfigLayer::Project,
+            "modes:\n  build:\n    allow: [\"script(scripts/*)\", \"script\"]\n",
+        )];
+        assert!(stale_rule_names(&layers).is_empty());
+    }
+
+    /// #1019: the tool is `script`; a 0.8 `rhai(...)` or bare `rhai` rule
+    /// names no tool and grades nothing — it warns like any typo.
+    #[test]
+    fn an_old_rhai_rule_warns() {
         let layers = vec![layer(
             ConfigLayer::Project,
             "modes:\n  build:\n    allow: [\"rhai(scripts/*)\", \"rhai\"]\n",
         )];
-        assert!(stale_rule_names(&layers).is_empty());
+        assert_eq!(stale_rule_names(&layers).len(), 2);
     }
 
     #[test]
@@ -451,7 +462,7 @@ mod tests {
             "apply_patch(src/*)",
             "glob(src/**)",
             "grep(src/*)",
-            "rhai(scripts/*)",
+            "script(scripts/*)",
             "web_fetch(https://docs.rs/*)",
             "http(GET https://api.github.com/*)",
             "*(*.pem)",

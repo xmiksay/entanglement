@@ -170,7 +170,7 @@ persisted nor folded on replay.
     makes an id live. The map keeps 4096 unpinned ids and evicts the one
     touched longest ago; a cell held outside the registry is pinned and never
     evicted, and with every entry pinned the map grows past the cap. A
-    background `rhai` script holds a `SeqLease` (`Holly::seq_lease`) on its
+    background `script` run holds a `SeqLease` (`Holly::seq_lease`) on its
     session, and on each compaction successor it follows, until it ends
     (#891, ADR-0244).
   - **One task per id** (#892, ADR-0244). A hibernate leaves the old task's

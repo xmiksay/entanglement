@@ -20,7 +20,7 @@ pipeline needs through the `Tool` trait — its capabilities, its permission
 argument, the path it touches, whether it is advertised. The `skutter` CLI's
 file, search, shell and fetch tools (with their containment, escape-root
 check and bubblewrap sandbox) are the worked example. The library's own
-routes are the sandboxed `rhai` scripting tool, `poll`, the orchestration
+routes are the sandboxed `script` tool (Rune), `poll`, the orchestration
 and discovery tools and the `mcp` tool. External **MCP servers** attach
 their tools as `mcp__<server>__<tool>`; credentials come only through a
 `TokenStore`.
@@ -35,7 +35,7 @@ then shows. The library runs no lifecycle hooks (#964).
 Every session advertises one surface, identical on every wire and pinned for
 the session (ADR-0226): the registered tools that set `Tool::advertised`
 plus the executor's own routes — the discovery tools (`list_agents` /
-`list_models` / `list_skills` / `list_mcp` / `mcp_tools`), `rhai`, the
+`list_models` / `list_skills` / `list_mcp` / `mcp_tools`), `script`, the
 orchestration tools, and the `mcp` tool. Every MCP tool is called through
 `mcp` with `{server, tool, args}`, its schema read with `mcp_tools`, never
 advertised. A registered tool without the flag stays registered and
@@ -57,8 +57,8 @@ provider/model list is YAML data — see
 | --- | --- |
 | `provider` (default) | the throttle relay, which polls the `entanglement-provider` endpoint pool |
 
-Both MCP transports (stdio, streamable HTTP + OAuth) and the sandboxed `rhai`
-scripting tool are in every build. The two supported sets are the default and
+Both MCP transports (stdio, streamable HTTP + OAuth) and the sandboxed `script`
+(Rune) tool are in every build. The two supported sets are the default and
 `--no-default-features` (everything but the throttle relay); neither pulls a
 CLI, TUI or web-server crate.
 

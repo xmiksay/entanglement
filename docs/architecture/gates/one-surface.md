@@ -12,7 +12,7 @@ whose **`Tool::advertised`** returns `true` (default `false`; the host tools
 `read`/`edit`/`write`/`apply_patch`/`bash`/`web_fetch` and `load_skill` set
 it), plus the executor's own routes, always advertised:
 `poll`/`ask_user`/`update_tasks`, `propose_plan`/`request_mode`,
-`agent`/`agent_send`, `rhai`, the other five discovery tools and the `mcp`
+`agent`/`agent_send`, `script`, the other five discovery tools and the `mcp`
 envelope. On `Engine::build`'s default surface `load_skill` joins those
 routes when a skill resolver makes the executor serve it
 ([ADR-0266](../../adr/0266-executor-served-load-skill.md), #998); a bare
@@ -34,7 +34,7 @@ session's first resolution** (`AdvertisingState::surfaces`) and returns the
 same bytes every later round — a tool registered or removed afterwards never
 moves the cached prefix, and an MCP connect never touches it. End/hibernate
 forgets the snapshot; a resume rebuilds the same bytes. Not advertised:
-`glob`/`grep` (script-only `rhai` bindings, graded under their own
+`glob`/`grep` (script-only bindings `host::glob`/`host::grep`, graded under their own
 names, like `read_raw`/`glob_json`/`grep_json`) and every `mcp__*` tool.
 ADR-0226's interim `endpoint__*`/`skill__*` additions are gone
 ([ADR-0227](../../adr/archive/0227-one-binding-path-namespaces-http-skill-libraries.md),
@@ -45,7 +45,7 @@ the surface is exactly the flagged tools plus the executor's routes.
 300 registered tools in six host namespaces behind six code-built skills
 leave the first provider request byte-identical to a registry with none,
 under a hard budget on its serialized tool schemas (16 KiB); a turn reaches
-a deep tool through `list_skills` → `load_skill` → one `rhai` script, graded
+a deep tool through `list_skills` → `load_skill` → one `script` run, graded
 (and carded) under the deep tool's own name — as is a model's direct call
 to the envelope tool, card, pending listing and refusal alike; one script
 calls several, each graded; the same scripted transcript yields the same `OutEvent` sequence.
@@ -93,9 +93,10 @@ it past the turn's terminal `Status`. Whatever removes a card from
 `PendingDecisions` (a decision from any head, a timeout, an unwind, a
 superseding re-offer) emits `OutEvent::ApprovalResolved` on its home under
 the registry lock, so every head drops it
-([ADR-0240](../../adr/archive/0240-approval-resolved-event.md)). The script itself is not aborted
-([ADR-0185](../../adr/archive/0185-rhai-joins-background-and-poll.md)): its nested call
-fails with "rhai run stopped" and the run ends. The built-in modes class-allow `control`, so a spawn runs
+([ADR-0240](../../adr/archive/0240-approval-resolved-event.md)). The unwound park ends the
+background run: the seam returns no outcome for its nested call and the run
+ends with `script error: script stopped` on `poll`
+([ADR-0185](../../adr/archive/0185-rhai-joins-background-and-poll.md), changed by #1019). The built-in modes class-allow `control`, so a spawn runs
 unprompted by default and a `deny`/`prompt` rule naming `agent` wins over that.
 `propose_plan` grades only its own `plan` class (`resolve_effective`, before
 any file is touched): that, not the Control path, keeps it in `plan` mode.
@@ -129,7 +130,7 @@ render static rosters (`discover::lists`); `load_skill` is the registry tool
 route through `Intercept::Discover`. Discovery is **pull-only**: the system
 prompt carries no roster, only the static `system_prompt::TOOL_CONVENTIONS`
 line (direct calls for the advertised tools, `mcp(server, tool, args)` for
-MCP, `rhai` for anything else).
+MCP, `script` for anything else).
 
 **The `mcp` envelope** — `mcp {server, tool, args}` (`discover::mcp_spec`;
 the name `MCP_TOOL` is shared through the leaf crate) is the only way to call
@@ -178,10 +179,10 @@ schema isn't the problem — stop retrying the same shape). Both are about the
 binding call (`Via::Script`) is validated the same way but never marks a
 schema delivered, never consults the dedup, and never feeds or resets the
 loop-breaker streak. Its decline (`arg_validate::Reader::Script`) always
-carries the full schema. An MCP tool's example is the rhai call that reaches
+carries the full schema. An MCP tool's example is the script call that reaches
 it: the `mcp::<server>::<tool>` path the binding itself was called through,
-carried on `dispatch::Call::rhai_path` (a server named `a__b` makes the
-registered name ambiguous to split), with `rhai_ident::rhai_literal` args —
+carried on `dispatch::Call::script_path` (a server named `a__b` makes the
+registered name ambiguous to split), with `script_ident::script_literal` args (Rune syntax) —
 never the `mcp` envelope a script cannot call. A native tool's example is
 labelled as the tool input its positional binding builds.
 
@@ -197,8 +198,8 @@ The #560 P8 sources are gone: `config.yml` `endpoints:` and the skill-tool
 then the whole `SKILL.md` `tools:` frontmatter — its preset-script `rhai`
 and `alias` kinds, `AliasTool`, `Tool::alias_rewrite` and the ladder's
 alias-rewrite step ([ADR-0228](../../adr/archive/0228-rhai-path-and-args-skill-tools-frontmatter-removed.md)).
-A skill ships callable behavior as `lib.rhai` functions (§Script surface) and
-predefined scripts as files run with `rhai` `path`. A stale `endpoints:` key
+A skill ships callable behavior as `lib.rn` functions ([script surface](script-surface.md)) and
+predefined scripts as `.rn` files run with `script` `path`. A stale `endpoints:` key
 or a native `SKILL.md` still declaring `tools:` fails to load like any unknown
 key (#920). A foreign skill dir's `tools:` is dropped like any unknown key
 (ADR-0074).

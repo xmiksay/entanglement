@@ -142,10 +142,10 @@ pub(super) fn render_command_input(input: &str, available_width: u16) -> Vec<Lin
     lines
 }
 
-/// A `rhai` body: the full script, every line wrapped, plus the `timeout` and
+/// A `script` body: the full script, every line wrapped, plus the `timeout` and
 /// `background` knobs when set — the script is what gets approved, so it is
 /// never left to the header's first-line hint.
-pub(super) fn render_rhai_input(input: &str, available_width: u16) -> Vec<Line<'static>> {
+pub(super) fn render_script_input(input: &str, available_width: u16) -> Vec<Line<'static>> {
     let v = parse_input(input);
     let script = v.get("script").and_then(|s| s.as_str()).unwrap_or("");
     let mut lines = render_wrapped_labeled("script", script, available_width);
@@ -529,9 +529,9 @@ mod tests {
     }
 
     #[test]
-    fn test_expansion_rhai_shows_full_script_knobs_and_result() {
+    fn test_expansion_script_shows_full_script_knobs_and_result() {
         let result = super::super::render_expansion(
-            Some("rhai"),
+            Some("script"),
             r#"{"script":"let x = 40;\nx + 2","timeout":20,"background":true}"#,
             Some("42"),
             false,

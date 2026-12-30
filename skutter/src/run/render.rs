@@ -202,8 +202,8 @@ pub(crate) fn render_text<W: Write>(
         // Captured extended-thinking block: the persistence rail for reasoning
         // already rendered live via `ReasoningDelta` — nothing new to show.
         OutEvent::ReasoningBlock { .. } => {}
-        // A `rhai` script's nested calls (ADR-0233): live-only compact lines
-        // indented under the script's own `→ rhai` call.
+        // A script's nested calls (ADR-0233): live-only compact lines
+        // indented under the script's own `→ script` call.
         OutEvent::NestedCall {
             index,
             tool,

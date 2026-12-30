@@ -255,7 +255,7 @@ mod tests {
         let transcript = vec![
             TranscriptEntry::ToolCall {
                 request_id: Some("t1".into()),
-                tool: "rhai".into(),
+                tool: "script".into(),
                 input: r#"{"script":"1"}"#.into(),
                 output: Some("=> 1".into()),
                 is_error: false,
@@ -264,7 +264,7 @@ mod tests {
             TranscriptEntry::NestedCall(line("#2 glob  3ms")),
         ];
         let md = transcript_to_markdown(&sid(), None, None, &transcript, 0);
-        assert!(md.contains("### Tool call: `rhai`"));
+        assert!(md.contains("### Tool call: `script`"));
         assert!(!md.contains("a.txt") && !md.contains("glob"), "{md}");
     }
 

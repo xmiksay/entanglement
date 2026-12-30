@@ -4,8 +4,8 @@
 //! [`skutter::hooks::spawn`]'s watcher. A scripted LLM asks for a `read`.
 //!
 //! - a non-zero `pre_tool_use` hook must **deny** the tool (the file is
-//!   never read) — a `rhai` launch or a script's nested call included
-//!   ([`rhai`]);
+//!   never read) — a `script` launch or a script's nested call included
+//!   ([`script`]);
 //! - a `post_tool_use` hook runs as a side-effect after a cleared tool;
 //! - a `user_prompt_submit` hook fires off the inbound `Prompt`.
 
@@ -26,7 +26,7 @@ use skutter::hooks::{wrap_host_tools, HookResolver, HookSpec, Hooks};
 use skutter::host::host_tools;
 use tokio::task::JoinHandle;
 
-mod rhai;
+mod script;
 
 /// Replays scripted responses, then a plain text reply so the turn loop ends.
 struct ScriptedLlm {
@@ -338,7 +338,7 @@ fn wire(
     wire_trusted(holly, root, tools, hooks, Vec::new())
 }
 
-/// [`wire`] with `rhai.trusted` folders (project layer).
+/// [`wire`] with `script.trusted` folders (project layer).
 fn wire_trusted(
     holly: &Holly,
     root: &std::path::Path,
@@ -367,7 +367,7 @@ fn wire_trusted(
         .perm_modes(modes)
         .mode_table(table)
         .root(root)
-        .rhai_trusted(trusted)
+        .script_trusted(trusted)
         .resolver(Arc::new(HookResolver::new(inner, hooks)))
         .spawn();
     (exec, watcher)

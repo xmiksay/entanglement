@@ -137,15 +137,15 @@ fn an_mcp_tools_example_is_the_mcp_envelope_call() {
 }
 
 /// A script never sees the model's context, so it always gets the schema,
-/// and an MCP example in the rhai form it called the tool by (#844) — the
+/// and an MCP example in the script form it called the tool by (#844) — the
 /// binding's own path, since a server named `a__b` makes the registered
 /// `mcp__a__b__x` ambiguous to split.
 #[test]
-fn a_script_decline_carries_the_schema_and_a_rhai_example() {
+fn a_script_decline_carries_the_schema_and_a_script_example() {
     let spec = ToolSpec::with_schema("mcp__a__b__x", "search", schema());
     let v = validate(&schema(), "{}").unwrap();
     let reader = Reader::Script {
-        rhai_path: Some("mcp::a__b::x"),
+        script_path: Some("mcp::a__b::x"),
     };
     let msg = decline_text(&spec, &v, reader);
     assert!(msg.contains("correct usage"), "{msg}");
@@ -153,13 +153,13 @@ fn a_script_decline_carries_the_schema_and_a_rhai_example() {
     assert!(!msg.contains("through mcp"), "{msg}");
     assert!(!msg.contains(r#""server""#), "envelope form: {msg}");
     assert!(
-        msg.contains("example call (in rhai):\nmcp::a__b::x(#{path: \"example\"})"),
+        msg.contains("example call (in a script):\nmcp::a__b::x(#{path: \"example\"}).await"),
         "{msg}"
     );
     let native = decline_text(
         &ToolSpec::with_schema("read", "read a file", schema()),
         &v,
-        Reader::Script { rhai_path: None },
+        Reader::Script { script_path: None },
     );
     assert!(native.contains("example input:\n"), "{native}");
 }

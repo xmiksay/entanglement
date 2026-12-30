@@ -9,7 +9,7 @@
 //! filesystem (#966) — `skutter` persists `Always` grants in its own store. A
 //! multi-tenant embedder that stores rules per user in its own DB swaps both
 //! without forking the executor, keeping the shared interception ladder, spawn
-//! gating, rhai, and plan/tasks tools.
+//! gating, script, and plan/tasks tools.
 //!
 //! ## Where the seams sit in the ladder
 //!

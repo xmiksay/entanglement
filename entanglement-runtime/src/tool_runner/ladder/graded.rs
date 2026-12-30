@@ -1,13 +1,10 @@
 //! The permission-graded handlers of the interception ladder (issue #451):
-//! `rhai` and the generic `Permission` route.
+//! `script` and the generic `Permission` route.
 //! Both build one [`Dispatcher`] from the executor's shared state: the
-//! generic route dispatches its call through it, and `rhai` hands it to the
+//! generic route dispatches its call through it, and `script` hands it to the
 //! script so every binding climbs the same ladder (ADR-0227). The spawning
 //! routes (`orchestration::spawn`/`agent_send`) borrow [`dispatcher`] for
 //! the same ladder before they launch (ADR-0232).
-
-use std::sync::atomic::AtomicBool;
-use std::sync::Arc;
 
 use entanglement_core::{SessionId, ToolEnvelope};
 
@@ -84,7 +81,7 @@ pub(super) fn dispatcher(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) async fn rhai(
+pub(super) async fn script(
     ctx: &LadderCtx,
     spawn_guard: &SpawnGuard,
     session: SessionId,
@@ -110,28 +107,23 @@ pub(super) async fn rhai(
             .map(|w| (ctx.plan_root.clone(), w)),
         scripts: ctx.scripts.clone(),
         host_namespaces: host_ns,
+        limits: ctx.script_limits,
     };
-    // The blocking engine can't be aborted, so the task abort pairs with a
-    // cooperative stop flag its progress callback polls (#167).
-    let stop = Arc::new(AtomicBool::new(false));
-    let reg_session = session.clone();
-    let run_stop = stop.clone();
     // A `background: true` script (#637, ADR-0185) survives a session `Stop`
-    // like a background `bash` job: never registered with the
-    // canceller; `poll`'s `kill: true` trips the same flag.
+    // like a background `bash` job: never registered with the canceller;
+    // `poll`'s `kill: true` trips its own stop signal. A foreground one is an
+    // async VM future, so the canceller's abort drops it (#1019).
     let background = crate::script::is_background(&input);
     let cancels = ctx.cancels.clone();
+    let reg_session = session.clone();
     let handle = tokio::spawn(crate::exec_scope::with_exec_seq(seq, async move {
         // The launch decision (trusted folder, card, unattended —
         // ADR-0228) runs in the detached task: it may park on the card, and
         // a pluggable resolver may hit a DB.
-        crate::script::run_rhai(dispatcher, launch, request_id, input, run_stop).await;
+        crate::script::run_script(dispatcher, launch, request_id, input).await;
     }));
     if !background {
-        cancels.register(
-            &reg_session,
-            TaskCanceller::script(handle.abort_handle(), stop),
-        );
+        cancels.register(&reg_session, TaskCanceller::task(handle.abort_handle()));
     }
 }
 
@@ -154,7 +146,7 @@ pub(super) async fn permission(
         tool,
         input,
         envelope,
-        rhai_path: None,
+        script_path: None,
     };
     // Registered so a `Stop` aborts the task mid-execution: dropping the
     // future drops an exec tool's child and fires its process-group SIGKILL

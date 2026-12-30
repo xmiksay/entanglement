@@ -1,17 +1,17 @@
 //! What the dispatch seam knows about a script-issued call (ADR-0227): the
-//! per-run approval cache, the detached flag, the run's deadline, which
+//! per-run approval cache, the detached flag, the run's clock, which
 //! tools a script may never reach, how a background script follows its
 //! session's compaction (ADR-0241), and how every script run re-reads its
 //! session's mode per call (ADR-0243).
 
 use std::collections::HashSet;
-use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use entanglement_core::SessionId;
 
 use crate::capability::{self, Capability};
-use crate::tool_names::{MCP_TOOL, RHAI_TOOL};
+use crate::tool_names::{MCP_TOOL, SCRIPT_TOOL};
 use crate::tool_runner::lock_modes;
 use crate::tools::ToolRegistry;
 
@@ -25,8 +25,9 @@ pub(crate) struct ScriptCall {
     /// A `background: true` run (#637): no session state transitions.
     pub detached: bool,
     posture: Posture,
-    /// When the script's own wall-clock budget runs out.
-    deadline: Instant,
+    /// The script's wall clock — paused while a nested call's card parks
+    /// (#1019).
+    pub(crate) clock: Arc<crate::script::RunClock>,
 }
 
 /// How a script run's nested calls are cleared (ADR-0228).
@@ -37,17 +38,21 @@ pub(crate) enum Posture {
     /// The user chose **Run all** on the launch card: every nested `Ask`
     /// passes, except a floored write (its own card).
     RunAll,
-    /// A `rhai.trusted` script: like Run all, floored writes included.
+    /// A `script.trusted` script: like Run all, floored writes included.
     Trusted,
 }
 
 impl ScriptCall {
-    pub(crate) fn new(detached: bool, posture: Posture, deadline: Instant) -> Self {
+    pub(crate) fn new(
+        detached: bool,
+        posture: Posture,
+        clock: Arc<crate::script::RunClock>,
+    ) -> Self {
         Self {
             approved: Mutex::default(),
             detached,
             posture,
-            deadline,
+            clock,
         }
     }
 
@@ -196,28 +201,24 @@ fn cache_key(tool: &str, input: &str) -> String {
 }
 
 impl Via<'_> {
-    /// The bridge-level timeout a nested call runs under: the script's
-    /// remaining budget less a grace margin, so the script still gets to
-    /// handle the error before its own deadline ends it. Exempt: a tool
+    /// The timeout a nested call runs under: the script's remaining budget
+    /// less a grace margin, so the script still gets to handle the error
+    /// before its own deadline ends it. Exempt: a tool
     /// that declares itself [`script_unbounded`](crate::tools::Tool::script_unbounded).
     pub(super) fn budget(&self, unbounded: bool) -> Option<Duration> {
         match self {
-            Via::Script(sc) if !unbounded => Some(
-                sc.deadline
-                    .saturating_duration_since(Instant::now())
-                    .saturating_sub(GRACE),
-            ),
+            Via::Script(sc) if !unbounded => Some(sc.clock.remaining().saturating_sub(GRACE)),
             _ => None,
         }
     }
 }
 
 /// Why `tool` is out of a script's reach, or `None` when it may be called:
-/// nested `rhai`, the `mcp` envelope (a script calls `mcp::<server>::<tool>`
+/// a nested `script`, the `mcp` envelope (a script calls `mcp::<server>::<tool>`
 /// instead), and every runtime-owned/`Control` tool — those orchestrate the
 /// session, and a script is not the session.
 pub(super) fn unreachable(tool: &str, tools: &ToolRegistry) -> Option<String> {
-    let owned = tool == RHAI_TOOL
+    let owned = tool == SCRIPT_TOOL
         || tool == MCP_TOOL
         || capability::runtime_owned(tool).is_some()
         || crate::plan_tasks::is_state_tool(tool)
@@ -230,9 +231,13 @@ pub(super) fn unreachable(tool: &str, tools: &ToolRegistry) -> Option<String> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_cache_keys_on_the_full_input() {
-        let sc = ScriptCall::new(false, Posture::AskPerCommand, Instant::now());
+    fn clock(secs: u64) -> Arc<crate::script::RunClock> {
+        Arc::new(crate::script::RunClock::start(Duration::from_secs(secs)))
+    }
+
+    #[tokio::test]
+    async fn the_cache_keys_on_the_full_input() {
+        let sc = ScriptCall::new(false, Posture::AskPerCommand, clock(5));
         sc.approve("edit", r#"{"path":"a"}"#);
         assert!(sc.was_approved("edit", r#"{"path":"a"}"#));
         assert!(!sc.was_approved("edit", r#"{"path":"b"}"#));
@@ -255,7 +260,7 @@ mod tests {
     fn runtime_owned_tools_and_envelopes_are_unreachable() {
         let tools = ToolRegistry::new();
         for tool in [
-            "rhai",
+            "script",
             "mcp",
             "agent",
             "agent_send",
@@ -275,13 +280,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn an_unbounded_tool_keeps_its_own_timeout() {
-        let sc = ScriptCall::new(
-            false,
-            Posture::AskPerCommand,
-            Instant::now() + Duration::from_secs(5),
-        );
+    #[tokio::test]
+    async fn an_unbounded_tool_keeps_its_own_timeout() {
+        let sc = ScriptCall::new(false, Posture::AskPerCommand, clock(5));
         let via = Via::Script(&sc);
         assert!(via.budget(true).is_none());
         assert!(via

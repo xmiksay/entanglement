@@ -60,9 +60,9 @@ pub(crate) fn register_session_tools(
     // `load_skill` is tier-2 progressive disclosure (#115): a registry tool,
     // `Capability::Control` like the other discovery tools (ADR-0226).
     tools.register(LoadSkillTool::new(skills));
-    // `read_raw` and the script-facing search variants (rhai-only — see
+    // `read_raw` and the script-facing search variants (script-only — see
     // `script.rs`'s `parse_json`/`parse_yaml` and the `glob_json`/`grep_json`
-    // bindings, ADR-0206): present in `tools` for execution (the rhai bridge
+    // bindings, ADR-0206): present in `tools` for execution (the script bridge
     // routes through the same `ToolRegistry`), never advertised.
     tools.register(host::ReadRawTool::new(root.clone()));
     tools.register(host::GlobJsonTool::new(root.clone()).with_workdirs(workdirs.clone()));
@@ -120,7 +120,7 @@ mod tests {
         "request_mode",
         "agent",
         "agent_send",
-        "rhai",
+        "script",
         "web_fetch",
         "list_agents",
         "list_models",
@@ -176,54 +176,61 @@ mod tests {
         }
     }
 
-    /// #933: the host tools bind exactly the script functions the library
-    /// bound before 0.8, the `rhai` spec lists each one, and the escape-root
-    /// guidance rides on the `read`/`read_raw` doc lines.
+    /// #933/#1019: the host tools bind the `fs` compat functions plus their
+    /// `host::` ones, the `script` spec lists each path, `bash` backs
+    /// `process::Command`, and the escape-root guidance rides on the
+    /// `host::read`/`fs::read_to_string` doc lines.
     #[test]
-    fn the_host_tools_bind_the_former_script_functions() {
+    fn the_host_tools_bind_fs_host_and_process() {
         let registry = startup_registry();
-        let mut bound: Vec<String> = registry
+        let mut bound: Vec<&str> = registry
             .names()
             .into_iter()
-            .filter(|n| {
-                registry
-                    .get(n)
-                    .is_some_and(|t| t.script_binding().is_some())
-            })
+            .filter_map(|n| registry.get(&n))
+            .flat_map(|t| t.script_bindings().iter().map(|b| b.path))
             .collect();
         bound.sort_unstable();
         assert_eq!(
             bound,
             [
-                "bash",
-                "edit",
-                "glob",
-                "glob_json",
-                "grep",
-                "grep_json",
-                "read",
-                "read_raw",
-                "write"
+                "fs::read_to_string",
+                "fs::write",
+                "host::bash",
+                "host::bash_in",
+                "host::edit",
+                "host::edit_with",
+                "host::glob",
+                "host::glob_json",
+                "host::glob_json_with",
+                "host::glob_with",
+                "host::grep",
+                "host::grep_json",
+                "host::grep_json_with",
+                "host::grep_with",
+                "host::read",
+                "host::read_with",
             ]
         );
-        let rhai = crate::discover::runtime_owned_specs(&registry, None)
+        let script = crate::discover::runtime_owned_specs(&registry, None)
             .into_iter()
-            .find(|s| s.name == "rhai")
+            .find(|s| s.name == "script")
             .unwrap();
-        for name in &bound {
+        for path in &bound {
             assert!(
-                rhai.description.contains(&format!("  {name}(")),
-                "the rhai spec never lists `{name}`"
+                script.description.contains(&format!("  {path}(")),
+                "the script spec never lists `{path}`"
             );
         }
+        assert!(script.description.contains("process::Command::new"));
+        assert!(registry.get("bash").unwrap().script_command().is_some());
         for name in ["read", "read_raw"] {
-            let doc = registry.get(name).unwrap().script_binding().unwrap().doc;
+            let doc = registry.get(name).unwrap().script_bindings()[0].doc;
             assert!(
-                doc.contains("escape-root"),
+                doc.contains("escape-root") || doc.contains("host::read there"),
                 "`{name}`'s binding doc lost the escape-root guidance: {doc}"
             );
             for line in doc.lines() {
-                assert!(rhai.description.contains(line), "spec lacks: {line}");
+                assert!(script.description.contains(line), "spec lacks: {line}");
             }
         }
     }

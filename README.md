@@ -97,11 +97,11 @@ the same way, and an agent can only narrow its mode with
 - `build` (the default) — `read`/`write`/`exec` allowed outright, bar a short
   destructive-command deny list (`rm -rf /`, `git push --force`,
   `git reset --hard`, …) and a list that asks (`git push`,
-  `gh pr create`, `cargo publish`, …, and launching a `rhai` script).
+  `gh pr create`, `cargo publish`, …, and launching a `script`).
 - `auto` — the unattended posture: everything runs except what its deny
   list refuses outright (publishing and destructive commands); deletions
   (`gh … delete`, `cargo yank`, recursive `rm`, …), a path outside the
-  project root, a credentialed `http()` host and writes of trusted scripts
+  project root, a credentialed `http` host and writes of trusted scripts
   still ask, bounded by a 60s timeout when nobody watches the session —
   with the TUI open (or a `serve` client owning it) the card waits for you
   ([ADR-0228](docs/adr/archive/0228-rhai-path-and-args-skill-tools-frontmatter-removed.md),
@@ -126,7 +126,7 @@ file's prior content in the session store, so in the TUI `/undo` reverts the
 latest turn's file edits and `/rewind <N>` everything after turn `N` (bare
 `/rewind` lists the turns that have edits, with file counts). A file you
 changed since the agent did is never overwritten — it is reported as skipped.
-Changes made by `bash` or `rhai` commands are **not** tracked. Other
+Changes made by `bash` or `script` commands are **not** tracked. Other
 heads send the trusted-only `InMsg::RevertFiles` and get `FilesReverted` back.
 
 **Fork** (ADR-0223): `/fork` copies the active session into a new one with the
@@ -137,7 +137,7 @@ made the edit. Other trusted heads send `InMsg::ForkSession` and get the fork's
 `SessionForked` back.
 
 **Working directory** (ADR-0224): `/cd <dir>` moves the active session —
-`bash`/`rhai` commands run there and relative paths in file-tool
+`bash`/`script` commands run there and relative paths in file-tool
 arguments resolve against it; bare `/cd` goes back to the project root. A
 directory outside the root needs your approval once: `/cd --session <dir>`
 (this run) or `/cd --always <dir>`. Sub-agents spawned afterwards, compaction
@@ -149,7 +149,7 @@ Every session is advertised **one tool surface**, identical on every wire
 and pinned for the session so the provider's prompt cache holds (ADR-0226):
 the registered tools that set `Tool::advertised` — the file tools
 `read`/`write`/`edit`/`apply_patch`, `bash`, `web_fetch` — plus the
-executor's own routes: `rhai`, the orchestration tools (`agent`/`agent_send`,
+executor's own routes: `script`, the orchestration tools (`agent`/`agent_send`,
 `poll`, `ask_user`, `update_tasks`, `propose_plan`, `request_mode`), six
 discovery tools — `list_agents`, `list_models`, `list_skills`, `load_skill`,
 `list_mcp`, `mcp_tools` — and the `mcp(server, tool, args)` envelope, the only
@@ -188,13 +188,14 @@ clash; `skutter inspect commands` lists what resolved. Beyond the root-contained
 ([ADR-0195](docs/adr/archive/0195-bash-is-the-default-exec-and-curated-read-only-rules.md))
 and graded by the session's mode like everything else; it is the one exec
 tool. `glob` and `grep` are registered but never advertised: they are
-script-only `rhai` bindings, each call graded under its own name. The sandboxed `rhai`
-scripting tool is native in every build, `--no-default-features` included
-(#933). The library binds no file or process function; `skutter`'s host
-tools declare `read`/`glob`/`grep`/`edit`/`write`/`bash` as script
-functions. Every call a script makes goes through the
+script-only bindings (`host::glob`/`host::grep`), each call graded under its own name. The sandboxed `script`
+tool runs [Rune](https://rune-rs.github.io) and is native in every build, `--no-default-features` included
+(#933, #1019). The library binds no file or process function; `skutter`'s host
+tools declare theirs as async script functions (`fs::read_to_string`,
+`fs::write`, `host::read`/`glob`/`grep`/`edit`/`bash`, `process::Command`).
+Every call a script makes goes through the
 same permission path as a direct one, a connected MCP server's tools are
-callable as `mcp::<server>::<tool>(…)`, a skill can ship a `lib.rhai`, and `http()` can
+callable as `mcp::<server>::<tool>(#{…}).await`, a skill can ship a `lib.rn`, and the `http` module can
 attach credentials the user maps per host in `config.yml` `http_auth:` (never
 visible to the model; the first use per host is always approved,
 [ADR-0227](docs/adr/archive/0227-one-binding-path-namespaces-http-skill-libraries.md)). `web_fetch` reads a public http(s) page as
@@ -215,7 +216,7 @@ Dependency direction is `provider (leaf) ← core ← runtime ← skutter`
 | --- | --- | --- |
 | `entanglement-provider` | **leaf** crate owning the LLM ABI: the `Llm` **trait** + DTOs (`LlmRequest`/`Event`/`Stream`, `LlmFactory`, `ToolCall`/`ToolSpec`) + wire `Message`; z.ai/OpenAI/Ollama + Anthropic + native Gemini clients (#309), built only from a catalog entry + key (`factory_for`, #940); connection pool, retry, rate-limit, reasoning stream. Usable **standalone** for raw LLM queries. | no `entanglement-*` deps; owns `reqwest`. |
 | `entanglement-core` | actor engine: `Holly`, `InMsg`/`OutEvent`, agent turn loop, `Context`. Advertises tool *schemas* (`ToolSpec`) only — holds no executable tools. Depends on provider, drives `dyn Llm`, re-exports the ABI. | **No UI/web-server deps** (`clap`/`axum`/`crossterm`/`ratatui` forbidden); `reqwest` is transitive via provider (ADR-0053). Enforced via `make tree`. |
-| `entanglement-runtime` | the embeddable library: `Engine::builder` (engine + executor + persistence tap in one chain, #935), the `Tool` **trait** + `ToolRegistry` (moved from core, ADR-0059), tool execution + permission dispatch (✅ #58/#59/#206), approval, sub-agents, sessions + persistence; ships no host tool and keeps no filesystem-root logic (#968); reads no config or env file — the embedder hands it plain values (#967). No binary (#931). One feature, `provider` (default, the throttle relay); both MCP transports are in every build (#942); the default and `--no-default-features` are the two supported sets (ADR-0025). The `rhai` script tool is native and binds no file or process function of its own (#933). | no CLI/TUI/web-server deps in the default or the lean build; `make check-lean` enforces. |
+| `entanglement-runtime` | the embeddable library: `Engine::builder` (engine + executor + persistence tap in one chain, #935), the `Tool` **trait** + `ToolRegistry` (moved from core, ADR-0059), tool execution + permission dispatch (✅ #58/#59/#206), approval, sub-agents, sessions + persistence; ships no host tool and keeps no filesystem-root logic (#968); reads no config or env file — the embedder hands it plain values (#967). No binary (#931). One feature, `provider` (default, the throttle relay); both MCP transports are in every build (#942); the default and `--no-default-features` are the two supported sets (ADR-0025). The `script` tool (Rune, #1019) is native and binds no file or process function of its own (#933); no Rune type is in its public API. | no CLI/TUI/web-server deps in the default or the lean build; `make check-lean` enforces. |
 | `skutter` | the coding CLI (binary `skutter`, not published): every head (stdio ✅, TUI ✅, WS ✅ #153), the host tools with their containment, escape-root check, `/cd` and bubblewrap sandbox (#968), user slash commands, lifecycle hooks (#964), the file-backed grants, MCP token and escape-root stores (#966), the layered `config.yml`, managed pin files, definitions watcher and key writer (#967), `inspect`, `sessions`, `config set-key`. Selects the concrete provider + glues it to core (#931). | built on the runtime's public API only. |
 
 ## Install

@@ -80,6 +80,7 @@ mod request_mode;
 mod request_mode_knobs;
 mod resumable_prefix;
 mod script_bindings;
+mod script_runs;
 mod spawn_grading;
 mod spawn_grading_park;
 mod spawn_grading_scoped;

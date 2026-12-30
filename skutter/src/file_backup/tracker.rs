@@ -11,7 +11,7 @@ use crate::jobs::{JobRegistry, JobStatus};
 use crate::script_ops::ScriptRegistry;
 
 /// "Is this session still running detached work?" — a background job or a
-/// detached `rhai` script, which no `Status` reflects. Consulted for every
+/// detached script, which no `Status` reflects. Consulted for every
 /// session of a revert's sub-tree.
 pub type BusyProbe = Arc<dyn Fn(&SessionId) -> bool + Send + Sync>;
 

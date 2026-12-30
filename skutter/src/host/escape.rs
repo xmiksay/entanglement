@@ -4,7 +4,7 @@
 //!
 //! The library keeps no filesystem-root logic. `skutter` wraps its resolver
 //! in an [`EscapeResolver`]: when the inner grade is not a `Deny` and the
-//! call's path — the registered tool's [`Tool::escape_target`], or a `rhai`
+//! call's path — the registered tool's [`Tool::escape_target`], or a `script`
 //! script `path` — resolves outside the root, the grade becomes an `Ask`
 //! that carries why ([`CardReason::RootEscape`], or
 //! [`CardReason::LaunchEscape`] for a script launch). The ask names its own
@@ -29,7 +29,7 @@ use super::containment::escaping_path;
 use crate::path_grading::str_arg;
 use crate::policy::{AskGrant, Grade, PermissionResolver, ResolveCtx};
 use crate::state::ExtraRootStore;
-use crate::tool_names::RHAI_TOOL;
+use crate::tool_names::SCRIPT_TOOL;
 use crate::tools::{ArgKind, SharedRegistry};
 
 /// Appended to a tool's name in the grant key of an escape ask — a name no
@@ -73,7 +73,7 @@ impl EscapeResolver {
     /// durable grant covers, with the call's permission argument when that
     /// names something other than the path.
     fn escaping(&self, tool: &str, input: &str) -> Option<(PathBuf, Option<String>)> {
-        let (target, arg) = if tool == RHAI_TOOL {
+        let (target, arg) = if tool == SCRIPT_TOOL {
             (str_arg(input, "path")?, None)
         } else {
             // Read through poison like the library executor: a panicked
@@ -105,7 +105,7 @@ impl EscapeResolver {
 /// The `Ask` for a call reaching `abs`, keyed on [`escape_grant`].
 fn ask(tool: &str, abs: &Path, arg: Option<String>) -> Grade {
     let grant = escape_grant(tool, abs, arg);
-    if tool == RHAI_TOOL {
+    if tool == SCRIPT_TOOL {
         let text = format!("runs a script outside the project root: {}", abs.display());
         Grade::ask_keyed(text, CardReason::LaunchEscape, grant)
     } else {

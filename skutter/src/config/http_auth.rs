@@ -3,7 +3,7 @@
 //!
 //! **User layer only.** The project layer is trusted *code* (ADR-0047), but
 //! credentials are the user's: a repo declaring `http_auth:` could point the
-//! user's token at any host its `lib.rhai` then calls. [`strip_project_layer`]
+//! user's token at any host its `lib.rn` then calls. [`strip_project_layer`]
 //! drops the key from every project layer before the merge, with a warning.
 
 use std::collections::{BTreeMap, BTreeSet};

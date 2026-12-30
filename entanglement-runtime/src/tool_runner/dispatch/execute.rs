@@ -24,7 +24,7 @@ impl Dispatcher {
             tool,
             input,
             envelope,
-            rhai_path,
+            script_path,
         } = call;
         let session = &self.session;
         // `update_tasks` carries no host resource (#231, ADR-0049): emit its
@@ -60,7 +60,7 @@ impl Dispatcher {
                     // model's context: it neither marks the schema delivered
                     // nor may point back at one (#844).
                     Via::Script(_) => arg_validate::Reader::Script {
-                        rhai_path: rhai_path.as_deref(),
+                        script_path: script_path.as_deref(),
                     },
                 };
                 let mut output = arg_validate::decline_text(&spec, &violation, reader);

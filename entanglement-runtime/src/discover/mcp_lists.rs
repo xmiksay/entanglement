@@ -5,7 +5,7 @@
 //! server with its state and, when connected, its tool names. `mcp_tools(name)`
 //! is a read of one server's tool catalog — every tool with its JSON schema
 //! and one `mcp {...}` call line, the MCP counterpart of `load_skill` — plus
-//! the tool's rhai name (`mcp::<server>::<tool>`, ADR-0227). MCP has no
+//! the tool's script name (`mcp::<server>::<tool>`, ADR-0227). MCP has no
 //! offline catalog, so the first read of a server connects it for its scope
 //! (an implementation detail; the call through `mcp` is what gets graded).
 
@@ -29,7 +29,7 @@ pub struct McpSources<'a> {
 
 const CALL_HINT: &str =
     "Call a tool by calling the `mcp` tool with {\"server\": \"<server>\", \"tool\": \"<tool>\", \"args\": {...}}; \
-     mcp_tools {\"name\": \"<server>\"} shows a server's tools with their schemas; a rhai script calls \
+     mcp_tools {\"name\": \"<server>\"} shows a server's tools with their schemas; a script calls \
      mcp::<server>::<tool>(#{...}) instead.";
 
 /// `list_mcp`: one line per server of the session's scope.
@@ -161,7 +161,7 @@ fn render_tools(
             (server.to_string(), short.to_string())
         })
         .collect();
-    let names = RhaiNames::plan(servers, &tools);
+    let names = ScriptNames::plan(servers, &tools);
     for spec in specs {
         let tool = spec.name.strip_prefix(prefix).unwrap_or(&spec.name);
         let example = crate::arg_validate::minimal_example(&spec.schema);
@@ -173,7 +173,7 @@ fn render_tools(
             json!(tool),
         );
         // Signature first, schema second (#826: signature-only listings were
-        // the more accurate shape), with the mapped rhai name (ADR-0227).
+        // the more accurate shape), with the mapped script name (ADR-0227).
         out.push_str(&format!(
             "\n\n- {tool}: {}{}\n  call as: {call}\n  schema: {}",
             spec.description,
@@ -184,27 +184,27 @@ fn render_tools(
     out
 }
 
-/// The `in rhai:` lines, from the one naming pass script namespaces are
-/// registered with — a tool that lost a collision is listed without a rhai
+/// The `in script:` lines, from the one naming pass script namespaces are
+/// registered with — a tool that lost a collision is listed without a script
 /// name rather than under one that reaches another tool.
-struct RhaiNames(std::collections::HashMap<(String, String), crate::rhai_ident::RhaiName>);
+struct ScriptNames(std::collections::HashMap<(String, String), crate::script_ident::ScriptName>);
 
-impl RhaiNames {
+impl ScriptNames {
     fn plan(servers: &[String], tools: &[(String, String)]) -> Self {
         // The listed server may be missing from `servers` (a race with a
         // removal); it still claims its own segment.
         let mut servers = servers.to_vec();
         servers.extend(tools.first().map(|(s, _)| s.clone()));
-        Self(crate::rhai_ident::plan_mcp(&servers, tools))
+        Self(crate::script_ident::plan_mcp(&servers, tools))
     }
 
     fn line(&self, server: &str, tool: &str, example: &serde_json::Value) -> String {
         match self.0.get(&(server.to_string(), tool.to_string())) {
-            Some(crate::rhai_ident::RhaiName::Path(path)) => format!(
-                "\n  in rhai: {path}({})",
-                crate::rhai_ident::rhai_literal(example)
+            Some(crate::script_ident::ScriptName::Path(path)) => format!(
+                "\n  in a script: {path}({}).await",
+                crate::script_ident::script_literal(example)
             ),
-            Some(other) => format!("\n  in rhai: {}", other.listing("mcp(...)")),
+            Some(other) => format!("\n  in a script: {}", other.listing("mcp(...)")),
             None => String::new(),
         }
     }
@@ -300,7 +300,9 @@ mod tests {
             "{out}"
         );
         assert!(
-            out.contains("- search: search issues\n  in rhai: mcp::gh::search(#{q: \"example\"})"),
+            out.contains(
+                "- search: search issues\n  in a script: mcp::gh::search(#{q: \"example\"}).await"
+            ),
             "{out}"
         );
         assert!(
@@ -310,21 +312,27 @@ mod tests {
             "{out}"
         );
         assert!(out.contains("\n  schema: {"), "schema comes last: {out}");
-        // A reserved-word tool shows its mapped rhai name (ADR-0227).
+        // A reserved-word tool shows its mapped script name (ADR-0227).
         {
-            let call = ToolSpec::with_schema("mcp__my-gh__call", "d", json!({"type": "object"}));
+            let call = ToolSpec::with_schema("mcp__my-gh__match", "d", json!({"type": "object"}));
             let out = render_tools("my-gh", None, &[call], "mcp__my-gh__", &[]);
-            assert!(out.contains("in rhai: mcp::my_gh::call_(#{})"), "{out}");
-            // A collision lists the loser without a rhai name, naming the
+            assert!(
+                out.contains("in a script: mcp::my_gh::match_(#{}).await"),
+                "{out}"
+            );
+            // A collision lists the loser without a script name, naming the
             // winner — the same plan the script namespaces use.
             let specs = ["delete.item", "delete-item"].map(|t| {
                 ToolSpec::with_schema(format!("mcp__s__{t}"), "d", json!({"type": "object"}))
             });
             let out = render_tools("s", None, &specs, "mcp__s__", &["s".to_string()]);
-            assert!(out.contains("in rhai: mcp::s::delete_item(#{})"), "{out}");
+            assert!(
+                out.contains("in a script: mcp::s::delete_item(#{}).await"),
+                "{out}"
+            );
             assert!(
                 out.contains(
-                    "in rhai: no rhai name (collides with `mcp__s__delete-item`) — use mcp(...)"
+                    "in a script: no script name (collides with `mcp__s__delete-item`) — use mcp(...)"
                 ),
                 "{out}"
             );

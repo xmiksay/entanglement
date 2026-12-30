@@ -93,7 +93,7 @@ fn tui_block_and_load_warnings_are_rendered() {
 }
 
 #[test]
-fn rhai_trusted_folders_render_with_their_listing_layer() {
+fn script_trusted_folders_render_with_their_listing_layer() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
     std::fs::create_dir_all(root.join("scripts")).unwrap();
@@ -101,17 +101,17 @@ fn rhai_trusted_folders_render_with_their_listing_layer() {
     std::fs::create_dir_all(root.join(".entanglement")).unwrap();
     std::fs::write(
         root.join(".entanglement/config.yml"),
-        "rhai: {trusted: [scripts]}\n",
+        "script: {trusted: [scripts]}\n",
     )
     .unwrap();
     let user_file = root.join("user-config.yml");
-    std::fs::write(&user_file, "rhai: {trusted: [mine]}\n").unwrap();
+    std::fs::write(&user_file, "script: {trusted: [mine]}\n").unwrap();
     let rendered = render_config(
         &Config::resolve_with(&root, Some(&user_file)).unwrap(),
         &Hooks::default(),
     );
     let block = format!(
-        "rhai.trusted (the layers' lists add up; canonical folder ← listing layer):\n  {} ← user\n  {} ← project\n",
+        "script.trusted (the layers' lists add up; canonical folder ← listing layer):\n  {} ← user\n  {} ← project\n",
         root.join("mine").display(),
         root.join("scripts").display()
     );
@@ -121,7 +121,7 @@ fn rhai_trusted_folders_render_with_their_listing_layer() {
     // A project `prompt` list for a mode drops the user layer's trust there.
     std::fs::write(
         root.join(".entanglement/config.yml"),
-        "rhai: {trusted: [scripts]}\nmodes: {build: {prompt: [\"bash(make *)\"]}}\n",
+        "script: {trusted: [scripts]}\nmodes: {build: {prompt: [\"bash(make *)\"]}}\n",
     )
     .unwrap();
     let rendered = render_config(
@@ -134,7 +134,7 @@ fn rhai_trusted_folders_render_with_their_listing_layer() {
     );
     std::fs::write(
         root.join(".entanglement/config.yml"),
-        "rhai: {trusted: [scripts]}\npermissions: {prompt: [bash]}\n",
+        "script: {trusted: [scripts]}\npermissions: {prompt: [bash]}\n",
     )
     .unwrap();
     let rendered = render_config(

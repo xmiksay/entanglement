@@ -1,5 +1,5 @@
-//! The general request behind both `web_fetch` (a GET) and the rhai `http()`
-//! binding (ADR-0227): any method, caller headers and body, the same SSRF
+//! The general request behind both `web_fetch` (a GET) and the script `http`
+//! module (ADR-0227): any method, caller headers and body, the same SSRF
 //! guard and manual re-validated redirects. Two caller seams run per hop:
 //! `check_hop` grades the next `(method, url)` before it is requested, and
 //! `credentials` supplies the hidden headers for the URL about to be sent —

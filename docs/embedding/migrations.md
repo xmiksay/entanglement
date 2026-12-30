@@ -10,6 +10,7 @@ Split into the pages below to stay under the 400-line doc cap (`make doc-cap`). 
 | [one-surface-and-rhai](migrations/one-surface-and-rhai.md) | one surface, binding path & skills (ADR-0226–0230) |
 | [cards-and-sessions](migrations/cards-and-sessions.md) | cards, lineages & sessions (ADR-0233–0248) |
 | [0.7-to-0.8](migrations/0.7-to-0.8.md) | 0.7 → 0.8: the #914 cleanup's removals, one section per issue |
+| [0.8-to-0.9](migrations/0.8-to-0.9.md) | 0.8 → 0.9: the script engine is Rune, the tool is `script` (#1019) — 0.8 logs with `rhai` calls are not resumable |
 
 ## Migrating to one advertised surface (ADR-0226, #818)
 

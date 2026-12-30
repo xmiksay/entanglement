@@ -1,17 +1,17 @@
 //! Script-facing structured variants of the search tools (`glob_json`/
 //! `grep_json`) — the [`read_raw`](super::read::ReadRawTool) pattern applied
 //! to search (ADR-0206, extending ADR-0098's principle): registered for the
-//! rhai bridge to execute, never advertised to the model, graded and masked
+//! script bridge to execute, never advertised to the model, graded and masked
 //! as aliases of their model-facing counterparts. The model-facing `glob`/
 //! `grep` return prose-shaped text — one path per line, zero-match
 //! explanations, bracketed skip notices — because that is what the *model*
 //! needs. A script needs structure: the old binding handed that prose to
-//! rhai as one string, where indexing silently yields single characters and
+//! script as one string, where indexing silently yields single characters and
 //! `.len()` a char count — every consumer became a hand-rolled parser, and
 //! every parser mistake a wrong-but-not-error result.
 //!
 //! Both tools reuse their counterpart's walk and match logic and differ only
-//! in output encoding: a JSON document the binding layer parses into Rhai
+//! in output encoding: a JSON document the binding layer parses into script
 //! values. Notices (cap hits, skipped files, the zero-match explanation)
 //! ride in a `notices` array instead of being dropped — a script that
 //! ignores them loses diagnostics, not data.
@@ -188,8 +188,8 @@ impl Tool for GlobJsonTool {
         crate::host::glob::join_workdir(args, base)
     }
 
-    fn script_binding(&self) -> Option<entanglement_runtime::host_ns::ScriptBinding> {
-        Some(super::script_bindings::GLOB_JSON)
+    fn script_bindings(&self) -> &'static [entanglement_runtime::host_ns::ScriptBinding] {
+        super::script_bindings::GLOB_JSON
     }
     fn name(&self) -> Cow<'static, str> {
         Cow::Borrowed("glob_json")
@@ -206,7 +206,7 @@ impl Tool for GlobJsonTool {
         &[Capability::Read]
     }
     fn description(&self) -> &str {
-        "Script-facing structured variant of `glob` (rhai binding layer only, \
+        "Script-facing structured variant of `glob` (script binding layer only, \
          never model-advertised — ADR-0206): matching paths as a JSON document \
          `{\"files\": […], \"notices\": […]}` instead of prose text."
     }

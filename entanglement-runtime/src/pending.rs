@@ -1,7 +1,7 @@
 //! Lag-proof pending-decision registry (#156).
 //!
 //! A parked tool round-trip — a permission `Ask`, `ask_user`, `propose_plan`, or
-//! a `rhai` binding approval — awaits the head's `Approve`/`Reject` or, for a
+//! a `script` binding approval — awaits the head's `Approve`/`Reject` or, for a
 //! question, `AnswerQuestion`. Each
 //! orchestrator used to hold its *own* `broadcast` subscription of the engine's
 //! inbound fan-out and filter it to its `(session, request_id)`. Under burst load (many sessions, > the inbound
@@ -54,11 +54,11 @@ pub use wait::{await_decision, await_decision_timed};
 /// alongside the waiter so a listing (`InMsg::ListPending`) can describe a
 /// parked approval without a second, drifting registry. `kind` is one of
 /// `"tool"` (a permission `Ask`), `"plan"` (`propose_plan`), `"mode"`
-/// (`request_mode`), `"rhai"` (a script binding's own `Ask`), or `"ask_user"`
+/// (`request_mode`), `"script"` (a script binding's own `Ask`), or `"ask_user"`
 /// (an `ask_user` call — carried here too for completeness, though a
 /// handle-less `poll`'s subtree section folds those into its open-questions
 /// rows instead of double-reporting them as approvals). `detail` is a short, already
-/// human-readable label — the tool name for `"tool"`/`"rhai"`, the requested
+/// human-readable label — the tool name for `"tool"`/`"script"`, the requested
 /// mode for `"mode"` — never the full call input. `approval` is the full
 /// `InMsg::ListPending` payload (#726) for every kind but `"ask_user"`.
 #[derive(Clone)]
@@ -179,7 +179,7 @@ impl PendingDecisions {
             ApprovalKind::Tool => "tool",
             ApprovalKind::Plan => "plan",
             ApprovalKind::Mode => "mode",
-            ApprovalKind::Rhai => "rhai",
+            ApprovalKind::Script => "script",
         };
         let key = approval.session.clone();
         let mut guard = self.lock();
@@ -369,7 +369,7 @@ mod tests {
         let s = SessionId::new("s");
         let mut floored = approval(&s, "r1", ApprovalKind::Tool, "write", "{}", "why", None);
         floored.scopes = vec![ApprovalScope::Once];
-        let launch = approval(&s, "r2", ApprovalKind::Rhai, "rhai", "1", "why", None);
+        let launch = approval(&s, "r2", ApprovalKind::Script, "script", "1", "why", None);
         let send = approval(
             &s,
             "r3",
@@ -463,7 +463,7 @@ mod tests {
         let pending = PendingDecisions::default();
         let s = SessionId::new("s");
         let attached = pending.insert(&s, "a", "tool", "bash".into(), None, false);
-        let detached = pending.insert(&s, "d", "rhai", "bash".into(), None, true);
+        let detached = pending.insert(&s, "d", "script", "bash".into(), None, true);
         pending.stop_attached(&s);
         assert!(matches!(await_decision(attached).await, Decision::Stop));
         let _ = pending.resolve(&s, "d", Decision::Reject { reason: None });
@@ -472,7 +472,7 @@ mod tests {
             Decision::Reject { .. }
         ));
         // A `Stop` takes the detached card too.
-        let detached = pending.insert(&s, "d2", "rhai", "bash".into(), None, true);
+        let detached = pending.insert(&s, "d2", "script", "bash".into(), None, true);
         pending.stop_session(&s);
         assert!(matches!(await_decision(detached).await, Decision::Stop));
     }

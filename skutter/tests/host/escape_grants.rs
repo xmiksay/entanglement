@@ -1,7 +1,7 @@
 //! The escape-root ask is answered by its own grant (#968 review): an
 //! in-root grant on `bash`'s command does not run that command outside the
 //! root, and the approval of an out-of-root run is not a grant on the bare
-//! command. A script's out-of-root `read_raw` raises no escape ask at all.
+//! command. A script's out-of-root `fs::read_to_string` (the `read_raw` tool) raises no escape ask at all.
 
 use std::sync::Arc;
 
@@ -106,15 +106,15 @@ fn card_reasons(events: &[OutEvent]) -> Vec<Option<CardReason>> {
         .collect()
 }
 
-/// A script's out-of-root `read_raw` is refused as in 0.7 — directly or
+/// A script's out-of-root `fs::read_to_string` (the `read_raw` tool) is refused as in 0.7 — directly or
 /// through the binding: no escape-root card it could not honour.
 #[tokio::test]
 async fn an_out_of_root_read_raw_fails_without_an_escape_card() {
-    let script = r#"read_raw("../outside/o.txt")"#;
+    let script = r#"fs::read_to_string("../outside/o.txt").await?"#;
     let h = harness(
         vec![
             call("raw", "read_raw", json!({"path": "../outside/o.txt"})),
-            call("script", "rhai", json!({ "script": script })),
+            call("script", "script", json!({ "script": script })),
         ],
         allow_all_table(),
     );
@@ -138,9 +138,9 @@ async fn an_out_of_root_read_raw_fails_without_an_escape_card() {
 /// later plain `read` of that path still asks.
 #[tokio::test]
 async fn approving_an_out_of_root_read_raw_grants_no_read_escape() {
-    let script = r#"read_raw("../outside/o.txt")"#;
+    let script = r#"fs::read_to_string("../outside/o.txt").await?"#;
     let h = harness(
-        vec![call("script", "rhai", json!({ "script": script }))],
+        vec![call("script", "script", json!({ "script": script }))],
         ask_all(),
     );
     let events = h.turn_answering(Some(ApprovalScope::Session)).await;

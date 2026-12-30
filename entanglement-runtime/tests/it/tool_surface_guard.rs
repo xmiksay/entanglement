@@ -16,7 +16,7 @@ use entanglement_core::{
     stream_from_response, Llm, LlmFactory, LlmRequest, LlmResponse, LlmStream, OutEvent, SessionId,
     ToolCall,
 };
-use entanglement_runtime::tool_names::{LIST_SKILLS_TOOL, LOAD_SKILL_TOOL, RHAI_TOOL};
+use entanglement_runtime::tool_names::{LIST_SKILLS_TOOL, LOAD_SKILL_TOOL, SCRIPT_TOOL};
 
 use fixture::{deep_tool_names, mode_table, spawn, Scenario};
 
@@ -60,8 +60,8 @@ fn call(id: &str, name: &str, input: serde_json::Value) -> LlmResponse {
     }
 }
 
-fn rhai(id: &str, script: &str) -> LlmResponse {
-    call(id, RHAI_TOOL, serde_json::json!({ "script": script }))
+fn script_call(id: &str, script: &str) -> LlmResponse {
+    call(id, SCRIPT_TOOL, serde_json::json!({ "script": script }))
 }
 
 /// Discover the inventory skill, load it, then run `script`.
@@ -73,7 +73,7 @@ fn through_the_skill(script: &str) -> Vec<LlmResponse> {
             LOAD_SKILL_TOOL,
             serde_json::json!({ "skill_name": "inventory" }),
         ),
-        rhai("c3", script),
+        script_call("c3", script),
     ]
 }
 
@@ -149,7 +149,7 @@ async fn three_hundred_registered_tools_leave_the_first_request_unchanged() {
         );
     }
     // The way in is advertised: the skill roster, the skill loader, the script.
-    for door in [LIST_SKILLS_TOOL, LOAD_SKILL_TOOL, RHAI_TOOL] {
+    for door in [LIST_SKILLS_TOOL, LOAD_SKILL_TOOL, SCRIPT_TOOL] {
         assert!(
             loaded.first_names.iter().any(|n| n == door),
             "{door} missing"
@@ -163,7 +163,7 @@ async fn reach_stock_level(s: &Scenario) -> Vec<OutEvent> {
 
 #[tokio::test]
 async fn a_turn_reaches_a_deep_tool_through_its_skill_graded_under_its_name() {
-    let script = r#"inventory::get_stock_level(#{sku: "A-17", warehouse: "brno"})"#;
+    let script = r#"inventory::get_stock_level(#{sku: "A-17", warehouse: "brno"}).await?"#;
     let s = spawn(
         scripted(through_the_skill(script)),
         mode_table(&[], &["inventory_get_stock_level"]),
@@ -185,15 +185,15 @@ async fn a_turn_reaches_a_deep_tool_through_its_skill_graded_under_its_name() {
             _ => None,
         })
         .collect();
-    assert_eq!(cards, ["inventory_get_stock_level (rhai)"], "{events:#?}");
-    let out = output_of(&events, RHAI_TOOL);
+    assert_eq!(cards, ["inventory_get_stock_level (script)"], "{events:#?}");
+    let out = output_of(&events, SCRIPT_TOOL);
     assert!(out.contains("on_hand") && out.contains("brno"), "{out}");
     assert_eq!(*s.calls.lock().unwrap(), ["inventory_get_stock_level"]);
 }
 
 #[tokio::test]
 async fn a_denied_deep_tool_never_runs() {
-    let script = r#"inventory::get_stock_level(#{sku: "A-17"})"#;
+    let script = r#"inventory::get_stock_level(#{sku: "A-17"}).await?"#;
     let s = spawn(
         scripted(through_the_skill(script)),
         mode_table(&["inventory_get_stock_level"], &[]),
@@ -203,8 +203,8 @@ async fn a_denied_deep_tool_never_runs() {
     let events = reach_stock_level(&s).await;
     let (_, out, is_error) = outputs(&events)
         .into_iter()
-        .find(|(t, ..)| t == RHAI_TOOL)
-        .unwrap_or_else(|| panic!("no {RHAI_TOOL} output: {events:#?}"));
+        .find(|(t, ..)| t == SCRIPT_TOOL)
+        .unwrap_or_else(|| panic!("no {SCRIPT_TOOL} output: {events:#?}"));
     // The script failed because of the denial, named as the deep tool —
     // not for some unrelated reason.
     assert!(is_error, "{out}");
@@ -216,13 +216,13 @@ async fn a_denied_deep_tool_never_runs() {
     assert!(s.calls.lock().unwrap().is_empty());
 }
 
-/// Three deep tools over two namespaces in one `rhai` call; the mode denies
-/// the third by name, so it throws inside the script and the rest ran.
+/// Three deep tools over two namespaces in one `script` call; the mode
+/// denies the third by name, so it is an `Err` inside the script and the
+/// rest ran.
 const MULTI: &str = r#"
-let a = inventory::get_stock_level(#{sku: "A-17"}).parse_json();
-let b = crm::get_contact(#{id: "c1"}).parse_json();
-let c = "ran";
-try { crm::delete_contact(#{id: "c1"}); } catch (e) { c = "refused"; }
+let a = json::from_string(inventory::get_stock_level(#{sku: "A-17"}).await?)?;
+let b = json::from_string(crm::get_contact(#{id: "c1"}).await?)?;
+let c = match crm::delete_contact(#{id: "c1"}).await { Ok(_) => "ran", Err(_) => "refused" };
 `${a.tool}|${b.tool}|${c}`
 "#;
 
@@ -239,7 +239,7 @@ fn multi_call_scenario() -> Scenario {
 async fn one_script_calls_several_deep_tools_each_graded() {
     let s = multi_call_scenario();
     let events = reach_stock_level(&s).await;
-    let out = output_of(&events, RHAI_TOOL);
+    let out = output_of(&events, SCRIPT_TOOL);
     assert!(
         out.contains("inventory_get_stock_level|crm_get_contact|refused"),
         "{out}"
@@ -261,11 +261,11 @@ async fn one_script_calls_several_deep_tools_each_graded() {
         [false, false, true],
         "{nested:?}"
     );
-    let rhai_calls = outputs(&events)
+    let script_calls = outputs(&events)
         .iter()
-        .filter(|(t, ..)| t == RHAI_TOOL)
+        .filter(|(t, ..)| t == SCRIPT_TOOL)
         .count();
-    assert_eq!(rhai_calls, 1, "one tool call carried all three");
+    assert_eq!(script_calls, 1, "one tool call carried all three");
 }
 
 #[tokio::test]
