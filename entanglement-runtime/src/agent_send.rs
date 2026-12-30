@@ -23,6 +23,8 @@
 //! calls `Holly::send` unless it returns `Ok` — or `Resume`, when the engine
 //! resumes a hibernated id lazily from the embedder's log (#1026).
 
+use std::time::Duration;
+
 use entanglement_core::{AgentState, ContentPart, Holly, InMsg, OutEvent, SessionId, ToolSpec};
 use tokio::sync::broadcast::{error::RecvError, Receiver};
 
@@ -48,7 +50,8 @@ pub fn agent_send_spec() -> ToolSpec {
          one. Blocks until the child's next answer by default, exactly like \
          agent; pass background: true to return immediately and collect the \
          answer later with poll. Refused for an agent_id you didn't launch, \
-         or one whose session has closed — those can't be reached this way.",
+         or one whose session has closed; one that has hibernated is resumed \
+         if the host supports it, else refused.",
         serde_json::json!({
             "type": "object",
             "properties": {
@@ -152,10 +155,10 @@ pub async fn run_agent_send(
     // directory first (ADR-0234).
     // Held to the prompt's send: a finished child's retire is then wholly
     // before or after this send (#1026).
-    let order = finish.order().await;
+    let order = finish.order(&child).await;
     registry.heal_from(&holly);
     let resume = finish.resumes_hibernated();
-    let (status_tx, started, target, resuming) =
+    let (status_tx, started, target, prior) =
         match begin(&registry, &parent, &child, &parsed.agent_id, resume) {
             Ok(v) => v,
             Err(refusal) => {
@@ -185,13 +188,11 @@ pub async fn run_agent_send(
         return;
     }
 
-    if resuming {
-        if let Err(why) = await_resumed(&mut events, &target).await {
+    if let Some(prior) = prior {
+        if let Err(why) = await_resumed(&holly, &mut events, &target).await {
+            // Not an answer of the child's: its last one stays pollable.
+            let _ = status_tx.send(prior);
             let refusal = format!("agent_send: could not resume sub-agent `{child}`: {why}");
-            let _ = status_tx.send(crate::agent_registry::AgentStatus::Complete {
-                answer: refusal.clone(),
-                elapsed: started.elapsed(),
-            });
             reply(&holly, parent, request_id, refusal, true).await;
             return;
         }
@@ -251,13 +252,13 @@ fn begin(
         tokio::sync::watch::Sender<crate::agent_registry::AgentStatus>,
         std::time::Instant,
         SessionId,
-        bool,
+        Option<crate::agent_registry::AgentStatus>,
     ),
     String,
 > {
     match registry.begin_send(parent, child, resume) {
-        SendOutcome::Ok(tx, started, target) => Ok((tx, started, target, false)),
-        SendOutcome::Resume(tx, started, target) => Ok((tx, started, target, true)),
+        SendOutcome::Ok(tx, started, target) => Ok((tx, started, target, None)),
+        SendOutcome::Resume(tx, started, target, prior) => Ok((tx, started, target, Some(prior))),
         SendOutcome::Unknown => Err(unknown_message(agent_id)),
         SendOutcome::Closed => Err(closed_message(agent_id)),
         SendOutcome::Hibernated => Err(hibernated_message(agent_id)),
@@ -284,20 +285,43 @@ fn closed_message(agent_id: &str) -> String {
     )
 }
 
+/// How long [`await_resumed`] waits for the embedder's loader: a bound on
+/// a loader that never answers, not a budget a working one comes near.
+const RESUME_WAIT: Duration = Duration::from_secs(30);
+
 /// Wait for the prompt to resume `target` (#1026): its `SessionStarted`,
-/// or the `Error` a refused or failed load answers the prompt with.
-async fn await_resumed(events: &mut Receiver<OutEvent>, target: &SessionId) -> Result<(), String> {
-    loop {
-        match events.recv().await {
-            Ok(OutEvent::SessionStarted { session, .. }) if &session == target => return Ok(()),
-            Ok(OutEvent::Error {
-                session, message, ..
-            }) if &session == target => return Err(message),
-            Ok(_) => {}
-            // Lagged past the start: the answer wait copes with what follows.
-            Err(RecvError::Lagged(_)) => return Ok(()),
-            Err(RecvError::Closed) => return Err("engine closed".to_string()),
+/// or the `Error` a refused or failed load answers the prompt with (core's
+/// `refuse_queued` gives a refused `Prompt` only that `Error`, no `Done`).
+async fn await_resumed(
+    holly: &Holly,
+    events: &mut Receiver<OutEvent>,
+    target: &SessionId,
+) -> Result<(), String> {
+    // Registered once its replay succeeded, so a failed load never is.
+    let resumed = || holly.session_info(target).is_some() && holly.is_live(target);
+    let wait = async {
+        loop {
+            match events.recv().await {
+                Ok(OutEvent::SessionStarted { session, .. }) if &session == target => return Ok(()),
+                Ok(OutEvent::Error {
+                    session, message, ..
+                }) if &session == target => return Err(message),
+                Ok(_) => {}
+                // The start or the refusal may be among the missed events:
+                // the directory says which, or the wait goes on.
+                Err(RecvError::Lagged(_)) if resumed() => return Ok(()),
+                Err(RecvError::Lagged(_)) => {}
+                Err(RecvError::Closed) => return Err("engine closed".to_string()),
+            }
         }
+    };
+    match tokio::time::timeout(RESUME_WAIT, wait).await {
+        Ok(outcome) => outcome,
+        Err(_) if resumed() => Ok(()),
+        Err(_) => Err(format!(
+            "it did not resume within {}s",
+            RESUME_WAIT.as_secs()
+        )),
     }
 }
 

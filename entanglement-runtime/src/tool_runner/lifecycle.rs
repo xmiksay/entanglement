@@ -69,6 +69,8 @@ pub(super) async fn run(
                     Ok(InMsg::Resume { session, records, copy }) => {
                         ctx.interrupted.learn(&records, copy.then_some(&session));
                         ctx.policies.learn_resume(&session, &records, copy);
+                        // Whether each revived sub-agent is idle (#1026).
+                        ctx.registry.learn_resume(&records);
                     }
                     Ok(_) => {}
                     Err(RecvError::Lagged(n)) => {

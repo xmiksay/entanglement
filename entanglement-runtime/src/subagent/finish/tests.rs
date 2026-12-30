@@ -69,3 +69,27 @@ fn keep_is_the_default_and_resuming_is_opt_in() {
     assert!(!f.resumes_hibernated());
     assert!(f.resuming(true).resumes_hibernated());
 }
+
+/// #1026: a held child's gate blocks only that child; the last holder out
+/// prunes it.
+#[tokio::test]
+async fn gates_are_per_child_and_pruned() {
+    let f = Finisher::keep();
+    let (a, b) = (SessionId::new("a"), SessionId::new("b"));
+    let held = f.order(&a).await;
+    let other = tokio::time::timeout(Elapsed::from_secs(1), f.order(&b))
+        .await
+        .expect("another child's gate is free");
+    assert!(
+        tokio::time::timeout(Elapsed::from_millis(50), f.order(&a))
+            .await
+            .is_err(),
+        "the same child's gate waits"
+    );
+    drop(other);
+    assert_eq!(f.gates.len(), 1, "b's gate pruned");
+    drop(held);
+    assert_eq!(f.gates.len(), 0, "a's gate pruned");
+    drop(f.order(&a).await);
+    assert_eq!(f.gates.len(), 0);
+}

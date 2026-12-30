@@ -2,23 +2,27 @@
 //! (#1026): kept live (the default), hibernated or closed.
 //!
 //! "Finished" is narrow on purpose. The wait must have ended on a turn's
-//! `Done` that carried an answer — a parked child (a card or question
-//! pending) has emitted none, and a wait that ended on a hibernate, an end
+//! `Done` that carried an answer and no turn error — a parked child (a card
+//! or question pending) has emitted none, a failed or empty turn is kept for
+//! its parent to steer (#562), and a wait that ended on a hibernate, an end
 //! or a lagged watcher settles nothing. And the child's sub-tree must be
 //! quiet: a hibernate or close cascades over its sub-agents and drops a
 //! turn mid-stream, so a child with a running sub-agent, background script
 //! or background job anywhere under it is kept — its root's `idle_ttl`
 //! still evicts it later (#1097).
 
-use std::sync::Arc;
 use std::time::Duration;
 
 use entanglement_core::{Holly, InMsg, OutEvent, SessionId};
-use tokio::sync::{Mutex, MutexGuard};
+use tokio::sync::broadcast::error::RecvError;
 
 use crate::agent_registry::{AgentRegistry, AgentStatus, ChildLifecycle};
 use crate::jobs::{JobRegistry, JobStatus};
 use crate::script_ops::ScriptRegistry;
+
+mod order;
+use order::Gates;
+pub(crate) use order::Order;
 
 /// What the runtime does with a sub-agent once its parent collected the
 /// answer of its turn — the blocking `agent`/`agent_send` reply, or the
@@ -55,11 +59,11 @@ pub struct Finisher {
     resumes: bool,
     jobs: JobRegistry,
     scripts: ScriptRegistry,
-    /// Orders a retire against a follow-up: [`Self::settle`] holds it until
-    /// the child's teardown landed, `agent_send` while it reads the child's
-    /// state and queues its prompt — so a prompt never overtakes a
-    /// hibernate or close into the engine's inbox.
-    gate: Arc<Mutex<()>>,
+    /// Orders a retire against a follow-up, per child: [`Self::settle`]
+    /// holds a child's gate until its teardown landed, `agent_send` while it
+    /// reads the child's state and queues its prompt — so a prompt never
+    /// overtakes a hibernate or close into the engine's inbox.
+    gates: Gates,
 }
 
 impl Finisher {
@@ -72,7 +76,7 @@ impl Finisher {
             resumes: false,
             jobs,
             scripts,
-            gate: Arc::default(),
+            gates: Gates::default(),
         }
     }
 
@@ -97,10 +101,10 @@ impl Finisher {
         self.resumes
     }
 
-    /// Held by `agent_send` from reading a child's state to queueing its
-    /// prompt; see [`Self::settle`].
-    pub(crate) async fn order(&self) -> MutexGuard<'_, ()> {
-        self.gate.lock().await
+    /// `handle`'s gate, held by `agent_send` from reading the child's state
+    /// to queueing its prompt; see [`Self::settle`].
+    pub(crate) async fn order(&self, handle: &SessionId) -> Order {
+        self.gates.lock(handle).await
     }
 
     /// Apply the policy to `settled`, the live session whose turn's answer
@@ -129,7 +133,8 @@ impl Finisher {
                 },
             ),
         };
-        let _order = self.order().await;
+        // Keyed by the handle the parent sends to: the lineage's head.
+        let _order = self.order(&holly.lineage_head(session)).await;
         // The entry may still name the compacted-away id the successor
         // replaced (ADR-0234).
         registry.heal_from(holly);
@@ -141,14 +146,19 @@ impl Finisher {
         // holds is torn down after it — by this message or a cascade.
         let mut events = holly.subscribe();
         // One lock with `begin_send`: a follow-up that already began wins.
+        // The mark holds while the engine still holds the child (`heal`
+        // leaves a retired entry alone), so whatever the wait below sees, a
+        // follow-up takes the resume or refusal path: its prompt queues
+        // behind this teardown.
         if holly.session_info(session).is_none() || !registry.retire(session, lifecycle) {
             return;
         }
         if holly.send(msg).await.is_err() {
+            registry.unretire(session);
             return;
         }
-        // Held until the teardown lands: until then the engine's directory
-        // still holds the child, and a follow-up would heal it back to live.
+        // Held until the teardown lands, so a resume the follow-up triggers
+        // reads a log that has it.
         let teardown = async {
             loop {
                 match events.recv().await {
@@ -159,7 +169,10 @@ impl Finisher {
                         return
                     }
                     Ok(_) => {}
-                    Err(_) => return,
+                    // Missed events: the task may have retired among them.
+                    Err(RecvError::Lagged(_)) if !holly.is_live(session) => return,
+                    Err(RecvError::Lagged(_)) => {}
+                    Err(RecvError::Closed) => return,
                 }
             }
         };

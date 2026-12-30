@@ -147,6 +147,7 @@ struct Harness {
     events: Receiver<OutEvent>,
     requests: Requests,
     gate: Arc<Semaphore>,
+    rows: Rows,
 }
 
 fn harness(policy: FinishedSubagent) -> Harness {
@@ -168,7 +169,7 @@ fn harness(policy: FinishedSubagent) -> Harness {
         Arc::new(RootSink(rows.clone())),
     )
     .agents(crate::agents())
-    .unknown_session(UnknownSession::Resume(Arc::new(LiveLoader(rows))))
+    .unknown_session(UnknownSession::Resume(Arc::new(LiveLoader(rows.clone()))))
     .finished_subagents(policy)
     .build()
     .expect("engine builds");
@@ -178,6 +179,7 @@ fn harness(policy: FinishedSubagent) -> Harness {
         events,
         requests,
         gate,
+        rows,
     }
 }
 
@@ -342,5 +344,27 @@ async fn a_child_with_a_running_sub_agent_is_kept() {
     h.gate.add_permits(1);
     assert_eq!(h.retired(&grand).await, "hibernated");
     assert!(h.engine.holly().is_live(&child));
+    h.engine.shutdown().await;
+}
+
+/// A resume the loader cannot serve is the `agent_send` call's tool error,
+/// and the child's last answer stays pollable — not replaced by the refusal.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_failed_resume_keeps_the_last_answer_pollable() {
+    let mut h = harness(FinishedSubagent::Hibernate);
+    let root = SessionId::new("root-lost");
+    h.start(&root, "spawn-bg").await;
+    let child = h.child_of(&root).await;
+    assert_eq!(h.retired(&child).await, "hibernated");
+    // The log is gone: the loader finds nothing for the child.
+    h.rows.lock().unwrap().clear();
+
+    h.prompt(&root, &format!("send {child}")).await;
+    let (out, is_error) = h.output(&root, "agent_send").await;
+    assert!(is_error && out.contains("could not resume"), "{out}");
+
+    h.prompt(&root, &format!("poll {child}")).await;
+    let (out, _) = h.output(&root, "poll").await;
+    assert!(out.contains("ack k1"), "{out}");
     h.engine.shutdown().await;
 }

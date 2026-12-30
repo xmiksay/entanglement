@@ -14,8 +14,11 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use entanglement_core::{Holly, SessionId};
+use entanglement_core::SessionId;
 use tokio::sync::watch;
+
+mod lifecycle;
+mod resumed;
 
 /// Live status of a launched sub-agent, surfaced through [`AgentRegistry`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,6 +67,9 @@ struct Entry {
     agent: String,
     status: watch::Receiver<AgentStatus>,
     lifecycle: ChildLifecycle,
+    /// `lifecycle` was set by the finished-sub-agent policy (#1026) and
+    /// holds until a real start: see [`AgentRegistry::heal`].
+    retired: bool,
 }
 
 /// Result of [`AgentRegistry::begin_send`] — the outcome `agent_send` refuses
@@ -89,8 +95,9 @@ pub enum SendOutcome {
     Hibernated,
     /// The child's session is hibernated and the engine resumes it lazily
     /// on its next prompt (#1026): accepted like [`Self::Ok`], whose fields
-    /// it carries; the prompt it gets resumes it first.
-    Resume(watch::Sender<AgentStatus>, Instant, SessionId),
+    /// it carries, plus the status it replaced — what a failed resume
+    /// restores, so the last answer stays pollable.
+    Resume(watch::Sender<AgentStatus>, Instant, SessionId, AgentStatus),
 }
 
 /// One outstanding child launched by a session, as reported to a #607
@@ -127,6 +134,9 @@ pub struct Placement {
 #[derive(Clone, Default)]
 pub struct AgentRegistry {
     inner: Arc<Mutex<HashMap<SessionId, Entry>>>,
+    /// Each sub-agent a resume's log revives, by the status of its last
+    /// turn: what [`Self::track_resumed`] registers it with.
+    resumed: Arc<Mutex<HashMap<SessionId, AgentStatus>>>,
 }
 
 impl AgentRegistry {
@@ -151,6 +161,7 @@ impl AgentRegistry {
                 agent,
                 status: rx,
                 lifecycle: ChildLifecycle::Live,
+                retired: false,
             },
         );
         (tx, started)
@@ -159,7 +170,10 @@ impl AgentRegistry {
     /// Track a sub-agent this registry never launched — one a resume rebuilt
     /// in a fresh process, announced by its `SessionStarted { parent }`
     /// (ADR-0234). `handle` is the id the parent knew it by: the head of the
-    /// session's compaction lineage.
+    /// session's compaction lineage. It starts `Running` only when the
+    /// resume's log shows its turn in flight, else with its last answer
+    /// ([`Self::learn_resume`]) — an idle child must not keep its
+    /// ancestors busy.
     /// Returns the sender a watcher flips on the child's next answer, or
     /// `None` when the session or handle is already tracked (a live launch,
     /// or a same-process hibernate/resume).
@@ -174,7 +188,7 @@ impl AgentRegistry {
         if map.contains_key(&handle) || map.values().any(|e| e.session == session) {
             return None;
         }
-        let (tx, rx) = watch::channel(AgentStatus::Running);
+        let (tx, rx) = watch::channel(self.resumed_status(&session));
         map.insert(
             handle,
             Entry {
@@ -184,6 +198,7 @@ impl AgentRegistry {
                 agent,
                 status: rx,
                 lifecycle: ChildLifecycle::Live,
+                retired: false,
             },
         );
         Some(tx)
@@ -193,102 +208,6 @@ impl AgentRegistry {
     /// stray handle can't linger as perpetually `Running`.
     pub fn forget(&self, child: &SessionId) {
         self.lock().remove(child);
-    }
-
-    /// Record `child`'s session as hibernated (#609, ADR-0162 §4) — folded
-    /// from an engine-wide `OutEvent::SessionHibernated` by the tool executor
-    /// regardless of which session emitted it. A no-op for an id this
-    /// registry never tracked (not every hibernating session is a launched
-    /// sub-agent).
-    pub fn mark_hibernated(&self, child: &SessionId) {
-        self.set_lifecycle(child, ChildLifecycle::Hibernated);
-    }
-
-    /// Record `child`'s session as closed/tombstoned (#609, ADR-0162 §4) —
-    /// folded from an engine-wide `OutEvent::SessionEnded`, which only ever
-    /// fires on a `CloseSession` cascade (ADR-0028). Terminal for that
-    /// session: only a compaction successor taking over the handle
-    /// ([`Self::follow_successor`], [`Self::heal`]) makes the entry live again.
-    pub fn mark_closed(&self, child: &SessionId) {
-        self.set_lifecycle(child, ChildLifecycle::Closed);
-    }
-
-    /// Record `child`'s session as live again (#609, ADR-0162 §4) — folded
-    /// from an engine-wide `OutEvent::SessionStarted`, which a head-driven
-    /// resume (ADR-0112) re-emits for a previously-hibernated id. A no-op for
-    /// a fresh registration (already `Live`) or an untracked id.
-    pub fn mark_live(&self, child: &SessionId) {
-        self.set_lifecycle(child, ChildLifecycle::Live);
-    }
-
-    /// Lifecycle events name the live session, not the handle, so they match
-    /// on `session`: once a child compacted, its retired id's `SessionEnded`
-    /// no longer touches the entry (ADR-0234).
-    fn set_lifecycle(&self, session: &SessionId, lifecycle: ChildLifecycle) {
-        for e in self.lock().values_mut().filter(|e| &e.session == session) {
-            e.lifecycle = lifecycle;
-        }
-    }
-
-    /// Eager fold of a compaction successor's `SessionStarted` (ADR-0234):
-    /// every handle answered by `source` is now answered by `successor`,
-    /// live again even if `source`'s `SessionEnded` was folded first (the two
-    /// come from different tasks, so their broadcast order is not fixed).
-    pub fn follow_successor(&self, source: &SessionId, successor: &SessionId) {
-        for e in self.lock().values_mut().filter(|e| &e.session == source) {
-            e.session = successor.clone();
-            e.lifecycle = ChildLifecycle::Live;
-        }
-    }
-
-    /// Eager fold of an `OutEvent::ParentChanged` (ADR-0234): the child
-    /// whose live session is `session` now belongs to `parent`.
-    pub fn reparent(&self, session: &SessionId, parent: &SessionId) {
-        for e in self.lock().values_mut().filter(|e| &e.session == session) {
-            e.parent = parent.clone();
-        }
-    }
-
-    /// The agent profile the sub-agent whose live session is `session` was
-    /// launched (or resumed) under. Recorded at spawn, not from the lossy
-    /// broadcast, so agent narrowing (#936) can still bind an ancestor whose
-    /// `SessionStarted` this process never folded.
-    pub fn agent_of(&self, session: &SessionId) -> Option<String> {
-        self.lock()
-            .values()
-            .find(|e| &e.session == session)
-            .map(|e| e.agent.clone())
-    }
-
-    /// Re-derive every entry's live session, parent and liveness from
-    /// `locate` — the lossless counterpart to the eager folds above, which
-    /// read a lossy broadcast (the ADR-0231 pattern, extended by ADR-0234).
-    /// An entry `locate` cannot place (closed, hibernated) is left as is,
-    /// so an already-closed child stays closed and keeps its owner.
-    pub fn heal(&self, locate: impl Fn(&SessionId) -> Option<Placement>) {
-        for e in self.lock().values_mut() {
-            let Some(place) = locate(&e.session) else {
-                continue;
-            };
-            e.session = place.session;
-            if let Some(parent) = place.parent {
-                e.parent = parent;
-            }
-            e.lifecycle = ChildLifecycle::Live;
-        }
-    }
-
-    /// [`Self::heal`] from the engine's own directory: follow the successor
-    /// chain, then read the live session's parent.
-    pub fn heal_from(&self, holly: &Holly) {
-        self.heal(|s| {
-            let current = holly.successor_of(s).unwrap_or_else(|| s.clone());
-            let info = holly.session_info(&current)?;
-            Some(Placement {
-                session: current,
-                parent: info.parent,
-            })
-        });
     }
 
     /// Begin an `agent_send` call against `child`, as seen by `poller`
@@ -318,31 +237,17 @@ impl AgentRegistry {
                 let (tx, rx) = watch::channel(AgentStatus::Running);
                 let started = Instant::now();
                 entry.started = started;
-                entry.status = rx;
+                let prior = std::mem::replace(&mut entry.status, rx).borrow().clone();
                 let target = entry.session.clone();
+                // Its teardown is queued ahead of this prompt, which resumes
+                // it: from here the directory tells its liveness again.
+                entry.retired = false;
                 match lifecycle {
                     ChildLifecycle::Live => SendOutcome::Ok(tx, started, target),
-                    _ => SendOutcome::Resume(tx, started, target),
+                    _ => SendOutcome::Resume(tx, started, target, prior),
                 }
             }
         }
-    }
-
-    /// Mark the sub-agent whose live session is `session` hibernated or
-    /// closed by the finished-sub-agent policy (#1026), unless a follow-up
-    /// already began on it (its status is `Running` again). `false` then, or
-    /// for an untracked session. One lock with [`Self::begin_send`], so a
-    /// send and a retire never cross.
-    pub fn retire(&self, session: &SessionId, lifecycle: ChildLifecycle) -> bool {
-        let mut map = self.lock();
-        let Some(entry) = map.values_mut().find(|e| &e.session == session) else {
-            return false;
-        };
-        if *entry.status.borrow() == AgentStatus::Running {
-            return false;
-        }
-        entry.lifecycle = lifecycle;
-        true
     }
 
     /// A poller's view of `child`, as seen by `poller`: its launch instant and
@@ -749,7 +654,7 @@ mod tests {
         ));
         assert!(matches!(
             reg.begin_send(&parent, &child, true),
-            SendOutcome::Resume(_, _, ref t) if t == &child
+            SendOutcome::Resume(_, _, ref t, _) if t == &child
         ));
         reg.mark_closed(&child);
         assert!(matches!(
@@ -782,5 +687,83 @@ mod tests {
         };
         assert!(!reg.retire(&child, ChildLifecycle::Closed));
         assert!(!reg.retire(&SessionId::new("stranger"), ChildLifecycle::Closed));
+    }
+
+    /// #1026: a retired child keeps its mark while the engine still holds
+    /// it, so a follow-up takes the resume path; a real start, or an undone
+    /// retire, makes it live again. A failed resume can restore the answer
+    /// the send replaced.
+    #[tokio::test]
+    async fn a_retired_child_is_not_healed_back_to_live() {
+        let reg = AgentRegistry::default();
+        let (parent, child) = (SessionId::new("p32"), SessionId::new("c32"));
+        let (tx, _) = reg.register(child.clone(), parent.clone(), "build".to_string());
+        let answered = AgentStatus::Complete {
+            answer: "a".into(),
+            elapsed: Duration::ZERO,
+        };
+        tx.send(answered.clone()).unwrap();
+        let here = |s: &SessionId| {
+            Some(Placement {
+                session: s.clone(),
+                parent: None,
+            })
+        };
+        assert!(reg.retire(&child, ChildLifecycle::Hibernated));
+        reg.heal(here);
+        let SendOutcome::Resume(_, _, _, prior) = reg.begin_send(&parent, &child, true) else {
+            panic!("expected Resume");
+        };
+        assert_eq!(prior, answered, "the answer a failed resume restores");
+        // The accepted send ended the hold: the directory rules again.
+        reg.heal(here);
+        assert!(matches!(
+            reg.begin_send(&parent, &child, true),
+            SendOutcome::Ok(..)
+        ));
+
+        let (parent, child) = (SessionId::new("p33"), SessionId::new("c33"));
+        let (tx, _) = reg.register(child.clone(), parent.clone(), "build".to_string());
+        tx.send(answered.clone()).unwrap();
+        assert!(reg.retire(&child, ChildLifecycle::Closed));
+        reg.unretire(&child);
+        let SendOutcome::Ok(tx, ..) = reg.begin_send(&parent, &child, false) else {
+            panic!("expected Ok");
+        };
+        tx.send(answered).unwrap();
+        assert!(reg.retire(&child, ChildLifecycle::Hibernated));
+        reg.mark_live(&child);
+        reg.heal(|_| None);
+        assert!(matches!(
+            reg.begin_send(&parent, &child, false),
+            SendOutcome::Ok(..)
+        ));
+    }
+
+    /// #1026: a sub-agent a cold resume revived idle is registered with its
+    /// last answer, so it keeps no ancestor busy; one in flight still runs.
+    #[tokio::test]
+    async fn an_idle_resumed_child_is_tracked_complete() {
+        let reg = AgentRegistry::default();
+        let (parent, idle, busy) = (
+            SessionId::new("p34"),
+            SessionId::new("c34"),
+            SessionId::new("c35"),
+        );
+        reg.resumed.lock().unwrap().insert(
+            idle.clone(),
+            AgentStatus::Complete {
+                answer: "last".into(),
+                elapsed: Duration::ZERO,
+            },
+        );
+        reg.track_resumed(idle.clone(), idle.clone(), parent.clone(), "general".into())
+            .expect("tracked");
+        reg.track_resumed(busy.clone(), busy.clone(), parent.clone(), "general".into())
+            .expect("tracked");
+        let (_, rx) = reg.view(&parent, &idle).unwrap();
+        assert!(matches!(&*rx.borrow(), AgentStatus::Complete { answer, .. } if answer == "last"));
+        let (_, rx) = reg.view(&parent, &busy).unwrap();
+        assert_eq!(*rx.borrow(), AgentStatus::Running, "unlearned: it waits");
     }
 }

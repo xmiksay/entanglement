@@ -100,8 +100,11 @@ the supervisor's own refusal (`holly/supervisor/spawn.rs`'s lazy-`Prompt` path k
 id is a spawned child via `parent_links`, which survives hibernation
 specifically so it can refuse a known child instead of blank-respawning it
 under `build`, ADR-0168/#639) — unless the engine resumes a hibernated id
-lazily (`UnknownSession::Resume`, below). Only a `Live` child is ever
-actually sent the prompt; the default (blocking) path then reuses `collect_child_answer`
+lazily (`UnknownSession::Resume`, below). Only a `Live` child — or, under
+`UnknownSession::Resume`, a hibernated one, which the prompt resumes — is
+ever sent the prompt; the tool's advertised description states both cases
+in one fixed text (refused if closed; resumed if the host supports it, else
+refused), identical on every engine. The default (blocking) path then reuses `collect_child_answer`
 exactly like the blocking `agent` route — waiting for the child's *next*
 `Done`, not its first — and `background: true` returns immediately, joined
 later with `poll` on the same handle. `agent_send` is the reply half of an
@@ -124,9 +127,11 @@ reacts to the two lifecycle events it already handles. The policy is applied
 by `subagent::Finisher::settle` after the answer is recorded and *before*
 it is replied, so the registry's `Hibernated`/`Closed` mark is set before the
 parent can follow up. "Finished" is narrow: the wait must end on a turn's
-`Done` carrying an answer (`collect_child_turn`'s `settled`) — a parked
-child (a card or question pending) has emitted none, and a wait that ended
-on a hibernate, an end or a lagged watcher settles nothing; and nothing may
+`Done` carrying an answer and no turn error (`collect_child_turn`'s
+`settled`) — a parked child (a card or question pending) has emitted none,
+a failed or empty turn keeps the child for its parent to steer (#562), and
+a wait that ended on a hibernate, an end or a lagged watcher settles
+nothing; and nothing may
 run under it — a hibernate or close cascades over the sub-tree and drops a
 turn mid-stream, so a child with a running sub-agent, background `script`
 or background job anywhere below it is kept (#1097; its root's `idle_ttl` still
@@ -134,19 +139,34 @@ evicts it; a grandchild that finishes later settles on its own). A child
 that compacted settles as its successor (the registry heals the handle
 first, ADR-0234). A follow-up that already began (`begin_send` minted a
 `Running` status) wins over the retire, checked in one registry lock
-(`AgentRegistry::retire`), and an async gate in the `Finisher` keeps a
-retire's teardown and an `agent_send`'s prompt in order in the engine's
-inbox. With `Hibernate`, `agent_send` to the hibernated child resumes it:
+(`AgentRegistry::retire`), and an async gate per child handle in the
+`Finisher` keeps a retire's teardown and an `agent_send`'s prompt to that
+child in order in the engine's inbox (unrelated children never wait on each
+other). The retire's mark holds until a real start: `heal` does not revive
+it while the engine's directory still lists the child, so a follow-up sent
+before the teardown landed (a lagged or timed-out wait) still takes the
+resume or refusal path, its prompt queued behind the teardown; a teardown
+that cannot be queued undoes the mark. With `Hibernate`, `agent_send` to the hibernated child resumes it:
 `begin_send` answers `SendOutcome::Resume`, the prompt goes out, the
 engine's lazy resume rebuilds the child from the embedder's
 `SessionLoader` (resume by its own id, #1025), and the reply waits for its
-next answer — a refused or failed load is a tool error. `build` therefore
+next answer — a refused or failed load (or one that does not answer within
+30 s) is a tool error, and the child's last answer stays pollable. `build` therefore
 refuses `Hibernate` without `UnknownSession::Resume`
 (`ConfigError::Conflicting`). With `Close`, `agent_send` refuses the closed
 child; `poll` still reads its recorded answer either way. A hibernated
-child survives `Holly::shutdown` resumable by id, a kept one is ended by it —
-embedders that want finished children reachable later should prefer
-`Hibernate`.
+child's log survives `Holly::shutdown` resumable by id (an embedder's own
+`Holly::resume` of it), where a kept one is ended. In a new process its
+parent's `agent_send`/`poll` do not reach it yet: a root's resume does not
+revive a hibernated child, so the parent's registry never learns it
+(#1098). A sub-agent a root's resume does revive is tracked from that
+resume's log: `Running` only when its turn is in flight (a tool call past
+its last `Done`, which the engine re-offers), else complete with its last
+answer, so an idle one keeps no ancestor busy. A head or wire `Prompt` sent
+straight to the child between its `Done` and the retire is not ordered by
+the gate: reaching the engine before the teardown, the turn it starts is cut
+off by it (under `Close` the child is then gone for good); behind it, under
+`Hibernate` it resumes the child and under `Close` it is refused.
 
 Both reuse the #58 round-trip, so core's turn loop needs no notion of a
 "child session". Spawning is bounded by the session's **permission mode**

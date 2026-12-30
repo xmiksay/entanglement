@@ -94,10 +94,11 @@ pub async fn collect_child_answer(
 pub struct ChildTurn {
     /// The answer, or the explanatory note [`collect_child_answer`] returns.
     pub answer: String,
-    /// The live session whose turn's `Done` ended the wait — the child, or
-    /// its compaction successor. `None` when the wait ended on anything else
-    /// (the child ended or hibernated, the watcher lagged or closed): only
-    /// a settled child is a finished one (#1026).
+    /// The live session whose turn's `Done` ended the wait with an answer
+    /// and no turn error — the child, or its compaction successor. `None`
+    /// when the wait ended on anything else (an empty or failed turn, the
+    /// child ended or hibernated, the watcher lagged or closed): only a
+    /// settled child is a finished one (#1026).
     pub settled: Option<SessionId>,
 }
 
@@ -171,7 +172,11 @@ pub async fn collect_child_turn(
                         continue;
                     }
                 }
-                settled = Some(child.clone());
+                // Only a clean answer finishes the child (#1026): after a
+                // failed or empty turn it stays for its parent to steer.
+                if error.is_none() && !text.trim().is_empty() {
+                    settled = Some(child.clone());
+                }
                 break;
             }
             // The successor's `SessionStarted` comes from another task, so it
@@ -569,5 +574,42 @@ mod tests {
         .unwrap();
         let turn = collect_child_turn(&holly, &parent, &mut rx, &child).await;
         assert_eq!(turn.settled, None, "an end settles nothing");
+    }
+
+    /// #1026, #562: a turn that answered alongside an error, or answered
+    /// nothing, ends the wait but settles nothing — the child stays to be
+    /// steered.
+    #[tokio::test]
+    async fn a_failed_or_empty_turn_settles_nothing() {
+        let holly = empty_engine();
+        let parent = SessionId::new("parent6");
+        let child = SessionId::new("child6");
+        let (tx, mut rx) = tokio::sync::broadcast::channel::<OutEvent>(16);
+        let send = |ev: OutEvent| tx.send(ev).unwrap();
+        send(OutEvent::TextDelta {
+            session: child.clone(),
+            seq: 1,
+            text: "partial".into(),
+        });
+        send(OutEvent::Error {
+            session: child.clone(),
+            seq: 2,
+            message: "budget".into(),
+        });
+        send(OutEvent::Done {
+            session: child.clone(),
+            seq: 3,
+        });
+        let turn = collect_child_turn(&holly, &parent, &mut rx, &child).await;
+        assert_eq!(turn.answer, "partial");
+        assert_eq!(turn.settled, None, "a turn error keeps the child");
+
+        send(OutEvent::Done {
+            session: child.clone(),
+            seq: 4,
+        });
+        let turn = collect_child_turn(&holly, &parent, &mut rx, &child).await;
+        assert_eq!(turn.answer, "sub-agent produced no output");
+        assert_eq!(turn.settled, None, "an empty turn keeps the child");
     }
 }

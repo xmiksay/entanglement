@@ -301,9 +301,12 @@ Engine::builder(llm, tools, resolver, sink)
   `SessionHibernated { session: child }` (persist it like any record) and
   its memory is freed. The parent's `agent_send` to it resumes it through
   your `SessionLoader` — resume by its own id from the root's log (above) —
-  with its whole context; a load you refuse is the call's tool error. It
-  survives a clean shutdown resumable, so a later process (or your own
-  `Holly::resume`) reaches it too. `build` refuses `Hibernate` without
+  with its whole context; a load you refuse (or that does not answer within
+  30 s) is the call's tool error, and its last answer stays pollable. Its
+  log survives a clean shutdown resumable by id, so your own
+  `Holly::resume` (or a prompt to its id) reaches it in a later process —
+  but its parent's `agent_send`/`poll` there do not know it yet (#1098).
+  `build` refuses `Hibernate` without
   `UnknownSession::Resume` (`ConfigError::Conflicting`): nothing else could
   bring it back.
 - **`Close`** — the child gets a `CloseSession`: you see `SessionEnded`, the
@@ -312,13 +315,18 @@ Engine::builder(llm, tools, resolver, sink)
   parent's `poll` either way.
 
 The policy only touches a *finished* child: its turn ended in a `Done` with
-an answer (a child parked on an approval card or a question is not
-finished), and nothing runs under it — no running sub-agent, background
+an answer and no turn error (a child parked on an approval card or a
+question is not finished, and a failed or empty turn keeps it for its parent
+to steer), and nothing runs under it — no running sub-agent, background
 `script` or background job anywhere in its sub-tree, since a hibernate or
 close cascades over it. Such a child is kept, and left to `idle_ttl` (#1097); its
 sub-agents settle on their own as they finish. A child that compacted is
 settled as its successor. The policy is applied before the parent gets the
-answer, so by the time the parent's next round runs, the event is out.
+answer, so by the time the parent's next round runs, the event is out. A
+`Prompt` your head sends straight to the child in that window is not
+ordered against it: its turn is cut off by the teardown (under `Close` the
+child is gone), or, arriving after, it resumes the child (`Hibernate`) or is
+refused (`Close`).
 What it is: [engine §sub-agents](../architecture/engine/subagents-and-plans.md).
 
 **The loader is reachable from the wire.** `Prompt`, `SetModel` and the other
