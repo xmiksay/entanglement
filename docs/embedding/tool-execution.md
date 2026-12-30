@@ -273,11 +273,15 @@ hooks are exactly that (`skutter::hooks::HookResolver`, #964):
 
 ```rust
 /// The session being graded, the session that made the call, and the
-/// call's per-call capabilities (`None`: the registered tool's own).
+/// call's capabilities and dispatching registry. `#[non_exhaustive]`: build
+/// one with `ResolveCtx::new(session)` + `with_origin`/`with_capabilities`/
+/// `with_tools`.
+#[non_exhaustive]
 pub struct ResolveCtx<'a> {
     pub session: &'a SessionId,
     pub origin: &'a SessionId,
     pub capabilities: Option<&'a [Capability]>,
+    pub tools: Option<&'a ToolRegistry>,
 }
 #[async_trait]
 pub trait PermissionResolver: Send + Sync {

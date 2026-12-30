@@ -81,10 +81,7 @@ mod tests {
             "{plain}"
         );
         assert!(plain.contains("no-rm"), "{plain}");
-        let caps = ResolveCtx {
-            capabilities: Some(&[]),
-            ..ResolveCtx::new(&s)
-        };
+        let caps = ResolveCtx::new(&s).with_capabilities(Some(&[]));
         assert_eq!(reason(r.resolve(&caps, "bash", "{}").await), plain);
     }
 
@@ -107,12 +104,7 @@ mod tests {
     async fn the_hooks_run_only_on_the_calling_sessions_ask() {
         let r = resolver("exit 1", &[], Grade::Ask(None));
         let (child, parent) = (SessionId::new("child"), SessionId::new("parent"));
-        let ancestor = ResolveCtx {
-            session: &parent,
-            origin: &child,
-            capabilities: None,
-            tools: None,
-        };
+        let ancestor = ResolveCtx::new(&parent).with_origin(&child);
         assert_eq!(r.resolve(&ancestor, "bash", "{}").await, Grade::Ask(None));
         let own = ResolveCtx::new(&child);
         assert!(matches!(

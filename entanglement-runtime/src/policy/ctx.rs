@@ -12,7 +12,11 @@ use crate::tools::{SharedRegistry, ToolRegistry};
 /// the call (#936). The executor asks once per session in the chain — the
 /// calling session first, then each ancestor — and folds the answers
 /// least-privilege, so a resolver need only decide `session`'s own grade.
+///
+/// `#[non_exhaustive]`: outside this crate build one with [`Self::new`] and
+/// the `with_*` setters, so a later field is not a breaking change.
 #[derive(Clone, Copy)]
+#[non_exhaustive]
 pub struct ResolveCtx<'a> {
     /// The session being graded: the caller, then each of its ancestors.
     pub session: &'a SessionId,
@@ -55,6 +59,28 @@ impl<'a> ResolveCtx<'a> {
             capabilities: None,
             tools: None,
         }
+    }
+
+    /// The same ask, made by `origin` (an ancestor's grade of a descendant's
+    /// call).
+    #[must_use]
+    pub fn with_origin(mut self, origin: &'a SessionId) -> Self {
+        self.origin = origin;
+        self
+    }
+
+    /// The same ask, grading as `capabilities` ([`Self::capabilities`]).
+    #[must_use]
+    pub fn with_capabilities(mut self, capabilities: Option<&'a [Capability]>) -> Self {
+        self.capabilities = capabilities;
+        self
+    }
+
+    /// The same ask, dispatching against `tools` ([`Self::tools`]).
+    #[must_use]
+    pub fn with_tools(mut self, tools: Option<&'a ToolRegistry>) -> Self {
+        self.tools = tools;
+        self
     }
 
     /// [`Self::capabilities`], else — a hand-built ask carries none — the
