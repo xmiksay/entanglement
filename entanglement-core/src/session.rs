@@ -63,7 +63,8 @@ pub(crate) use fork::{ForkFrame, Inherited};
 pub(crate) use ops::CompactRequest;
 use predecessor::Final;
 pub(crate) use predecessor::{collect_tail, Ending, ExitSignal, Records};
-pub use replay::log_root;
+pub(crate) use replay::MISSING_MODE;
+pub use replay::{log_root, mode_missing};
 
 use std::collections::VecDeque;
 

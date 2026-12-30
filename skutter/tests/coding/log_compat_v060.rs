@@ -398,3 +398,41 @@ async fn cli_resume_of_a_retired_explore_agent_narrows_to_research() {
     );
     assert_eq!(req.notice.as_deref(), Some("[mode: build]"));
 }
+
+/// #1027: the fixture's forced `explore` child gets a synthetic `research`
+/// `ModeChanged`; with no configured mode its root, whose 0.6.0 log records
+/// no mode, must still resume (in the default) — not be refused as a log
+/// that lost its mode record.
+#[tokio::test]
+async fn cli_resume_of_the_fixture_with_a_forced_child_keeps_its_root() {
+    let records = fixture();
+    let check = check_for_resume(&records, known).expect("no gap");
+    let root = SessionId::new("v060-root");
+    let (holly, _) = engine();
+    let mut sub = holly.subscribe();
+    holly
+        .resume(root.clone(), check.paired_for_resume(&records, false, None))
+        .await
+        .unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let mut started = false;
+    loop {
+        let ev = tokio::time::timeout_at(deadline, sub.recv())
+            .await
+            .expect("timed out")
+            .expect("broadcast closed");
+        match ev {
+            OutEvent::Error {
+                session, message, ..
+            } if session == root => {
+                panic!("the root was refused: {message}")
+            }
+            OutEvent::SessionStarted { session, .. } if session == root => started = true,
+            OutEvent::ModeChanged { session, mode } if session == root && started => {
+                assert_eq!(mode, "build");
+                return;
+            }
+            _ => {}
+        }
+    }
+}

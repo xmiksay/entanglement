@@ -8,12 +8,15 @@ use super::{unknown, Supervisor};
 use crate::holly::routing::{emit_supervisor_error, resume_meta};
 use crate::holly::SESSION_CMD_CAPACITY;
 use crate::protocol::{InMsg, OutEvent, SessionId};
-use crate::session::{session_loop, Records, Session, SessionCmd, SessionStart};
+use crate::session::{
+    log_root, mode_missing, session_loop, Records, Session, SessionCmd, SessionStart, MISSING_MODE,
+};
 
 impl Supervisor {
-    /// `Resume`: refuse a closed, live, compacted-away or ended id, or a log
-    /// that is not its own (for a `copy`, one that names it), else replay
-    /// `session_id` and cascade over its sub-tree.
+    /// `Resume`: refuse a closed, live, compacted-away or ended id, a log
+    /// that is not its own (for a `copy`, one that names it), or one that
+    /// lost the session's mode record, else replay `session_id` and cascade
+    /// over its sub-tree.
     pub(super) async fn resume(&mut self, session_id: &SessionId, records: &Records, copy: bool) {
         if let Some(reason) = self.resume_refusal(session_id, records, copy) {
             emit_supervisor_error(&self.events, &self.seqs, session_id, &reason);
@@ -75,7 +78,9 @@ impl Supervisor {
             if facts.names_target || seen {
                 return Some(unknown::COPY_NOT_FRESH.into());
             }
-            return None;
+            return log_root(records)
+                .is_some_and(|root| mode_missing(events(records), root))
+                .then(|| MISSING_MODE.into());
         }
         // A log that is not `session`'s own (#1025): a loader that keyed a
         // sub-agent's id to its own (empty) rows, or handed another root's
@@ -83,7 +88,12 @@ impl Supervisor {
         // one into this id — under a live id. A bare log that starts nobody
         // is a single session's, folded whole, unless the id is a sub-agent.
         let its_own = facts.starts_target || (!facts.starts_any && !sub_agent);
-        (!its_own).then(|| unknown::NOT_ITS_LOG.into())
+        if !its_own {
+            return Some(unknown::NOT_ITS_LOG.into());
+        }
+        // Refused here, not only by the replay, so a loaded session's queued
+        // messages each get the refusal (#1027).
+        mode_missing(events(records), session_id).then(|| MISSING_MODE.into())
     }
 
     /// Replay an admitted `session_id` and cascade over its sub-tree. Only
@@ -251,4 +261,9 @@ impl Supervisor {
         self.tasks.insert(target.clone(), task);
         children
     }
+}
+
+/// A log's events, for the checks that read only those.
+fn events(records: &[(Option<InMsg>, OutEvent)]) -> impl Iterator<Item = &OutEvent> {
+    records.iter().map(|(_, ev)| ev)
 }

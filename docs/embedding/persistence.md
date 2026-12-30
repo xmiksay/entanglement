@@ -114,6 +114,19 @@ copy later) — else a later resume of the copy replays only what it did
 after the copy. A plain `Holly::resume` refuses a log that never starts the
 id (#1025).
 
+**A prefix that lost a session's mode is refused, not defaulted (#1027).**
+The tombstone lands *after* the hole it marks, so a prefix can still lack a
+record. A session's agent is on its own `SessionStarted`, but its permission
+mode only on the start-up `ModeChanged` that follows it; a log that starts a
+session yet holds no `ModeChanged` for it (while it holds one for another)
+is refused — `Holly::resume`/`resume_copy` and a load answer with an `Error`
+(one per queued message) and start nothing, and a sub-agent the cascade
+would revive stays down with that `Error` while its root resumes.
+`entanglement_core::session::mode_missing(events, id)` is the check, to
+refuse before resuming. A log with no `ModeChanged` at all predates modes
+(0.6) and resumes under the default mode — as, indistinguishably, does a
+one-session log that lost its only one.
+
 ```rust
 use entanglement_runtime::session_store::{pair_records, resumable_prefix};
 

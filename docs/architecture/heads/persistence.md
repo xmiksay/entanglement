@@ -277,7 +277,9 @@ assistant/tool messages and the model appears to forget the conversation.
   later rows back until it lands.
   `integrity_gap` detects it and both resume paths
   (`skutter run --resume`, the TUI modal) **refuse** rather than fold an
-  incomplete context. An embedder that prefers resuming the intact head uses
+  incomplete context; `check_for_resume` likewise refuses a log that lost a
+  resumed session's `ModeChanged` (`session::mode_missing`, #1027), which
+  core refuses too rather than rebuild it under the default mode. An embedder that prefers resuming the intact head uses
   `session_store::resumable_prefix(rows)` instead: it takes one
   `Result<LogRecord, _>` per stored row (`Err` = undecodable) and returns the
   records before the first gap/corrupt row plus an `Option<Truncation>`
@@ -329,7 +331,9 @@ assistant/tool messages and the model appears to forget the conversation.
   [ADR-0216](../../adr/archive/0216-resume-modes-ride-the-replay.md)). So
   `session_store::resume_with_mode` carries *every* mode in the replay when
   anything is forced — `research` inside a forced sub-tree, the configured
-  mode everywhere else — and sends the ordinary cascading `SetMode` only when
+  mode everywhere else (with none configured, `build` for a session whose
+  log records no mode, so core does not read it as a lost one, #1027) —
+  and sends the ordinary cascading `SetMode` only when
   nothing is (an explicit `--mode` disables forcing, so it always cascades).
   On that replay path a non-forced session's model sees `[mode: X]` with no
   "changed from" transition, an accepted trade-off.

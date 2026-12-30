@@ -115,6 +115,34 @@ fn a_gap_still_refuses() {
     assert!(err.to_string().contains("missing 2 record"), "{err}");
 }
 
+fn mode(sid: &str) -> LogRecord {
+    let (session, mode) = (SessionId::new(sid), "plan".to_string());
+    out(OutEvent::ModeChanged { session, mode })
+}
+
+/// #1027: a resumed session that lost its mode record refuses the log; one
+/// from before modes (no `ModeChanged` at all) and an ended child do not.
+#[test]
+fn a_resumed_session_without_its_mode_refuses() {
+    let kid = || started("kid", Some("root"), "general");
+    let root = || started("root", None, "general");
+    let err = check_for_resume(&[root(), mode("root"), kid()], known).unwrap_err();
+    assert!(err.to_string().contains("`kid`'s permission-mode"), "{err}");
+    let err = check_for_resume(&[root(), kid(), mode("kid")], known).unwrap_err();
+    assert!(
+        err.to_string().contains("`root`'s permission-mode"),
+        "{err}"
+    );
+
+    check(&[root(), mode("root"), kid(), mode("kid")]);
+    check(&[root(), kid()]);
+    let ended = out(OutEvent::SessionEnded {
+        session: SessionId::new("kid"),
+        ts: 0,
+    });
+    check(&[root(), mode("root"), kid(), ended]);
+}
+
 /// The synthetic `ModeChanged`s `paired_for_resume` appends, as `(session, mode)`.
 fn injected(c: &ResumeCheck, records: &[LogRecord], mode: Option<&str>) -> Vec<(String, String)> {
     let base = super::super::pair_records(records).len();
@@ -150,11 +178,24 @@ fn a_forced_sub_tree_gets_research_and_the_rest_the_configured_mode() {
             pair("sibling", "build"),
         ]
     );
-    // No configured mode: only the forced sub-tree is touched.
+    // No configured mode: the forced sub-tree gets `research`, the rest of a
+    // log recording no mode the default it replays under — else core would
+    // read its silence as a lost `ModeChanged` (#1027).
     assert_eq!(
         injected(&c, &records, None),
-        [pair("kid", "research"), pair("grandkid", "research")]
+        [
+            pair("root", "build"),
+            pair("kid", "research"),
+            pair("grandkid", "research"),
+            pair("sibling", "build"),
+        ]
     );
+    // A session whose log records its mode keeps it.
+    let mut moded = records.to_vec();
+    moded.extend(["root", "kid", "grandkid", "sibling"].map(mode));
+    let c = check(&moded);
+    let got = injected(&c, &moded, None);
+    assert!(!got.iter().any(|(s, _)| s == "root"), "{got:?}");
     // Nothing forced: nothing injected, the head's `SetMode` cascades as usual.
     let records = [started("root", None, "general")];
     assert!(injected(&check(&records), &records, Some("build")).is_empty());

@@ -5,10 +5,14 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use anyhow::{bail, Context, Result};
-use entanglement_core::{Holly, InMsg, OutEvent, SessionId, DEFAULT_AGENT};
+use anyhow::{Context, Result};
+use entanglement_core::session::mode_missing;
+use entanglement_core::{Holly, InMsg, OutEvent, SessionId, DEFAULT_AGENT, DEFAULT_MODE};
 
 use super::{integrity_gap, LogPayload, LogRecord, SessionStore};
+
+mod launch_mode;
+pub use launch_mode::LaunchMode;
 
 /// Agent names ADR-0207 stage 6a retired from the built-in roster: `build`
 /// was renamed `general`; `explore`/`research` became the `research`
@@ -130,11 +134,20 @@ impl ResumeCheck {
         if forced.is_empty() {
             return paired;
         }
+        // A session whose log records no mode (a 0.6 log) gets the default
+        // it would replay under: once the forced ones carry a `ModeChanged`,
+        // core would take its silence for a lost record (#1027).
+        let unmoded = |sid: &SessionId| {
+            !records.iter().any(|r| {
+                matches!(&r.payload, LogPayload::Out(OutEvent::ModeChanged { session, .. })
+                    if session == sid)
+            })
+        };
         for (sid, _) in &self.resumed {
             let target = if forced.contains(sid) {
                 Some(READ_ONLY_MODE)
             } else {
-                mode
+                mode.or_else(|| unmoded(sid).then_some(DEFAULT_MODE))
             };
             if let Some(target) = target {
                 paired.push((
@@ -190,7 +203,8 @@ struct Seen {
 }
 
 /// Checks a root log before resume: refuses a log with a gap tombstone
-/// (#104 — replay would fold an incomplete conversation), and lists every
+/// (#104 — replay would fold an incomplete conversation) or one that lost a
+/// resumed session's mode record (#1027), and lists every
 /// session resume will rebuild whose effective agent is retired. `known`
 /// says whether the agent catalog carries a name — it mirrors replay, which
 /// folds a `SessionStarted`/`AgentChanged` only for a known agent, so a user
@@ -256,6 +270,18 @@ pub fn check_for_resume(
         if !(s.root || s.live || revived.contains(&sid)) {
             continue;
         }
+        // Core refuses it too (#1027); refused here, before anything runs,
+        // the whole log is, as for a gap.
+        let events = records.iter().filter_map(|r| match &r.payload {
+            LogPayload::Out(ev) => Some(ev),
+            _ => None,
+        });
+        if mode_missing(events, &sid) {
+            anyhow::bail!(
+                "its session log lost session `{sid}`'s permission-mode record, so replay \
+                 cannot tell which mode it ran in. Start a fresh session instead."
+            );
+        }
         check.resumed.push((sid.clone(), s.parent));
         let Some(retired) = s.last_named else {
             continue;
@@ -295,59 +321,6 @@ impl SessionStore {
         let check = check_for_resume(&records, known)
             .with_context(|| format!("Refusing to resume {id}"))?;
         Ok((records, check))
-    }
-}
-
-/// A head's launch-time mode choice (#752): `--mode`, else config `mode:`.
-/// Every head — `run`, the implicit one-shot, the TUI — resolves it once, the
-/// same way, and applies it to a fresh session and to a resume alike.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct LaunchMode {
-    pub mode: Option<String>,
-    /// `--mode` was given, which also disables ADR-0215's read-only forcing.
-    pub explicit: bool,
-}
-
-impl LaunchMode {
-    /// Resolve and validate, before anything reaches the engine: a typo'd
-    /// name must stop the launch, never fall through to the default
-    /// authority (a refused `Spawn` would otherwise leave the first prompt to
-    /// lazily create a `general`/`build` root, ADR-0210 — ADR-0218).
-    ///
-    /// A bad config value is refused even when a valid `--mode` would
-    /// out-rank it: the file is broken either way, and a later run without
-    /// the flag would hit it. `config_source` names the file that set
-    /// `mode:`; it is only called on that error path.
-    pub fn resolve(
-        cli: Option<String>,
-        config: Option<String>,
-        config_source: impl FnOnce() -> String,
-    ) -> Result<Self> {
-        let valid = || crate::mode::BUILTIN_LADDER.join(" | ");
-        if let Some(mode) = cli
-            .as_deref()
-            .filter(|m| crate::mode::ladder_rank(m).is_none())
-        {
-            bail!(
-                "unknown permission mode `{mode}` from --mode (one of: {})",
-                valid()
-            );
-        }
-        if let Some(mode) = config
-            .as_deref()
-            .filter(|m| crate::mode::ladder_rank(m).is_none())
-        {
-            bail!(
-                "unknown permission mode `{mode}` from config.yml `mode:` ({}) — fix or remove \
-                 it (one of: {})",
-                config_source(),
-                valid()
-            );
-        }
-        Ok(Self {
-            explicit: cli.is_some(),
-            mode: cli.or(config),
-        })
     }
 }
 

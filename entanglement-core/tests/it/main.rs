@@ -40,6 +40,7 @@ mod resume_children;
 mod resume_copy;
 mod resume_foreign_log;
 mod resume_handover;
+mod resume_missing_mode;
 mod resume_mode;
 mod resume_mode_edges;
 mod resume_model_announce;
