@@ -52,8 +52,6 @@ pub mod exec;
 // tie a change to its log record (`skutter`'s per-write backups).
 pub mod exec_scope;
 pub mod file_change;
-// Host script namespaces for embedders (ADR-0249).
-pub mod host_ns;
 // The credentialed-`http()` gate (ADR-0227) — shared by the `http` tool and
 // the dispatch seam; ungated so the lean executor compiles the same ladder.
 pub mod http_gate;
@@ -142,6 +140,9 @@ mod test_tools;
 #[cfg(feature = "provider")]
 pub mod throttle;
 pub mod tool_names;
+// What a registered tool binds itself as in a `script` run (#933, #1019):
+// `ScriptBinding`s at module paths and the `process::Command` backing.
+pub mod tool_binding;
 // The one advertised surface (ADR-0226): the one-surface resolver, the
 // per-session surface snapshots and delivered-schema set. Ungated — pure state
 // over core types, needed by the lean build too.

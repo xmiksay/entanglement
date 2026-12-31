@@ -1,5 +1,5 @@
 //! ADR-0249 on the model's own call: an envelope tool (an embedder's
-//! `invoke`, a host namespace's backing tool) called directly is carded,
+//! `invoke`) called directly is carded,
 //! listed and refused under its `call_grading` target, the name a rule and
 //! an `Always` grant use — not the envelope's.
 

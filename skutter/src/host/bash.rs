@@ -165,10 +165,10 @@ impl Tool for BashTool {
         crate::path_grading::str_arg(input, "command")
     }
 
-    fn script_bindings(&self) -> &'static [entanglement_runtime::host_ns::ScriptBinding] {
+    fn script_bindings(&self) -> &'static [entanglement_runtime::tool_binding::ScriptBinding] {
         super::script_bindings::BASH
     }
-    fn script_command(&self) -> Option<entanglement_runtime::host_ns::ScriptCommand> {
+    fn script_command(&self) -> Option<entanglement_runtime::tool_binding::ScriptCommand> {
         Some(super::script_bindings::BASH_COMMAND)
     }
     fn name(&self) -> Cow<'static, str> {

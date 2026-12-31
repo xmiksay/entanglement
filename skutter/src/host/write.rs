@@ -84,7 +84,7 @@ impl Tool for WriteTool {
         PermissionScope::arg(ArgKind::Path)
     }
 
-    fn script_bindings(&self) -> &'static [entanglement_runtime::host_ns::ScriptBinding] {
+    fn script_bindings(&self) -> &'static [entanglement_runtime::tool_binding::ScriptBinding] {
         super::script_bindings::WRITE
     }
     fn name(&self) -> Cow<'static, str> {

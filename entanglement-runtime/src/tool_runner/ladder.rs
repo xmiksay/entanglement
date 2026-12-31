@@ -181,8 +181,6 @@ pub(super) struct LadderCtx {
     pub http_gate: Arc<crate::http_gate::HttpGate>,
     /// `script.trusted` folders and skill dirs (ADR-0228), canonical.
     pub trust: Arc<crate::script_trust::Trust>,
-    /// Host script namespaces (ADR-0249): only read by the `script` arm.
-    pub host_namespaces: Vec<crate::host_ns::HostNamespace>,
     /// The embedder binding sets (#1021): the `script` arm binds a
     /// session's selection, `list_skills` lists it.
     pub binding_sets: crate::binding_set::BindingSets,
@@ -199,9 +197,9 @@ pub(super) struct LadderCtx {
 }
 
 impl LadderCtx {
-    /// The module roots the claimed bindings ([`crate::script::Claims`]),
-    /// the binding sets and the host namespaces own: a script library of
-    /// one of these names is left out (ADR-0271).
+    /// The module roots the claimed bindings ([`crate::script::Claims`])
+    /// and the binding sets own: a script library of one of these names is
+    /// left out (ADR-0271).
     pub(super) fn taken_roots(
         &self,
         claims: &crate::script::Claims,

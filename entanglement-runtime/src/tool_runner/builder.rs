@@ -73,7 +73,6 @@ impl ToolExecutorBuilder {
             script_trusted: Default::default(),
             skill_dirs: Vec::new(),
             attendance: crate::attendance::Attendance::new(),
-            host_namespaces: Vec::new(),
             binding_sets: Default::default(),
             script_limits: Default::default(),
             script_libraries: Default::default(),
@@ -139,7 +138,6 @@ pub struct ToolExecutorBuilder {
     pub(super) script_trusted: crate::script_trust::TrustedFolders,
     pub(super) skill_dirs: Vec<std::path::PathBuf>,
     pub(super) attendance: crate::attendance::Attendance,
-    pub(super) host_namespaces: Vec<crate::host_ns::HostNamespace>,
     pub(super) binding_sets: crate::binding_set::BindingSets,
     /// `None` until set, so [`Self::script_conflicts`] sees an explicit
     /// setting; spawn falls back to the default limits.

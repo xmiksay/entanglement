@@ -16,8 +16,8 @@ use rune::{vm_try, Context, ContextError, Module};
 
 use super::bridge::Bridge;
 use super::embedder::{Bound, Caller};
-use super::namespaces::{HostEntry, McpView};
-use crate::host_ns::{ScriptBinding, ScriptCommand};
+use super::namespaces::McpView;
+use crate::tool_binding::{ScriptBinding, ScriptCommand};
 
 /// The hidden function the run's source prefix reads `args` from.
 pub(super) const ARGS_FN: &str = "__script_args";
@@ -145,7 +145,6 @@ pub(super) struct Capabilities<'a> {
     /// The tool behind `process::Command`, if one declares itself.
     pub command: Option<(String, ScriptCommand)>,
     pub mcp: &'a McpView,
-    pub host: &'a [HostEntry],
     /// The session's embedder bindings (#1021), and who calls them.
     pub embedder: &'a [Bound],
     pub caller: Caller,
@@ -175,14 +174,7 @@ pub(super) fn build(
     for module in super::embedder::modules(&caps.bridge, &caps.caller, caps.embedder)? {
         ctx.install(module)?;
     }
-    // A host function never takes a path a binding claims.
-    let claimed = caps
-        .tool_bindings
-        .iter()
-        .map(|(_, b)| b.path.to_string())
-        .chain(caps.embedder.iter().map(|b| b.path.clone()))
-        .collect();
-    for module in super::namespaces::modules(&caps.bridge, caps.mcp, caps.host, claimed)? {
+    for module in super::namespaces::modules(&caps.bridge, caps.mcp)? {
         ctx.install(module)?;
     }
     Ok(ctx)

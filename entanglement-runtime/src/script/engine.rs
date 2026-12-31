@@ -87,7 +87,6 @@ pub(super) async fn run_engine(
     let refs = mcp_launch::references(&script, &launch.libraries);
     mcp_launch::connect_referenced(dispatcher, &refs.mcp, timeout / 2).await;
     let mcp = namespaces::mcp_entries(dispatcher);
-    let host = host_entries(launch);
     let (bridge, mut rx) = Bridge::new();
     // Shared with the service, which moves it to a followed successor.
     let caller_session = Arc::new(std::sync::Mutex::new(dispatcher.session.clone()));
@@ -96,7 +95,7 @@ pub(super) async fn run_engine(
         follow: dispatcher.successor_probe(detached),
         request_id: request_id.to_string(),
     };
-    let caps = capabilities(dispatcher, launch, (&mcp, &host), bridge, caller, printed);
+    let caps = capabilities(dispatcher, launch, &mcp, bridge, caller, printed);
     let called = refs.called(&launch.libraries);
     let vm_run = match start(caps, args, &script, &called, launch.limits) {
         Ok(run) => run,
@@ -127,12 +126,12 @@ pub(super) async fn run_engine(
 }
 
 /// What a run (or a check, #1042) in `d`'s session reaches: the launch's
-/// bindings, `mcp`/host namespaces, and the `http`/`process` modules when
+/// bindings, the `mcp` namespace, and the `http`/`process` modules when
 /// a tool backs them.
 pub(super) fn capabilities<'a>(
     d: &Dispatcher,
     launch: &'a Launch,
-    (mcp, host): (&'a McpView, &'a [namespaces::HostEntry]),
+    mcp: &'a McpView,
     bridge: Bridge,
     caller: super::embedder::Caller,
     printed: Option<Printed>,
@@ -143,7 +142,6 @@ pub(super) fn capabilities<'a>(
         http: d.tools.contains(HTTP_TOOL),
         command: super::spec::command_tool(&d.tools),
         mcp,
-        host,
         embedder: &launch.bindings,
         caller,
         printed,
@@ -320,21 +318,6 @@ fn error(code: &str, text: String) -> Ended {
         names: false,
         code: code.to_string(),
     }
-}
-
-/// The run's host-namespace functions, one entry each.
-pub(super) fn host_entries(launch: &Launch) -> Vec<namespaces::HostEntry> {
-    launch
-        .host_namespaces
-        .iter()
-        .flat_map(|(ns, tool, fns)| {
-            fns.iter().map(move |f| namespaces::HostEntry {
-                ns: ns.clone(),
-                fn_name: f.name.clone(),
-                tool: tool.clone(),
-            })
-        })
-        .collect()
 }
 
 /// Whether a compile or runtime error is about a name the context lacks.

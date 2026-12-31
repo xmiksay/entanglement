@@ -1,5 +1,5 @@
 # 0272. Embedder script bindings: typed Rust functions graded at the seam
-- Status: Proposed
+- Status: Proposed — Amended by ADR-0278
 - Date: 2026-12-30
 
 Amends [ADR-0269](0269-rune-script-engine.md) (only registered tools bind

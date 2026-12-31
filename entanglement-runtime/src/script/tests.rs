@@ -7,10 +7,10 @@
 use super::bridge::Bridge;
 use super::context::Capabilities;
 use super::engine::{start, Ended};
-use super::namespaces::{HostEntry, McpView};
+use super::namespaces::McpView;
 use super::ScriptLimits;
-use crate::host_ns::{ScriptArg, ScriptBinding};
 use crate::script_library::Library;
+use crate::tool_binding::{ScriptArg, ScriptBinding};
 
 mod bindings;
 mod embedder;
@@ -25,9 +25,8 @@ pub(super) type Seen = (String, serde_json::Value, Option<String>);
 pub(super) struct Harness {
     pub tool_bindings: Vec<(String, ScriptBinding)>,
     pub http: bool,
-    pub command: Option<(String, crate::host_ns::ScriptCommand)>,
+    pub command: Option<(String, crate::tool_binding::ScriptCommand)>,
     pub mcp: McpView,
-    pub host: Vec<HostEntry>,
     pub embedder: Vec<super::embedder::Bound>,
     pub libraries: Vec<Library>,
     pub limits: ScriptLimits,
@@ -46,7 +45,6 @@ impl Default for Harness {
             http: false,
             command: None,
             mcp: McpView::for_test(&[], &[]),
-            host: Vec::new(),
             embedder: Vec::new(),
             libraries: Vec::new(),
             limits: ScriptLimits::default(),
@@ -78,7 +76,6 @@ impl Harness {
             http: self.http,
             command: self.command.clone(),
             mcp: &self.mcp,
-            host: &self.host,
             embedder: &self.embedder,
             caller: super::embedder::Caller {
                 session: std::sync::Arc::new(std::sync::Mutex::new(

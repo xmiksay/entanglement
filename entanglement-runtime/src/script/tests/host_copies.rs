@@ -4,7 +4,7 @@
 //! made but not yet awaited share one cap.
 
 use super::{binding, Harness};
-use crate::host_ns::ScriptArg;
+use crate::tool_binding::ScriptArg;
 
 /// A 1 MiB string `s`, and `v`: `s` shared 2^7 times (128 MiB as text).
 const SHARED: &str = r#"

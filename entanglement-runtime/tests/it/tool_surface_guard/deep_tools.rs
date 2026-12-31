@@ -1,15 +1,16 @@
 //! The #934 scenario's deep tools: 300 registered [`Tool`]s in six groups,
-//! each group a host script namespace backed by one envelope tool whose
-//! `call_grading` names the deep tool, behind one code-built skill. Shared
-//! with `fixture` (and so with the live variant).
+//! each group an embedder binding set (ADR-0272) whose functions run the
+//! deep tools, plus one envelope tool whose `call_grading` names the deep
+//! tool (a direct model call, ADR-0249), behind one code-built skill.
+//! Shared with `fixture` (and so with the live variant).
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
+use entanglement_runtime::binding_set::{BindingCall, BindingFn, BindingSet, BindingType};
 use entanglement_runtime::capability::Capability;
-use entanglement_runtime::host_ns::{HostFn, HostNamespace};
 use entanglement_runtime::skills::SkillMeta;
 use entanglement_runtime::tools::CallGrading;
 use entanglement_runtime::{Tool, ToolRegistry};
@@ -100,8 +101,9 @@ impl Tool for DeepTool {
     }
 }
 
-/// A group's host-namespace backing tool: `{"tool": "<fn>", "args": {...}}`
-/// runs the registered deep tool `<skill>_<fn>`, graded as that tool.
+/// A group's envelope tool, for a direct model call: `{"tool": "<fn>",
+/// "args": {...}}` runs the registered deep tool `<skill>_<fn>`, graded as
+/// that tool.
 pub struct GroupTool {
     name: String,
     skill: &'static str,
@@ -139,7 +141,7 @@ impl Tool for GroupTool {
     }
 }
 
-/// The skill grouping one namespace: its body is the function list
+/// The skill grouping one binding set: its body is the function list
 /// `load_skill` returns.
 pub fn skill(name: &str, nouns: &[&str]) -> SkillMeta {
     let mut body = format!(
@@ -161,13 +163,15 @@ pub fn skill(name: &str, nouns: &[&str]) -> SkillMeta {
     )
 }
 
-/// Register one group's 50 deep tools; return its backing tool and namespace.
+/// Register one group's 50 deep tools; return its envelope tool and its
+/// binding set: `<skill>::<verb>_<noun>(#{...})` runs the deep tool, graded
+/// under that path with the deep tool's capabilities.
 pub fn group(
     skill: &'static str,
     nouns: &[&str],
     log: &CallLog,
     reg: &mut ToolRegistry,
-) -> (GroupTool, HostNamespace) {
+) -> (GroupTool, BindingSet) {
     let mut targets = BTreeMap::new();
     for noun in nouns {
         for (i, verb) in VERBS.iter().enumerate() {
@@ -184,25 +188,33 @@ pub fn group(
             targets.insert(format!("{verb}_{noun}"), tool);
         }
     }
-    let fns: Vec<HostFn> = targets
-        .iter()
-        .map(|(name, tool)| HostFn {
-            name: name.clone(),
-            description: tool.description.clone(),
-        })
-        .collect();
-    let backing = format!("{skill}_invoke");
-    let ns = HostNamespace {
-        name: skill.into(),
-        tool: backing.clone(),
-        resolver: Arc::new(move |_| Some(fns.clone())),
-    };
+    let set = targets.iter().fold(
+        BindingSet::new(skill, format!("the {skill} tools")),
+        |set, (name, tool)| set.function(binding(name, tool.clone())),
+    );
     (
         GroupTool {
-            name: backing,
+            name: format!("{skill}_invoke"),
             skill,
             targets,
         },
-        ns,
+        set,
     )
+}
+
+/// One deep tool as a binding: its argument map is the tool's input, its
+/// JSON text the result.
+fn binding(name: &str, tool: Arc<DeepTool>) -> BindingFn {
+    let (doc, caps) = (tool.description.clone(), tool.capabilities());
+    BindingFn::new(name, move |call: BindingCall| {
+        let tool = tool.clone();
+        async move {
+            let args = call.arg("args").cloned().unwrap_or_default();
+            Ok(tool.run(&args.to_string()).await?.into())
+        }
+    })
+    .param("args", BindingType::Map, "id, sku, warehouse, fields")
+    .returns(BindingType::String)
+    .capabilities(caps)
+    .doc(doc)
 }

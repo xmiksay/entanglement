@@ -19,7 +19,7 @@ use rune::{vm_try, Any, ContextError, Module};
 
 use super::bridge::Bridge;
 use super::failure::Error;
-use crate::host_ns::ScriptCommand;
+use crate::tool_binding::ScriptCommand;
 use crate::tools::Streams;
 
 /// A command being built. Its words are Rune-allocated, under the run's

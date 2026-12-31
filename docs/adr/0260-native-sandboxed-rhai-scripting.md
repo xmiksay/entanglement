@@ -1,5 +1,5 @@
 # 0260. Native, sandboxed `rhai` scripting through the dispatch seam
-- Status: Proposed — Amended by ADR-0268, ADR-0269, ADR-0273
+- Status: Proposed — Amended by ADR-0268, ADR-0269, ADR-0273, ADR-0278
 - Date: 2026-12-01
 
 ## Context

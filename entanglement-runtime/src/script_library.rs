@@ -3,7 +3,7 @@
 //! optional description, never a compiled Rune type. A library's `pub fn`s
 //! are called under its name, `pages::page_length("/x").await`, so two
 //! libraries' same-named functions never meet. A library composes the
-//! bindings (`mcp::…`, a host namespace, a tool binding) and other
+//! bindings (`mcp::…`, an embedder binding, a tool binding) and other
 //! libraries; only those binding calls are graded, at the dispatch seam
 //! like a script's own — calling a library function is not.
 //!
@@ -18,8 +18,8 @@
 //! A source must be fn-only ([`parse`]); one that is refused, or does not
 //! compile in a run, is left out alone — logged with its name — never the
 //! run or another library. A name must be a lowercase identifier and no
-//! built-in module ([`check_name`]); a name a run's binding or host
-//! namespace claims is left out of that run.
+//! built-in module ([`check_name`]); a name a run's binding claims is left
+//! out of that run.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, RwLock};
@@ -256,7 +256,7 @@ impl Libraries {
 
     /// A session's libraries now, name-sorted: the prelude, `session`'s
     /// replacing a same-named one, less any whose name `taken` holds (a
-    /// binding or host namespace root) or whose source is refused.
+    /// binding's root) or whose source is refused.
     pub(crate) fn resolve(
         &self,
         session: &[ScriptLibrary],
@@ -279,7 +279,7 @@ impl Libraries {
                 if crate::log_once::first(&format!("library-taken\0{name}")) {
                     tracing::warn!(
                         library = name,
-                        "script library left out: a binding or host namespace owns `{name}::`"
+                        "script library left out: a binding owns `{name}::`"
                     );
                 }
                 continue;

@@ -19,7 +19,7 @@
 //! `# script guide` (language basics), `## Calls`, `## script or path`,
 //! `## Launch grading and approvals`, `## Built-in modules`, then the
 //! capability sections that apply — `## http`, `## process`, `## mcp`,
-//! `## Host namespaces`, `## Host bindings at module paths` (with the given
+//! `## Host bindings at module paths` (with the given
 //! binding sets), `## Script libraries` — then **the embedder addendum**,
 //! verbatim, then `## Background runs and poll` and `## Output and limits`.
 //! An addendum brings its own `##` headings.
@@ -47,7 +47,6 @@ const MODULES: &str = include_str!("guide/modules.md");
 const HTTP: &str = include_str!("guide/http.md");
 const PROCESS: &str = include_str!("guide/process.md");
 const MCP: &str = include_str!("guide/mcp.md");
-const HOST_NAMESPACES: &str = include_str!("guide/host_namespaces.md");
 const BINDINGS: &str = include_str!("guide/bindings.md");
 const LIBRARIES: &str = include_str!("guide/libraries.md");
 const BACKGROUND: &str = include_str!("guide/background.md");
@@ -62,7 +61,6 @@ pub struct ScriptGuide {
     process: bool,
     mcp: bool,
     libraries: bool,
-    host_namespaces: bool,
     tool_bindings: bool,
     binding_sets: Vec<BindingSetDoc>,
     addendum: Option<String>,
@@ -84,7 +82,6 @@ impl ScriptGuide {
             process: false,
             mcp: true,
             libraries: true,
-            host_namespaces: false,
             tool_bindings: false,
             binding_sets: Vec::new(),
             addendum: None,
@@ -127,12 +124,6 @@ impl ScriptGuide {
         self
     }
 
-    /// The host-namespace section (`host_namespace` on the builder).
-    pub fn host_namespaces(mut self, on: bool) -> Self {
-        self.host_namespaces = on;
-        self
-    }
-
     /// The module-bindings section for tools' `script_bindings`.
     pub fn tool_bindings(mut self, on: bool) -> Self {
         self.tool_bindings = on;
@@ -170,7 +161,6 @@ impl ScriptGuide {
             .chain(self.http.then(|| HTTP.to_string()))
             .chain(self.process.then(|| PROCESS.to_string()))
             .chain(self.mcp.then(|| MCP.to_string()))
-            .chain(self.host_namespaces.then(|| HOST_NAMESPACES.to_string()))
             .chain(bindings)
             .chain(self.libraries.then(|| LIBRARIES.to_string()))
             .chain(self.addendum.clone())

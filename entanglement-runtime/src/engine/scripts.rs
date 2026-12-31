@@ -16,7 +16,7 @@ const GONE: &str = "the tool executor is not running";
 impl Engine {
     /// Compile `source` as `kind` without running it, against what a
     /// `script` call launched now in `session` would bind: its tool and
-    /// embedder bindings, host namespaces, MCP scope (the servers it names
+    /// embedder bindings, MCP scope (the servers it names
     /// are connected first, as a launch does), script libraries and the
     /// `http`/`process` modules. Empty when it would compile.
     ///

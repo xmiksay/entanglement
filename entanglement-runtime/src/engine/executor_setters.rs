@@ -12,7 +12,6 @@ use entanglement_core::{Agent, Catalog, PermissionProfile, SessionId};
 
 use super::EngineBuilder;
 use crate::attendance::Attendance;
-use crate::host_ns::HostNamespace;
 use crate::http_gate::HttpGate;
 use crate::jobs::JobRegistry;
 use crate::mcp::McpScopes;
@@ -150,7 +149,7 @@ impl EngineBuilder {
     /// advertised, a call is an unknown tool, and no discovery or tool
     /// text names scripts — the default modes preamble included. Combined
     /// with a script-only setting (`binding_sets`, `script_libraries`,
-    /// `host_namespace`, `http_gate`, `script_limits`) [`Self::build`] fails
+    /// `http_gate`, `script_limits`) [`Self::build`] fails
     /// with [`ConfigError::Conflicting`](entanglement_core::ConfigError::Conflicting).
     /// Default: on.
     pub fn script(mut self, enabled: bool) -> Self {
@@ -162,12 +161,6 @@ impl EngineBuilder {
     /// none.
     pub fn skill_dirs(mut self, dirs: Vec<PathBuf>) -> Self {
         self.executor = self.executor.skill_dirs(dirs);
-        self
-    }
-
-    /// A host script namespace backed by a registered tool. Default: none.
-    pub fn host_namespace(mut self, ns: HostNamespace) -> Self {
-        self.executor = self.executor.host_namespace(ns);
         self
     }
 

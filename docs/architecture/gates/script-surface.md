@@ -229,11 +229,10 @@ in full.
 | `mcp::<server>::<tool>` | generated per run from the session's MCP scope | through the seam |
 | `<library>::<fn>` | the session's script libraries (ADR-0271) | whatever it calls |
 | `<module>::<fn>` of a binding set | the session's embedder binding sets — [script bindings](script-bindings.md) (ADR-0272) | through the seam (a pure one: none) |
-| `<ns>::<fn>` | an embedder's host namespaces (ADR-0249) | through the seam |
 | `fs::…`, `host::…`, any other path | a registered tool's `ScriptBinding`s (`skutter`'s below) | through the seam |
 
 `std json toml time rand base64 yaml http process mcp skill script` are the
-library's own modules: no binding and no host namespace may claim one, so
+library's own modules: no binding may claim one, so
 `json::…` or `mcp::…` always means the library's.
 
 ### Deviations from the `rune-modules` IO APIs
@@ -251,7 +250,7 @@ routed through the seam ([ADR-0269](../../adr/0269-rune-script-engine.md) §7).
 | `fs` (`skutter`) | `fs::write(path, contents)` (the `std::fs::write` shape `rune-modules` lacks) | resolves to `Ok(the tool's confirmation text)`, not `()`; never cut by the budget |
 | `fs` (`skutter`) | — | every other `rune-modules` `fs` function is absent; the other file tools live under `host::` |
 
-### Tool bindings (#933, #1019, `host_ns::ScriptBinding`)
+### Tool bindings (#933, #1019, `tool_binding::ScriptBinding`)
 
 The library's engine binds no file or process function of its own. A
 registered tool returns `&'static [ScriptBinding]` from
@@ -295,13 +294,13 @@ tool's own input keys:
 
 `bash` takes no options map on purpose: its optional keys include
 `background`, a detached job a script must not start, so `workdir` is
-positional (`host::bash_in`). Host namespaces (`<ns>::<fn>`, ADR-0249)
-cannot carry a binding: they take one argument map and dispatch to a single
-backing tool.
+positional (`host::bash_in`). An embedder's own functions are binding sets
+([script bindings](script-bindings.md),
+[ADR-0278](../../adr/0278-host-namespaces-removed-binding-sets.md)).
 
 ### Namespaces and script libraries
 
-**Namespaces** (`script::namespaces`), generated per run:
+**The `mcp::` namespace** (`script::namespaces`), generated per run:
 `mcp::<server>::<tool>(#{…}).await` (always one map — `#{}` for none) for
 every tool of a server of the session's MCP scope connected at launch
 (ADR-0188, #941) — graded and executed under the real
@@ -314,11 +313,7 @@ early) — so a library wrapping an MCP tool works in a fresh
 process. A server still unconnected has no module: the
 "missing item" error for an `mcp::<segment>` path becomes a runtime error
 naming `mcp_tools {"name": "<server>"}` (or `list_mcp`, for a segment no
-server maps to). An embedder's host namespace is `<ns>::<fn>(#{…}).await`;
-one named like a library module is skipped, and so is a function whose
-`<ns>::<fn>` path a tool binding or an earlier host function already
-claims (`page-edit` and `page_edit` meet at one identifier) — with a
-warning, never a context that fails every script.
+server maps to).
 
 **Identifier mapping** (`script_ident`): non-identifier characters → `_`, a
 result with no letter before its first digit (or no letter at all) gets a
@@ -385,7 +380,7 @@ gets the unknown-tool reply, never a registered tool of the name
 (`registry_specs` never advertises one either way). No run means no script
 handle for `poll` and no script card. A mode rule naming `script` stays
 inert, like one naming any absent tool. The script-only builder settings
-(`binding_sets`, `script_libraries`, `host_namespace`, `http_gate`, an
+(`binding_sets`, `script_libraries`, `http_gate`, an
 explicit `script_limits`) contradict it: `Engine::build` refuses them with
 `ConfigError::Conflicting`, a bare executor warns and ignores them.
 `script_trusted` is no script-only setting: a write into a trusted folder

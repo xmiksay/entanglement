@@ -218,19 +218,19 @@ seam implementations over it. Per seam:
   (#965); an unflagged tool stays registered and dispatchable but the
   model is never shown its schema
   ([one surface](../architecture/gates/one-surface.md)).
-- **Host script namespaces** — `EngineBuilder::host_namespace(ns)` with
-  `HostNamespace { name, tool, resolver }`: a script `<ns>::<fn>(#{...}).await`
-  surface backed by your registered tool, with `HostFnResolver` listing the
-  callable function names per session. Each call dispatches as
-  `{"tool": "<fn>", "args": {...}}`, graded by the tool's `call_grading`.
+- **Your own script functions** — embedder binding sets
+  ([script bindings](script-bindings.md), ADR-0272): typed Rust handlers
+  at `<module>::<fn>`, selected per session by the policy, graded under
+  their path. (0.8's host script namespaces are gone, #1132 —
+  [migration](migrations/0.8-to-0.9/host-namespaces.md).)
 - **Script functions at module paths** (#933, #1019) — the library's
   `script` tool binds no file or process function. Return
-  `&'static [host_ns::ScriptBinding]` from your tool's
+  `&'static [tool_binding::ScriptBinding]` from your tool's
   `Tool::script_bindings` and a script calls each as an async function at
   its module path with positional arguments
   (`docs::fetch(path).await?`), each marshalled under its input key (a
   trailing `ScriptArg::Map` carries the optional keys); its `doc` line joins
-  the `script` spec. Return a `host_ns::ScriptCommand` from
+  the `script` spec. Return a `tool_binding::ScriptCommand` from
   `Tool::script_command` to back `process::Command` with your command tool
   (set `ToolRun::streams` from `run_with_meta` so its `Output` has
   `stdout`/`stderr` apart). A wrapping tool must forward both. Bound the sandbox with

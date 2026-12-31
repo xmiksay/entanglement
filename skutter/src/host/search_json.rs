@@ -188,7 +188,7 @@ impl Tool for GlobJsonTool {
         crate::host::glob::join_workdir(args, base)
     }
 
-    fn script_bindings(&self) -> &'static [entanglement_runtime::host_ns::ScriptBinding] {
+    fn script_bindings(&self) -> &'static [entanglement_runtime::tool_binding::ScriptBinding] {
         super::script_bindings::GLOB_JSON
     }
     fn name(&self) -> Cow<'static, str> {

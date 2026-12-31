@@ -10,11 +10,11 @@ use serde_json::json;
 
 use super::*;
 use crate::binding_set::{BindingFn, BindingSet, BindingType};
-use crate::host_ns::{ScriptBinding, ScriptCommand};
 use crate::script::embedder::Bound;
-use crate::script::namespaces::{HostEntry, McpView};
+use crate::script::namespaces::McpView;
 use crate::script::tests::Harness;
 use crate::script_library::{Library, ScriptLibrary};
+use crate::tool_binding::{ScriptBinding, ScriptCommand};
 use crate::tools::Tool;
 
 fn kb() -> BindingSet {
@@ -31,7 +31,6 @@ fn full() -> ScriptGuide {
     ScriptGuide::new()
         .http(true)
         .process(true)
-        .host_namespaces(true)
         .binding_sets(vec![kb().describe()])
 }
 
@@ -82,11 +81,6 @@ fn harness(libraries: Vec<Library>) -> Harness {
             },
         )),
         mcp: McpView::for_test_tools(&["docs"], &[("docs", "search"), ("docs", "read")]),
-        host: vec![HostEntry {
-            ns: "infra".into(),
-            fn_name: "deploy".into(),
-            tool: "invoke".into(),
-        }],
         embedder: set
             .functions()
             .iter()
@@ -169,7 +163,6 @@ fn absent_capabilities_get_no_section() {
         "## `process`",
         "process::Command",
         "## `mcp::",
-        "## Host namespaces",
         "## Host bindings",
         "## Script libraries",
     ] {
@@ -210,7 +203,6 @@ fn sections_keep_their_order_and_the_addendum_its_place() {
         "## `http`",
         "## `process`",
         "## `mcp::",
-        "## Host namespaces",
         "## Host bindings",
         "### `kb` — the knowledge base",
         "## Script libraries",
@@ -281,7 +273,7 @@ async fn an_argument_is_moved_into_the_call() {
     let h = Harness {
         tool_bindings: vec![(
             "t".into(),
-            crate::script::tests::binding("t::f", &[("path", crate::host_ns::ScriptArg::Str)]),
+            crate::script::tests::binding("t::f", &[("path", crate::tool_binding::ScriptArg::Str)]),
         )],
         ..Harness::default()
     };

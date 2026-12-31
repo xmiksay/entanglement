@@ -1,11 +1,10 @@
-//! #1019 round 2: one bad input — a script library, a colliding host function, a
-//! print loop, a half-valid argument list — stays the problem of the script
-//! that touches it.
+//! #1019 round 2: one bad input — a script library, a print loop, a
+//! half-valid argument list — stays the problem of the script that touches
+//! it.
 
-use super::{binding, Harness};
-use crate::host_ns::{ScriptArg, ScriptCommand};
-use crate::script::namespaces::HostEntry;
+use super::Harness;
 use crate::script_library::Library;
+use crate::tool_binding::ScriptCommand;
 
 /// #1020: a library that does not compile in this run (it names an MCP
 /// server the run has not connected) is left out alone: an unrelated
@@ -79,38 +78,6 @@ async fn a_script_syntax_error_blames_no_library() {
         .unwrap_err();
     assert!(!err.contains("script library"), "{err}");
     assert!(err.contains("script:2"), "the script's own line: {err}");
-}
-
-/// Two host functions meeting at one identifier, or one landing on a tool
-/// binding's path, are skipped — the first claim wins — instead of
-/// failing the context for every script.
-#[tokio::test]
-async fn a_colliding_host_function_is_skipped() {
-    let entry = |ns: &str, f: &str, tool: &str| HostEntry {
-        ns: ns.into(),
-        fn_name: f.into(),
-        tool: tool.into(),
-    };
-    let h = Harness {
-        tool_bindings: vec![(
-            "write".into(),
-            binding("fs::write", &[("path", ScriptArg::Str)]),
-        )],
-        host: vec![
-            entry("infra", "page-edit", "first"),
-            entry("infra", "page_edit", "second"),
-            entry("fs", "write", "shadow"),
-            entry("fs", "other", "other"),
-        ],
-        ..Harness::default()
-    };
-    let ran = h
-        .run(
-            r#"[infra::page_edit(#{}).await?, fs::write("a").await?, fs::other(#{}).await?]"#,
-            |tool, _| Ok(tool.to_string()),
-        )
-        .await;
-    assert_eq!(ran.result.unwrap(), r#"["first","write","other"]"#);
 }
 
 fn command(streams: Option<(Option<i32>, &'static str, &'static str)>) -> Harness {

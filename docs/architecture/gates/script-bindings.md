@@ -76,8 +76,7 @@ script's `e.code`. A refusal at the seam has the seam's code (`denied`,
 ### Paths and collisions
 
 One `script::Claims` per launch (and per `list_skills`) holds what the
-registered tools' `ScriptBinding`s and the session's host namespace
-functions install. A binding whose path clashes with a claimed one — the
+registered tools' `ScriptBinding`s install. A binding whose path clashes with a claimed one — the
 same path, or one a module prefix of the other (`kb::admin` beside
 `kb::admin::x`) — is skipped for the run, logged once: the claim wins and
 the launch still starts. A graded binding whose path a registered tool

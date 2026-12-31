@@ -18,7 +18,7 @@
 //!
 //! [`Tool::script_bindings`]: entanglement_runtime::Tool::script_bindings
 
-use entanglement_runtime::host_ns::{ScriptArg, ScriptBinding, ScriptCommand};
+use entanglement_runtime::tool_binding::{ScriptArg, ScriptBinding, ScriptCommand};
 
 use ScriptArg::{Map, Str};
 

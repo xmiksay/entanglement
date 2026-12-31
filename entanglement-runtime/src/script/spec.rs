@@ -15,8 +15,8 @@ use entanglement_core::ToolSpec;
 use super::bindings::MAX_PARAMS;
 use super::context::LIBRARY_MODULES;
 use super::guide::GUIDE_SKILL;
-use crate::host_ns::{ScriptBinding, ScriptCommand};
 use crate::script_ident::is_ident;
+use crate::tool_binding::{ScriptBinding, ScriptCommand};
 use crate::tool_names::SCRIPT_TOOL;
 use crate::tools::ToolRegistry;
 
@@ -39,7 +39,6 @@ const HTTP_AND_BUDGET: &str = r#"  http::get(url).await / http::Client::new().po
 /// Everything after the host bindings: namespaces, input, output.
 const NAMESPACES_AND_REST: &str = r#"Generated namespaces:
   mcp::<server>::<tool>(#{arg: value, ...}).await -> Ok(the MCP tool's text result) (json::from_string it if JSON); pass #{} for no arguments. Names map to identifiers: other characters become _, a name starting with a digit gets a t_ prefix (2fa -> t_2fa), a keyword a _ suffix — mcp_tools shows each tool's script name. A server's functions exist only once it is connected: the launch connects the servers the script (and the libraries it calls) names; mcp_tools {"name": "<server>"} connects one the launch could not.
-  <host>::<fn>(#{arg: value, ...}).await -> a host-registered namespace; each call dispatches to the backing tool with {"tool": "<fn>", "args": {...}} and is graded as the target function. Available functions depend on the session.
   <module>::<fn>(...).await -> a typed host binding of this session (e.g. kb::page_read(path)); list_skills lists the session's bindings with their signatures and docs.
   <library>::<fn>(...) -> a pub fn of a script library; list_skills lists the session's libraries and their functions (an async one needs .await).
   A nested script, the mcp envelope and the session tools (agent, ask_user, poll, list_*, load_skill, ...) cannot be called from a script.
@@ -202,7 +201,7 @@ mod tests {
     use std::borrow::Cow;
 
     use super::*;
-    use crate::host_ns::ScriptArg;
+    use crate::tool_binding::ScriptArg;
     use crate::tools::Tool;
 
     /// A stub tool binding itself at `path` with one `path` parameter.

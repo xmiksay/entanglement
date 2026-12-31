@@ -1,5 +1,5 @@
 # 0265. One engine builder; multi-user is an embedder API
-- Status: Proposed
+- Status: Proposed — Amended by ADR-0278
 - Date: 2026-12-01
 
 ## Context

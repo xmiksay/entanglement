@@ -14,7 +14,7 @@ use rune::{ContextError, Module};
 use super::bridge::Bridge;
 use super::failure::{Code, Error};
 use super::value::{checked, from_json, to_json};
-use crate::host_ns::{ScriptArg, ScriptBinding};
+use crate::tool_binding::{ScriptArg, ScriptBinding};
 
 /// The most parameters a binding may declare.
 pub(crate) const MAX_PARAMS: usize = 4;

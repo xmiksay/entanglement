@@ -196,8 +196,7 @@ card uses. A consumer built against an older `OutEvent` cannot parse the new
 `kind`: decode the tag first and skip unknown kinds.
 `tool` on a card (and its `PendingApproval`) is the name the call grades
 under: a `Tool::call_grading` target rather than the envelope tool the model
-or script called (an embedder's `invoke`, a host namespace's backing tool,
-`skutter`'s `glob_json` → `glob`), for a model call and a nested call alike
+or script called (an embedder's `invoke`, `skutter`'s `glob_json` → `glob`), for a model call and a nested call alike
 ([ADR-0249](../../adr/archive/0249-in-process-mcp-servers-and-per-session-skills.md), #934); the request id still names the envelope tool.
 `kind: "script"` (`ApprovalKind::Script`; `"rhai"` is an unknown variant
 since #1019) marks both a script binding's card (tool

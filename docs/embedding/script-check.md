@@ -25,7 +25,7 @@ for d in found {
 
 `check_script(session, source, kind)` compiles `source` against exactly
 what a `script` call launched now in `session` would bind: the tool
-bindings and host namespaces, the session's embedder binding sets, its MCP
+bindings, the session's embedder binding sets, its MCP
 scope, its script libraries (prelude + policy), `http`/`process` when a
 tool backs them, and the built-in modules. Empty means it compiles.
 

@@ -1,6 +1,6 @@
-//! Per-call grading and host script namespaces (ADR-0249): a tool with
-//! `call_grading` is graded as the target; a host namespace's `<ns>::<fn>()`
-//! dispatches to the backing tool, graded per-call.
+//! Per-call grading in a script (ADR-0249): an envelope tool with
+//! `call_grading`, reached through its own script binding
+//! (`app::invoke(target, #{…})`), is graded per call as the target.
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -10,11 +10,11 @@ use entanglement_core::{
     EngineConfig, Holly, LlmResponse, Permission, PermissionProfile, SessionId, ToolCall,
 };
 use entanglement_runtime::capability::Capability;
-use entanglement_runtime::host_ns::{HostFn, HostNamespace};
 use entanglement_runtime::mode::{Limits, Mode, ModeTable, Rules};
 use entanglement_runtime::policy::{
     Grade, GrantStore, InMemoryGrantStore, ModeResolver, PermissionResolver, ResolveCtx,
 };
+use entanglement_runtime::tool_binding::{ScriptArg, ScriptBinding};
 use entanglement_runtime::tool_names::SCRIPT_TOOL;
 use entanglement_runtime::tool_runner::ToolExecutor;
 use entanglement_runtime::tools::{CallGrading, Tool};
@@ -35,6 +35,16 @@ impl Tool for InvokeTool {
     }
     fn description(&self) -> &str {
         "dispatch to a host function"
+    }
+    fn script_bindings(&self) -> &'static [ScriptBinding] {
+        const INVOKE: &[ScriptBinding] = &[ScriptBinding {
+            path: "app::invoke",
+            params: &[("tool", ScriptArg::Str), ("args", ScriptArg::Map)],
+            json: false,
+            budget_key: None,
+            doc: "app::invoke(target, #{args}).await",
+        }];
+        INVOKE
     }
     fn capabilities(&self) -> &'static [Capability] {
         &[Capability::Write]
@@ -74,13 +84,12 @@ fn ask_write_table() -> Arc<ModeTable> {
     Arc::new(ModeTable::new(vec![mode]).expect("valid"))
 }
 
-fn spawn_script_with_ns(
+fn spawn_script(
     script: &str,
     root: &std::path::Path,
     calls: Arc<Mutex<Vec<String>>>,
     mode_table: Arc<ModeTable>,
     resolver: Option<Arc<dyn PermissionResolver>>,
-    ns_resolver: Option<entanglement_runtime::host_ns::HostFnResolver>,
 ) -> Holly {
     let input = serde_json::json!({ "script": script }).to_string();
     let scripted = Arc::new(vec![
@@ -122,24 +131,6 @@ fn spawn_script_with_ns(
         ))
     });
     let grants: Arc<dyn GrantStore> = Arc::new(InMemoryGrantStore::new());
-    let default_ns_resolver: entanglement_runtime::host_ns::HostFnResolver =
-        Arc::new(|_: &SessionId| {
-            Some(vec![
-                HostFn {
-                    name: "read_page".to_string(),
-                    description: "read".to_string(),
-                },
-                HostFn {
-                    name: "write_page".to_string(),
-                    description: "write".to_string(),
-                },
-            ])
-        });
-    let ns = HostNamespace {
-        name: "app".to_string(),
-        tool: "invoke".to_string(),
-        resolver: ns_resolver.unwrap_or(default_ns_resolver),
-    };
     let _exec = ToolExecutor::builder(&holly, shared)
         .agents(agents)
         .base(base)
@@ -147,7 +138,6 @@ fn spawn_script_with_ns(
         .resolver(resolver)
         .grants(grants)
         .mode_table(mode_table)
-        .host_namespace(ns)
         .spawn();
     holly
 }
@@ -159,16 +149,15 @@ fn spawn_script_with_ns(
 async fn call_grading_read_target_allowed_write_target_asked() {
     let dir = TempDir::new("call-grade-rw");
     let calls: Arc<Mutex<Vec<String>>> = Arc::default();
-    let holly = spawn_script_with_ns(
+    let holly = spawn_script(
         r#"
-        let r = app::read_page(#{id: 1}).await?;
-        let w = app::write_page(#{id: 2}).await?;
+        let r = app::invoke("read_page", #{id: 1}).await?;
+        let w = app::invoke("write_page", #{id: 2}).await?;
         `${r}|${w}`
         "#,
         &dir.path,
         calls.clone(),
         ask_write_table(),
-        None,
         None,
     );
     let sid = SessionId::new("s1");
@@ -218,15 +207,14 @@ async fn custom_resolver_sees_the_target_name() {
     }
     let dir = TempDir::new("call-grade-resolver");
     let calls: Arc<Mutex<Vec<String>>> = Arc::default();
-    let holly = spawn_script_with_ns(
+    let holly = spawn_script(
         r#"
-        match app::read_page(#{}).await { Ok(r) => r, Err(e) => `denied:${e}` }
+        match app::invoke("read_page", #{}).await { Ok(r) => r, Err(e) => `denied:${e}` }
         "#,
         &dir.path,
         calls.clone(),
         super::allow_all_table(),
         Some(Arc::new(DenyTarget)),
-        None,
     );
     let sid = SessionId::new("s1");
     let sub = holly.subscribe();
@@ -245,12 +233,11 @@ async fn custom_resolver_sees_the_target_name() {
 async fn always_grant_stored_under_target_name() {
     let dir = TempDir::new("call-grade-grant");
     let calls: Arc<Mutex<Vec<String>>> = Arc::default();
-    let holly = spawn_script_with_ns(
-        r#"app::write_page(#{id: 1}).await?"#,
+    let holly = spawn_script(
+        r#"app::invoke("write_page", #{id: 1}).await?"#,
         &dir.path,
         calls.clone(),
         ask_write_table(),
-        None,
         None,
     );
     let sid = SessionId::new("s1");
@@ -261,109 +248,5 @@ async fn always_grant_stored_under_target_name() {
     assert!(
         out.contains("invoked:write_page"),
         "the call ran after approval: {out}"
-    );
-}
-
-/// Only resolver-listed names are generated; an unlisted name is unknown.
-#[tokio::test]
-async fn host_namespace_unlisted_name_is_unknown() {
-    let dir = TempDir::new("host-ns-unlisted");
-    let calls: Arc<Mutex<Vec<String>>> = Arc::default();
-    let holly = spawn_script_with_ns(
-        r#"app::nonexistent(#{x: 1}).await?"#,
-        &dir.path,
-        calls,
-        super::allow_all_table(),
-        None,
-        None,
-    );
-    let sid = SessionId::new("s1");
-    let sub = holly.subscribe();
-    super::prompt(&holly, &sid, "general").await;
-    let events = collect(sub, &sid).await;
-    let out = script_output(&events).expect("script output");
-    assert!(
-        out.to_lowercase().contains("function"),
-        "unlisted name is unknown: {out}"
-    );
-}
-
-/// `app::read_page(#{id: 42})` dispatches as `{"tool":"read_page","args":{"id":42}}`.
-#[tokio::test]
-async fn host_namespace_dispatches_with_tool_and_args() {
-    let dir = TempDir::new("host-ns-dispatch");
-    let calls: Arc<Mutex<Vec<String>>> = Arc::default();
-    let holly = spawn_script_with_ns(
-        r#"app::read_page(#{id: 42}).await?"#,
-        &dir.path,
-        calls.clone(),
-        super::allow_all_table(),
-        None,
-        None,
-    );
-    let sid = SessionId::new("s1");
-    let sub = holly.subscribe();
-    super::prompt(&holly, &sid, "general").await;
-    let events = collect(sub, &sid).await;
-    let out = script_output(&events).expect("script output");
-    assert!(out.contains("invoked:read_page"), "tool ran: {out}");
-    let c = calls.lock().unwrap();
-    assert_eq!(c.len(), 1);
-    let input: serde_json::Value = serde_json::from_str(&c[0]).unwrap();
-    assert_eq!(input["tool"], "read_page");
-    assert_eq!(input["args"]["id"], 42);
-}
-
-/// A write target in ask mode parks an approval card, not an unconditional allow.
-#[tokio::test]
-async fn host_namespace_write_target_in_ask_mode_asks() {
-    let dir = TempDir::new("host-ns-ask");
-    let calls: Arc<Mutex<Vec<String>>> = Arc::default();
-    let holly = spawn_script_with_ns(
-        r#"app::write_page(#{id: 1}).await?"#,
-        &dir.path,
-        calls,
-        ask_write_table(),
-        None,
-        None,
-    );
-    let sid = SessionId::new("s1");
-    let sub = holly.subscribe();
-    super::prompt(&holly, &sid, "general").await;
-    let events = collect_auto_approving(&holly, sub, &sid).await;
-    let out = script_output(&events).expect("script output");
-    assert!(
-        out.contains("invoked:write_page"),
-        "ran after approval: {out}"
-    );
-    // The write target raised an approval card.
-    let cards = events
-        .iter()
-        .filter(|e| matches!(e, entanglement_core::OutEvent::ToolRequest { .. }))
-        .count();
-    assert_eq!(cards, 1, "the write target asked");
-}
-
-/// A resolver returning None hides the namespace entirely.
-#[tokio::test]
-async fn host_namespace_none_resolver_hides_namespace() {
-    let dir = TempDir::new("host-ns-none");
-    let calls: Arc<Mutex<Vec<String>>> = Arc::default();
-    let holly = spawn_script_with_ns(
-        r#"app::read_page(#{id: 1}).await?"#,
-        &dir.path,
-        calls,
-        super::allow_all_table(),
-        None,
-        Some(Arc::new(|_: &SessionId| None)),
-    );
-    let sid = SessionId::new("s1");
-    let sub = holly.subscribe();
-    super::prompt(&holly, &sid, "general").await;
-    let events = collect(sub, &sid).await;
-    let out = script_output(&events).expect("script output");
-    assert!(
-        out.to_lowercase().contains("function") || out.to_lowercase().contains("module"),
-        "hidden namespace yields unknown error: {out}"
     );
 }

@@ -1,6 +1,6 @@
 //! The executor's script-tool knobs (ADR-0269): the on/off switch (#1029)
 //! and the settings a script run reads — the `http` module, trusted
-//! folders, host namespaces. Split out of `builder.rs` along the 400-line
+//! folders. Split out of `builder.rs` along the 400-line
 //! cap; the binding sets, libraries and limits sit with the session policy
 //! setters, which they feed.
 
@@ -44,7 +44,6 @@ impl ToolExecutorBuilder {
         let set = [
             ("binding_sets", self.binding_sets.roots().next().is_some()),
             ("script_libraries", !self.script_libraries.get().is_empty()),
-            ("host_namespace", !self.host_namespaces.is_empty()),
             ("http_gate", self.http_gate.is_some()),
             ("script_limits", self.script_limits.is_some()),
         ];
@@ -72,19 +71,6 @@ impl ToolExecutorBuilder {
         folders: impl Into<crate::script_trust::TrustedFolders>,
     ) -> Self {
         self.script_trusted = folders.into();
-        self
-    }
-
-    /// Register a host script namespace (ADR-0249): a script `<ns>::<fn>(#{…})`
-    /// surface backed by one of the caller's registered tools. Each run
-    /// resolves the session's function set through
-    /// [`HostNamespace::resolver`][crate::host_ns::HostNamespace::resolver]
-    /// and generates one binding per function; a call dispatches to the
-    /// backing tool with `{"tool": "<fn>", "args": {…}}`. The tool's
-    /// [`call_grading`][crate::tools::Tool::call_grading] grades each call
-    /// as its target. Default: none.
-    pub fn host_namespace(mut self, ns: crate::host_ns::HostNamespace) -> Self {
-        self.host_namespaces.push(ns);
         self
     }
 }

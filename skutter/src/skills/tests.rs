@@ -41,10 +41,6 @@ fn the_script_built_in_is_the_runtime_guide_plus_the_addendum() {
     ] {
         assert!(body.contains(section), "{section} missing");
     }
-    assert!(
-        !body.contains("## Host namespaces"),
-        "skutter registers none"
-    );
     let addendum = body
         .find(SCRIPT_ADDENDUM.trim())
         .expect("addendum verbatim");

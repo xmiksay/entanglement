@@ -10,10 +10,11 @@
 //! A fresh context has **no** filesystem, network, process or env access:
 //! Rune's std plus the pure `rune-modules` (`time`, `rand`, `base64`) and
 //! our guarded `json`, `toml` and `yaml`. Every capability is a module registered here:
-//! the `http` module, per-run generated `mcp::<server>::<tool>` and host
-//! `<ns>::<fn>` namespaces, the session's script libraries as
+//! the `http` module, the per-run generated `mcp::<server>::<tool>`
+//! namespace, the session's embedder binding sets as `<module>::<fn>`
+//! ([`crate::binding_set`], ADR-0272), the session's script libraries as
 //! `<library>::<fn>` ([`crate::script_library`], ADR-0271), and each
-//! registered tool's [`crate::host_ns::ScriptBinding`]s at their module
+//! registered tool's [`crate::tool_binding::ScriptBinding`]s at their module
 //! paths (a head's `fs`/`process`/`host` tools). Every binding is an async
 //! function the script `.await`s, and every call climbs the **same dispatch
 //! seam** as a model-issued call ([`crate::tool_runner`]'s `Dispatcher`).
@@ -47,7 +48,7 @@ mod background;
 mod bindings;
 // The session's embedder binding sets as async module functions (#1021).
 mod embedder;
-// What a launch's tool bindings and host namespaces already claim.
+// What a launch's tool bindings already claim.
 mod claims;
 // Binding calls from the VM to the dispatch seam.
 mod bridge;
@@ -65,7 +66,7 @@ mod http_module;
 mod input;
 // The launch's connect of the MCP servers a script names (#941).
 mod mcp_launch;
-// The per-run `mcp::…`/host namespaces.
+// The per-run `mcp::…` namespace.
 mod namespaces;
 // Return-value/error composition into the tool output.
 mod output;
@@ -182,13 +183,10 @@ pub(crate) struct Launch {
     pub workdir: Option<(PathBuf, PathBuf)>,
     pub scripts: crate::script_ops::ScriptRegistry,
     /// The registered tools' script bindings ([`Claims::tool_bindings`]).
-    pub tool_bindings: Vec<(String, crate::host_ns::ScriptBinding)>,
+    pub tool_bindings: Vec<(String, crate::tool_binding::ScriptBinding)>,
     /// The session's embedder bindings (#1021, ADR-0272); the graded ones
     /// are laid over the dispatcher's registry ([`bind`]).
     pub bindings: Vec<Bound>,
-    /// Host namespaces resolved for this session (ADR-0249): `(namespace,
-    /// backing tool, function entries)`.
-    pub host_namespaces: Vec<(String, String, Vec<crate::host_ns::HostFn>)>,
     pub limits: ScriptLimits,
     /// Calls a hibernate or restart cut off, answered instead of run.
     pub interrupted: Interrupted,

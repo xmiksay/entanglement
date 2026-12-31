@@ -87,7 +87,7 @@ impl Tool for ReadTool {
         PermissionScope::arg(ArgKind::Path)
     }
 
-    fn script_bindings(&self) -> &'static [entanglement_runtime::host_ns::ScriptBinding] {
+    fn script_bindings(&self) -> &'static [entanglement_runtime::tool_binding::ScriptBinding] {
         super::script_bindings::READ
     }
     fn name(&self) -> Cow<'static, str> {
@@ -220,7 +220,7 @@ impl Tool for ReadRawTool {
         crate::path_grading::join(args, "path", base)
     }
 
-    fn script_bindings(&self) -> &'static [entanglement_runtime::host_ns::ScriptBinding] {
+    fn script_bindings(&self) -> &'static [entanglement_runtime::tool_binding::ScriptBinding] {
         super::script_bindings::READ_RAW
     }
     fn name(&self) -> Cow<'static, str> {

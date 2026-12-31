@@ -48,7 +48,7 @@ fn a_colliding_or_malformed_name_is_refused_at_build() {
 }
 
 /// The session's libraries add to the prelude, a same-named one replaces
-/// the prelude's; a name a binding or host namespace owns is left out, so
+/// the prelude's; a name a binding owns is left out, so
 /// is a refused source — alone.
 #[test]
 fn a_session_adds_to_the_prelude_and_bad_entries_drop_alone() {

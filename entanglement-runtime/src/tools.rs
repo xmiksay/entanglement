@@ -195,13 +195,13 @@ pub trait Tool: Send + Sync {
     /// at its own module path (#933, #1019) — the library's own engine binds
     /// no file or process function, so this is how a head adds them.
     /// Default: none.
-    fn script_bindings(&self) -> &'static [crate::host_ns::ScriptBinding] {
+    fn script_bindings(&self) -> &'static [crate::tool_binding::ScriptBinding] {
         &[]
     }
 
     /// Back a script's `process::Command` with this tool (#1019); the
     /// name-first such tool wins. Default: none — no `process` module.
-    fn script_command(&self) -> Option<crate::host_ns::ScriptCommand> {
+    fn script_command(&self) -> Option<crate::tool_binding::ScriptCommand> {
         None
     }
 

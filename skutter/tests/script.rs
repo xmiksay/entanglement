@@ -123,9 +123,9 @@ mod nested_calls;
 // ADR-0249: per-session skills (SkillResolver, SessionSkills, SkillMeta).
 #[path = "script/session_skills.rs"]
 mod session_skills;
-// ADR-0249: per-call tool grading and host script namespaces.
-#[path = "script/host_tools.rs"]
-mod host_tools;
+// ADR-0249: per-call tool grading of a script binding's envelope tool.
+#[path = "script/call_grading.rs"]
+mod call_grading;
 // #934: a script-only read variant is carded under the tool it grades as.
 #[path = "script/graded_card.rs"]
 mod graded_card;

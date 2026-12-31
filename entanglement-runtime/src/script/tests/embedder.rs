@@ -7,9 +7,9 @@ use serde_json::{json, Value};
 
 use super::{binding, Harness};
 use crate::binding_set::{BindingCall, BindingFn, BindingSet, BindingType};
-use crate::host_ns::ScriptArg;
 use crate::script::embedder::Bound;
 use crate::script_library::Library;
+use crate::tool_binding::ScriptArg;
 
 fn kb() -> BindingSet {
     BindingSet::new("kb", "pages")
@@ -154,15 +154,14 @@ async fn a_library_composes_a_binding_and_a_tool_binding_shares_its_root() {
     assert_eq!(ran.result.unwrap(), r#"["X","fetched"]"#);
 }
 
-/// A path a host function or a registered tool already holds is skipped
+/// A path a tool binding or a registered tool already holds is skipped
 /// — same path or module prefix, per run — instead of failing the launch;
 /// the rest bind, and only the graded ones join the registry.
 #[test]
 fn a_claimed_or_registered_path_is_skipped_not_fatal() {
-    use crate::host_ns::{HostFn, HostNamespace};
     use crate::script::Claims;
+    use crate::tool_binding::ScriptBinding;
     use crate::tools::ToolRegistry;
-    use entanglement_core::SessionId;
 
     struct Named;
     #[async_trait::async_trait]
@@ -177,20 +176,26 @@ fn a_claimed_or_registered_path_is_skipped_not_fatal() {
             Ok("the registered tool".into())
         }
     }
-    let host = HostNamespace {
-        name: "kb".into(),
-        tool: "invoke".into(),
-        resolver: Arc::new(|_: &SessionId| {
-            Some(vec![HostFn {
-                name: "tenant".into(),
-                description: String::new(),
-            }])
-        }),
-    };
+    // A tool binding claiming `kb::tenant` ahead of the set's function.
+    struct Tenant;
+    #[async_trait::async_trait]
+    impl crate::tools::Tool for Tenant {
+        fn name(&self) -> std::borrow::Cow<'static, str> {
+            "tenant".into()
+        }
+        async fn run(&self, _: &str) -> anyhow::Result<String> {
+            Ok(String::new())
+        }
+        fn script_bindings(&self) -> &'static [ScriptBinding] {
+            const TENANT: &[ScriptBinding] = &[binding("kb::tenant", &[])];
+            TENANT
+        }
+    }
     let set = kb().function(BindingFn::new("edit", |_| async { Ok(Value::Null) }));
     let mut tools = ToolRegistry::new();
     tools.register(Named);
-    let claims = Claims::new(&tools, &[host], &SessionId::new("s"));
+    tools.register(Tenant);
+    let claims = Claims::new(&tools);
     let bound = crate::script::bind(&mut tools, &[Arc::new(set)], &claims);
     let paths: Vec<&str> = bound.iter().map(|b| b.path.as_str()).collect();
     assert_eq!(paths, ["kb::edit"]);

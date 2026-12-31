@@ -11,9 +11,9 @@ use entanglement_core::protocol::FileChangeKind;
 use entanglement_core::{InMsg, OutEvent, Permission, SessionId};
 use entanglement_runtime::attendance::Attendance;
 use entanglement_runtime::capability::Capability;
-use entanglement_runtime::host_ns::{ScriptArg, ScriptBinding};
 use entanglement_runtime::script::ScriptLimits;
 use entanglement_runtime::script_ops::ScriptRegistry;
+use entanglement_runtime::tool_binding::{ScriptArg, ScriptBinding};
 use entanglement_runtime::{Tool, ToolRegistry};
 use tokio::sync::Notify;
 

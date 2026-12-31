@@ -14,11 +14,11 @@ use entanglement_core::{
 };
 use entanglement_runtime::attendance::Attendance;
 use entanglement_runtime::capability::Capability;
-use entanglement_runtime::host_ns::{ScriptArg, ScriptBinding};
 use entanglement_runtime::mode::{Limits, Mode, ModeTable, Rules};
 use entanglement_runtime::policy::{InMemoryGrantStore, ModeResolver};
 use entanglement_runtime::script::ScriptLimits;
 use entanglement_runtime::script_ops::ScriptRegistry;
+use entanglement_runtime::tool_binding::{ScriptArg, ScriptBinding};
 use entanglement_runtime::tool_names::SCRIPT_TOOL;
 use entanglement_runtime::tool_runner::{ToolExecutor, ToolExecutorBuilder};
 use entanglement_runtime::tools::{ArgKind, PermissionScope};

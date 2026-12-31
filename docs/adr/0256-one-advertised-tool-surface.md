@@ -1,5 +1,5 @@
 # 0256. One advertised tool surface; hundreds of tools behind skills
-- Status: Proposed
+- Status: Proposed — Amended by ADR-0278
 - Date: 2026-12-01
 
 ## Context

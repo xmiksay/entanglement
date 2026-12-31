@@ -12,8 +12,8 @@ use async_trait::async_trait;
 use entanglement_core::{InMsg, OutEvent, Permission, SessionId};
 use entanglement_runtime::attendance::Attendance;
 use entanglement_runtime::capability::Capability;
-use entanglement_runtime::host_ns::{ScriptArg, ScriptBinding};
 use entanglement_runtime::script::ScriptLimits;
+use entanglement_runtime::tool_binding::{ScriptArg, ScriptBinding};
 use entanglement_runtime::{Tool, ToolRegistry};
 
 use crate::attended_mode::{approve, card};

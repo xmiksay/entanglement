@@ -12,10 +12,10 @@ use std::time::Duration;
 use async_trait::async_trait;
 use entanglement_core::{InMsg, OutEvent, SessionId};
 use entanglement_runtime::capability::Capability;
-use entanglement_runtime::host_ns::{ScriptArg, ScriptBinding};
 use entanglement_runtime::policy::{Grade, PermissionResolver, ResolveCtx};
 use entanglement_runtime::script::{ScriptTest, SourceKind};
 use entanglement_runtime::session_policy::{PolicyContext, SessionPolicy};
+use entanglement_runtime::tool_binding::{ScriptArg, ScriptBinding};
 use entanglement_runtime::{Engine, Tool, ToolRegistry};
 
 use crate::script_bindings::{FetchDoc, WriteFile};

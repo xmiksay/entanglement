@@ -1,8 +1,8 @@
 //! The sandbox itself: values, the std and safe modules, the bounds.
 
 use super::{bare, binding, Harness};
-use crate::host_ns::ScriptArg;
 use crate::script::ScriptLimits;
+use crate::tool_binding::ScriptArg;
 
 #[tokio::test]
 async fn the_last_expression_is_the_value_as_json() {

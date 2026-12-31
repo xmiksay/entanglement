@@ -86,7 +86,7 @@ impl Tool for GlobTool {
         Some(joined_pattern(base, pattern))
     }
 
-    fn script_bindings(&self) -> &'static [entanglement_runtime::host_ns::ScriptBinding] {
+    fn script_bindings(&self) -> &'static [entanglement_runtime::tool_binding::ScriptBinding] {
         super::script_bindings::GLOB
     }
     fn name(&self) -> Cow<'static, str> {

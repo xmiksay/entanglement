@@ -1,7 +1,8 @@
 //! #934: the epic's core promise as a guard — hundreds of registered tools,
 //! reached through a handful of skills, cost the first request nothing; a
-//! turn still reaches a deep tool, graded under its own name; a script calls
-//! several in one tool call, each graded; the same scripted transcript gives
+//! turn still reaches a deep tool through its binding set (ADR-0272), graded
+//! under the binding's path; a script calls several in one tool call, each
+//! graded; the same scripted transcript gives
 //! the same events. Offline (a scripted LLM); the live variant is
 //! `tests/live_tool_surface.rs` (`make test-live`).
 
@@ -162,11 +163,11 @@ async fn reach_stock_level(s: &Scenario) -> Vec<OutEvent> {
 }
 
 #[tokio::test]
-async fn a_turn_reaches_a_deep_tool_through_its_skill_graded_under_its_name() {
+async fn a_turn_reaches_a_deep_tool_through_its_skill_graded_under_its_path() {
     let script = r#"inventory::get_stock_level(#{sku: "A-17", warehouse: "brno"}).await?"#;
     let s = spawn(
         scripted(through_the_skill(script)),
-        mode_table(&[], &["inventory_get_stock_level"]),
+        mode_table(&[], &["inventory::get_stock_level"]),
         true,
         SYSTEM,
     );
@@ -176,8 +177,7 @@ async fn a_turn_reaches_a_deep_tool_through_its_skill_graded_under_its_name() {
     assert!(roster.contains("inventory"), "{roster}");
     let body = output_of(&events, LOAD_SKILL_TOOL);
     assert!(body.contains("inventory::get_stock_level"), "{body}");
-    // The rule naming the deep tool parked a card under that very name, not
-    // the namespace's backing tool.
+    // The rule naming the binding parked a card under that very path.
     let cards: Vec<&str> = events
         .iter()
         .filter_map(|e| match e {
@@ -185,7 +185,11 @@ async fn a_turn_reaches_a_deep_tool_through_its_skill_graded_under_its_name() {
             _ => None,
         })
         .collect();
-    assert_eq!(cards, ["inventory_get_stock_level (script)"], "{events:#?}");
+    assert_eq!(
+        cards,
+        ["inventory::get_stock_level (script)"],
+        "{events:#?}"
+    );
     let out = output_of(&events, SCRIPT_TOOL);
     assert!(out.contains("on_hand") && out.contains("brno"), "{out}");
     assert_eq!(*s.calls.lock().unwrap(), ["inventory_get_stock_level"]);
@@ -196,7 +200,7 @@ async fn a_denied_deep_tool_never_runs() {
     let script = r#"inventory::get_stock_level(#{sku: "A-17"}).await?"#;
     let s = spawn(
         scripted(through_the_skill(script)),
-        mode_table(&["inventory_get_stock_level"], &[]),
+        mode_table(&["inventory::get_stock_level"], &[]),
         true,
         SYSTEM,
     );
@@ -205,18 +209,18 @@ async fn a_denied_deep_tool_never_runs() {
         .into_iter()
         .find(|(t, ..)| t == SCRIPT_TOOL)
         .unwrap_or_else(|| panic!("no {SCRIPT_TOOL} output: {events:#?}"));
-    // The script failed because of the denial, named as the deep tool —
-    // not for some unrelated reason.
+    // The script failed because of the denial, named as the binding — not
+    // for some unrelated reason.
     assert!(is_error, "{out}");
     assert!(
-        out.contains("tool `inventory_get_stock_level` denied by mode `build`"),
+        out.contains("tool `inventory::get_stock_level` denied by mode `build`"),
         "{out}"
     );
     assert!(!out.contains("on_hand"), "{out}");
     assert!(s.calls.lock().unwrap().is_empty());
 }
 
-/// Three deep tools over two namespaces in one `script` call; the mode
+/// Three deep tools over two binding sets in one `script` call; the mode
 /// denies the third by name, so it is an `Err` inside the script and the
 /// rest ran.
 const MULTI: &str = r#"
@@ -229,7 +233,7 @@ let c = match crm::delete_contact(#{id: "c1"}).await { Ok(_) => "ran", Err(_) =>
 fn multi_call_scenario() -> Scenario {
     spawn(
         scripted(through_the_skill(MULTI)),
-        mode_table(&["crm_delete_contact"], &[]),
+        mode_table(&["crm::delete_contact"], &[]),
         true,
         SYSTEM,
     )

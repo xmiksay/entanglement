@@ -106,9 +106,9 @@ let engine = Engine::builder(llm, tools, resolver, sink)
   identifiers, not a built-in module (`http`, `mcp`, `json`, `fs`, `host`,
   `process`, …). `BindingSets::new` returns `Err` for anything a script
   could not call. Every set's root becomes a name no script library may take.
-  A binding clashing with a tool's `ScriptBinding` or a host namespace
-  function (same path or a module prefix), or a graded one named like a
-  registered tool, is skipped per run with a one-time warning.
+  A binding clashing with a tool's `ScriptBinding` (same path or a module
+  prefix), or a graded one named like a registered tool, is skipped per
+  run with a one-time warning.
 
 ## Per-session selection
 

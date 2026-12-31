@@ -45,12 +45,16 @@ ADR-0226's interim `endpoint__*`/`skill__*` additions are gone
 the surface is exactly the flagged tools plus the executor's routes.
 
 **Guarded** (#934, `entanglement-runtime/tests/it/tool_surface_guard.rs`):
-300 registered tools in six host namespaces behind six code-built skills
-leave the first provider request byte-identical to a registry with none,
-under a hard budget on its serialized tool schemas (16 KiB); a turn reaches
-a deep tool through `list_skills` → `load_skill` → one `script` run, graded
-(and carded) under the deep tool's own name — as is a model's direct call
-to the envelope tool, card, pending listing and refusal alike; one script
+300 registered tools reached through six embedder binding sets
+([ADR-0272](../../adr/0272-embedder-script-bindings.md),
+[ADR-0278](../../adr/0278-host-namespaces-removed-binding-sets.md)) behind
+six code-built skills leave the first provider request byte-identical to a
+registry with none, under a hard budget on its serialized tool schemas
+(16 KiB); a turn reaches a deep tool through `list_skills` → `load_skill` →
+one `script` run, graded and carded under the binding's path
+(`inventory::get_stock_level (script)`); only a model's direct call to the
+envelope tool is graded under the deep tool's own name (its
+`call_grading` target), card, pending listing and refusal alike; one script
 calls several, each graded; the same scripted transcript yields the same `OutEvent` sequence.
 The live variant (`tests/live_tool_surface.rs`, `make test-live`) runs the
 scenario against z.ai and Anthropic and reports the first request's tokens.

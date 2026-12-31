@@ -28,7 +28,6 @@ host tool (`fs`, `host::`, `bash`):
 | `http(bool)` | the `http` module, its grading, credentials, deviations | off |
 | `process(bool)` | `process::Command` over the host's command tool, deviations | off |
 | `mcp(bool)` | `mcp::<server>::<tool>`, name mapping, lazy connect | on |
-| `host_namespaces(bool)` | `<ns>::<fn>(#{…})` host namespaces | off |
 | `tool_bindings(bool)` / `binding_sets(Vec<BindingSetDoc>)` | typed `<module>::<fn>(…)` bindings; each given set rendered in full (`BindingFnDoc::signature()`, doc, examples) | off |
 | `libraries(bool)` | `<library>::<fn>` script libraries, `pub fn` only | on |
 | `addendum(markdown)` | the embedder's own modules, verbatim | none |
@@ -39,7 +38,7 @@ a `script_command`), `tool_bindings` (any `script_bindings`) and `http`
 `http_gate`, so a head that wires one sets `http(true)`).
 
 **Section order is stable**: intro, calls, input, launch, built-in modules,
-then `http`, `process`, `mcp`, host namespaces, host bindings, script
+then `http`, `process`, `mcp`, host bindings, script
 libraries — then **the embedder addendum** — then background runs and
 output/limits. An addendum brings its own `##` headings.
 

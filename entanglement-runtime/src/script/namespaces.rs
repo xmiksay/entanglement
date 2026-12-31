@@ -1,7 +1,6 @@
-//! The per-run generated namespaces (ADR-0227, async since #1019):
+//! The per-run generated namespace (ADR-0227, async since #1019):
 //! `mcp::<server>::<tool>(#{…}).await` for every MCP tool the session can
-//! see, and host `<ns>::<fn>(#{…}).await` namespaces. Generated from the
-//! session's MCP scope
+//! see. Generated from the session's MCP scope
 //! at launch — a server's tools are there once it is connected (the launch
 //! connects the servers the script names, [`super::mcp_launch`]; `mcp_tools`
 //! or an `mcp(...)` call connects one too); each MCP call is graded under its
@@ -9,7 +8,7 @@
 //! the shared [`plan_mcp`] pass the listings use too, so a colliding (skipped) entry
 //! is never listed under a name that reaches another tool.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::future::Future;
 
 use rune::runtime::Value;
@@ -111,30 +110,10 @@ fn entries_from(rows: Vec<crate::mcp::ServerRow>) -> McpView {
     }
 }
 
-/// One function in a host namespace.
-#[derive(Clone)]
-pub(super) struct HostEntry {
-    /// The namespace name (e.g. `infra`).
-    pub ns: String,
-    /// The function name (e.g. `page_edit`).
-    pub fn_name: String,
-    /// The registered backing tool (e.g. `invoke`).
-    pub tool: String,
-}
-
-/// The `mcp::<server>` and host `<ns>` modules of one run. Each function
-/// takes one argument map — Rune has no overloading, so an argument-less
-/// tool is called with `#{}`. `claimed` holds the bindings' paths: a
-/// host function whose path one of them (or an earlier host function —
-/// `page-edit` and `page_edit` meet at one identifier) already claims is
-/// skipped with a warning, as a colliding tool binding is — a duplicate
-/// would fail the whole context, and every script with it.
-pub(super) fn modules(
-    bridge: &Bridge,
-    mcp: &McpView,
-    host_entries: &[HostEntry],
-    mut claimed: BTreeSet<String>,
-) -> Result<Vec<Module>, ContextError> {
+/// The `mcp::<server>` modules of one run. Each function takes one
+/// argument map — Rune has no overloading, so an argument-less tool is
+/// called with `#{}`.
+pub(super) fn modules(bridge: &Bridge, mcp: &McpView) -> Result<Vec<Module>, ContextError> {
     let pairs: Vec<(String, String)> = mcp
         .entries
         .iter()
@@ -167,65 +146,24 @@ pub(super) fn modules(
         let (b, name) = (bridge.clone(), entry.registered.clone());
         module
             .function(tool_id.as_str(), move |args: Value| {
-                call(&b, &name, path.clone(), args, |args| args)
+                call(&b, &name, path.clone(), args)
             })
             .build()?;
     }
-    // Host namespaces (ADR-0249): `<ns>::<fn>(#{...})` dispatches to the
-    // backing tool with `{"tool": "<fn>", "args": {...}}`.
-    let mut host_modules: BTreeMap<String, Module> = BTreeMap::new();
-    for entry in host_entries {
-        let ns_id = script_ident(&entry.ns);
-        if super::context::LIBRARY_MODULES.contains(&ns_id.as_str()) {
-            tracing::warn!(ns = %entry.ns, "host namespace skipped: a library module's name");
-            continue;
-        }
-        let fn_id = script_ident(&entry.fn_name);
-        if !claimed.insert(format!("{ns_id}::{fn_id}")) {
-            tracing::warn!(
-                ns = %entry.ns,
-                function = %entry.fn_name,
-                "host namespace function skipped: `{ns_id}::{fn_id}` is taken"
-            );
-            continue;
-        }
-        let module = match host_modules.entry(ns_id.clone()) {
-            std::collections::btree_map::Entry::Occupied(m) => m.into_mut(),
-            std::collections::btree_map::Entry::Vacant(v) => v.insert(Module::with_crate(&ns_id)?),
-        };
-        let (b, tool, fn_name) = (bridge.clone(), entry.tool.clone(), entry.fn_name.clone());
-        let path = format!("{ns_id}::{fn_id}");
-        module
-            .function(fn_id.as_str(), move |args: Value| {
-                let fn_name = fn_name.clone();
-                call(
-                    &b,
-                    &tool,
-                    path.clone(),
-                    args,
-                    move |args| serde_json::json!({ "tool": fn_name, "args": args }),
-                )
-            })
-            .build()?;
-    }
-    Ok(modules
-        .into_values()
-        .chain(host_modules.into_values())
-        .collect())
+    Ok(modules.into_values().collect())
 }
 
-/// One namespace call: the argument map, shaped by `wrap`, as the tool's
-/// JSON input; resolves to the tool's text.
+/// One MCP call: the argument map as the tool's JSON input; resolves to
+/// the tool's text.
 fn call(
     bridge: &Bridge,
     tool: &str,
     path: String,
     args: Value,
-    wrap: impl FnOnce(serde_json::Value) -> serde_json::Value,
 ) -> impl Future<Output = Result<String, Error>> {
     let input = match to_json(&args) {
-        Ok(serde_json::Value::Object(map)) => Ok(wrap(serde_json::Value::Object(map))),
-        Ok(serde_json::Value::Null) => Ok(wrap(serde_json::json!({}))),
+        Ok(serde_json::Value::Object(map)) => Ok(serde_json::Value::Object(map)),
+        Ok(serde_json::Value::Null) => Ok(serde_json::json!({})),
         Ok(_) => Err(Error::invalid(format!(
             "{path}: pass the arguments as a map, #{{name: value}}"
         ))),

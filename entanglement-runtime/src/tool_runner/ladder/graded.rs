@@ -84,8 +84,8 @@ pub(super) fn dispatcher(
 }
 
 /// Everything a script launched now in `session` under `policy` runs
-/// with: its dispatcher, its launch, and the module roots its bindings and
-/// host namespaces own (a library of such a name is left out) — shared by a
+/// with: its dispatcher, its launch, and the module roots its bindings own
+/// (a library of such a name is left out) — shared by a
 /// `script` call and the engine handle's checks and test runs (#1042),
 /// which pass the one snapshot they read.
 pub(super) fn launch(
@@ -99,10 +99,9 @@ pub(super) fn launch(
     std::collections::BTreeSet<String>,
 ) {
     let mut dispatcher = dispatcher(ctx, spawn_guard, session);
-    // One answer per launch to what the tool bindings and host namespaces
-    // claim: the run installs them, the embedder bindings and the
-    // libraries yield to them.
-    let claims = crate::script::Claims::new(&dispatcher.tools, &ctx.host_namespaces, session);
+    // One answer per launch to what the tool bindings claim: the run
+    // installs them, the embedder bindings and the libraries yield to them.
+    let claims = crate::script::Claims::new(&dispatcher.tools);
     // The graded bindings go into this run's snapshot only: no model call
     // and no other session reaches them (ADR-0272).
     let sets = ctx.binding_sets(&policy.policy);
@@ -110,11 +109,7 @@ pub(super) fn launch(
     crate::binding_set::warn_inert_rules(&bindings, &ctx.mode_table, &ctx.agents);
     let taken = ctx.taken_roots(&claims);
     let libraries = ctx.script_libraries(&policy.policy, &taken);
-    let crate::script::Claims {
-        tool_bindings,
-        host_namespaces,
-        ..
-    } = claims;
+    let crate::script::Claims { tool_bindings, .. } = claims;
     let launch = crate::script::Launch {
         root: ctx.plan_root.clone(),
         libraries,
@@ -125,7 +120,6 @@ pub(super) fn launch(
         scripts: ctx.scripts.clone(),
         tool_bindings,
         bindings,
-        host_namespaces,
         limits: ctx.policies.limits_in(policy),
         interrupted: ctx.interrupted.clone(),
     };
@@ -216,17 +210,15 @@ pub(super) async fn permission(
 /// The script part of `list_skills`: the bindings and libraries a launch in
 /// `session` would install, listed exactly as it binds them.
 pub(super) fn script_listing(ctx: &LadderCtx, session: &SessionId) -> String {
-    // A clone, so no guard is held while the claims run embedder
-    // host-namespace resolvers (one touching the registry would deadlock
-    // against a queued writer) or a library check misses.
     let policy = ctx.policies.snapshot(session);
     let sets = ctx.binding_sets(&policy.policy);
+    // A clone, so no registry guard is held while a library check misses.
     let tools = ctx
         .tools
         .read()
         .expect("tool registry lock poisoned")
         .clone();
-    let claims = crate::script::Claims::new(&tools, &ctx.host_namespaces, session);
+    let claims = crate::script::Claims::new(&tools);
     let bound: std::collections::BTreeSet<String> = crate::script::bindable(&tools, &sets, &claims)
         .into_iter()
         .map(|b| b.path)

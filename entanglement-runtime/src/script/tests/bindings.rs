@@ -1,9 +1,9 @@
 //! Tool bindings, the `http` module and the generated namespaces.
 
 use super::{binding, Harness};
-use crate::host_ns::ScriptArg;
-use crate::script::namespaces::{HostEntry, McpView};
+use crate::script::namespaces::McpView;
 use crate::script_library::Library;
+use crate::tool_binding::ScriptArg;
 
 const RUN_PARAMS: &[(&str, ScriptArg)] = &[
     ("command", ScriptArg::Str),
@@ -12,7 +12,7 @@ const RUN_PARAMS: &[(&str, ScriptArg)] = &[
     ("opts", ScriptArg::Map),
 ];
 
-fn with(bindings: &[(&str, crate::host_ns::ScriptBinding)]) -> Harness {
+fn with(bindings: &[(&str, crate::tool_binding::ScriptBinding)]) -> Harness {
     Harness {
         tool_bindings: bindings
             .iter()
@@ -228,30 +228,6 @@ async fn mcp_tools_are_called_under_their_registered_name() {
     );
 }
 
-#[tokio::test]
-async fn a_host_namespace_wraps_its_call() {
-    let h = Harness {
-        host: vec![HostEntry {
-            ns: "infra".into(),
-            fn_name: "page-edit".into(),
-            tool: "invoke".into(),
-        }],
-        ..Harness::default()
-    };
-    let ran = h
-        .run(r#"infra::page_edit(#{id: 1}).await?"#, |_, _| {
-            Ok("done".into())
-        })
-        .await;
-    assert_eq!(ran.result.unwrap(), r#""done""#);
-    assert_eq!(ran.calls[0].0, "invoke");
-    assert_eq!(
-        ran.calls[0].1,
-        serde_json::json!({"tool": "page-edit", "args": {"id": 1}})
-    );
-    assert_eq!(ran.calls[0].2.as_deref(), Some("infra::page_edit"));
-}
-
 fn lib(name: &str, source: &str) -> Library {
     Library::for_test(name, source)
 }
@@ -342,7 +318,7 @@ async fn process_command_runs_the_command_tool() {
     let h = Harness {
         command: Some((
             "bash".into(),
-            crate::host_ns::ScriptCommand {
+            crate::tool_binding::ScriptCommand {
                 command_key: "command",
                 workdir_key: Some("workdir"),
                 budget_key: None,

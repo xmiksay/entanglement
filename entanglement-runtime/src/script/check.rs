@@ -30,8 +30,7 @@ const CHECK_ID: &str = "script-check";
 #[derive(Debug, Clone, Default)]
 pub struct ScriptCheckConfig {
     /// Every other function a run binds, as its full path: a tool or
-    /// embedder binding (`kb::search`), a host namespace function, an MCP
-    /// tool (`mcp::gh::search_issues`). Only the path is checked.
+    /// embedder binding (`kb::search`) or an MCP tool (`mcp::gh::search_issues`). Only the path is checked.
     pub functions: Vec<String>,
     /// The script libraries a run has (the prelude plus the session's).
     pub libraries: Vec<ScriptLibrary>,
@@ -72,7 +71,7 @@ pub fn check(source: &str, kind: &SourceKind, config: &ScriptCheckConfig) -> Vec
     for (name, lib) in by_name {
         let why = match check_name(name).and_then(|()| parse::parse(lib.source())) {
             Ok(_) if taken.contains(name) => {
-                format!("a binding or host namespace owns `{name}::`")
+                format!("a binding owns `{name}::`")
             }
             Ok(parsed) => {
                 libs.push(Library {
@@ -109,7 +108,6 @@ pub(crate) async fn check_launch(
     let budget = super::run_timeout(None, false, launch.limits) / 2;
     mcp_launch::connect_referenced(d, &refs.mcp, budget).await;
     let mcp = mcp_entries(d);
-    let host = engine::host_entries(launch);
     // Never served: a check runs nothing.
     let (bridge, _calls) = Bridge::new();
     let caller = super::embedder::Caller {
@@ -117,7 +115,7 @@ pub(crate) async fn check_launch(
         follow: None,
         request_id: CHECK_ID.to_string(),
     };
-    let caps = engine::capabilities(d, launch, (&mcp, &host), bridge, caller, None);
+    let caps = engine::capabilities(d, launch, &mcp, bridge, caller, None);
     match context::build(serde_json::Map::new(), &caps) {
         Ok(ctx) => check_in(&ctx, source, kind, &launch.libraries, taken, Some(&mcp)),
         Err(e) => vec![Diagnostic::error(
@@ -159,7 +157,7 @@ fn check_in(
     let mut found = Vec::new();
     if taken.contains(name) {
         found.push(Diagnostic::warning(format!(
-            "a binding or host namespace owns `{name}::` — this library is left out of every run"
+            "a binding owns `{name}::` — this library is left out of every run"
         )));
     }
     let lib = Library {
@@ -223,7 +221,7 @@ fn pure_context(config: &ScriptCheckConfig) -> Result<Context, ContextError> {
         ctx.install(super::http_module::module(bridge.clone())?)?;
     }
     if config.process {
-        let shape = crate::host_ns::ScriptCommand {
+        let shape = crate::tool_binding::ScriptCommand {
             command_key: "command",
             workdir_key: Some("workdir"),
             budget_key: None,

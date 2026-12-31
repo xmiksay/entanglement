@@ -1,6 +1,6 @@
 //! The #934 scenario, shared by the offline guard (`it::tool_surface_guard`)
 //! and its live variant (`tests/live_tool_surface.rs`): 300 registered deep
-//! tools in six groups (`deep_tools`), each group a host script namespace
+//! tools in six groups (`deep_tools`), each group a script binding set
 //! behind one skill, wired exactly like an embedder would — production
 //! surface and system-prompt resolvers, the real executor, the mode resolver.
 
@@ -12,6 +12,7 @@ use entanglement_core::{
     AgentCatalog, EngineConfig, Holly, InMsg, Llm, LlmFactory, LlmRequest, LlmStream, OutEvent,
     Permission, SessionId,
 };
+use entanglement_runtime::binding_set::BindingSets;
 use entanglement_runtime::mode::{Limits, Mode, ModeTable, Rules};
 use entanglement_runtime::skills::{LoadSkillTool, SkillRegistry};
 use entanglement_runtime::tool_advertising::surface::{tool_spec_resolver, SurfaceSources};
@@ -81,7 +82,7 @@ pub struct Scenario {
 }
 
 /// Wire the scenario over `llm`: `with_deep_tools` registers the 300 tools
-/// and their namespaces (off, the same engine with none), `system_prompt` is
+/// and their binding sets (off, the same engine with none), `system_prompt` is
 /// the `general` agent's.
 pub fn spawn(
     llm: LlmFactory,
@@ -103,12 +104,12 @@ pub fn spawn(
 
     let mut reg = ToolRegistry::new();
     let mut skills = SkillRegistry::default();
-    let mut namespaces = Vec::new();
+    let mut sets = Vec::new();
     if with_deep_tools {
         for (name, nouns) in SKILLS {
-            let (backing, ns) = group(name, &nouns, &calls, &mut reg);
-            reg.register(backing);
-            namespaces.push(ns);
+            let (envelope, set) = group(name, &nouns, &calls, &mut reg);
+            reg.register(envelope);
+            sets.push(set);
             skills.insert(skill(name, &nouns));
         }
     }
@@ -140,17 +141,15 @@ pub fn spawn(
         system_prompt_resolver: Some(system_prompt_mode::resolver(advertising.clone())),
         ..EngineConfig::default()
     });
-    let mut builder = ToolExecutor::builder(&holly, tools)
+    let builder = ToolExecutor::builder(&holly, tools)
         .agents(agents)
         .mode_table(modes)
         .live_skills(skills)
         .discovery(DiscoverySurface {
             advertising,
             ..Default::default()
-        });
-    for ns in namespaces {
-        builder = builder.host_namespace(ns);
-    }
+        })
+        .binding_sets(BindingSets::new(sets).expect("the deep binding sets are valid"));
     Scenario {
         holly,
         calls,

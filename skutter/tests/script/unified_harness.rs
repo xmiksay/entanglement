@@ -29,7 +29,7 @@ impl entanglement_runtime::Tool for SlowGrep {
     fn name(&self) -> std::borrow::Cow<'static, str> {
         std::borrow::Cow::Borrowed("grep")
     }
-    fn script_bindings(&self) -> &'static [entanglement_runtime::host_ns::ScriptBinding] {
+    fn script_bindings(&self) -> &'static [entanglement_runtime::tool_binding::ScriptBinding] {
         skutter::host::script_bindings::GREP
     }
     async fn run(&self, _input: &str) -> anyhow::Result<String> {

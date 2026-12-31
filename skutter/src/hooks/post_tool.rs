@@ -132,10 +132,10 @@ impl Tool for PostHooked {
     fn advertised(&self) -> bool {
         self.inner.advertised()
     }
-    fn script_bindings(&self) -> &'static [entanglement_runtime::host_ns::ScriptBinding] {
+    fn script_bindings(&self) -> &'static [entanglement_runtime::tool_binding::ScriptBinding] {
         self.inner.script_bindings()
     }
-    fn script_command(&self) -> Option<entanglement_runtime::host_ns::ScriptCommand> {
+    fn script_command(&self) -> Option<entanglement_runtime::tool_binding::ScriptCommand> {
         self.inner.script_command()
     }
 }
