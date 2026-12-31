@@ -73,6 +73,7 @@ mod mcp_lazy_connect;
 mod mcp_oauth_device;
 mod mcp_scoped;
 mod misaimed_decisions;
+mod multi_tenant_example;
 mod no_rune_api;
 mod permission_dispatch;
 mod persistence_signal;
