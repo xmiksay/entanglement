@@ -52,6 +52,13 @@ impl RateLimits {
         concurrency: Some(3),
     };
 
+    /// The in-flight cap these limits admit under: `concurrency` floored at
+    /// 1 (a `0` would admit nothing, ever), `None` when unset. The one rule
+    /// both the gate's semaphore and the status's binding-cap read.
+    pub fn cap(&self) -> Option<usize> {
+        self.concurrency.map(|cap| cap.max(1))
+    }
+
     /// This set with every unset axis taken from `fallback`.
     pub fn or(self, fallback: Self) -> Self {
         Self {
@@ -72,13 +79,30 @@ pub struct RequestLimits {
 impl RequestLimits {
     /// `body`'s estimated input tokens (serialized bytes / 4) for a `tpm`
     /// window — 0, without serializing, when neither key counts tokens.
-    pub(crate) fn estimate_tokens(&self, body: &impl serde::Serialize) -> u32 {
-        if self.endpoint.tpm.is_none() && self.model.tpm.is_none() {
+    /// `defaults` fills the endpoint's unset axes, as its gate does, so a
+    /// client-default `tpm` counts too.
+    pub(crate) fn estimate_tokens(
+        &self,
+        defaults: RateLimits,
+        body: &impl serde::Serialize,
+    ) -> u32 {
+        if self.endpoint.or(defaults).tpm.is_none() && self.model.tpm.is_none() {
             return 0;
         }
         serde_json::to_vec(body).map_or(0, |bytes| {
             u32::try_from(bytes.len() / 4).unwrap_or(u32::MAX)
         })
+    }
+}
+
+impl super::HttpClient {
+    /// [`RequestLimits::estimate_tokens`] under this client's defaults.
+    pub(crate) fn estimate_tokens(
+        &self,
+        limits: &RequestLimits,
+        body: &impl serde::Serialize,
+    ) -> u32 {
+        limits.estimate_tokens(self.pool.default_limits, body)
     }
 }
 
@@ -134,10 +158,14 @@ impl Limiter {
     /// no limits of its own. Set to `limits` like
     /// [`endpoint_gate`][Self::endpoint_gate].
     pub(super) fn model_gate(&self, model: &str, limits: RateLimits) -> Option<Arc<Gate>> {
+        let mut models = self.models.lock().expect("model gates poisoned");
         if limits == RateLimits::default() {
+            // A swap removed the model's limits: its gate would otherwise be
+            // reported with the old ones forever. A request still holding
+            // one of its permits keeps it alive through its own `Arc`.
+            models.remove(model);
             return None;
         }
-        let mut models = self.models.lock().expect("model gates poisoned");
         let gate = models
             .entry(model.to_string())
             .or_insert_with(|| Arc::new(Gate::new(limits)));

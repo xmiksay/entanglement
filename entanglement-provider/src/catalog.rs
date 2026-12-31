@@ -261,8 +261,13 @@ impl Catalog {
     /// [`load_from`](Self::load_from) merges a file (#1030). A catalog with
     /// no defaults under it deserializes straight from the same YAML/JSON
     /// (`Catalog` is `Deserialize`), or is a literal `Catalog { providers }`.
+    /// An empty or `null` overlay (an unset column) is no overlay: the
+    /// defaults alone.
     pub fn with_overlay(overlay: &str) -> Result<Catalog> {
         let user_doc: Value = serde_yaml::from_str(overlay).context("parsing the overlay")?;
+        if user_doc.is_null() {
+            return Ok(Catalog::builtin());
+        }
         let base_doc: Value = serde_yaml::from_str(DEFAULTS_YML)
             .expect("embedded defaults.yml is valid — guarded by test");
         serde_yaml::from_value(merge_value(base_doc, user_doc))
@@ -536,6 +541,25 @@ mod tests {
             serde_yaml::from_str("providers:\n  - name: zai\n    typo_field: 1\n").unwrap();
         let err = serde_yaml::from_value::<Catalog>(merge_value(base, over)).unwrap_err();
         assert!(err.to_string().contains("typo_field"), "got: {err}");
+    }
+
+    #[test]
+    fn an_empty_or_null_overlay_is_the_defaults() {
+        for overlay in ["", "   \n", "null", "~", "# only a comment\n"] {
+            let catalog = Catalog::with_overlay(overlay)
+                .unwrap_or_else(|e| panic!("overlay {overlay:?} must load: {e:#}"));
+            let names = |c: &Catalog| {
+                c.providers
+                    .iter()
+                    .map(|p| p.name.clone())
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(
+                names(&catalog),
+                names(&Catalog::builtin()),
+                "overlay {overlay:?}"
+            );
+        }
     }
 
     #[test]

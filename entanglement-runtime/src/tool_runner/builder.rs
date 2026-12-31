@@ -66,7 +66,7 @@ impl ToolExecutorBuilder {
             mode_table: None,
             plan_files: Arc::new(PlanFileRegistry::new()),
             mcp_scopes: None,
-            catalog: None,
+            catalog: Default::default(),
             discovery: DiscoverySurface::default(),
             workdirs: crate::path_grading::SessionWorkdirs::default(),
             http_gate: None,
@@ -132,7 +132,7 @@ pub struct ToolExecutorBuilder {
     pub(super) mode_table: Option<Arc<ModeTable>>,
     pub(super) plan_files: Arc<PlanFileRegistry>,
     pub(super) mcp_scopes: Option<Arc<McpScopes>>,
-    pub(super) catalog: Option<Arc<RwLock<entanglement_core::Catalog>>>,
+    pub(super) catalog: crate::provider_catalog::CatalogSeam,
     pub(super) discovery: DiscoverySurface,
     pub(super) workdirs: crate::path_grading::SessionWorkdirs,
     pub(super) http_gate: Option<Arc<crate::http_gate::HttpGate>>,
@@ -291,20 +291,6 @@ impl ToolExecutorBuilder {
         self
     }
 
-    /// The provider/model catalog `list_models` lists and `agent`'s `model`
-    /// parameter is validated against. Default: none — both report "no
-    /// catalog configured".
-    pub fn catalog(self, catalog: Arc<entanglement_core::Catalog>) -> Self {
-        self.live_catalog(Arc::new(RwLock::new(Arc::unwrap_or_clone(catalog))))
-    }
-
-    /// A live-swappable provider catalog (#1030): replace the inner value
-    /// and the next `list_models` or `agent` `model` check reads it.
-    pub fn live_catalog(mut self, catalog: Arc<RwLock<entanglement_core::Catalog>>) -> Self {
-        self.catalog = Some(catalog);
-        self
-    }
-
     /// The user and project skill layer dirs (`skutter`'s `skills::skill_dirs`
     /// is one source):
     /// a `write`/`edit`/`apply_patch` of a `SKILL.md`/`lib.rn` under one
@@ -332,48 +318,6 @@ impl ToolExecutorBuilder {
         self
     }
 
-    /// Serve the `request_mode` tool (ADR-0267). Off: a call gets a tool
-    /// error and never parks a card; it stays non-maskable, so this is the
-    /// one way to drop it — pass [`Self::request_mode_spec`] to a custom
-    /// surface ([`crate::Engine::builder`] does that for its own). Default:
-    /// on.
-    pub fn request_mode(mut self, enabled: bool) -> Self {
-        self.request_mode = enabled;
-        self
-    }
-
-    /// The modes narrowest → widest that `request_mode` widens along
-    /// (ADR-0267) — the engine's `EngineConfig::mode_ladder`, which
-    /// [`crate::Engine::builder`] forwards here. As in core, an empty
-    /// ladder compares nothing, so nothing widens and the tool is not
-    /// served. Default (never called): the built-in ladder.
-    pub fn mode_ladder(mut self, ladder: Vec<String>) -> Self {
-        self.mode_ladder = Some(ladder);
-        self
-    }
-
-    /// The `request_mode` this executor serves, for the advertised surface
-    /// ([`crate::tool_advertising::surface::SurfaceSources`]): `None` when
-    /// [`Self::request_mode`] is off or the ladder has nothing to widen into
-    /// — the executor then refuses every call to it (ADR-0267).
-    pub fn request_mode_spec(&self) -> Option<crate::request_mode::ServedRequestMode> {
-        match &self.mode_ladder {
-            Some(ladder) => self.request_mode_spec_along(ladder),
-            None => self.request_mode_spec_along(&crate::mode::BUILTIN_LADDER),
-        }
-    }
-
-    /// [`Self::request_mode_spec`] as if `ladder` were set — what
-    /// [`crate::EngineBuilder`] serves before it forwards its ladder here.
-    pub(crate) fn request_mode_spec_along<S: AsRef<str>>(
-        &self,
-        ladder: &[S],
-    ) -> Option<crate::request_mode::ServedRequestMode> {
-        self.request_mode
-            .then(|| crate::request_mode::ServedRequestMode::for_ladder(ladder))
-            .flatten()
-    }
-
     /// What happens to a sub-agent once its parent collected its turn's
     /// answer (#1026): kept live, hibernated or closed — see
     /// [`FinishedSubagent`](crate::subagent::FinishedSubagent). A bare
@@ -392,8 +336,11 @@ impl ToolExecutorBuilder {
     }
 }
 
-// The per-session policy setters (#1045) and the script tool's own
-// (#1029), split out along the 400-line cap.
+// The provider catalog setters (#1030), the `request_mode` ones
+// (ADR-0267), the per-session policy setters (#1045) and the script tool's
+// own (#1029), split out along the 400-line cap.
+mod catalog;
+mod modes;
 mod policy;
 mod script;
 #[cfg(test)]

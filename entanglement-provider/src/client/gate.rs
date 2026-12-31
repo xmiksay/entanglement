@@ -61,9 +61,7 @@ fn prune(sent: &mut VecDeque<(Instant, u32)>, now: Instant) {
 }
 
 fn permits(limits: &RateLimits) -> usize {
-    limits
-        .concurrency
-        .map_or(UNLIMITED, |cap| cap.clamp(1, UNLIMITED))
+    limits.cap().map_or(UNLIMITED, |cap| cap.min(UNLIMITED))
 }
 
 struct Config {
@@ -118,13 +116,18 @@ impl Gate {
             let shrink = old - new;
             config.debt += shrink - self.semaphore.forget_permits(shrink);
         }
+        if limits.rpm.is_none() && limits.tpm.is_none() {
+            // No window any more: its entries would otherwise linger in
+            // `usage` and pace a later rpm/tpm against stale requests.
+            self.sent.lock().expect("limiter window poisoned").clear();
+        }
         config.limits = limits;
         true
     }
 
     /// The configured in-flight cap, `None` when this key has none.
     pub(super) fn cap(&self) -> Option<usize> {
-        self.limits().concurrency.map(|cap| cap.max(1))
+        self.limits().cap()
     }
 
     /// Requests currently holding one of this key's permits.

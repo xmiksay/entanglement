@@ -356,6 +356,7 @@ mod tests {
         // An active cool-down window rounds its wait up to whole seconds.
         let parked = ThrottleStatus {
             endpoint: "https://api.z.ai/v4".to_string(),
+            key: "https://api.z.ai/v4".to_string(),
             in_flight: 2,
             cap: 3,
             backoff_remaining: Some(Duration::from_millis(7200)),
@@ -408,6 +409,7 @@ mod tests {
         use entanglement_provider::ThrottleStatus;
         let base = ThrottleStatus {
             endpoint: "https://api.z.ai/v4".to_string(),
+            key: "https://api.z.ai/v4".to_string(),
             in_flight: 1,
             cap: 3,
             backoff_remaining: None,

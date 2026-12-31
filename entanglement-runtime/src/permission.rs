@@ -65,9 +65,10 @@ pub fn spawn_refusal(target: &str, registry: &AgentCatalog) -> Option<String> {
 /// id matches wins) or a qualified `provider/id` form that targets exactly
 /// one provider — the only way to pick between two providers that
 /// legitimately share model ids against different endpoints (`zai` /
-/// `zai_paas`, ADR-0203). Only *usable* providers are considered
-/// ([`entanglement_provider::ProviderEntry::is_usable`] — a keyless entry,
-/// or a keyed one whose env var is actually set): a model
+/// `zai_paas`, ADR-0203). Only providers `is_usable` accepts are considered
+/// (by default [`entanglement_core::ProviderEntry::is_usable`] — a keyless
+/// entry, or a keyed one whose env var is set; an embedder's own rule via
+/// [`crate::provider_catalog::ProviderUsable`]): a model
 /// nothing can reach is worse to offer than not listing it at all.
 ///
 /// `Ok(None)` means "omitted, inherit exactly as before"; `Ok(Some((provider,
@@ -82,6 +83,7 @@ pub fn spawn_refusal(target: &str, registry: &AgentCatalog) -> Option<String> {
 pub fn resolve_model(
     requested: Option<&str>,
     catalog: Option<&entanglement_core::Catalog>,
+    is_usable: impl Fn(&entanglement_core::ProviderEntry) -> bool,
 ) -> Result<Option<(String, String)>, String> {
     let Some(model) = requested else {
         return Ok(None);
@@ -91,7 +93,7 @@ pub fn resolve_model(
             "sub-agent spawn refused: model `{model}` requested but no catalog is configured"
         ));
     };
-    let usable: Vec<_> = catalog.providers.iter().filter(|p| p.is_usable()).collect();
+    let usable: Vec<_> = catalog.providers.iter().filter(|p| is_usable(p)).collect();
     if usable.is_empty() {
         return Err(format!(
             "sub-agent spawn refused: model `{model}` requested but no configured provider is \
@@ -216,6 +218,7 @@ mod tests {
     use super::*;
     use crate::tools::ArgKind;
     use entanglement_core::Agent;
+    use entanglement_core::ProviderEntry;
 
     fn profile(name: &str) -> Agent {
         Agent {
@@ -279,21 +282,32 @@ mod tests {
 
     #[test]
     fn resolve_model_omitted_means_inherit() {
-        assert_eq!(resolve_model(None, Some(&test_catalog())), Ok(None));
+        assert_eq!(
+            resolve_model(None, Some(&test_catalog()), ProviderEntry::is_usable),
+            Ok(None)
+        );
     }
 
     #[test]
     fn resolve_model_finds_the_owning_provider() {
         assert_eq!(
-            resolve_model(Some("gpt-4o"), Some(&test_catalog())),
+            resolve_model(
+                Some("gpt-4o"),
+                Some(&test_catalog()),
+                ProviderEntry::is_usable
+            ),
             Ok(Some(("openai".to_string(), "gpt-4o".to_string())))
         );
     }
 
     #[test]
     fn resolve_model_unknown_id_names_every_valid_id_instead_of_falling_back() {
-        let err = resolve_model(Some("bogus"), Some(&test_catalog()))
-            .expect_err("unknown id must refuse, not silently inherit");
+        let err = resolve_model(
+            Some("bogus"),
+            Some(&test_catalog()),
+            ProviderEntry::is_usable,
+        )
+        .expect_err("unknown id must refuse, not silently inherit");
         assert!(err.contains("unknown model `bogus`"), "{err}");
         assert!(err.contains("glm-5.3"), "{err}");
         assert!(err.contains("gpt-4o"), "{err}");
@@ -301,7 +315,7 @@ mod tests {
 
     #[test]
     fn resolve_model_with_no_catalog_refuses_rather_than_guessing() {
-        assert!(resolve_model(Some("glm-5.3"), None).is_err());
+        assert!(resolve_model(Some("glm-5.3"), None, ProviderEntry::is_usable).is_err());
     }
 
     /// Two providers genuinely sharing a model id against different endpoints
@@ -346,11 +360,19 @@ mod tests {
             "PERM_TEST_OPENAI_A_560_UNSET",
         );
         assert_eq!(
-            resolve_model(Some("zai_paas/glm-5.1"), Some(&catalog)),
+            resolve_model(
+                Some("zai_paas/glm-5.1"),
+                Some(&catalog),
+                ProviderEntry::is_usable
+            ),
             Ok(Some(("zai_paas".to_string(), "glm-5.1".to_string())))
         );
         assert_eq!(
-            resolve_model(Some("zai/glm-5.1"), Some(&catalog)),
+            resolve_model(
+                Some("zai/glm-5.1"),
+                Some(&catalog),
+                ProviderEntry::is_usable
+            ),
             Ok(Some(("zai".to_string(), "glm-5.1".to_string())))
         );
         std::env::remove_var("PERM_TEST_ZAI_A_560");
@@ -369,7 +391,7 @@ mod tests {
             "PERM_TEST_OPENAI_B_560_UNSET",
         );
         assert_eq!(
-            resolve_model(Some("glm-5.1"), Some(&catalog)),
+            resolve_model(Some("glm-5.1"), Some(&catalog), ProviderEntry::is_usable),
             Ok(Some(("zai".to_string(), "glm-5.1".to_string())))
         );
         std::env::remove_var("PERM_TEST_ZAI_B_560");
@@ -388,7 +410,8 @@ mod tests {
             "PERM_TEST_PAAS_C_560",
             "PERM_TEST_OPENAI_C_560_UNSET",
         );
-        let err = resolve_model(Some("bogus"), Some(&catalog)).expect_err("unknown id refuses");
+        let err = resolve_model(Some("bogus"), Some(&catalog), ProviderEntry::is_usable)
+            .expect_err("unknown id refuses");
         assert!(err.contains("zai/glm-5.1"), "{err}");
         assert!(err.contains("zai_paas/glm-5.1"), "{err}");
         assert!(!err.contains("gpt-4o"), "{err}");
@@ -408,13 +431,32 @@ mod tests {
             "PERM_TEST_PAAS_D_560_UNSET",
             "PERM_TEST_OPENAI_D_560_UNSET",
         );
-        let err =
-            resolve_model(Some("glm-5.1"), Some(&catalog)).expect_err("nothing usable refuses");
+        let err = resolve_model(Some("glm-5.1"), Some(&catalog), ProviderEntry::is_usable)
+            .expect_err("nothing usable refuses");
         assert!(
             err.contains("no configured provider is currently usable"),
             "{err}"
         );
         assert!(!err.contains("valid ids"), "{err}");
+    }
+
+    /// #1030: an embedder whose keys live in a database, not the env, says
+    /// what is usable itself — its rule replaces the env check outright.
+    #[test]
+    fn resolve_model_takes_the_embedders_usability_rule() {
+        let catalog = collision_catalog(
+            "PERM_TEST_ZAI_E_1030_UNSET",
+            "PERM_TEST_PAAS_E_1030_UNSET",
+            "PERM_TEST_OPENAI_E_1030_UNSET",
+        );
+        let only_paas = |p: &ProviderEntry| p.name == "zai_paas";
+        assert_eq!(
+            resolve_model(Some("glm-5.1"), Some(&catalog), only_paas),
+            Ok(Some(("zai_paas".to_string(), "glm-5.1".to_string())))
+        );
+        let err = resolve_model(Some("gpt-4o"), Some(&catalog), only_paas)
+            .expect_err("a provider the rule rejects is not offered");
+        assert!(err.contains("zai_paas/glm-5.1"), "{err}");
     }
 
     /// ADR-0207 §7: the sponsored-child exemption (ADR-0138) is retired along

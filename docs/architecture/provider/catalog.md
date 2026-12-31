@@ -87,7 +87,10 @@ what its entry says. `ProviderEntry` and `ModelEntry` are `Default`, so a
 row maps to a literal over `..Default::default()`. Nothing here holds a
 catalog: the embedder's `ModelResolver` reads its own, so replacing it
 reaches the next resolution, and the runtime's `live_catalog` lock the next
-`list_models` ([embedding §4c](../../embedding/provider-catalog.md)).
+`list_models` ([embedding §4c](../../embedding/provider-catalog.md)), which
+offers only the providers its `provider_usable` rule accepts (default:
+`ProviderEntry::is_usable`, the `key_env` var set in the process env).
+`Catalog::with_overlay` takes an empty or `null` overlay as no overlay.
 
 ### Advanced catalog (wire facts)
 

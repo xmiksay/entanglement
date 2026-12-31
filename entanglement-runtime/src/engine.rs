@@ -31,6 +31,7 @@ use crate::{mode, system_prompt_mode, SharedRegistry};
 
 // The flush barrier and the shutdown drain (#1028).
 mod drain;
+mod executor_setters;
 // Script checks and test runs against a session (#1042).
 mod scripts;
 mod setters;

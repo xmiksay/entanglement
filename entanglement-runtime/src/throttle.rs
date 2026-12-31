@@ -57,7 +57,9 @@ fn classify(status: &ThrottleStatus) -> ThrottleClass {
 
 /// Diff one poll's snapshot against `last` and emit `OutEvent::Throttle` for
 /// every endpoint whose classification changed since the previous poll,
-/// updating `last` in place. Split out from [`spawn_throttle_responder`] so
+/// updating `last` in place. Keyed by [`ThrottleStatus::key`], never the
+/// `endpoint` label: two keys on one URL (a key rotation) share the label,
+/// and keying by it would flap between their two classes every poll. Split out from [`spawn_throttle_responder`] so
 /// the transition logic is unit-testable without a live poll loop.
 fn diff_and_emit(
     holly: &Holly,
@@ -70,13 +72,13 @@ fn diff_and_emit(
         // endpoint that's already at rest on its first poll emits nothing,
         // same as any other steady state.
         let prev = last
-            .get(&status.endpoint)
+            .get(&status.key)
             .copied()
             .unwrap_or(ThrottleClass::AtRest);
         if prev == class {
             continue;
         }
-        last.insert(status.endpoint.clone(), class);
+        last.insert(status.key.clone(), class);
 
         let retry_in_ms = status.backoff_remaining.map(|d| d.as_millis() as u64);
         // Only surfaced while pacing — a cool-down outranks it (ADR-0141).
@@ -132,6 +134,7 @@ mod tests {
     fn status(endpoint: &str) -> ThrottleStatus {
         ThrottleStatus {
             endpoint: endpoint.to_string(),
+            key: endpoint.to_string(),
             in_flight: 0,
             cap: 3,
             backoff_remaining: None,
@@ -294,5 +297,35 @@ mod tests {
             }
             other => panic!("expected Throttle, got {other:?}"),
         }
+    }
+
+    /// Two limiters on one base URL (two keys, e.g. mid key rotation), one
+    /// parked and one at rest: one enter transition, then silence — never a
+    /// flap between their classes on every poll.
+    #[tokio::test]
+    async fn two_keys_on_one_url_never_flap() {
+        let holly = empty_engine();
+        let mut sub = holly.subscribe();
+        let mut last = HashMap::new();
+        let url = "https://api.rotating/v1";
+        let mut old_key = status(url);
+        old_key.key = format!("{url}#old");
+        old_key.backoff_remaining = Some(StdDuration::from_secs(30));
+        let mut new_key = status(url);
+        new_key.key = format!("{url}#new");
+
+        for _ in 0..3 {
+            diff_and_emit(&holly, &mut last, vec![old_key.clone(), new_key.clone()]);
+            diff_and_emit(&holly, &mut last, vec![new_key.clone(), old_key.clone()]);
+        }
+        let events = drain_throttle_events(&mut sub);
+        assert_eq!(events.len(), 1, "one enter transition, got {events:?}");
+        assert!(matches!(
+            &events[0],
+            OutEvent::Throttle {
+                throttled: true,
+                ..
+            }
+        ));
     }
 }

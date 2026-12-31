@@ -14,12 +14,18 @@ All additive except a `ThrottleStatus` struct literal.
 | `Catalog::load_from(path)` only, or a hand-built `Catalog` | also `Catalog::with_overlay(&yaml)`: an in-memory `providers.yml` document merged over the defaults |
 | `ProviderEntry` / `ModelEntry` literals name every field | both `Default`: `ProviderEntry { name, default_model, ..Default::default() }` |
 | `EngineBuilder::catalog(Arc<Catalog>)` / `ToolExecutorBuilder::catalog` — fixed at build | also `live_catalog(Arc<RwLock<Catalog>>)`: `list_models` and the `agent` tool's `model` check read each swap |
-| `ThrottleStatus { endpoint, in_flight, cap, backoff_remaining, model, next_request_in, waiters, shared_leases }` | adds `usage: LimitUsage` and `model_usage: BTreeMap<String, LimitUsage>`; `LimitUsage { limits, requests_in_window, tokens_in_window, in_flight }` is `Default` and re-exported at the crate root |
+| usable provider = `key_env` set in the process env, always | also `provider_usable(ProviderUsable)` on both builders: the embedder's own rule (`entanglement_runtime::provider_catalog::ProviderUsable`; `entanglement_core::ProviderEntry` re-exported) |
+| `ThrottleStatus { endpoint, in_flight, cap, backoff_remaining, model, next_request_in, waiters, shared_leases }` | adds `key: String` (unique per entry: base URL + key hash), `usage: LimitUsage` and `model_usage: BTreeMap<String, LimitUsage>` — both filled by `throttle_statuses()` only; `LimitUsage { limits, requests_in_window, tokens_in_window, in_flight }` is `Default` and re-exported at the crate root; `RateLimits::cap()` is the floored in-flight cap |
+| a client-default `tpm` (`with_default_limits`) counted no tokens | it counts them like a catalog `tpm` |
 
 What an embedder does:
 
-- A `ThrottleStatus` literal (a test fixture) adds
+- A `ThrottleStatus` literal (a test fixture) adds `key`,
   `usage: Default::default(), model_usage: Default::default()`.
+- Per-endpoint bookkeeping keyed by `ThrottleStatus::endpoint` keys by
+  `key` instead: two keys on one URL share the label.
+- An embedder whose keys are not in the process env sets
+  `provider_usable`, or `list_models` offers none of its keyed providers.
 - An admin page that showed only the binding `in_flight`/`cap` reads
   `usage` and `model_usage` for `rpm`, `tpm` and concurrency, used vs limit.
 - An embedder that rebuilt its engine to apply a catalog edit swaps the

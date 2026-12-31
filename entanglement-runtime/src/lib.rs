@@ -97,6 +97,9 @@ pub mod plan_files;
 pub mod plan_tasks;
 pub mod plan_watch;
 pub mod policy;
+// The provider catalog `list_models` and `agent`'s `model` check read, and
+// which providers count as usable (#1030).
+pub mod provider_catalog;
 // The `poll` join tool (#605, ADR-0161 §1-4) — replaces `bash_output`/
 // `agent_poll` outright.
 pub mod poll;

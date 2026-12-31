@@ -83,10 +83,12 @@ snapshots **every** resolved endpoint (not just the most-throttled), each
 with `usage: LimitUsage` — its limits next to `requests_in_window` (vs
 `rpm`), `tokens_in_window` (vs `tpm`) and `in_flight` (vs `concurrency`) —
 and `model_usage`, the same per capped model (#1030,
-[embedding §4c](../../embedding/provider-catalog.md#per-endpoint-limiter-status)): the
+[embedding §4c](../../embedding/provider-catalog.md#per-endpoint-limiter-status));
+`throttle_status()` leaves those two `Default`. The
 runtime's `throttle::spawn_throttle_responder` polls it every 500ms and emits
-a wire-visible `OutEvent::Throttle` on each endpoint's own enter/exit
-transition, so a stdio/WS head sees the same stall the TUI renders directly
+a wire-visible `OutEvent::Throttle` on each limiter's own enter/exit
+transition, keyed by `ThrottleStatus::key` (base URL + key hash) so two keys
+on one URL never flap, so a stdio/WS head sees the same stall the TUI renders directly
 (ADR-0141 — engine-global, not per-session, matching this pool's own
 per-endpoint model). `RetryConfig` (`max_attempts`, `initial_backoff`,
 `max_backoff`, the `rate_limit_*` 429 schedule, `response_header_timeout`)

@@ -139,3 +139,88 @@ async fn a_key_with_no_rpm_or_tpm_counts_only_in_flight() {
     assert_eq!(usage.requests_in_window, 0, "no window is kept");
     assert_eq!(usage.in_flight, 1);
 }
+
+#[tokio::test]
+async fn a_model_request_without_limits_drops_the_models_stale_gate() {
+    let http = test_http_client();
+    let ep = http.endpoint("https://api.dropped/v1", ENDPOINT);
+    let capped = RequestLimits {
+        endpoint: ENDPOINT,
+        model: RateLimits {
+            concurrency: Some(1),
+            ..RateLimits::default()
+        },
+    };
+    let held = ep.admit("m", capped, 0, far_deadline()).await.unwrap();
+    assert_eq!(http.throttle_statuses()[0].model_usage.len(), 1);
+
+    // A swap removed m's limits: its next request brings none.
+    drop(
+        ep.admit("m", only_endpoint(ENDPOINT), 0, far_deadline())
+            .await
+            .unwrap(),
+    );
+    let status = &http.throttle_statuses()[0];
+    assert!(status.model_usage.is_empty(), "no stale limits reported");
+    assert_eq!(status.model, None, "a dropped gate never binds");
+    // The permit held across the drop still releases cleanly.
+    drop(held);
+}
+
+#[tokio::test]
+async fn throttle_status_skips_usage_while_statuses_fill_it() {
+    let http = test_http_client();
+    let ep = http.endpoint("https://api.parked-usage/v1", ENDPOINT);
+    drop(
+        ep.admit("m", only_endpoint(ENDPOINT), 10, far_deadline())
+            .await
+            .unwrap(),
+    );
+    ep.set_retry_after(Duration::from_secs(30));
+
+    let quick = http.throttle_status().expect("parked");
+    assert_eq!(
+        quick.usage,
+        Default::default(),
+        "the per-frame poll skips it"
+    );
+    assert!(quick.model_usage.is_empty());
+    let full = &http.throttle_statuses()[0];
+    assert_eq!(full.usage.requests_in_window, 1);
+    assert_eq!(full.key, "https://api.parked-usage/v1");
+}
+
+#[tokio::test]
+async fn losing_both_rpm_and_tpm_clears_the_window() {
+    let http = test_http_client().with_default_limits(RateLimits::default());
+    let ep = http.endpoint("https://api.unwindow/v1", ENDPOINT);
+    drop(
+        ep.admit("m", only_endpoint(ENDPOINT), 10, far_deadline())
+            .await
+            .unwrap(),
+    );
+    assert_eq!(http.throttle_statuses()[0].usage.requests_in_window, 1);
+
+    let concurrency_only = RateLimits {
+        concurrency: Some(2),
+        ..RateLimits::default()
+    };
+    drop(
+        ep.admit("m", only_endpoint(concurrency_only), 0, far_deadline())
+            .await
+            .unwrap(),
+    );
+    let usage = http.throttle_statuses()[0].usage;
+    assert_eq!((usage.requests_in_window, usage.tokens_in_window), (0, 0));
+}
+
+#[test]
+fn the_cap_floors_concurrency_at_one() {
+    let cap = |c| RateLimits {
+        concurrency: c,
+        ..RateLimits::default()
+    };
+    assert_eq!(cap(None).cap(), None);
+    assert_eq!(cap(Some(0)).cap(), Some(1));
+    assert_eq!(cap(Some(4)).cap(), Some(4));
+}

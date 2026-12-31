@@ -22,7 +22,7 @@ catalog or an env var. Build the entry however your data comes:
 | --- | --- |
 | a DB row | a literal: `ProviderEntry { name, wire, base_url, default_model, limits, models, ..Default::default() }` (`ModelEntry` is `Default` too) |
 | a JSON/YAML column | `serde_json::from_value::<ProviderEntry>(..)` / `serde_yaml::from_str` — `deny_unknown_fields`, so a typo is an error |
-| a `providers.yml` blob | `Catalog::with_overlay(&yaml)` — deep-merged over the embedded defaults exactly as `Catalog::load_from(path)` merges a file |
+| a `providers.yml` blob | `Catalog::with_overlay(&yaml)` — deep-merged over the embedded defaults exactly as `Catalog::load_from(path)` merges a file; an empty or `null` blob (an unset column) is the defaults alone |
 
 The one static is the embedded default catalog, read-only: an entry on an
 endpoint it knows takes the unset limits and model facts from it
@@ -62,6 +62,20 @@ What reads the new catalog, and when:
   the same lock: `EngineBuilder::live_catalog(Arc<RwLock<Catalog>>)` (or
   `ToolExecutorBuilder::live_catalog`); each call reads the value current
   then. `catalog(Arc<Catalog>)` is the fixed form.
+- **Which providers count as usable.** `list_models` offers, and the
+  `agent` tool's `model` accepts, only *usable* providers. By default that
+  is `ProviderEntry::is_usable()`: keyless, or its `key_env` variable is
+  set (non-empty) in the **process environment** — right for `skutter`,
+  which loads its keys into the env, and wrong for an embedder whose keys
+  live in a database: there every keyed entry reads unusable, so
+  `list_models` reports "no provider is currently usable" and every
+  `agent` `model` is refused. Set your own rule with
+  `EngineBuilder::provider_usable(ProviderUsable)` (or
+  `ToolExecutorBuilder::provider_usable`), an
+  `Arc<dyn Fn(&ProviderEntry) -> bool + Send + Sync>` — e.g. "a key row
+  exists for this provider". It replaces the env check outright, is one
+  rule for the whole engine (not per user), and runs on the executor's
+  loop: answer from memory, never block or do I/O.
 - **Not a bound session.** A session keeps the backend it was resolved
   with — its entry, base URL, key and limits — until it resolves again.
   Send it a `SetModel` (its current provider and model) to move it onto the
@@ -84,19 +98,24 @@ catalog. So, sharing one `HttpClient` across every resolution:
 - **A new base URL or key:** a new limiter, starting empty. The old one
   stays in the pool, idle, and `throttle_statuses()` keeps listing it.
 - **Per-model caps:** a model gate is created the first time a model with
-  its own `limits:` sends, and keeps its last limits after a swap drops the
-  model.
+  its own `limits:` sends. When a swap removes those limits, the model's
+  next request drops the gate, so `model_usage` stops listing it; a model
+  the swap removed entirely and that never sends again keeps its last
+  entry (pruning idle limiters and gates: #1119).
 
 ## Per-endpoint limiter status
 
 `HttpClient::throttle_statuses() -> Vec<ThrottleStatus>` snapshots every
 endpoint (and key) the client has resolved, throttled or not. It takes a few
 short locks per endpoint and does no I/O unless cross-process sharing is on
-(then one file read), so polling it for an admin page is fine. Per entry:
+(then one file read), so polling it for an admin page is fine. Per entry
+(`throttle_status()`, the TUI's per-frame poll, skips the windows and leaves
+`usage`/`model_usage` `Default`):
 
 | field | meaning |
 | --- | --- |
-| `endpoint` | the base URL; two keys on one URL are two entries with the same label |
+| `endpoint` | the base URL — a label: two keys on one URL are two entries with the same label |
+| `key` | the unique identity: base URL plus a SHA-256 hash of the key (never the key); key your own per-endpoint state by it |
 | `usage: LimitUsage` | the endpoint's own limits and use, every axis |
 | `model_usage: BTreeMap<String, LimitUsage>` | each model that carried its own `limits:`, by id |
 | `in_flight` / `cap` / `model` | the binding concurrency cap — the endpoint's, or a tighter model's (named) |
@@ -115,9 +134,10 @@ short locks per endpoint and does no I/O unless cross-process sharing is on
 `limits` is what the key admits under now: an endpoint's unset axes are
 filled from the client's defaults (`RateLimits::DEFAULT`, 50 rpm and 3 in
 flight, or `HttpClient::with_default_limits`); `None` is unlimited. The
-window counts only on a key with an `rpm` or a `tpm`, and tokens are
-estimated only for a request whose endpoint or model has a `tpm` — else
-they read `0`. Output tokens are not counted: they are unknown at
+window counts only on a key with an `rpm` or a `tpm` (a key that loses
+both drops its window), and tokens are estimated only for a request whose
+endpoint — client defaults included — or model has a `tpm`; else they read
+`0`. Output tokens are not counted: they are unknown at
 admission. `ThrottleStatus::is_throttled()` classifies an entry;
 `throttle_status()` returns only the most throttled one. On the wire,
 `OutEvent::Throttle` carries only the enter/leave transitions (ADR-0141),

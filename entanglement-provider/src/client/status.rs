@@ -5,26 +5,31 @@
 
 use std::collections::BTreeMap;
 use std::sync::atomic::Ordering as AtomicOrdering;
+use std::sync::Arc;
 use std::time::Duration;
 
+use super::gate::Gate;
 use super::limiter::{Limiter, RateLimits};
 use super::HttpClient;
 
 /// One limiter key's limits next to its live use of each (#1030) — the
 /// endpoint's own, or one model's on that endpoint. Used vs limit is
 /// `requests_in_window` vs `limits.rpm`, `tokens_in_window` vs
-/// `limits.tpm`, `in_flight` vs `limits.concurrency`; an unset axis is
-/// unlimited.
+/// `limits.tpm`, `in_flight` vs `limits.concurrency`; an unset (`None`)
+/// axis is unlimited.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct LimitUsage {
     /// The limits the key admits under right now: the last ones a request
     /// brought, an endpoint's unset axes filled from the client's defaults.
     pub limits: RateLimits,
-    /// Requests admitted in the last 60 s. The window records only while the
-    /// key has an `rpm` or a `tpm`, so it reads `0` on a key with neither.
+    /// Requests admitted in the last 60 s. Only a key with an `rpm` or a
+    /// `tpm` keeps a window: on one with neither this reads `0`, and a key
+    /// that loses both drops the window it had.
     pub requests_in_window: usize,
-    /// Estimated input tokens (body bytes / 4) admitted in the last 60 s;
-    /// estimated only while the request's endpoint or model has a `tpm`.
+    /// Estimated input tokens (body bytes / 4) admitted in the last 60 s.
+    /// A request's tokens are estimated only when its endpoint (client
+    /// defaults included) or its model has a `tpm`; otherwise it counts as
+    /// `0` here though it still counts in `requests_in_window`.
     pub tokens_in_window: u64,
     /// Requests holding one of the key's in-flight slots (streams included).
     pub in_flight: usize,
@@ -35,8 +40,13 @@ pub struct LimitUsage {
 #[derive(Debug, Clone)]
 pub struct ThrottleStatus {
     /// The endpoint's base URL (the pool key with any API-key hash stripped),
-    /// used as a compact human label.
+    /// used as a compact human label — not unique: two keys on one URL share
+    /// it.
     pub endpoint: String,
+    /// This limiter's stable identity, unique per entry: the normalized base
+    /// URL plus a SHA-256 hash of the API key (never the key itself). Key
+    /// per-endpoint bookkeeping by this, not by `endpoint`.
+    pub key: String,
     /// Requests currently in flight against the **binding** cap (see `model`)
     /// — either this endpoint's own, or a tighter per-model cap (#521).
     pub in_flight: usize,
@@ -65,10 +75,14 @@ pub struct ThrottleStatus {
     /// sharing is disabled or its state file isn't readable.
     pub shared_leases: Option<usize>,
     /// The endpoint's own limits and use of each axis, binding or not (#1030).
+    /// Filled by [`HttpClient::throttle_statuses`] only;
+    /// [`HttpClient::throttle_status`] leaves it `Default`.
     pub usage: LimitUsage,
-    /// Each model that carried its own `limits:` on this endpoint, by id —
-    /// empty when none did. A model keeps its entry, with the last limits it
-    /// ran under, after a catalog swap drops it.
+    /// Each model whose last request on this endpoint carried its own
+    /// `limits:`, by id — empty when none did. A request without model
+    /// limits (a catalog swap removed them) drops the model's entry; a model
+    /// never requested again keeps its last one (#1119). Filled by
+    /// [`HttpClient::throttle_statuses`] only, like `usage`.
     pub model_usage: BTreeMap<String, LimitUsage>,
 }
 
@@ -89,13 +103,14 @@ impl ThrottleStatus {
 }
 
 impl Limiter {
-    /// Snapshot this endpoint's throttle posture. `endpoint` is the human label
-    /// (base URL); the caller strips the pool-key hash suffix. When a model's
-    /// gate is currently *more* saturated (by occupancy ratio) than the
-    /// endpoint's, its in-flight/cap and id are reported instead — the binding
-    /// constraint is whichever is closest to blocking the next request.
-    fn status(&self, endpoint: String) -> ThrottleStatus {
-        let usage = self.current_endpoint_gate().usage();
+    /// Snapshot this endpoint's throttle posture. `key` is the pool key; the
+    /// human label strips its hash suffix. When a model's gate is currently
+    /// *more* saturated (by occupancy ratio) than the endpoint's, its
+    /// in-flight/cap and id are reported instead — the binding constraint is
+    /// whichever is closest to blocking the next request. `with_usage` also
+    /// fills `usage`/`model_usage`, which walks every window.
+    fn status(&self, key: &str, with_usage: bool) -> ThrottleStatus {
+        let gate = self.current_endpoint_gate();
         let waiters = self.waiters.load(AtomicOrdering::Relaxed);
         // A peer's 429 parked only in the shared file (#552) is otherwise
         // invisible until *this* process's own request happens to touch it —
@@ -109,21 +124,22 @@ impl Limiter {
             (a, b) => a.or(b),
         };
         let shared_leases = shared_snapshot.map(|s| s.leases);
-        let next_request_in = self.current_endpoint_gate().window_full_for();
-        let model_usage: BTreeMap<String, LimitUsage> = self
+        let next_request_in = gate.window_full_for();
+        let models: Vec<(String, Arc<Gate>)> = self
             .models
             .lock()
             .expect("model gates poisoned")
             .iter()
-            .map(|(model, gate)| (model.clone(), gate.usage()))
+            .map(|(model, gate)| (model.clone(), gate.clone()))
             .collect();
 
-        let (ep_in_flight, ep_cap) = (usage.in_flight, cap_of(&usage));
+        // An unset cap never binds: `usize::MAX` reads as never full.
+        let ep_cap = gate.cap().unwrap_or(usize::MAX);
+        let ep_in_flight = gate.in_flight();
         let ep_ratio = occupancy_ratio(ep_in_flight, ep_cap);
-        let tightest_model = model_usage
+        let tightest_model = models
             .iter()
-            .filter(|(_, u)| u.limits.concurrency.is_some())
-            .map(|(model, u)| (model, u.in_flight, cap_of(u)))
+            .filter_map(|(model, gate)| gate.cap().map(|cap| (model, gate.in_flight(), cap)))
             .max_by(|a, b| {
                 occupancy_ratio(a.1, a.2)
                     .partial_cmp(&occupancy_ratio(b.1, b.2))
@@ -135,9 +151,19 @@ impl Limiter {
             }
             _ => (ep_in_flight, ep_cap, None),
         };
+        let (usage, model_usage) = if with_usage {
+            let model_usage = models
+                .iter()
+                .map(|(model, gate)| (model.clone(), gate.usage()))
+                .collect();
+            (gate.usage(), model_usage)
+        } else {
+            Default::default()
+        };
 
         ThrottleStatus {
-            endpoint,
+            endpoint: host_label(key),
+            key: key.to_string(),
             in_flight,
             cap,
             backoff_remaining,
@@ -151,15 +177,6 @@ impl Limiter {
     }
 }
 
-/// A key's in-flight cap as the binding-cap comparison reads it: floored at
-/// 1 like the gate's own, `usize::MAX` when unset.
-fn cap_of(usage: &LimitUsage) -> usize {
-    usage
-        .limits
-        .concurrency
-        .map_or(usize::MAX, |cap| cap.max(1))
-}
-
 impl HttpClient {
     /// The most-throttled endpoint currently backing off — one with an active
     /// cool-down window, a full request window, or a saturated in-flight cap —
@@ -170,10 +187,12 @@ impl HttpClient {
     /// When several endpoints are throttled, the one with the longest remaining
     /// cool-down wins (else any full/saturated one), since that is the most
     /// user-relevant.
+    /// It leaves [`ThrottleStatus::usage`] and [`ThrottleStatus::model_usage`]
+    /// `Default`, so a per-frame poll never walks the request windows.
     pub fn throttle_status(&self) -> Option<ThrottleStatus> {
         let map = self.pool.endpoints.lock().expect("endpoint pool poisoned");
         map.iter()
-            .map(|(key, state)| state.status(host_label(key)))
+            .map(|(key, state)| state.status(key, false))
             .filter(ThrottleStatus::is_throttled)
             .max_by_key(|s| s.backoff_remaining.unwrap_or_default())
     }
@@ -182,7 +201,8 @@ impl HttpClient {
     /// or not (#517), each with its own and its capped models' limits and use
     /// ([`ThrottleStatus::usage`], [`ThrottleStatus::model_usage`], #1030).
     /// One entry per endpoint **and API key**: two keys on one base URL are
-    /// two entries with the same `endpoint` label. Unlike [`throttle_status`][Self::throttle_status] — which
+    /// two entries with the same `endpoint` label and distinct
+    /// [`ThrottleStatus::key`]s. Unlike [`throttle_status`][Self::throttle_status] — which
     /// narrows to the single most-throttled endpoint for a compact one-line
     /// indicator — this is for a caller (the runtime's wire-facing throttle
     /// responder) that needs to track each endpoint's *own* posture over time,
@@ -190,15 +210,15 @@ impl HttpClient {
     pub fn throttle_statuses(&self) -> Vec<ThrottleStatus> {
         let map = self.pool.endpoints.lock().expect("endpoint pool poisoned");
         map.iter()
-            .map(|(key, state)| state.status(host_label(key)))
+            .map(|(key, state)| state.status(key, true))
             .collect()
     }
 }
 
 /// Fraction of `cap` currently occupied, for comparing an endpoint's own
 /// saturation against a model's on a common scale. `cap == 0` (never built —
-/// `Gate::cap` floors at 1) reads as fully saturated rather than dividing by
-/// zero.
+/// [`RateLimits::cap`] floors at 1) reads as fully saturated rather than
+/// dividing by zero.
 fn occupancy_ratio(in_flight: usize, cap: usize) -> f64 {
     if cap == 0 {
         return 1.0;

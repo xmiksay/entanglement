@@ -157,7 +157,7 @@ impl Llm for AnthropicLlm {
                     Some(api_key.as_str()),
                     &request_model,
                     limits,
-                    limits.estimate_tokens(&body),
+                    http.estimate_tokens(&limits, &body),
                     retry,
                     NON_RETRYABLE_429,
                     || {

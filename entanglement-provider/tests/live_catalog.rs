@@ -203,3 +203,69 @@ async fn a_live_catalog_swap_reaches_new_resolutions_and_keeps_limiter_state() {
     assert_eq!(usage.limits, v1_limits);
     assert_eq!(usage.requests_in_window, 3);
 }
+
+fn site_catalog(base: &str, model_limits: &str) -> Catalog {
+    Catalog::with_overlay(&format!(
+        "providers:\n  - name: site\n    base_url: {base}\n    default_model: m1\n    \
+         models:\n      - id: m1\n{model_limits}"
+    ))
+    .expect("overlay merges")
+}
+
+#[tokio::test]
+async fn a_client_default_tpm_counts_tokens_on_an_entry_without_one() {
+    let (base, _) = mock_endpoint().await;
+    let default_tpm = RateLimits {
+        tpm: Some(100_000),
+        ..RateLimits::DEFAULT
+    };
+    let http = HttpClient::with_shared_state(SharedStateLocation::Disabled, RetryConfig::default())
+        .expect("client builds")
+        .with_default_limits(default_tpm);
+    let catalog = Arc::new(RwLock::new(site_catalog(&base, "")));
+    let resolver = live_resolver(catalog, http.clone());
+
+    let mut llm = (resolver(None, "site", "m1")
+        .unwrap_or_else(|e| panic!("{e}"))
+        .llm_factory)();
+    one_turn(&mut llm).await;
+    let (usage, _) = usage_of(&http, &base);
+    assert_eq!(
+        usage.limits.tpm,
+        Some(100_000),
+        "the client default applies"
+    );
+    assert!(
+        usage.tokens_in_window > 0,
+        "a default tpm is enforced, so input tokens are estimated"
+    );
+}
+
+#[tokio::test]
+async fn a_model_whose_limits_a_swap_removed_leaves_model_usage() {
+    let (base, _) = mock_endpoint().await;
+    let http = HttpClient::with_shared_state(SharedStateLocation::Disabled, RetryConfig::default())
+        .expect("client builds");
+    let catalog = Arc::new(RwLock::new(site_catalog(
+        &base,
+        "        limits: {concurrency: 1}\n",
+    )));
+    let resolver = live_resolver(catalog.clone(), http.clone());
+    let resolve = || {
+        (resolver(None, "site", "m1")
+            .unwrap_or_else(|e| panic!("{e}"))
+            .llm_factory)()
+    };
+
+    one_turn(&mut resolve()).await;
+    let (_, models) = usage_of(&http, &base);
+    assert_eq!(models.len(), 1, "m1 carries its own limits");
+
+    *catalog.write().expect("catalog lock") = site_catalog(&base, "");
+    one_turn(&mut resolve()).await;
+    let (_, models) = usage_of(&http, &base);
+    assert!(
+        models.is_empty(),
+        "m1's next request brought no limits: no stale gate is reported, got {models:?}"
+    );
+}

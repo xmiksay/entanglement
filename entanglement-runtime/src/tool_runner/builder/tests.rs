@@ -23,7 +23,11 @@ async fn bare_builder_carries_the_documented_defaults() {
     );
     assert!(b.root.is_none());
     assert!(b.mcp_scopes.is_none());
-    assert!(b.catalog.is_none());
+    assert!(b.catalog.catalog.is_none());
+    assert!(
+        b.catalog.usable.is_none(),
+        "usable defaults to the env check"
+    );
     assert!(b.active.lock().unwrap().is_empty());
     assert!(b.perm_modes.lock().unwrap().is_empty());
     assert!(b.request_mode, "request_mode is served by default");

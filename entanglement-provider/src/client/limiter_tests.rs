@@ -290,11 +290,30 @@ fn http_client_keys_one_limiter_per_endpoint() {
 #[test]
 fn tokens_are_estimated_only_when_a_tpm_window_counts_them() {
     let body = serde_json::json!({ "text": "x".repeat(400) });
-    assert_eq!(RequestLimits::default().estimate_tokens(&body), 0);
+    let none = RateLimits::default();
+    assert_eq!(RequestLimits::default().estimate_tokens(none, &body), 0);
     let counted = RequestLimits {
         endpoint: RateLimits::default(),
         model: limits(None, Some(10_000), None),
     };
-    let tokens = counted.estimate_tokens(&body);
+    let tokens = counted.estimate_tokens(none, &body);
     assert!((100..=110).contains(&tokens), "got {tokens}");
+}
+
+#[test]
+fn a_client_default_tpm_counts_tokens_for_an_endpoint_without_its_own() {
+    let body = serde_json::json!({ "text": "x".repeat(400) });
+    let http = test_http_client().with_default_limits(limits(None, Some(10_000), None));
+    let tokens = http.estimate_tokens(&RequestLimits::default(), &body);
+    assert!((100..=110).contains(&tokens), "got {tokens}");
+    // An endpoint's own axes still win over the default only where set.
+    let own_rpm = RequestLimits {
+        endpoint: limits(Some(5), None, None),
+        model: RateLimits::default(),
+    };
+    assert!(http.estimate_tokens(&own_rpm, &body) > 0);
+    assert_eq!(
+        test_http_client().estimate_tokens(&RequestLimits::default(), &body),
+        0
+    );
 }

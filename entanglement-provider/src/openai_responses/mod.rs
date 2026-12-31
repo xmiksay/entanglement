@@ -100,7 +100,7 @@ impl Llm for OpenAiResponsesLlm {
                 self.api_key.as_deref(),
                 &model,
                 limits,
-                limits.estimate_tokens(&body),
+                self.http.estimate_tokens(&limits, &body),
                 req.retry,
                 crate::openai::NON_RETRYABLE_429,
                 || {

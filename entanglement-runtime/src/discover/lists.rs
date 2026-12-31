@@ -67,16 +67,20 @@ pub(crate) fn libraries_list(libraries: &[crate::script_library::Library]) -> St
     out
 }
 
-/// `list_models`: the active catalog's models, only from *usable* providers
-/// (keyless, or its key env var is set — the same filter
-/// [`crate::permission::resolve_model`] applies to its refusal): a model this
+/// `list_models`: the active catalog's models, only from providers
+/// `is_usable` accepts (by default keyless, or its key env var is set — the
+/// same filter [`crate::permission::resolve_model`] applies to its refusal;
+/// [`crate::provider_catalog::ProviderUsable`] replaces it): a model this
 /// session cannot reach should not be offered. "No catalog" and "nothing
 /// usable" read differently — different problems, different fixes.
-pub fn models_list(catalog: Option<&Catalog>) -> String {
+pub fn models_list(
+    catalog: Option<&Catalog>,
+    is_usable: impl Fn(&entanglement_core::ProviderEntry) -> bool,
+) -> String {
     let Some(catalog) = catalog else {
         return "No model catalog is configured.".to_string();
     };
-    let usable: Vec<_> = catalog.providers.iter().filter(|p| p.is_usable()).collect();
+    let usable: Vec<_> = catalog.providers.iter().filter(|p| is_usable(p)).collect();
     if usable.is_empty() {
         return "A catalog is configured, but no provider is currently usable — set an API \
                 key for at least one provider."
@@ -103,6 +107,7 @@ pub fn models_list(catalog: Option<&Catalog>) -> String {
 mod tests {
     use super::*;
     use entanglement_core::Agent;
+    use entanglement_core::ProviderEntry;
 
     fn agents() -> AgentCatalog {
         let mut agents = AgentCatalog::new();
@@ -178,7 +183,7 @@ mod tests {
         std::env::set_var("LISTS_TEST_ZAI_0226", "k");
         std::env::remove_var("LISTS_TEST_OPENAI_0226_UNSET");
         let catalog = catalog_with("LISTS_TEST_ZAI_0226", "LISTS_TEST_OPENAI_0226_UNSET");
-        let out = models_list(Some(&catalog));
+        let out = models_list(Some(&catalog), ProviderEntry::is_usable);
         assert!(out.contains("zai/glm-5.1 — GLM 5.1"), "{out}");
         assert!(!out.contains("gpt-4o"), "{out}");
         std::env::remove_var("LISTS_TEST_ZAI_0226");
@@ -186,10 +191,14 @@ mod tests {
 
     #[test]
     fn models_list_tells_no_catalog_from_nothing_usable() {
-        assert_eq!(models_list(None), "No model catalog is configured.");
+        assert_eq!(
+            models_list(None, ProviderEntry::is_usable),
+            "No model catalog is configured."
+        );
         std::env::remove_var("LISTS_TEST_ZAI_0226_UNSET");
         std::env::remove_var("LISTS_TEST_OPENAI_0226_UNSET2");
         let catalog = catalog_with("LISTS_TEST_ZAI_0226_UNSET", "LISTS_TEST_OPENAI_0226_UNSET2");
-        assert!(models_list(Some(&catalog)).contains("no provider is currently usable"));
+        assert!(models_list(Some(&catalog), ProviderEntry::is_usable)
+            .contains("no provider is currently usable"));
     }
 }
