@@ -166,9 +166,9 @@ Sub-agents that ended are included. Each file of the set is read. A file
 with a `Gap` refuses the resume, and the error names it. The lines are
 merged by `c` into one `Vec<LogRecord>`, which goes through the unchanged
 `check_for_resume` → `resume_with_mode` path, the same one
-`paired_for_resume`, `revived_with`, `restore_from_records` and the `serve`
-wake use. `ReplayFrom` (`history.rs`) reads one session's own file: a root
-or a sub-agent, its events only. `inspect session <id>` works for any
+`revived_with`, `restore_from_records` and the `serve` wake use.
+`ReplayFrom` (`history.rs`) reads one session's own file: a root or a
+sub-agent, its events only. `inspect session <id>` works for any
 session and shows its conversation. `run --session <existing id>` appends
 into that session's conversation.
 

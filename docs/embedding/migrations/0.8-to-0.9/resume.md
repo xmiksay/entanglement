@@ -1,4 +1,4 @@
-# Migration notes — 0.8 → 0.9: resuming a log (#1025, #1027, #1102)
+# Migration notes — 0.8 → 0.9: resuming a log (#1025, #1027, #1102, #1110)
 
 > Part of the [0.8 → 0.9 migration notes](../0.8-to-0.9.md) of the [embedding guide](../../../embedding.md).
 
@@ -107,3 +107,25 @@ What it is now: [persistence §3](../../persistence.md),
   answer it with an `Error`, as does an `UnknownSession::Resume` load. An
   empty log still starts a blank session. A test fixture that fed a bare log
   puts the session's `SessionStarted` in front.
+
+## The pre-0.9 log tolerances are gone (#1110)
+
+What it is now: [persistence §3](../../persistence.md),
+[heads §log compatibility](../../../architecture/heads/persistence.md).
+Only pre-0.9 logs needed them, and those no longer load (ADR-0275).
+
+| 0.8 | 0.9 |
+| --- | --- |
+| `entanglement_core::RETIRED_IN_MSG_KINDS` / `RETIRED_OUT_EVENT_KINDS` | removed |
+| `LogPayload::Retired { kind }` — a `set_agent`, bash-toggle, tool-overlay or 0.7 `history` frame read back as it | removed: such a frame is `RecordError::Corrupt` (`Truncation::Corrupt` in `resumable_prefix`) |
+| `SessionInfo` accepted a 0.6.0 `profile` for `agent` | `agent` only; a `profile` key alone fails to decode |
+
+- **Exhaustive matches** over `LogPayload` drop the `Retired` arm. Any
+  code that named the two constants drops them.
+- **`skutter`** (not embedder API, `publish = false`): `check_for_resume`
+  notes a session for *any* agent the catalog no longer carries (a
+  `Fallback` names it in `missing`; `note()` takes no argument), and the
+  retired-name read-only narrowing is gone — `ResumeCheck::paired_for_resume`,
+  `Fallback::forced_mode` and `LaunchMode::explicit` are removed, and
+  `resume_with_mode(holly, root, records, mode)` loses its `check` and
+  `explicit_mode` arguments.

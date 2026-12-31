@@ -110,8 +110,9 @@ type that converts into a `Box<dyn Error + Send + Sync>` (`anyhow::Error`,
 `Infallible` for rows that never fail): the helper cuts as `Unsupported`
 when `session_store::is_unsupported` finds a `RecordError::Unsupported`
 anywhere in its source chain, so keep the decode error as your error's
-`#[source]` or an `anyhow` context, and as `Corrupt` otherwise. A `Retired` record (a frame an older release logged, #720) is
-not a hole and stays in the prefix. Truncating is *your* policy choice; the
+`#[source]` or an `anyhow` context, and as `Corrupt` otherwise. A frame of
+a variant removed before 0.9 (`set_agent`, the bash toggles, the tool
+overlay, 0.7's `history`) is `Corrupt` too (#1110). Truncating is *your* policy choice; the
 in-tree heads stay strict and refuse a log with any gap
 (`check_for_resume`, #104).
 

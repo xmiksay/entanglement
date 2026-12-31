@@ -43,7 +43,6 @@ pub(crate) async fn dispatch(
                 SessionId::new(session.unwrap_or_else(|| mint_id(IdKind::Session, None)))
             };
 
-            // An explicit `--mode` wins over ADR-0215's read-only narrowing.
             let launch = launch_mode(cli.mode, user_config, cwd)?;
             if let Some(resume_id) = resume {
                 let resume_session_id = SessionId::new(resume_id);
@@ -54,23 +53,12 @@ pub(crate) async fn dispatch(
                     .session_store
                     .load_for_resume(&resume_session_id, |n| known.iter().any(|k| k == n))?;
                 session_id = resumed;
-                // A retired agent resumes under a fallback (ADR-0215); say so.
+                // A removed agent resumes under a fallback; say so.
                 for fallback in &check.fallbacks {
-                    eprintln!("{}", fallback.note(launch.explicit));
+                    eprintln!("{}", fallback.note());
                 }
-
-                // Forced modes ride the replay itself, so a re-offered
-                // parked call is never graded under the wider mode first, and
-                // the configured mode never cascades over them (ADR-0216).
-                session_store::resume_with_mode(
-                    holly,
-                    &session_id,
-                    &records,
-                    &check,
-                    launch.explicit,
-                    launch.mode.clone(),
-                )
-                .await?;
+                session_store::resume_with_mode(holly, &session_id, &records, launch.mode.clone())
+                    .await?;
             }
 
             // CLI `--agent` wins; else the user config's default agent (#172).
@@ -255,7 +243,7 @@ async fn await_started(
     }
 }
 
-/// Every agent name the live catalog carries (ADR-0215's fallback check).
+/// Every agent name the live catalog carries (the resume fallback check).
 fn known_agents(head: &Head) -> Vec<String> {
     let catalog = head
         .live_profiles

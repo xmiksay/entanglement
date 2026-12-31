@@ -311,8 +311,8 @@ async fn a_root_resumed_elsewhere_is_not_woken_again() {
     let sid = SessionId::new("ws-elsewhere");
     let rid = asleep_with_card(&s, &sid).await;
     let mut sub = s.holly.subscribe();
-    let (_, records, check) = s.store.load_for_resume(&sid, |_| true).expect("loads");
-    resume_with_mode(&s.holly, &sid, &records, &check, false, None)
+    let (_, records, _) = s.store.load_for_resume(&sid, |_| true).expect("loads");
+    resume_with_mode(&s.holly, &sid, &records, None)
         .await
         .expect("resumes");
     loop {

@@ -39,8 +39,8 @@ fn no_wider(candidate: &str, ceiling: &str, ladder: &[String]) -> bool {
 /// `mode`, unless `ceiling` is provably stricter on `ladder`: then
 /// `ceiling` (ADR-0246). Unlike a spawn, an incomparable pair keeps `mode`:
 /// a resumed session already holds that mode, and swapping it for one the
-/// ladder can't show narrower could widen it (a head's forced `research`
-/// under an embedder's own names, say).
+/// ladder can't show narrower could widen it (a replayed `research` under
+/// an embedder's own mode names, say).
 pub(super) fn narrow_to(mode: &str, ceiling: &str, ladder: &[String]) -> String {
     if no_wider(ceiling, mode, ladder) {
         ceiling.to_string()

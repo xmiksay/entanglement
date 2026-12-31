@@ -149,10 +149,9 @@ pub(super) async fn click_modal(app: &mut App, holly: &Holly, column: u16, row: 
 
 /// Resumes the resume modal's selected past session — shared by the `Enter`
 /// key and the mouse click. Applies the TUI's launch mode exactly as
-/// `run --resume` does (#752): an explicit `--mode` disables ADR-0215's
-/// read-only forcing, and with a forced session every mode rides the replay
-/// (ADR-0216). An agent's `default_mode` never applies here — the replayed
-/// mode wins on resume (ADR-0218).
+/// `run --resume` does (#752): `--mode`/config `mode:` cascades from the
+/// root. An agent's `default_mode` never applies here — the replayed mode
+/// wins on resume (ADR-0218).
 pub(super) async fn resume_selected(app: &mut App, holly: &Holly) {
     if let Some(meta) = app.selected_resume_session() {
         let id = meta.id.clone();
@@ -171,17 +170,10 @@ pub(super) async fn resume_selected(app: &mut App, holly: &Holly) {
                 app.restore_session(id.clone(), &records);
                 let launch = app.launch_mode().clone();
                 for fallback in &check.fallbacks {
-                    app.record_status("resume", fallback.note(launch.explicit));
+                    app.record_status("resume", fallback.note());
                 }
-                let resumed = crate::session_store::resume_with_mode(
-                    holly,
-                    &id,
-                    &records,
-                    &check,
-                    launch.explicit,
-                    launch.mode,
-                )
-                .await;
+                let resumed =
+                    crate::session_store::resume_with_mode(holly, &id, &records, launch.mode).await;
                 if let Err(e) = resumed {
                     tracing::error!("Failed to resume session {}: {:#}", id, e);
                 }

@@ -27,6 +27,7 @@ use crate::protocol::{CodingBus, Frame};
 
 use crate::session_store::{resume_with_mode, revived_with, SessionStore};
 use crate::tool_names::{AGENT_SEND_TOOL, AGENT_TOOL, POLL_TOOL};
+use entanglement_runtime::session_store::pair_records;
 
 /// How long a listing waits for the re-offers before answering anyway.
 const REOFFER_WAIT: Duration = Duration::from_secs(5);
@@ -38,7 +39,7 @@ const RELAY_QUEUE: usize = 64;
 type Wait = Pin<Box<dyn Future<Output = ()> + Send>>;
 
 /// What `serve` needs to resume a session: the log store and the live agent
-/// catalog (a retired agent resumes under a fallback, ADR-0215).
+/// catalog (a removed agent resumes under a fallback).
 #[derive(Clone)]
 pub struct Rejoin {
     store: SessionStore,
@@ -129,7 +130,7 @@ impl Rejoin {
             store.load_for_resume(&id, |name| known.iter().any(|a| a.name == name))
         })
         .await;
-        let (head, records, check) = match loaded {
+        let (head, records, _) = match loaded {
             Ok(Ok(loaded)) => loaded,
             Ok(Err(e)) => return tracing::warn!(%session, "serve: cannot resume: {e:#}"),
             Err(e) => return tracing::warn!(%session, "serve: resume load failed: {e}"),
@@ -145,13 +146,13 @@ impl Rejoin {
             );
         }
         let revived = revived_with(&records, session);
-        let replay = check.paired_for_resume(&records, false, None);
+        let replay = pair_records(&records);
         let mut parked: HashSet<(SessionId, String)> = std::iter::once(session)
             .chain(&revived)
             .flat_map(|s| reoffered_ids(&replay, s, catalog.clone()))
             .collect();
         let mut events = holly.subscribe();
-        if let Err(e) = resume_with_mode(holly, session, &records, &check, false, None).await {
+        if let Err(e) = resume_with_mode(holly, session, &records, None).await {
             return tracing::warn!(%session, "serve: resume for a listing failed: {e:#}");
         }
         let back = async {

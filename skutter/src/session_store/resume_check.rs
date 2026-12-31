@@ -1,61 +1,44 @@
 //! The pre-resume checks every in-tree resume path shares (`skutter run
-//! --resume` and both TUI resume entry points): ADR-0214, refined per session
-//! with read-only narrowing by ADR-0215.
+//! --resume`, both TUI resume entry points and `serve`'s rejoin): refuse a
+//! gapped log (#104), and name each rebuilt session whose agent the catalog
+//! no longer carries.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use anyhow::{bail, Result};
 use entanglement_core::{Holly, InMsg, OutEvent, SessionId, DEFAULT_AGENT};
+use entanglement_runtime::session_store::pair_records;
 
 use super::succession::predecessors;
 use super::{integrity_gap, LogPayload, LogRecord};
 
-/// Agent names ADR-0207 stage 6a retired from the built-in roster: `build`
-/// was renamed `general`; `explore`/`research` became the `research`
-/// permission mode rather than a persona.
-const RETIRED_AGENTS: &[&str] = &["build", "explore", "research"];
-
-/// The retired agents that were read-only. A session that last ran under one
-/// resumes in this mode unless the user chose one explicitly (ADR-0215): the
-/// fallback persona must not silently widen what the session may do.
-const READ_ONLY_RETIRED: &[&str] = &["explore", "research"];
-const READ_ONLY_MODE: &str = "research";
-
-/// One resumed session whose effective agent was a retired one.
+/// One resumed session whose agent the catalog no longer carries — a user
+/// or project agent removed since the log was written. Replay folds only a
+/// known agent, so the session resumes under a fallback; the head says so.
+/// Its mode is unaffected: it rides the log (ADR-0275).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fallback {
     pub session: SessionId,
     pub root: bool,
-    /// The retired name the session last ran under.
-    pub retired: String,
+    /// The agent the session last named.
+    pub missing: String,
     /// What replay actually resumes it as: the last agent it named that the
     /// catalog still carries, else `general` (replay's base seed).
     pub resumed_as: String,
 }
 
 impl Fallback {
-    /// The mode this session is forced into: `research` for a read-only
-    /// retired agent, unless the user passed `--mode` (explicit wins).
-    pub fn forced_mode(&self, explicit_mode: bool) -> Option<&'static str> {
-        let read_only = READ_ONLY_RETIRED.contains(&self.retired.as_str());
-        (read_only && !explicit_mode).then_some(READ_ONLY_MODE)
-    }
-
     /// The one line a resume head prints for this session.
-    pub fn note(&self, explicit_mode: bool) -> String {
+    pub fn note(&self) -> String {
         let who = if self.root {
             "session".to_string()
         } else {
             format!("session `{}`", self.session)
         };
-        let mode = self
-            .forced_mode(explicit_mode)
-            .map(|m| format!(" in `{m}` mode"))
-            .unwrap_or_default();
         format!(
-            "note: {who} used retired agent `{}`; resuming as `{}`{mode} (ADR-0215)",
-            self.retired, self.resumed_as
+            "note: {who} used agent `{}`, which is no longer defined; resuming as `{}`",
+            self.missing, self.resumed_as
         )
     }
 }
@@ -65,90 +48,6 @@ impl Fallback {
 pub struct ResumeCheck {
     /// Sessions resume will rebuild under a fallback agent, in log order.
     pub fallbacks: Vec<Fallback>,
-    /// Every session resume will rebuild, with its parent, in log order.
-    resumed: Vec<(SessionId, Option<SessionId>)>,
-}
-
-impl ResumeCheck {
-    /// The rebuilt sessions forced into `research`: each read-only fallback
-    /// plus its rebuilt descendants, since a mode covers the whole spawn
-    /// sub-tree (ADR-0207 §6). Empty under an explicit `--mode`.
-    fn forced(&self, explicit_mode: bool) -> HashSet<&SessionId> {
-        let roots: HashSet<&SessionId> = self
-            .fallbacks
-            .iter()
-            .filter(|f| f.forced_mode(explicit_mode).is_some())
-            .map(|f| &f.session)
-            .collect();
-        if roots.is_empty() {
-            return roots;
-        }
-        let parents: HashMap<&SessionId, Option<&SessionId>> = self
-            .resumed
-            .iter()
-            .map(|(sid, parent)| (sid, parent.as_ref()))
-            .collect();
-        let under_forced = |sid: &SessionId| {
-            // Bounded by the map's size, so a malformed cyclic log can't spin.
-            let mut cur = Some(sid);
-            for _ in 0..=parents.len() {
-                match cur {
-                    Some(c) if roots.contains(c) => return true,
-                    Some(c) => cur = parents.get(c).copied().flatten(),
-                    None => return false,
-                }
-            }
-            false
-        };
-        self.resumed
-            .iter()
-            .map(|(sid, _)| sid)
-            .filter(|sid| under_forced(sid))
-            .collect()
-    }
-
-    /// `records` paired for `Holly::resume`, with a synthetic `ModeChanged`
-    /// appended per rebuilt session when any session is forced (ADR-0215, ADR-0216):
-    /// `research` inside a forced sub-tree, `mode` (the head's `--mode` /
-    /// config `mode:`, when set) everywhere else.
-    ///
-    /// WHY in the replay stream and not as a later `SetMode`: a resumed
-    /// session announces its replayed mode and re-offers a parked batch
-    /// *before* it reads its inbox, so a `SetMode` sent after
-    /// `Holly::resume` would let a re-offered call be graded under the wider
-    /// mode first. And `mode` can't follow as a `SetMode` on the root either:
-    /// that cascades over the whole tree and would widen a forced child until
-    /// a re-narrowing landed (ADR-0216). Appended last so replay's
-    /// last-write-wins fold keeps it.
-    pub fn paired_for_resume(
-        &self,
-        records: &[LogRecord],
-        explicit_mode: bool,
-        mode: Option<&str>,
-    ) -> Vec<(Option<InMsg>, OutEvent)> {
-        let mut paired = super::pair_records(records);
-        let forced = self.forced(explicit_mode);
-        if forced.is_empty() {
-            return paired;
-        }
-        for (sid, _) in &self.resumed {
-            let target = if forced.contains(sid) {
-                Some(READ_ONLY_MODE)
-            } else {
-                mode
-            };
-            if let Some(target) = target {
-                paired.push((
-                    None,
-                    OutEvent::ModeChanged {
-                        session: sid.clone(),
-                        mode: target.to_string(),
-                    },
-                ));
-            }
-        }
-        paired
-    }
 }
 
 /// The root a resume of `records` targets: the last root no later
@@ -174,7 +73,6 @@ fn resumed_root(records: &[LogRecord], succeeded: &HashSet<SessionId>) -> Option
 #[derive(Default)]
 struct Seen {
     root: bool,
-    parent: Option<SessionId>,
     live: bool,
     last_named: Option<String>,
     effective: Option<String>,
@@ -182,14 +80,9 @@ struct Seen {
 
 /// Checks a root log before resume: refuses a log with a gap tombstone
 /// (#104 — replay would fold an incomplete conversation), and lists every
-/// session resume will rebuild whose effective agent is retired. `known`
-/// says whether the agent catalog carries a name — it mirrors replay, which
-/// folds a `SessionStarted`/`AgentChanged` only for a known agent, so a user
-/// agent still named `build` is not a fallback at all.
-///
-/// #720 (ADR-0214) reversed ADR-0207 stage 6a's refusal: such a log now
-/// resumes rather than stranding nearly every 0.6.0 log (`build` was its
-/// default agent), and the change is announced, never hidden.
+/// session resume will rebuild whose last-named agent `known` does not
+/// carry. `known` mirrors replay, which folds a `SessionStarted`/
+/// `AgentChanged` only for a known agent.
 pub fn check_for_resume(
     records: &[LogRecord],
     known: impl Fn(&str) -> bool,
@@ -206,14 +99,6 @@ pub fn check_for_resume(
         let LogPayload::Out(ev) = &record.payload else {
             continue;
         };
-        if let OutEvent::ParentChanged { session, parent } = ev {
-            // A live sub-agent a compaction moved: its forced-mode ancestry
-            // runs through the successor, not the root it started under.
-            if let Some(s) = seen.get_mut(session) {
-                s.parent = Some(parent.clone());
-            }
-            continue;
-        }
         let (sid, name) = match ev {
             OutEvent::SessionStarted { session, agent, .. }
             | OutEvent::AgentChanged { session, agent } => (session, agent),
@@ -230,9 +115,8 @@ pub fn check_for_resume(
             order.push(sid.clone());
         }
         let s = seen.entry(sid.clone()).or_default();
-        if let OutEvent::SessionStarted { root, parent, .. } = ev {
+        if let OutEvent::SessionStarted { root, .. } = ev {
             s.root = *root;
-            s.parent = parent.clone();
             s.live = true;
         }
         s.last_named = Some(name.clone());
@@ -242,7 +126,7 @@ pub fn check_for_resume(
     }
     // `resume_with_mode` also revives each child the root's hibernate put
     // down (ADR-0247): it is rebuilt like a live one, so it gets the same
-    // fallback note and forced mode.
+    // note.
     let succeeded = predecessors(records);
     let revived = resumed_root(records, &succeeded)
         .map(|root| super::revived_with(records, &root))
@@ -253,23 +137,19 @@ pub fn check_for_resume(
             continue;
         };
         // Resume rebuilds the root plus every still-live child (ADR-0112) —
-        // never a compacted-away root the merged stream carries: no note,
-        // no synthetic `ModeChanged`, and its retired agent forces nothing.
+        // never a compacted-away root the merged stream carries.
         if succeeded.contains(&sid) || !(s.root || s.live || revived.contains(&sid)) {
             continue;
         }
-        check.resumed.push((sid.clone(), s.parent));
-        let Some(retired) = s.last_named else {
+        let Some(missing) = s.last_named.filter(|name| !known(name)) else {
             continue;
         };
-        if RETIRED_AGENTS.contains(&retired.as_str()) && !known(&retired) {
-            check.fallbacks.push(Fallback {
-                session: sid,
-                root: s.root,
-                retired,
-                resumed_as: s.effective.unwrap_or_else(|| DEFAULT_AGENT.to_string()),
-            });
-        }
+        check.fallbacks.push(Fallback {
+            session: sid,
+            root: s.root,
+            missing,
+            resumed_as: s.effective.unwrap_or_else(|| DEFAULT_AGENT.to_string()),
+        });
     }
     Ok(check)
 }
@@ -280,8 +160,6 @@ pub fn check_for_resume(
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LaunchMode {
     pub mode: Option<String>,
-    /// `--mode` was given, which also disables ADR-0215's read-only forcing.
-    pub explicit: bool,
 }
 
 impl LaunchMode {
@@ -321,7 +199,6 @@ impl LaunchMode {
             );
         }
         Ok(Self {
-            explicit: cli.is_some(),
             mode: cli.or(config),
         })
     }
@@ -331,29 +208,24 @@ impl LaunchMode {
 /// then each descendant its own hibernate put down ([`super::revived_with`],
 /// ADR-0247), parents first, from the same records — core's cascade skips a
 /// child its log shows hibernated, so its parked card would never come back.
-///
-/// With a forced session in the tree, every mode rides the replay
-/// ([`ResumeCheck::paired_for_resume`]) so the cascading switch never reaches
-/// it (ADR-0216). Otherwise `mode` goes out as an ordinary `SetMode` on the root,
-/// cascading as usual and keeping the model's "changed from" mode notice.
+/// `mode` then goes out as an ordinary `SetMode` on the root, cascading as
+/// usual and keeping the model's "changed from" mode notice. It is sent
+/// after `Holly::resume`, so a re-offered parked call is graded under the
+/// replayed mode first; a narrower `--mode`/config mode applies after.
 pub async fn resume_with_mode(
     holly: &Holly,
     root: &SessionId,
     records: &[LogRecord],
-    check: &ResumeCheck,
-    explicit_mode: bool,
     mode: Option<String>,
 ) -> Result<()> {
     // One shared slice: each child's resume clones the `Arc`, not the log.
-    let replay: Arc<[_]> = check
-        .paired_for_resume(records, explicit_mode, mode.as_deref())
-        .into();
+    let replay: Arc<[_]> = pair_records(records).into();
     holly.resume(root.clone(), replay.clone()).await?;
     // Before the `SetMode` below, so its cascade reaches them too.
     for child in super::revived_with(records, root) {
         holly.resume(child, replay.clone()).await?;
     }
-    if let Some(mode) = mode.filter(|_| check.forced(explicit_mode).is_empty()) {
+    if let Some(mode) = mode {
         holly
             .send(InMsg::SetMode {
                 session: root.clone(),

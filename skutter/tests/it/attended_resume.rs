@@ -83,8 +83,8 @@ async fn relaunch(
     let attendance = Attendance::new();
     let watching = attendance.watch_all();
     let holly = engine(attendance);
-    let (_, records, check) = store.load_for_resume(root, |_| true).expect("loads");
-    resume_with_mode(&holly, root, &records, &check, false, None)
+    let (_, records, _) = store.load_for_resume(root, |_| true).expect("loads");
+    resume_with_mode(&holly, root, &records, None)
         .await
         .expect("resumes");
     (holly, watching)
@@ -104,8 +104,8 @@ async fn a_resumed_root_brings_back_its_sub_agents_card() {
     let _relaunched = attendance.watch_all();
     let holly = engine(attendance);
     let mut sub = holly.subscribe();
-    let (_, records, check) = store.load_for_resume(&root, |_| true).expect("loads");
-    resume_with_mode(&holly, &root, &records, &check, false, None)
+    let (_, records, _) = store.load_for_resume(&root, |_| true).expect("loads");
+    resume_with_mode(&holly, &root, &records, None)
         .await
         .expect("resumes");
     let reoffered = card(&mut sub, &child).await;

@@ -34,7 +34,6 @@ mod model_choice;
 mod out_event;
 mod permission;
 mod questions;
-mod retired;
 mod revert;
 
 pub use approvals::{ApprovalKind, ApprovalOutcome, CardReason, PendingApproval};
@@ -43,7 +42,6 @@ pub use model_choice::ModelChoice;
 pub use out_event::{CompactionMode, OutEvent, ToolEnvelope, UsagePurpose};
 pub use permission::{ApprovalScope, Permission, PermissionProfile};
 pub use questions::{PendingQuestion, Question, QuestionOption, Questions};
-pub use retired::{RETIRED_IN_MSG_KINDS, RETIRED_OUT_EVENT_KINDS};
 pub use revert::{FileRevertReport, RevertSkip};
 
 /// Stable identifier for a conversation session. Serialized transparently as a
@@ -142,8 +140,6 @@ pub struct SessionInfo {
     /// [`OutEvent::SessionStarted`]'s field (ADR-0211).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub predecessor: Option<SessionId>,
-    /// Spelled `profile` before ADR-0207; the alias keeps 0.6.0 frames loading (#720).
-    #[serde(alias = "profile")]
     pub agent: String,
     pub root: bool,
     /// The session's owning user in a multi-user deployment (#522). `None` in
@@ -309,5 +305,19 @@ mod tests {
         let json = serde_json::to_string(&ev).unwrap();
         assert!(json.contains(r#""state":"waiting_answer""#), "{json}");
         assert_eq!(serde_json::from_str::<OutEvent>(&json).unwrap(), ev);
+    }
+
+    /// A removed field is ignored (heads §persistence): a frame or log line
+    /// carrying a field the types no longer know still decodes.
+    #[test]
+    fn protocol_types_ignore_unknown_fields() {
+        let ev: OutEvent = serde_json::from_str(
+            r#"{"kind":"agent_changed","session":"s1","agent":"general","gone":{"x":1}}"#,
+        )
+        .expect("an unknown OutEvent field is ignored");
+        assert!(matches!(ev, OutEvent::AgentChanged { .. }), "{ev:?}");
+        let msg: InMsg = serde_json::from_str(r#"{"kind":"stop","session":"s1","gone":true}"#)
+            .expect("an unknown InMsg field is ignored");
+        assert!(matches!(msg, InMsg::Stop { .. }), "{msg:?}");
     }
 }

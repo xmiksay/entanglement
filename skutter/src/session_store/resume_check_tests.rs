@@ -35,50 +35,35 @@ fn check(records: &[LogRecord]) -> ResumeCheck {
 }
 
 #[test]
-fn a_retired_build_root_resumes_as_general_in_the_default_mode() {
-    let c = check(&[started("root", None, "build")]);
+fn a_removed_agent_root_resumes_as_general() {
+    let c = check(&[started("root", None, "gone")]);
     let [f] = c.fallbacks.as_slice() else {
         panic!("{c:?}")
     };
-    assert_eq!(f.forced_mode(false), None, "build was never read-only");
     assert_eq!(
-        f.note(false),
-        "note: session used retired agent `build`; resuming as `general` (ADR-0215)"
+        f.note(),
+        "note: session used agent `gone`, which is no longer defined; resuming as `general`"
     );
 }
 
-#[test]
-fn a_read_only_retired_root_is_forced_into_research_unless_mode_is_explicit() {
-    let c = check(&[started("root", None, "explore")]);
-    let f = &c.fallbacks[0];
-    assert_eq!(f.forced_mode(false), Some("research"));
-    assert_eq!(
-        f.note(false),
-        "note: session used retired agent `explore`; resuming as `general` in `research` mode \
-         (ADR-0215)"
-    );
-    assert_eq!(f.forced_mode(true), None, "an explicit --mode wins");
-    assert!(!f.note(true).contains("mode"), "{}", f.note(true));
-}
-
-/// The note follows the *last* agent the session named: a `build` root that
+/// The note follows the *last* agent the session named: a `gone` root that
 /// switched to `plan` resumes as plan — no fallback, no note.
 #[test]
-fn a_switch_away_from_a_retired_agent_is_no_fallback() {
-    let c = check(&[started("root", None, "build"), changed("root", "plan")]);
+fn a_switch_away_from_a_removed_agent_is_no_fallback() {
+    let c = check(&[started("root", None, "gone"), changed("root", "plan")]);
     assert!(c.fallbacks.is_empty(), "{c:?}");
 }
 
-/// A switch *to* a retired agent keeps the last known one (replay skips an
+/// A switch *to* a removed agent keeps the last known one (replay skips an
 /// unknown `AgentChanged`), and that is what the note names.
 #[test]
-fn a_switch_to_a_retired_agent_resumes_as_the_last_known_one() {
+fn a_switch_to_a_removed_agent_resumes_as_the_last_known_one() {
     let c = check(&[
         started("root", None, "site-editor"),
-        changed("root", "explore"),
+        changed("root", "gone"),
     ]);
     assert_eq!(c.fallbacks[0].resumed_as, "site-editor");
-    assert_eq!(c.fallbacks[0].retired, "explore");
+    assert_eq!(c.fallbacks[0].missing, "gone");
 }
 
 /// A child is named in its note, and a child resume won't rebuild (closed or
@@ -87,24 +72,26 @@ fn a_switch_to_a_retired_agent_resumes_as_the_last_known_one() {
 fn children_are_named_and_only_live_ones_count() {
     let c = check(&[
         started("root", None, "site-editor"),
-        started("kid", Some("root"), "explore"),
-        started("gone", Some("root"), "explore"),
+        started("kid", Some("root"), "gone"),
+        started("ended", Some("root"), "gone"),
         out(OutEvent::SessionEnded {
-            session: SessionId::new("gone"),
+            session: SessionId::new("ended"),
             ts: 0,
         }),
     ]);
-    let notes: Vec<String> = c.fallbacks.iter().map(|f| f.note(false)).collect();
+    let notes: Vec<String> = c.fallbacks.iter().map(|f| f.note()).collect();
     assert_eq!(
         notes,
-        ["note: session `kid` used retired agent `explore`; resuming as `general` in `research` \
-          mode (ADR-0215)"]
+        [
+            "note: session `kid` used agent `gone`, which is no longer defined; resuming as \
+          `general`"
+        ]
     );
 }
 
-/// A user agent that still carries a retired name is a real agent: no fallback.
+/// An agent the catalog carries is no fallback, whatever its name.
 #[test]
-fn a_user_agent_named_like_a_retired_one_is_no_fallback() {
+fn a_known_agent_is_no_fallback() {
     let c = check_for_resume(&[started("root", None, "build")], |n| n == "build").unwrap();
     assert!(c.fallbacks.is_empty(), "{c:?}");
 }
@@ -116,64 +103,17 @@ fn a_gap_still_refuses() {
     assert!(err.to_string().contains("missing 2 record"), "{err}");
 }
 
-/// The synthetic `ModeChanged`s `paired_for_resume` appends, as `(session, mode)`.
-fn injected(c: &ResumeCheck, records: &[LogRecord], mode: Option<&str>) -> Vec<(String, String)> {
-    let base = super::super::pair_records(records).len();
-    c.paired_for_resume(records, false, mode)[base..]
-        .iter()
-        .map(|(_, ev)| match ev {
-            OutEvent::ModeChanged { session, mode } => (session.to_string(), mode.clone()),
-            other => panic!("unexpected {other:?}"),
-        })
-        .collect()
-}
-
-/// #757 (ADR-0216): with a forced child, the configured mode rides the replay for every
-/// session outside the forced sub-tree, and the forced child's own live
-/// descendants stay narrowed with it — no session is left for a cascading
-/// `SetMode` to widen.
-#[test]
-fn a_forced_sub_tree_gets_research_and_the_rest_the_configured_mode() {
-    let records = [
-        started("root", None, "general"),
-        started("kid", Some("root"), "explore"),
-        started("grandkid", Some("kid"), "general"),
-        started("sibling", Some("root"), "general"),
-    ];
-    let c = check(&records);
-    let pair = |s: &str, m: &str| (s.to_string(), m.to_string());
-    assert_eq!(
-        injected(&c, &records, Some("build")),
-        [
-            pair("root", "build"),
-            pair("kid", "research"),
-            pair("grandkid", "research"),
-            pair("sibling", "build"),
-        ]
-    );
-    // No configured mode: only the forced sub-tree is touched.
-    assert_eq!(
-        injected(&c, &records, None),
-        [pair("kid", "research"), pair("grandkid", "research")]
-    );
-    // Nothing forced: nothing injected, the head's `SetMode` cascades as usual.
-    let records = [started("root", None, "general")];
-    assert!(injected(&check(&records), &records, Some("build")).is_empty());
-}
-
 fn src() -> String {
     "/x/config.yml".to_string()
 }
 
-/// #752: `--mode` beats config `mode:` and alone marks the choice explicit.
+/// #752: `--mode` beats config `mode:`.
 #[test]
 fn launch_mode_prefers_the_flag_over_config() {
     let both = LaunchMode::resolve(Some("research".into()), Some("build".into()), src).unwrap();
     assert_eq!(both.mode.as_deref(), Some("research"));
-    assert!(both.explicit);
     let config = LaunchMode::resolve(None, Some("build".into()), src).unwrap();
     assert_eq!(config.mode.as_deref(), Some("build"));
-    assert!(!config.explicit);
     assert_eq!(
         LaunchMode::resolve(None, None, src).unwrap(),
         LaunchMode::default()
@@ -198,10 +138,9 @@ fn launch_mode_rejects_an_unknown_name_from_either_source() {
 }
 
 /// ADR-0247 (review F3): a child the root's hibernate put down is rebuilt
-/// by `resume_with_mode`, so it gets the fallback note and the forced
-/// `research` mode like a live one.
+/// by `resume_with_mode`, so it gets the fallback note like a live one.
 #[test]
-fn a_revived_child_gets_its_fallback_and_forced_mode() {
+fn a_revived_child_gets_its_fallback_note() {
     let hibernated = |sid: &str| {
         out(OutEvent::SessionHibernated {
             session: SessionId::new(sid),
@@ -210,7 +149,7 @@ fn a_revived_child_gets_its_fallback_and_forced_mode() {
     };
     let records = [
         started("root", None, "general"),
-        started("kid", Some("root"), "explore"),
+        started("kid", Some("root"), "gone"),
         LogRecord::new(
             SessionId::new("root"),
             LogPayload::In(InMsg::HibernateSession {
@@ -221,17 +160,8 @@ fn a_revived_child_gets_its_fallback_and_forced_mode() {
         hibernated("root"),
     ];
     let c = check(&records);
-    let notes: Vec<String> = c.fallbacks.iter().map(|f| f.note(false)).collect();
-    assert_eq!(
-        notes,
-        ["note: session `kid` used retired agent `explore`; resuming as `general` in `research` \
-          mode (ADR-0215)"]
-    );
-    let modes = injected(&c, &records, None);
-    assert!(
-        modes.contains(&("kid".to_string(), "research".to_string())),
-        "{modes:?}"
-    );
+    let fell_back: Vec<&str> = c.fallbacks.iter().map(|f| f.session.0.as_str()).collect();
+    assert_eq!(fell_back, ["kid"]);
 }
 
 fn successor(sid: &str, predecessor: &str, agent: &str) -> LogRecord {
@@ -264,14 +194,13 @@ fn the_resumed_root_is_the_unsucceeded_one() {
 }
 
 /// A conversation's merged set starts at its compacted-away root: that root
-/// is not rebuilt, so it gets no fallback note and no synthetic mode, while
-/// a live sub-agent the compaction moved is forced through its new parent.
+/// is not rebuilt, so it gets no fallback note.
 #[test]
 fn a_compacted_away_root_is_not_resumed() {
     let records = [
-        started("pred", None, "explore"),
+        started("pred", None, "gone"),
         started("kid", Some("pred"), "general"),
-        successor("succ", "pred", "explore"),
+        successor("succ", "pred", "gone"),
         out(OutEvent::ParentChanged {
             session: SessionId::new("kid"),
             parent: SessionId::new("succ"),
@@ -280,13 +209,4 @@ fn a_compacted_away_root_is_not_resumed() {
     let c = check(&records);
     let fell_back: Vec<&str> = c.fallbacks.iter().map(|f| f.session.0.as_str()).collect();
     assert_eq!(fell_back, ["succ"]);
-    let mut modes = injected(&c, &records, Some("plan"));
-    modes.sort();
-    assert_eq!(
-        modes,
-        [
-            ("kid".to_string(), "research".to_string()),
-            ("succ".to_string(), "research".to_string()),
-        ]
-    );
 }

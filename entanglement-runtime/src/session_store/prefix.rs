@@ -61,9 +61,7 @@ impl ResumablePrefix {
 /// typed error, and log it before passing it in if you need it.
 /// The prefix ends just before the first `Gap` tombstone or undecodable row:
 /// everything after a hole was recorded against a history replay can no
-/// longer reconstruct, so it is dropped too. A `Retired` record (#720) is no
-/// hole — it was decoded and retired on purpose — so it stays in the prefix
-/// for `pair_records`/replay to skip like they always do.
+/// longer reconstruct, so it is dropped too.
 ///
 /// This is the *truncate* policy, for embedders that prefer resuming the
 /// intact head over refusing. The in-tree heads keep #104's stricter *refuse*
@@ -184,24 +182,6 @@ mod tests {
         assert_eq!(texts(&prefix), ["a", "b"]);
         assert_eq!(prefix.truncation, Some(Truncation::Corrupt { index: 2 }));
         assert_eq!(prefix.truncation.map(|t| t.index()), Some(2));
-    }
-
-    #[test]
-    fn retired_records_are_not_gaps() {
-        let rows = vec![
-            Ok(prompt("a")),
-            rec(LogPayload::Retired {
-                kind: "set_agent".into(),
-            }),
-            Ok(prompt("b")),
-        ];
-        let prefix = resumable_prefix(rows);
-        assert!(!prefix.truncated());
-        assert_eq!(prefix.records.len(), 3);
-        assert!(matches!(
-            prefix.records[1].payload,
-            LogPayload::Retired { .. }
-        ));
     }
 
     /// A pre-0.9 log's opening `Prompt` precedes its mode-less start, so

@@ -99,15 +99,15 @@ async fn the_retiring_cache_beats_a_lagging_log() {
 }
 
 /// The cache never widens: records narrower than the retiring task's mode (a
-/// head's forced read-only replay) keep the narrower mode.
+/// `ModeChanged` the retiring task never applied) keep the narrower mode.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_retiring_cache_never_widens_the_records() {
     let holly = reverting_engine();
     let mut sub = holly.subscribe();
-    let sid = SessionId::new("forced");
+    let sid = SessionId::new("narrow");
     let mut log = record_turn(&holly, &mut sub, &sid).await;
     log.push(ev(
-        r#"{"kind":"mode_changed","session":"forced","mode":"research"}"#,
+        r#"{"kind":"mode_changed","session":"narrow","mode":"research"}"#,
     ));
     start_slow_revert(&holly, &sid).await;
     holly.hibernate(sid.clone()).await.unwrap();

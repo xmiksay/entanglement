@@ -139,4 +139,15 @@ mod tests {
             assert!(!is_unsupported(&err));
         }
     }
+
+    /// A frame of a variant retired before 0.9 (#1110) is corrupt, not
+    /// unsupported: only a mode-less start marks a pre-0.9 log, and the
+    /// retired-kind tolerance is gone.
+    #[test]
+    fn a_retired_kind_is_corrupt() {
+        let row = r#"{"ts":1,"session":"s","payload":{"direction":"in","kind":"set_agent","session":"s","agent":"plan"}}"#;
+        let err = LogRecord::decode(row).expect_err("retired kind");
+        assert!(matches!(err, RecordError::Corrupt(_)), "{err:?}");
+        assert!(!is_unsupported(&err));
+    }
 }

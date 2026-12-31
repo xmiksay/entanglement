@@ -19,8 +19,8 @@ tap and resume semantics every sink shares.
 library's tap over a `FileSink`; the tap taps **both** directions of the
 ABI — `holly.subscribe()` for `OutEvent`s and `holly.subscribe_inbound()` for
 `InMsg`s — and appends each frame as a `LogRecord { ts, session, payload }` where
-`payload` is `LogPayload::In(InMsg) | Out(OutEvent) | Gap { dropped } | Retired { kind }`
-(a tombstone and a read-only compat marker, both below). Logging inbound messages is
+`payload` is `LogPayload::In(InMsg) | Out(OutEvent) | Gap { dropped } | Adopted { from }`
+(a tombstone, below, and an adoption pointer, ADR-0234). Logging inbound messages is
 what makes a session resumable: `Session::replay` reconstructs user turns from
 the logged `InMsg::Prompt` records, so without them a resumed context holds only
 assistant/tool messages and the model appears to forget the conversation.
@@ -278,8 +278,8 @@ assistant/tool messages and the model appears to forget the conversation.
   gives the typed `RecordError`, found through any wrapping by
   `is_unsupported`) and returns the
   records before the first gap/corrupt/pre-0.9 row plus an
-  `Option<Truncation>` (`Gap`/`Corrupt`/`Unsupported`; `Retired` is not a
-  hole); it and `integrity_gap` share
+  `Option<Truncation>` (`Gap`/`Corrupt`/`Unsupported`); it and
+  `integrity_gap` share
   `LogPayload::gap_dropped` as the one definition of a hole. Before a session
   resumed from a truncated prefix writes again, the embedder deletes the rows
   from `Truncation::index()` onward (or resumes into a fresh id with
@@ -302,29 +302,23 @@ assistant/tool messages and the model appears to forget the conversation.
   every resumed session folds its start. The executor's mode map and the
   TUI's view seed a session's mode from its `SessionStarted` as well, so a
   lagged-away start-up `ModeChanged` leaves neither without it.
-  Within 0.9 a protocol change still never strands a persisted log: a removed
-  field is ignored (no protocol type denies unknown fields), and a removed
-  variant's tag is appended to core's `RETIRED_IN_MSG_KINDS`/
-  `RETIRED_OUT_EVENT_KINDS`. `LogPayload` decodes such a frame as
-  `Retired { kind }` — every consumer skips it and `integrity_gap` does not
-  count it, since it is an intentional retirement, not lost data; any
-  *other* undecodable frame still fails as corruption. The live enums carry
-  no catch-all, so the wire stays strict. Because `LogRecord` is the serde
-  type, an embedder decoding its own rows inherits the same rules. The tags
-  listed today (`set_agent`, the bash toggles, 0.7's `history`, #939) are
-  pre-0.9 and kept only until a cleanup (#1110).
-  **Pre-0.9 only, pending removal (#1110):** the retired built-in *agent*
-  fallback ([ADR-0214](../../adr/archive/0214-retired-agent-logs-resume-as-general.md),
-  [ADR-0215](../../adr/archive/0215-resume-fallback-per-session-and-read-only-narrowing.md),
-  [ADR-0216](../../adr/archive/0216-resume-modes-ride-the-replay.md)) —
-  `check_for_resume`'s `fallbacks`, the read-only narrowing to `research`
-  and `ResumeCheck::paired_for_resume`'s synthetic `ModeChanged`s — fires
-  only for a session last named `build`/`explore`/`research` that the
-  catalog no longer carries — the built-ins a 0.6 log names. Such a log no
-  longer loads, so from a 0.9 log the path is reached only by a user agent
-  of one of those names that was since removed; otherwise
-  `resume_with_mode` simply sends the cascading `SetMode` for
-  `--mode`/config `mode:`.
+  A removed field is ignored (no protocol type denies unknown fields); a
+  frame of a removed variant does not decode and is corruption — the
+  pre-0.9 retired-kind list and `LogPayload::Retired` are gone (#1110), so
+  a later variant removal decides its own log compatibility. Because
+  `LogRecord` is the serde type, an embedder decoding its own rows inherits
+  the same rules.
+  **A removed agent resumes under a fallback.** Replay folds a session's
+  `SessionStarted`/`AgentChanged` only for an agent the catalog carries, so
+  a session whose agent was since removed resumes as the last known agent
+  its log named, else `general`; `check_for_resume`'s `fallbacks` name each
+  such rebuilt session and the heads print one note per session
+  ([ADR-0214](../../adr/archive/0214-retired-agent-logs-resume-as-general.md),
+  per session by
+  [ADR-0215](../../adr/archive/0215-resume-fallback-per-session-and-read-only-narrowing.md)).
+  The mode is unaffected — it rides the log — so the pre-0.9 read-only
+  narrowing and its replay-borne modes are gone (#1110); `resume_with_mode`
+  sends the cascading `SetMode` for `--mode`/config `mode:`.
   The logic is the pure `skutter::session_store::check_for_resume`, which also
   refuses a gap; `SessionStore::load_for_resume` and `resume_with_mode` wrap it for the
   heads. `load_for_resume` also refuses a compacted-away root (from the

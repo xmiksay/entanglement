@@ -67,7 +67,7 @@ impl Supervisor {
     /// still tearing down the log can lag it, and the supervisor's own cache
     /// (written by every `SetMode` routed to that task) is the newer word;
     /// it replaces the log only when provably stricter, so neither a stale
-    /// log nor a head's narrowed replay (ADR-0216) is widened.
+    /// log nor a replay a head narrowed is widened.
     fn last_mode(&self, session: &SessionId, logged: Option<String>) -> Option<String> {
         let cached = self
             .modes
