@@ -1,5 +1,6 @@
-//! The on-disk session store (#932): one JSONL file per root session under
-//! the project's data dir, its listing, resume checks and retention. The
+//! The on-disk session store (#932): a directory per conversation under the
+//! project's data dir, a JSONL file per session and a journal (#1106), its
+//! listing, resume and retention. The
 //! record types and the pure resume helpers stay in the library
 //! (`entanglement_runtime::session_store`); callers import them from there.
 
@@ -8,10 +9,7 @@ use std::path::Path;
 
 use entanglement_runtime::session_store::*;
 
-mod compacted;
 mod id;
-// The conversation store (#1106): a directory per conversation, a file per
-// session, a journal. Built here, not yet wired into the sink or readers.
 pub mod index;
 pub mod journal;
 pub mod layout;
@@ -20,17 +18,21 @@ mod listing;
 pub mod locate;
 pub mod lock;
 mod repair;
+mod resume;
 mod resume_check;
+mod retention;
 mod revive;
+mod sink;
 mod store;
 mod tail;
-mod tree;
 pub mod writer;
 pub use id::path_component;
-pub use listing::{children_of, first_prompt_snippet, resumable_roots, root_of, SessionMeta};
+pub use listing::{children_of, first_prompt_snippet, root_of, SessionMeta};
+pub use resume::Loaded;
 pub use resume_check::{check_for_resume, resume_with_mode, Fallback, LaunchMode, ResumeCheck};
 pub use revive::revived_with;
-pub use store::SessionStore;
+pub use sink::SinkWrite;
+pub use store::{Conversations, SessionStore};
 
 /// Sanitizes a path for safe filesystem use.
 ///
@@ -59,8 +61,9 @@ pub fn safe_cwd_name(cwd: &Path) -> String {
     result
 }
 
-/// Reads all records from the session log at `path` — the store's own file
-/// ([`SessionStore::read`]) or an exported/archived one.
+/// Reads all records from a session log at `path` written without the
+/// store's `c` framing — an exported or hand-made fixture; the store's own
+/// files read through [`SessionStore::read`].
 ///
 /// Distinguishes a crash-truncated *tail* (tolerated) from *interior*
 /// corruption (surfaced as an error) — see #104. A final line without its
@@ -130,6 +133,8 @@ pub fn read_path(path: &Path) -> Result<Vec<LogRecord>> {
     Ok(records)
 }
 
+#[cfg(test)]
+pub(crate) mod test_support;
 #[cfg(test)]
 mod tests_delete_prune;
 #[cfg(test)]

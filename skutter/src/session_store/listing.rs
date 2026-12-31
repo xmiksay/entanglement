@@ -1,14 +1,15 @@
-//! Session listing: per-file [`SessionMeta`] derived from the log, the
-//! first-prompt snippet, and parent/child navigation over the listing.
+//! Session listing: one [`SessionMeta`] row per conversation, the
+//! first-prompt snippet, and parent/child navigation over a listing.
 
-use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use entanglement_core::{content_text, InMsg, OutEvent, SessionId};
 
-use super::{is_unsupported, read_path, LogPayload, SessionStore};
+use super::index::Index;
+use super::layout::{session_files, Layout};
+use super::line::read_file;
+use super::{LogPayload, SessionStore};
 
 /// Session metadata derived from the log file.
 #[derive(Debug, Clone)]
@@ -78,161 +79,83 @@ pub fn first_prompt_snippet(text: &str) -> String {
 }
 
 impl SessionStore {
-    /// Lists every session logged in this store, deriving each file's
-    /// [`SessionMeta`] from its records.
+    /// One row per conversation in this store (#1108), keyed by its **head**
+    /// — the id `--resume` takes. A conversation whose journal or head file
+    /// does not read is skipped with a warning; one with no started main
+    /// session (a process that died before its start landed, #1027) is not
+    /// offered.
     pub fn list_sessions(&self) -> Result<Vec<SessionMeta>> {
-        list_dir(&self.dir()?)
-    }
-}
-
-/// Whether this process already warned about a pre-0.9 session file.
-static PRE_0_9_NOTED: AtomicBool = AtomicBool::new(false);
-
-/// A pre-0.9 file (ADR-0275) is no corruption and comes back on every
-/// listing refresh until removed, so it is warned about once per process;
-/// retention pruning, stat-only, removes it like any other file.
-fn note_pre_0_9(path: &Path) {
-    if PRE_0_9_NOTED.swap(true, Ordering::Relaxed) {
-        tracing::debug!("Skipping pre-0.9 session file {}", path.display());
-        return;
-    }
-    tracing::warn!(
-        "Skipping session files from before entanglement 0.9 (not supported: their start \
-         records no permission mode), e.g. {} — delete them, or let session retention prune them",
-        path.display()
-    );
-}
-
-fn list_dir(dir: &Path) -> Result<Vec<SessionMeta>> {
-    let mut sessions = Vec::new();
-
-    let entries = std::fs::read_dir(dir)
-        .with_context(|| format!("Failed to read session directory: {}", dir.display()))?;
-
-    for entry in entries {
-        // One unreadable/corrupt file must not abort listing of every other
-        // session — skip it with a warning and carry on (#104).
-        let entry = match entry {
-            Ok(e) => e,
-            Err(e) => {
-                tracing::warn!("Skipping unreadable session directory entry: {}", e);
-                continue;
-            }
-        };
-        let path = entry.path();
-
-        if !path.is_file() || path.extension().and_then(|s| s.to_str()) != Some("jsonl") {
-            continue;
-        }
-
-        let Some(file_name) = path.file_stem().and_then(|s| s.to_str()) else {
-            tracing::warn!("Skipping session file with invalid name: {:?}", path);
-            continue;
-        };
-
-        let session_id = SessionId::new(file_name);
-
-        let last_active = std::fs::metadata(&path)
-            .ok()
-            .and_then(|m| m.modified().ok())
-            .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
-            .map(|d| d.as_millis() as u64)
-            .unwrap_or(0);
-
-        let records = match read_path(&path) {
-            Ok(records) => records,
-            Err(e) if is_unsupported(e.as_ref()) => {
-                note_pre_0_9(&path);
-                continue;
-            }
-            Err(e) => {
-                tracing::warn!("Skipping corrupt session file {}: {}", path.display(), e);
-                continue;
-            }
-        };
-        // The first record is now the opening `Prompt` (inbound logging landed
-        // ahead of `SessionStarted`), so scan for the `SessionStarted` event
-        // rather than assuming it's record zero. Capture the first user `Prompt`
-        // snippet in the same pass — no extra I/O (#327).
-        let mut started: Option<SessionMeta> = None;
-        let mut first_prompt: Option<String> = None;
-        let mut name: Option<String> = None;
-        for r in &records {
-            match &r.payload {
-                LogPayload::Out(OutEvent::SessionStarted {
-                    agent,
-                    model,
-                    root,
-                    ts,
-                    parent,
-                    predecessor,
-                    ..
-                }) if started.is_none() => {
-                    started = Some(SessionMeta {
-                        id: session_id.clone(),
-                        agent: agent.clone(),
-                        model: model.clone(),
-                        created: *ts,
-                        last_active,
-                        parent: parent.clone(),
-                        predecessor: predecessor.clone(),
-                        root: *root,
-                        first_prompt: None,
-                        name: None,
-                    });
-                }
-                LogPayload::In(InMsg::Prompt { content, .. }) if first_prompt.is_none() => {
-                    let text = content_text(content);
-                    if !text.trim().is_empty() {
-                        first_prompt = Some(first_prompt_snippet(&text));
-                    }
-                }
-                // Last write wins (do NOT copy first_prompt's first-write
-                // guard): the record carries full merged state. A root log
-                // interleaves spawned children's records, so only the root's
-                // own metadata names this file's row.
-                LogPayload::Out(OutEvent::SessionMetaChanged {
-                    session,
-                    name: new_name,
-                    ..
-                }) if *session == session_id => {
-                    name = new_name.clone();
-                }
-                _ => {}
+        let layout = self.require_layout()?;
+        let mut rows = Vec::new();
+        for conv in layout.conversations()? {
+            match conversation_row(&layout, &conv) {
+                Ok(Some(row)) => rows.push(row),
+                Ok(None) => tracing::debug!("Skipping conversation {conv} (no start)"),
+                Err(e) => tracing::warn!("Skipping unreadable conversation {conv}: {e:#}"),
             }
         }
-
-        // A file that starts nobody — the opening `Prompt` of a process that
-        // died before its `SessionStarted` landed — cannot be resumed (#1027),
-        // so it is not offered; retention pruning (stat-only) or a delete by
-        // id still removes it.
-        let Some(mut meta) = started else {
-            tracing::debug!(
-                "Skipping unresumable session file {} (no start)",
-                path.display()
-            );
-            continue;
-        };
-        meta.first_prompt = first_prompt;
-        meta.name = name;
-
-        sessions.push(meta);
+        Ok(rows)
     }
-
-    Ok(sessions)
 }
 
-/// The resumable roots of a listing: not spawned children (they live in
-/// their root's file) and not compacted away (a listed successor names them,
-/// ADR-0243). Hiding a compacted-away root also keeps a delete off the file
-/// its successor's resume reads for moved sub-agents (ADR-0234).
-pub fn resumable_roots(mut sessions: Vec<SessionMeta>) -> Vec<SessionMeta> {
-    let succeeded: std::collections::HashSet<SessionId> = sessions
+/// `conv`'s listing row: the head's agent and model, the first root's
+/// start time and first prompt, the conversation's name, and the newest
+/// mtime of its session files.
+fn conversation_row(layout: &Layout, conv: &SessionId) -> Result<Option<SessionMeta>> {
+    let index = Index::load(layout, conv)?;
+    let Some(head) = index.head() else {
+        return Ok(None);
+    };
+    let head_records = read_records(&layout.session_file(conv, &head)?)?;
+    let Some((agent, model)) = head_records.iter().find_map(|r| match &r.payload {
+        LogPayload::Out(OutEvent::SessionStarted {
+            session,
+            agent,
+            model,
+            ..
+        }) if *session == head => Some((agent.clone(), model.clone())),
+        _ => None,
+    }) else {
+        return Ok(None);
+    };
+    // The opening prompt is the first root's, whatever compactions followed.
+    let first = index.sessions().into_iter().find(|s| index.is_root(s));
+    let first = first.unwrap_or_else(|| head.clone());
+    let first_records = if first == head {
+        head_records
+    } else {
+        read_records(&layout.session_file(conv, &first)?).unwrap_or_default()
+    };
+    let first_prompt = first_records.iter().find_map(|r| match &r.payload {
+        LogPayload::In(InMsg::Prompt { content, .. }) => {
+            let text = content_text(content);
+            (!text.trim().is_empty()).then(|| first_prompt_snippet(&text))
+        }
+        _ => None,
+    });
+    let dir = layout.conv_dir(conv)?;
+    let last_active = session_files(&dir)?
         .iter()
-        .filter_map(|s| s.predecessor.clone())
-        .collect();
-    sessions.retain(|s| s.root && !succeeded.contains(&s.id));
-    sessions
+        .filter_map(|(_, p)| std::fs::metadata(p).and_then(|m| m.modified()).ok())
+        .max()
+        .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_millis() as u64);
+    Ok(Some(SessionMeta {
+        created: index.started_ts(&first).unwrap_or(0),
+        id: head,
+        agent,
+        model,
+        last_active,
+        parent: None,
+        predecessor: None,
+        root: true,
+        first_prompt,
+        name: index.name().map(str::to_string),
+    }))
+}
+
+fn read_records(path: &std::path::Path) -> Result<Vec<super::LogRecord>> {
+    Ok(read_file(path)?.into_iter().map(|l| l.record).collect())
 }
 
 /// Returns all child sessions of the given parent session ID.

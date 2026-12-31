@@ -1,14 +1,16 @@
 //! Tests for `SessionStore::delete` and `SessionStore::prune`
-//! (Issue 4, Phases 4.1 + 4.2).
+//! (Issue 4, Phases 4.1 + 4.2) over conversation directories (#1108).
 
 use super::*;
 use entanglement_core::OutEvent;
 use entanglement_core::SessionId;
 use std::fs::File;
 use std::path::{Path, PathBuf};
+
 use std::time::{Duration, SystemTime};
 
-/// Write a minimal `.jsonl` session file into `store` for `id`.
+/// Start root `id` in `store` — a conversation of its own — and return its
+/// conversation directory.
 fn write_session_file(store: &SessionStore, id: &SessionId) -> PathBuf {
     let record = LogRecord::new(
         id.clone(),
@@ -25,12 +27,19 @@ fn write_session_file(store: &SessionStore, id: &SessionId) -> PathBuf {
         }),
     );
     store.append(id, &record).expect("append should succeed");
-    store.session_path(id).expect("session_path should succeed")
+    let path = store.session_file(id).expect("session_file should succeed");
+    path.parent().unwrap().parent().unwrap().to_path_buf()
 }
 
-/// Backdate a file's mtime by `days` days, simulating a stale session log.
-/// Uses `std::fs::File::set_modified` (stable since 1.75).
+/// Backdate a file's (or a whole directory tree's) mtime by `days` days,
+/// simulating a stale session log. Uses `std::fs::File::set_modified`
+/// (stable since 1.75).
 fn backdate(path: &Path, days: u64) {
+    if path.is_dir() {
+        for entry in std::fs::read_dir(path).unwrap().flatten() {
+            backdate(&entry.path(), days);
+        }
+    }
     let old = SystemTime::now() - Duration::from_secs(days * 86_400);
     File::open(path)
         .and_then(|f| f.set_modified(old))
@@ -61,8 +70,8 @@ fn delete_errors_on_a_missing_file() {
 
     let err = store.delete(&id).unwrap_err();
     assert!(
-        format!("{err:#}").to_lowercase().contains("delete"),
-        "error should mention delete: {err:#}"
+        format!("{err:#}").contains("no session log"),
+        "error should say there is no log: {err:#}"
     );
 }
 
@@ -143,20 +152,24 @@ fn prune_with_large_threshold_keeps_everything() {
 }
 
 #[test]
-fn prune_ignores_non_jsonl_files() {
-    // A stray non-`.jsonl` file (e.g. a temp file, a `.lock`) must be left
-    // alone — prune only touches session logs.
+fn prune_never_touches_files_outside_conversation_dirs() {
+    // A stray file, a pre-0.9 root log and the old `backups/` directory are
+    // left alone — only reported elsewhere, never removed (#1108).
     let temp = tempfile::tempdir().expect("temp dir");
     let store = SessionStore::at(temp.path());
     let dir = store.dir().expect("session dir");
 
     let junk = dir.join("notes.txt");
+    let legacy = dir.join("old-root.jsonl");
+    let old_backups = dir.join("backups/old-root");
     std::fs::write(&junk, "hello").expect("write");
-    backdate(&junk, 365);
+    std::fs::write(&legacy, "{}\n").expect("write");
+    std::fs::create_dir_all(&old_backups).expect("mkdir");
+    backdate(&dir, 365);
 
     let removed = store.prune(1).expect("prune should succeed");
     assert_eq!(removed, 0);
-    assert!(junk.exists(), "non-jsonl file untouched");
+    assert!(junk.exists() && legacy.exists() && old_backups.exists());
 }
 
 #[test]
@@ -187,29 +200,85 @@ fn for_cwd_keys_the_store_by_the_cwd_under_the_base() {
     );
 }
 
-/// ADR-0234: prune stays stat-only. A file moved sub-agents were adopted
-/// from is kept because the tap `touch`ed it when it wrote the pointer, not
-/// because prune read anything — every file here is unparseable garbage, and
-/// an unrelated stale one is still pruned.
+/// Prune stays stat-only and goes by the newest file of a conversation: a
+/// moved sub-agent still writing keeps its whole conversation, a
+/// conversation another process holds is skipped, and every file here is
+/// unparseable garbage — nothing is read.
 #[test]
-fn prune_keeps_a_just_pointed_file_by_its_fresh_mtime_alone() {
+fn prune_goes_by_the_newest_file_and_skips_a_locked_conversation() {
     let temp = tempfile::tempdir().expect("temp dir");
     let store = SessionStore::at(temp.path());
-    let (pointed, unrelated) = (SessionId::new("pointed"), SessionId::new("unrelated"));
-    for s in [&pointed, &unrelated] {
-        let path = store.session_path(s).unwrap();
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, "not a log record\n").unwrap();
-        backdate(&path, 40);
+    let layout = store.layout().unwrap();
+    let ids = ["fresh-kid", "locked", "stale"].map(SessionId::new);
+    for conv in &ids {
+        let dir = layout.create_conv_dir(conv).unwrap();
+        for s in ["root", "kid"] {
+            let path = layout.session_file(conv, &SessionId::new(s)).unwrap();
+            std::fs::write(&path, "not a log record\n").unwrap();
+        }
+        backdate(&dir, 40);
     }
-    store.touch(&pointed).unwrap();
-    store.touch(&SessionId::new("never-written")).unwrap();
+    let kid = layout
+        .session_file(&ids[0], &SessionId::new("kid"))
+        .unwrap();
+    File::options()
+        .append(true)
+        .open(&kid)
+        .and_then(|f| f.set_modified(SystemTime::now()))
+        .unwrap();
+    let lock = layout.lock_file(&ids[1]).unwrap();
+    std::fs::write(&lock, "").unwrap();
+    let mut other = fd_lock::RwLock::new(File::open(&lock).unwrap());
+    let _guard = other.try_write().unwrap();
 
     assert_eq!(store.prune(30).unwrap(), 1);
-    assert!(store.session_path(&pointed).unwrap().exists());
-    assert!(!store.session_path(&unrelated).unwrap().exists());
-    assert!(!store
-        .session_path(&SessionId::new("never-written"))
-        .unwrap()
-        .exists());
+    assert!(layout.conv_dir(&ids[0]).unwrap().exists(), "fresh file");
+    assert!(layout.conv_dir(&ids[1]).unwrap().exists(), "locked");
+    assert!(!layout.conv_dir(&ids[2]).unwrap().exists(), "stale");
+}
+
+#[test]
+fn delete_takes_the_head_or_the_conversation_id_only() {
+    use crate::session_store::test_support::started;
+    let temp = tempfile::tempdir().expect("temp dir");
+    let store = SessionStore::at(temp.path());
+    let p = SessionId::new("p");
+    for r in [
+        started("p", None, None),
+        started("k", Some("p"), None),
+        started("s", None, Some("p")),
+    ] {
+        store.append(&p, &r).unwrap();
+    }
+    for id in ["k", "p-not-head"] {
+        assert!(store.delete(&SessionId::new(id)).is_err(), "{id}");
+    }
+    store
+        .delete(&SessionId::new("s"))
+        .expect("the head deletes");
+    assert!(!store.layout().unwrap().conv_dir(&p).unwrap().exists());
+    assert!(store.list_sessions().unwrap().is_empty());
+}
+
+#[test]
+fn delete_refuses_a_conversation_open_in_this_or_another_process() {
+    use crate::session_store::test_support::started;
+    let temp = tempfile::tempdir().expect("temp dir");
+    let store = SessionStore::at(temp.path());
+    let p = SessionId::new("p");
+    // A sink's write keeps the writer open.
+    store.sink_append(&p, &started("p", None, None)).unwrap();
+    let err = store.delete(&p).unwrap_err();
+    assert!(
+        format!("{err:#}").contains("open in this skutter"),
+        "{err:#}"
+    );
+    store.close_writers([&p]);
+    let lock = store.layout().unwrap().lock_file(&p).unwrap();
+    let mut other = fd_lock::RwLock::new(File::open(&lock).unwrap());
+    let guard = other.try_write().unwrap();
+    let err = store.delete(&p).unwrap_err();
+    assert!(format!("{err:#}").contains("another skutter"), "{err:#}");
+    drop(guard);
+    store.delete(&p).expect("free again");
 }

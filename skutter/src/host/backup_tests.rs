@@ -29,6 +29,9 @@ impl Fixture {
         let store = SessionStore::at(tmp.path().join("sessions"));
         let work = tmp.path().join("work");
         std::fs::create_dir_all(&work).unwrap();
+        // The root's start opens its conversation (#1106).
+        let root = crate::session_store::test_support::started("root", None, None);
+        store.append(&SessionId::new("root"), &root).unwrap();
         Self {
             backups: FileBackups::new(store.clone()),
             store,

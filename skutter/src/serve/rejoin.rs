@@ -129,7 +129,7 @@ impl Rejoin {
             store.load_for_resume(&id, |name| known.iter().any(|a| a.name == name))
         })
         .await;
-        let (records, check) = match loaded {
+        let (_, records, check) = match loaded {
             Ok(Ok(loaded)) => loaded,
             Ok(Err(e)) => return tracing::warn!(%session, "serve: cannot resume: {e:#}"),
             Err(e) => return tracing::warn!(%session, "serve: resume load failed: {e}"),

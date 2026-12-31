@@ -3,14 +3,10 @@
 //! A session's live agent/model/name is session-scoped state that lives only
 //! in its own event log — it cannot be reconstructed by re-running load-time
 //! discovery the way `inspect prompt`/`agents`/`skills`/`config` do. This view
-//! instead reads the persisted `.jsonl` log directly and folds the same
-//! "last write wins" events
-//! [`crate::session_store::SessionStore::list_sessions`] already folds for
-//! `name` — no engine, no LLM, just the log.
-//!
-//! Only a **root** session id resolves: a spawned child's records live inside
-//! its root's log file, not a file of their own
-//! ([`crate::session_store::SessionStore::session_path`]).
+//! instead reads the session's own persisted `.jsonl` file directly and folds
+//! the "last write wins" events — no engine, no LLM, just the log. Any
+//! session id resolves, sub-agents included (#1107); the view also names its
+//! conversation, the conversation's head and its sessions.
 
 use std::fmt::Write as _;
 
@@ -19,6 +15,7 @@ use entanglement_core::{OutEvent, SessionId};
 
 use entanglement_runtime::session_store::{LogPayload, LogRecord};
 
+use crate::session_store::index::Index;
 use crate::session_store::SessionStore;
 
 /// Read `id`'s persisted log and print its resolved agent/model/name
@@ -26,13 +23,44 @@ use crate::session_store::SessionStore;
 pub fn inspect_session(sessions: &SessionStore, id: &str) -> Result<()> {
     let session_id = SessionId::new(id);
     let records = sessions.read(&session_id).with_context(|| {
-        format!(
-            "no session log for `{id}` in this directory — run `skutter sessions` for root \
-             session ids (a spawned child has no log file of its own)"
-        )
+        format!("no session log for `{id}` in this directory — run `skutter sessions`")
     })?;
     print!("{}", render_session(&session_id, &records));
+    if let Some(conv) = sessions.conversation_of(&session_id)? {
+        let layout = sessions
+            .layout()
+            .context("Failed to determine data directory")?;
+        let index = Index::load(&layout, &conv)?;
+        print!("{}", render_conversation(&conv, &index));
+    }
     Ok(())
+}
+
+/// The conversation part: its id, its head and every session it holds,
+/// in start order.
+fn render_conversation(conv: &SessionId, index: &Index) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "conversation: {}", conv.0);
+    let head = index.head();
+    let _ = writeln!(
+        out,
+        "head:    {}",
+        head.as_ref().map_or("(none)", |h| h.0.as_str())
+    );
+    let _ = writeln!(out, "sessions:");
+    for s in index.sessions() {
+        let role = if Some(&s) == head.as_ref() {
+            "head"
+        } else if index.is_compacted_away(&s) {
+            "compacted"
+        } else if index.is_root(&s) {
+            "root"
+        } else {
+            "sub-agent"
+        };
+        let _ = writeln!(out, "  {}  ({role})", s.0);
+    }
+    out
 }
 
 /// State folded from `target`'s own records in a (possibly multi-session) log —
@@ -91,8 +119,8 @@ fn render_session(target: &SessionId, records: &[LogRecord]) -> String {
     if !state.started {
         let _ = writeln!(
             out,
-            "warning: no SessionStarted record for `{}` in this log — it may be a spawned \
-             child, not a root session\n",
+            "warning: no SessionStarted record for `{}` in its log — its process may have \
+             died before the start landed\n",
             target.0
         );
     }
@@ -217,5 +245,36 @@ mod tests {
         ];
         let rendered = render_session(&target, &records);
         assert!(rendered.contains("name:    (unset)"));
+    }
+
+    #[test]
+    fn the_conversation_names_its_head_and_each_sessions_role() {
+        use crate::session_store::journal::{header, Entry};
+        fn id(s: &str) -> SessionId {
+            SessionId::new(s)
+        }
+        let started =
+            |c, s: &str, parent: Option<&str>, predecessor: Option<&str>| Entry::Started {
+                c,
+                ts: 0,
+                session: id(s),
+                parent: parent.map(id),
+                predecessor: predecessor.map(id),
+                root: parent.is_none(),
+            };
+        let conv = id("p");
+        let entries = [
+            header(&conv, 0),
+            started(1, "p", None, None),
+            started(2, "k", Some("p"), None),
+            started(3, "s", None, Some("p")),
+        ];
+        let index = Index::from_entries(&conv, &entries).unwrap();
+        let out = render_conversation(&conv, &index);
+        assert!(out.contains("conversation: p"), "{out}");
+        assert!(out.contains("head:    s"), "{out}");
+        assert!(out.contains("  p  (compacted)"), "{out}");
+        assert!(out.contains("  k  (sub-agent)"), "{out}");
+        assert!(out.contains("  s  (head)"), "{out}");
     }
 }

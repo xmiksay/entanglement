@@ -232,12 +232,13 @@ async fn a_failed_wake_is_retried_by_the_next_listing() {
     assert!(listed.iter().any(|a| a.request_id == rid), "{listed:?}");
 }
 
-/// Wait until `root`'s log holds a record `hit` accepts.
+/// Wait until `root`'s conversation (any of its session files) holds a
+/// record `hit` accepts.
 async fn wait_logged(s: &Served, root: &SessionId, hit: impl Fn(&LogPayload) -> bool) {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     while !s
         .store
-        .read(root)
+        .read_conversation(root)
         .unwrap_or_default()
         .iter()
         .any(|r| hit(&r.payload))
@@ -310,7 +311,7 @@ async fn a_root_resumed_elsewhere_is_not_woken_again() {
     let sid = SessionId::new("ws-elsewhere");
     let rid = asleep_with_card(&s, &sid).await;
     let mut sub = s.holly.subscribe();
-    let (records, check) = s.store.load_for_resume(&sid, |_| true).expect("loads");
+    let (_, records, check) = s.store.load_for_resume(&sid, |_| true).expect("loads");
     resume_with_mode(&s.holly, &sid, &records, &check, false, None)
         .await
         .expect("resumes");

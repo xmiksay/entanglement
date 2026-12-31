@@ -1,12 +1,11 @@
 //! What a revert works from (ADR-0212): the target session's sub-tree, its
 //! prompts, and the sub-tree's unreverted changes, each placed in a turn.
 //!
-//! A sub-agent a compaction moved under the successor (ADR-0234) keeps
-//! logging, and backing up, under the root it started in. So the backups are
-//! read across every file [`SessionStore::tree_files`] reaches through the
-//! `Adopted` pointers, not just the target root's own (ADR-0236, #870).
-//! Nothing is moved: each change stays in the manifest it was written to, and
-//! its revert marker goes back there.
+//! A conversation keeps one backup directory (#1106), so a sub-agent a
+//! compaction moved under the successor (ADR-0234) backs up beside it. The
+//! logs are read as the conversation's files merged by `c` into one stream
+//! ([`FileBackups::read_logs`]); the per-file machinery below still takes a
+//! list of files, of which there is now one.
 //!
 //! Which changes are the target's: a change records the live tree it was
 //! made in (`Change::ancestry`), so a revert of `T` takes those naming `T`.
@@ -17,8 +16,6 @@
 //! Reading is split in two so a revert parses the logs before it takes the
 //! manifest lock every tracked write needs: [`FileBackups::read_logs`]
 //! (unlocked) and [`FileBackups::load`] (the manifests, under the lock).
-//!
-//! [`SessionStore::tree_files`]: crate::session_store::SessionStore::tree_files
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -31,22 +28,29 @@ use super::manifest::{self, Change, MANIFEST};
 use super::FileBackups;
 use entanglement_runtime::session_store::{LogPayload, LogRecord};
 
-/// The logs of the target's tree, one entry per file, the root's own first.
+/// One per-root log: the root's id and its records.
+type LogFile = (SessionId, Vec<LogRecord>);
+
+/// The target's conversation split into the per-root files the placement
+/// below was written for, plus the conversation whose backups hold every
+/// change.
 pub(super) struct Logs {
     target: SessionId,
-    files: Vec<(SessionId, Vec<LogRecord>)>,
+    conv: SessionId,
+    files: Vec<LogFile>,
+    /// Each session's index into `files`.
+    file_of: HashMap<SessionId, usize>,
 }
 
 /// The loaded state of one revert or listing.
 pub(super) struct Loaded {
-    /// The backup directory of each file read; [`Live::dir`] indexes it.
+    /// The conversation's backup directory; [`Live::dir`] indexes it.
     pub dirs: Vec<PathBuf>,
     /// The target and every session under it now — the busy check's set.
     pub subtree: HashSet<SessionId>,
     /// The target's prompt texts, oldest first: turn `n` is `prompts[n - 1]`.
     pub prompts: Vec<String>,
-    /// Each manifest in its own record order, merged across manifests by
-    /// wall clock.
+    /// The manifest's changes in record order.
     pub live: Vec<Live>,
 }
 
@@ -147,17 +151,24 @@ fn turn_of(change: &Change, file: usize, call: Option<usize>, prompts: &[Prompt]
 }
 
 impl FileBackups {
-    /// Every log file of `session`'s root tree — no lock held.
+    /// `session`'s whole conversation — no lock held — merged by `c` and
+    /// split back into the files the pre-#1106 tap wrote: each session in the
+    /// root it started under. A stand-in until placement reads `c` itself
+    /// (#1109): position within such a file and the clock across files place
+    /// a change exactly as before.
     pub(super) fn read_logs(&self, session: &SessionId) -> Result<Logs> {
-        let root = self.root_of(session);
-        let files = self
+        let conv = self.conv_of(session);
+        let records = self
             .inner
             .store
-            .tree_files(&root)
-            .with_context(|| format!("reading the session log of `{}`", root.0))?;
+            .read_conversation(&conv)
+            .with_context(|| format!("reading the conversation `{}`", conv.0))?;
+        let (files, file_of) = split_by_spawn_root(records);
         Ok(Logs {
             target: session.clone(),
+            conv,
             files,
+            file_of,
         })
     }
 
@@ -193,64 +204,89 @@ impl FileBackups {
         // clock orders them.
         let texts = merge_by(texts, |(ts, _)| *ts);
 
-        let mut dirs = Vec::new();
-        let mut per_dir = Vec::new();
-        for (file, (id, records)) in logs.files.iter().enumerate() {
-            let dir = self.inner.store.backups_dir(id)?;
-            let path = dir.join(MANIFEST);
-            dirs.push(dir);
-            let manifest = match manifest::read(&path) {
-                Ok(m) => m,
-                // An adopted file's backups are a bonus: losing them must not
-                // block reverting the target's own.
-                Err(e) if file != 0 => {
-                    tracing::warn!("skipping unreadable adopted backups: {e:#}");
-                    per_dir.push(Vec::new());
-                    continue;
-                }
-                Err(e) => return Err(e),
-            };
-            let index = ExecIndex::of(records);
-            let mut live = Vec::new();
-            for change in manifest.changes {
-                if manifest.reverted.contains(&change.id) {
-                    continue;
-                }
-                // A recorded change belongs to the trees it was made in — a
-                // moved sub-agent's write from before the move is not the
-                // successor's. One without (legacy) goes by the tree now.
-                let recorded = !change.ancestry.is_empty();
-                let in_tree = if recorded {
-                    change.ancestry.contains(target)
-                } else {
-                    subtree.contains(&change.session)
-                };
-                if !in_tree {
-                    continue;
-                }
-                let mut turn = turn_of(&change, file, index.position(&change), &prompts);
-                // A change made inside the target's tree is the target's work,
-                // so it is in turn 1 at least, even when the wall clock says
-                // it came before the target's first prompt: a compaction
-                // successor's seed prompt is logged only once its own start
-                // arrives, after the move.
-                if recorded {
-                    turn = turn.max(1);
-                }
-                live.push(Live {
-                    attempted: manifest.attempted.contains(&change.id),
-                    change,
-                    turn,
-                    dir: file,
-                });
+        let dir = self.inner.store.backups_dir(&logs.conv)?;
+        let manifest = manifest::read(&dir.join(MANIFEST))?;
+        let indexes: Vec<ExecIndex> = logs.files.iter().map(|(_, r)| ExecIndex::of(r)).collect();
+        let mut live = Vec::new();
+        for change in manifest.changes {
+            if manifest.reverted.contains(&change.id) {
+                continue;
             }
-            per_dir.push(live);
+            // A recorded change belongs to the trees it was made in — a
+            // moved sub-agent's write from before the move is not the
+            // successor's. One without (legacy) goes by the tree now.
+            let recorded = !change.ancestry.is_empty();
+            let in_tree = if recorded {
+                change.ancestry.contains(target)
+            } else {
+                subtree.contains(&change.session)
+            };
+            if !in_tree {
+                continue;
+            }
+            let file = logs.file_of.get(&change.session).copied();
+            let call = file.and_then(|f| indexes[f].position(&change));
+            let mut turn = turn_of(&change, file.unwrap_or(usize::MAX), call, &prompts);
+            // A change made inside the target's tree is the target's work,
+            // so it is in turn 1 at least, even when the wall clock says
+            // it came before the target's first prompt: a compaction
+            // successor's seed prompt is logged only once its own start
+            // arrives, after the move.
+            if recorded {
+                turn = turn.max(1);
+            }
+            live.push(Live {
+                attempted: manifest.attempted.contains(&change.id),
+                change,
+                turn,
+                dir: 0,
+            });
         }
+        let dirs = vec![dir];
         Ok(Loaded {
             dirs,
             subtree,
             prompts: texts.into_iter().map(|(_, text)| text).collect(),
-            live: merge_by(per_dir, |l| l.change.ts),
+            live,
         })
     }
+}
+
+/// `records` (one conversation, `c` order) split per spawn-time root: a root
+/// is its own file, a sub-agent goes where its parent's start put the parent
+/// — never moving with a later `ParentChanged`. Files come in the order
+/// their first record appears; each session's index is returned beside.
+fn split_by_spawn_root(records: Vec<LogRecord>) -> (Vec<LogFile>, HashMap<SessionId, usize>) {
+    let mut root_of: HashMap<SessionId, SessionId> = HashMap::new();
+    let mut files: Vec<LogFile> = Vec::new();
+    let mut file_of: HashMap<SessionId, usize> = HashMap::new();
+    for record in records {
+        if let LogPayload::Out(OutEvent::SessionStarted {
+            session,
+            parent,
+            root,
+            ..
+        }) = &record.payload
+        {
+            let spawn_root = match (root, parent) {
+                (false, Some(p)) => root_of.get(p).cloned().unwrap_or_else(|| p.clone()),
+                _ => session.clone(),
+            };
+            root_of.entry(session.clone()).or_insert(spawn_root);
+        }
+        let file = root_of
+            .get(&record.session)
+            .cloned()
+            .unwrap_or_else(|| record.session.clone());
+        let index = match files.iter().position(|(f, _)| *f == file) {
+            Some(i) => i,
+            None => {
+                files.push((file, Vec::new()));
+                files.len() - 1
+            }
+        };
+        file_of.insert(record.session.clone(), index);
+        files[index].1.push(record);
+    }
+    (files, file_of)
 }

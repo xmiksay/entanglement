@@ -1,9 +1,9 @@
 //! Re-parented sub-agents survive a cold resume (ADR-0234): persisted through
 //! the real file sink, then rebuilt from disk by a fresh engine. A child moved
-//! under a compaction successor keeps logging to the predecessor's file; the
-//! successor's file points at it, so resuming the successor restores the
+//! under a compaction successor keeps logging to its own file in the one
+//! conversation, its move included, so resuming the successor restores the
 //! child under it, pollable and with a byte-identical history. A sub-agent's
-//! own successor logs into its parent's root file and resumes under it.
+//! own successor logs into its parent's conversation and resumes under it.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -158,8 +158,8 @@ async fn compact(holly: &Holly, source: &SessionId, successor: &SessionId, promp
         .unwrap();
 }
 
-/// Wait until `root`'s tree on disk holds `text` as a `TextDelta` of
-/// `session`, then return the tree.
+/// Wait until `root`'s resume set on disk holds `text` as a `TextDelta` of
+/// `session`, then return the set's records.
 async fn flushed(
     store: &SessionStore,
     root: &SessionId,
@@ -168,7 +168,7 @@ async fn flushed(
 ) -> Vec<LogRecord> {
     let deadline = tokio::time::Instant::now() + WAIT;
     loop {
-        if let Ok(records) = store.read_tree(root) {
+        if let Ok((_, records)) = store.read_resume_set(root) {
             if records.iter().any(|r| {
                 matches!(&r.payload, LogPayload::Out(OutEvent::TextDelta { session: s, text: t, .. })
                     if s == session && t == text)
@@ -290,15 +290,19 @@ async fn a_child_moved_by_a_parent_compaction_resumes_under_the_successor() {
     until(&mut sub, done(&child)).await;
 
     let records = flushed(&store, &succ, &child, "more-answer").await;
+    // One conversation, a file per session: the successor's holds nothing
+    // of the child's (no pointer either); the child's holds its move and
+    // the work after it.
+    assert_eq!(store.conversation_of(&succ).unwrap(), Some(pred.clone()));
+    assert_eq!(store.conversation_of(&child).unwrap(), Some(pred.clone()));
     let own = store.read(&succ).expect("succ's file");
-    assert!(
-        own.iter().any(|r| r.session == child
-            && matches!(&r.payload, LogPayload::Adopted { from } if from == &pred)),
-        "the successor's file points at the child's history"
-    );
+    assert!(own.iter().all(|r| r.session == succ));
     assert!(!own
         .iter()
-        .any(|r| r.session == child && matches!(r.payload, LogPayload::Out(_))));
+        .any(|r| matches!(r.payload, LogPayload::Adopted { .. })));
+    let kid = store.read(&child).expect("the child's file");
+    assert!(kid.iter().any(|r| matches!(&r.payload,
+        LogPayload::Out(OutEvent::ParentChanged { parent, .. }) if parent == &succ)));
     let live_history = probe(&live, &live_requests, &child).await;
 
     let (resumed, resumed_requests, mut rsub) = cold_resume(&records, &succ, &child, &succ).await;
@@ -335,9 +339,17 @@ async fn a_compacted_sub_agent_resumes_under_its_parent() {
     until(&mut sub, done(&child_succ)).await;
 
     // The successor is a sub-agent like any other: it logs into its
-    // parent's root file and has none of its own.
+    // parent's conversation and opens none of its own.
     let records = flushed(&store, &root, &child_succ, "successor-task-answer").await;
-    assert!(store.read(&child_succ).is_err(), "no stray root file");
+    assert_eq!(
+        store.conversation_of(&child_succ).unwrap(),
+        Some(root.clone())
+    );
+    let layout = store.layout().unwrap();
+    assert!(
+        !layout.conv_dir(&child_succ).unwrap().exists(),
+        "no stray conversation"
+    );
     let live_history = probe(&live, &live_requests, &child_succ).await;
 
     let (resumed, resumed_requests, mut rsub) =
@@ -407,10 +419,11 @@ async fn a_twice_compacted_sub_agent_keeps_its_original_handle_after_a_cold_resu
     assert!(!err && sent.contains("followup-answer"), "{sent}");
 }
 
-/// A crash between the move and the successor's start loses the in-memory
-/// adoption pointer; resume recovers the child from the predecessor chain.
+/// The journal is a cache: lost (or never written past a crash), resume
+/// folds the session files instead and still finds the moved child under
+/// the successor.
 #[tokio::test]
-async fn a_moved_child_resumes_even_when_its_pointer_was_never_written() {
+async fn a_moved_child_resumes_even_when_the_journal_is_lost() {
     let tmp = tempfile::tempdir().expect("temp dir");
     let store = SessionStore::at(tmp.path());
     let (live, _requests) = engine();
@@ -426,19 +439,11 @@ async fn a_moved_child_resumes_even_when_its_pointer_was_never_written() {
     until(&mut sub, done(&child)).await;
     flushed(&store, &succ, &child, "more-answer").await;
 
-    // Simulate the crash: the successor's file without its pointer.
-    let without: Vec<LogRecord> = store
-        .read(&succ)
-        .unwrap()
-        .into_iter()
-        .filter(|r| !matches!(r.payload, LogPayload::Adopted { .. }))
-        .collect();
-    store.delete(&succ).unwrap();
-    for r in &without {
-        store.append(&succ, r).unwrap();
-    }
+    let journal = store.layout().unwrap().journal(&pred).unwrap();
+    std::fs::remove_file(journal).unwrap();
 
-    let records = store.read_tree(&succ).unwrap();
+    let (head, records) = store.read_resume_set(&pred).unwrap();
+    assert_eq!(head, succ);
     let (resumed, _r, mut rsub) = cold_resume(&records, &succ, &child, &succ).await;
     assert_eq!(
         operations(&resumed, &mut rsub, &succ).await,

@@ -640,6 +640,15 @@ fn seed_session_log(dir: &std::path::Path, id: &SessionId) {
         .expect("seed append");
 }
 
+/// Where [`seed_session_log`] put root `id`'s file: a fresh root opens a
+/// conversation of its own name (#1106), so the path is known even after a
+/// delete.
+fn seeded_log_path(dir: &std::path::Path, id: &SessionId) -> std::path::PathBuf {
+    crate::session_store::layout::Layout::new(dir)
+        .session_file(id, id)
+        .unwrap()
+}
+
 /// The sessions modal lists only the live set, so `d` on its highlighted row
 /// (always a live session) must refuse with a toast — never delete the
 /// on-disk log underneath a session the engine still holds.
@@ -658,7 +667,7 @@ fn sessions_modal_d_refuses_a_live_session() {
     // Refused: a toast surfaced (the modal covers the transcript), and the
     // file is untouched.
     assert_eq!(app.toast(), Some("cannot delete a live session"));
-    let path = SessionStore::at(dir.path()).session_path(&live).unwrap();
+    let path = seeded_log_path(dir.path(), &live);
     assert!(path.exists(), "live session's log must not be deleted");
 }
 
@@ -692,7 +701,7 @@ fn sessions_modal_delete_would_remove_a_non_live_id() {
     app.delete_resume_session();
 
     assert_eq!(app.toast(), Some("deleted session past"));
-    let path = SessionStore::at(dir.path()).session_path(&past).unwrap();
+    let path = seeded_log_path(dir.path(), &past);
     assert!(!path.exists(), "past session's log must be deleted");
 }
 
@@ -719,9 +728,7 @@ fn resume_modal_d_deletes_past_session_and_drops_it_from_list() {
         "deleted entry dropped from list"
     );
     let survivor_id = app.available_sessions()[0].id.clone();
-    let survivor_path = SessionStore::at(dir.path())
-        .session_path(&survivor_id)
-        .unwrap();
+    let survivor_path = seeded_log_path(dir.path(), &survivor_id);
     assert!(survivor_path.exists(), "survivor untouched");
 }
 

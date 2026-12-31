@@ -165,7 +165,8 @@ pub(super) async fn resume_selected(app: &mut App, holly: &Holly) {
             .session_store()
             .load_for_resume(&id, |n| known.iter().any(|k| k == n));
         match loaded {
-            Ok((records, check)) => {
+            Ok((head, records, check)) => {
+                let id = head;
                 // Visible transcript first, then engine context.
                 app.restore_session(id.clone(), &records);
                 let launch = app.launch_mode().clone();

@@ -27,9 +27,8 @@ impl App {
         if self.showing_resume_modal {
             // The same store `d` deletes from (and the startup prune sweeps),
             // so the modal lists exactly the logs a `d` press can reach.
-            if let Ok(sessions) = self.session_store.list_sessions() {
-                // Only resumable roots, most-recent first.
-                let mut sessions = crate::session_store::resumable_roots(sessions);
+            if let Ok(mut sessions) = self.session_store.list_sessions() {
+                // One row per conversation, by head id, most-recent first.
                 sessions.sort_by_key(|s| std::cmp::Reverse(s.last_active));
                 self.available_sessions = sessions;
             }

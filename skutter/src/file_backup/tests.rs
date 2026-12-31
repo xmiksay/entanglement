@@ -26,6 +26,10 @@ impl Fixture {
         let store = SessionStore::at(tmp.path().join("sessions"));
         let work = tmp.path().join("work");
         std::fs::create_dir_all(&work).unwrap();
+        // The root's start opens its conversation (#1106); every other
+        // session logged under it joins it.
+        let root = crate::session_store::test_support::started("root", None, None);
+        store.append(&SessionId::new("root"), &root).unwrap();
         Self {
             backups: make(store.clone()),
             store,
@@ -284,6 +288,8 @@ fn a_spawned_childs_edits_revert_with_its_parent() {
     assert_eq!(f.read("c.txt"), None);
 }
 
+/// Backups live inside their conversation's directory (#1106), so they go
+/// exactly when it goes: kept while it is kept, removed with a delete.
 #[test]
 fn backups_go_with_their_session_log() {
     let f = Fixture::new();
@@ -291,13 +297,11 @@ fn backups_go_with_their_session_log() {
     f.change(&f.sid, "a.txt", Some(b"x"));
     let dir = f.store.backups_dir(&f.sid).unwrap();
     assert!(dir.join("manifest.jsonl").exists());
+    let conv_dir = f.store.layout().unwrap().conv_dir(&f.sid).unwrap();
+    assert_eq!(dir.parent(), Some(conv_dir.as_path()));
 
-    // An orphan (log gone) is swept by prune; a deleted log takes its backups.
-    let orphan = f.store.backups_dir(&SessionId::new("orphan")).unwrap();
-    std::fs::create_dir_all(&orphan).unwrap();
     f.store.prune(36500).unwrap();
-    assert!(!orphan.exists());
-    assert!(dir.exists(), "a live log keeps its backups");
+    assert!(dir.exists(), "a kept conversation keeps its backups");
     f.store.delete(&f.sid).unwrap();
     assert!(!dir.exists());
 }

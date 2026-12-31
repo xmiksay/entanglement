@@ -59,11 +59,12 @@ async fn hibernated_tree(
     (holly, attendance, rid)
 }
 
-/// Wait until `root`'s log holds a record `hit` accepts.
+/// Wait until `root`'s conversation (any of its session files) holds a
+/// record `hit` accepts.
 async fn logged(store: &SessionStore, root: &SessionId, hit: impl Fn(&LogPayload) -> bool) {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     while !store
-        .read(root)
+        .read_conversation(root)
         .unwrap_or_default()
         .iter()
         .any(|r| hit(&r.payload))
@@ -82,7 +83,7 @@ async fn relaunch(
     let attendance = Attendance::new();
     let watching = attendance.watch_all();
     let holly = engine(attendance);
-    let (records, check) = store.load_for_resume(root, |_| true).expect("loads");
+    let (_, records, check) = store.load_for_resume(root, |_| true).expect("loads");
     resume_with_mode(&holly, root, &records, &check, false, None)
         .await
         .expect("resumes");
@@ -103,7 +104,7 @@ async fn a_resumed_root_brings_back_its_sub_agents_card() {
     let _relaunched = attendance.watch_all();
     let holly = engine(attendance);
     let mut sub = holly.subscribe();
-    let (records, check) = store.load_for_resume(&root, |_| true).expect("loads");
+    let (_, records, check) = store.load_for_resume(&root, |_| true).expect("loads");
     resume_with_mode(&holly, &root, &records, &check, false, None)
         .await
         .expect("resumes");

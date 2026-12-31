@@ -1,3 +1,4 @@
+use super::test_support::started;
 use super::*;
 use entanglement_core::SessionId;
 use entanglement_core::{InMsg, OutEvent};
@@ -62,6 +63,9 @@ fn append_and_read_roundtrip() {
     );
 
     store
+        .append(&session_id, &started("test-session", None, None))
+        .expect("append should succeed");
+    store
         .append(&session_id, &record1)
         .expect("append should succeed");
     store
@@ -69,9 +73,9 @@ fn append_and_read_roundtrip() {
         .expect("append should succeed");
 
     let records = store.read(&session_id).expect("read should succeed");
-    assert_eq!(records.len(), 2);
-    assert_eq!(records[0].session, session_id);
-    assert_eq!(records[1].session, session_id);
+    assert_eq!(records.len(), 3);
+    assert!(records.iter().all(|r| r.session == session_id));
+    let records = &records[1..];
 
     match &records[0].payload {
         LogPayload::In(InMsg::Prompt { content, .. }) => {
@@ -86,24 +90,22 @@ fn append_and_read_roundtrip() {
     }
 }
 
+/// A terminated line that does not decode is corruption even last: only an
+/// unterminated tail is a crash's torn write (the writer cuts it), so the
+/// conversation layout no longer tolerates a bad final line (#1106).
 #[test]
-fn read_skips_corrupt_lines() {
+fn read_refuses_a_corrupt_terminated_last_line() {
     let temp_dir = tempfile::tempdir().expect("Failed to create temp dir");
     let store = SessionStore::at(temp_dir.path());
     let session_id = SessionId::new("test-corrupt");
 
-    let valid_record = LogRecord::new(
-        session_id.clone(),
-        LogPayload::In(InMsg::prompt(session_id.clone(), "valid".to_string())),
-    );
-
     store
-        .append(&session_id, &valid_record)
+        .append(&session_id, &started("test-corrupt", None, None))
         .expect("append should succeed");
 
     let path = store
-        .session_path(&session_id)
-        .expect("session_path should succeed");
+        .session_file(&session_id)
+        .expect("session_file should succeed");
     let mut file = OpenOptions::new()
         .append(true)
         .open(&path)
@@ -111,8 +113,11 @@ fn read_skips_corrupt_lines() {
     writeln!(file, "{{invalid json}}").expect("Failed to write corrupt line");
     writeln!(file).expect("Failed to write empty line");
 
-    let records = store.read(&session_id).expect("read should succeed");
-    assert_eq!(records.len(), 1);
+    let err = store.read(&session_id).expect_err("corrupt line");
+    assert!(
+        format!("{err:#}").contains("Interior corruption"),
+        "{err:#}"
+    );
 }
 
 #[test]
@@ -121,6 +126,9 @@ fn read_tolerates_truncated_tail_line() {
     let store = SessionStore::at(temp_dir.path());
     let session_id = SessionId::new("test-tail");
 
+    store
+        .append(&session_id, &started("test-tail", None, None))
+        .expect("append should succeed");
     store
         .append(
             &session_id,
@@ -133,8 +141,8 @@ fn read_tolerates_truncated_tail_line() {
 
     // Simulate a crash mid-append: a partial final line, no trailing newline.
     let path = store
-        .session_path(&session_id)
-        .expect("session_path should succeed");
+        .session_file(&session_id)
+        .expect("session_file should succeed");
     let mut file = OpenOptions::new()
         .append(true)
         .open(&path)
@@ -145,7 +153,7 @@ fn read_tolerates_truncated_tail_line() {
     let records = store
         .read(&session_id)
         .expect("truncated tail is tolerated");
-    assert_eq!(records.len(), 1);
+    assert_eq!(records.len(), 2);
 }
 
 #[test]
@@ -154,40 +162,29 @@ fn read_rejects_interior_corruption() {
     let store = SessionStore::at(temp_dir.path());
     let session_id = SessionId::new("test-interior");
 
-    store
-        .append(
-            &session_id,
-            &LogRecord::new(
-                session_id.clone(),
-                LogPayload::In(InMsg::prompt(session_id.clone(), "one".to_string())),
-            ),
-        )
-        .expect("append should succeed");
+    for record in [
+        started("test-interior", None, None),
+        LogRecord::new(
+            session_id.clone(),
+            LogPayload::Out(OutEvent::Done {
+                session: session_id.clone(),
+                seq: 1,
+            }),
+        ),
+    ] {
+        store
+            .append(&session_id, &record)
+            .expect("append should succeed");
+    }
 
-    // Garbage in the middle...
+    // Garbage in the middle, followed by a valid record → a hole, not a
+    // truncated tail.
     let path = store
-        .session_path(&session_id)
-        .expect("session_path should succeed");
-    let mut file = OpenOptions::new()
-        .append(true)
-        .open(&path)
-        .expect("Failed to open file");
-    writeln!(file, "{{ not json").expect("Failed to write corrupt line");
-    drop(file);
-
-    // ...followed by a valid record → a hole, not a truncated tail.
-    store
-        .append(
-            &session_id,
-            &LogRecord::new(
-                session_id.clone(),
-                LogPayload::Out(OutEvent::Done {
-                    session: session_id.clone(),
-                    seq: 1,
-                }),
-            ),
-        )
-        .expect("append should succeed");
+        .session_file(&session_id)
+        .expect("session_file should succeed");
+    let text = std::fs::read_to_string(&path).expect("read");
+    let (first, rest) = text.split_once('\n').expect("two lines");
+    std::fs::write(&path, format!("{first}\n{{ not json\n{rest}")).expect("write");
 
     let err = store
         .read(&session_id)
@@ -230,10 +227,10 @@ fn an_id_that_would_escape_the_store_is_refused() {
     store.dir().expect("store dir");
     for bad in ["../x", "..", "a/../../x", "..\\x"] {
         let id = SessionId::new(bad);
-        let record = LogRecord::new(id.clone(), LogPayload::Gap { dropped: 1 });
+        let record = started(bad, None, None);
         assert!(store.append(&id, &record).is_err(), "{bad} appended");
         assert!(store.read(&id).is_err(), "{bad} read");
-        assert!(store.session_path(&id).is_err(), "{bad} path");
+        assert!(store.session_file(&id).is_err(), "{bad} path");
         assert!(store.backups_dir(&id).is_err(), "{bad} backups");
         assert!(store.delete(&id).is_err(), "{bad} deleted");
     }
@@ -262,8 +259,11 @@ fn the_first_append_cuts_a_torn_tail() {
             }),
         )
     };
+    store
+        .append(&sid, &started("s", None, None))
+        .expect("append");
     store.append(&sid, &rec(1)).expect("append");
-    let path = store.session_path(&sid).expect("path");
+    let path = store.session_file(&sid).expect("path");
     let mut file = OpenOptions::new().append(true).open(&path).expect("open");
     write!(file, "{{\"ts\":1,\"sess").expect("torn write");
 
@@ -271,28 +271,34 @@ fn the_first_append_cuts_a_torn_tail() {
     let reopened = SessionStore::at(temp.path());
     reopened.append(&sid, &rec(2)).expect("append after crash");
     let records = reopened.read(&sid).expect("no interior corruption");
-    assert_eq!(records.len(), 2);
+    assert_eq!(records.len(), 3);
     assert!(std::fs::read_to_string(&path)
         .expect("read")
         .ends_with('\n'));
 }
 
-/// Clones share the once-per-process tail check: a torn line written behind
-/// the store's back after its first append is not "repaired" by a clone, so
-/// the check really runs once per file, not once per handle.
+/// Clones share the one open writer, and with it its once-per-file tail
+/// check: a torn line written behind its back after its first append is not
+/// "repaired" through a clone, so the check really runs once per file, not
+/// once per handle.
 #[test]
-fn clones_share_the_tail_check() {
+fn clones_share_the_open_writer() {
     let temp = tempfile::tempdir().expect("temp dir");
     let store = SessionStore::at(temp.path());
     let sid = SessionId::new("s");
-    let rec = LogRecord::new(sid.clone(), LogPayload::Gap { dropped: 1 });
-    store.append(&sid, &rec).expect("append");
-    let path = store.session_path(&sid).expect("path");
+    let first = store
+        .sink_append(&sid, &started("s", None, None))
+        .expect("append");
+    assert!(first.opened);
+    let path = store.session_file(&sid).expect("path");
     let mut file = OpenOptions::new().append(true).open(&path).expect("open");
     write!(file, "torn").expect("write");
-    store.clone().append(&sid, &rec).expect("append via clone");
+    let rec = LogRecord::new(sid.clone(), LogPayload::Gap { dropped: 1 });
+    let again = store.clone().sink_append(&sid, &rec).expect("via clone");
+    assert!(!again.opened, "the clone reused the writer");
     let text = std::fs::read_to_string(&path).expect("read");
     assert!(text.contains("torn"), "a clone re-checked the tail: {text}");
+    store.close_writers([&sid]);
 }
 
 /// A final line without its newline does not count even if it parses (the

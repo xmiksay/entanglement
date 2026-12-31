@@ -1,21 +1,20 @@
-//! [`SessionStore`]: where one project's session logs live (#747).
+//! [`SessionStore`]: where one project's session logs live (#747), laid out
+//! as a directory per conversation (#1106, [`super::layout`]).
 
 use anyhow::{Context, Result};
 use entanglement_core::SessionId;
-use std::collections::{HashMap, HashSet};
-use std::fs::OpenOptions;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::SystemTime;
 
 use super::layout::Layout;
-use super::locate::Locator;
-use super::tail::{append_line, repair_torn_tail};
+use super::line::{read_file, Line};
+use super::locate::{find_on_disk, Locator};
 use super::writer::ConvWriter;
-use super::{id, read_path, safe_cwd_name, LogRecord};
+use super::{safe_cwd_name, LogRecord};
 
-/// One project's session-log directory: one `{root_id}.jsonl` per root
-/// session, plus the runtime's `tmp/` scratch dir.
+/// One project's session-log directory: a `conv/<conv_id>/` directory per
+/// conversation, plus the runtime's `tmp/` scratch dir.
 ///
 /// Injected rather than re-resolved from the data dir at every call (#747), so
 /// a test (or an embedder keeping its logs elsewhere) pins its own directory
@@ -23,8 +22,8 @@ use super::{id, read_path, safe_cwd_name, LogRecord};
 /// in-tree heads use [`SessionStore::for_cwd`], the
 /// `<data_dir>/entanglement/sessions/<safe cwd>` layout.
 ///
-/// Clones share one in-process state ([`Shared`]), so the heads build one
-/// store at boot and clone it into the sink, backups, history and the TUI.
+/// Clones share one in-process state ([`Conversations`]), so the heads build
+/// one store at boot and clone it into the sink, backups, history and the TUI.
 #[derive(Clone, Debug)]
 pub struct SessionStore {
     /// `None` when the platform has no data dir (or [`unavailable`]): every
@@ -34,17 +33,7 @@ pub struct SessionStore {
     ///
     /// [`unavailable`]: Self::unavailable
     dir: Option<PathBuf>,
-    shared: Arc<Mutex<Shared>>,
-}
-
-/// What every clone of one store learns once per process.
-#[derive(Debug, Default)]
-struct Shared {
-    /// Logs whose tail this process has already checked (and repaired), so a
-    /// torn line from an earlier crash is cut before the first append lands
-    /// after it — and only then, not on every append.
-    checked_tails: HashSet<PathBuf>,
-    conversations: Conversations,
+    shared: Arc<Mutex<Conversations>>,
 }
 
 /// The conversation layout's in-process state (#1106), shared by every clone
@@ -58,19 +47,20 @@ pub struct Conversations {
     pub writers: HashMap<SessionId, ConvWriter>,
 }
 
-/// The locked [`Conversations`] of a store ([`SessionStore::conversations`]).
-pub struct ConversationsGuard<'a>(MutexGuard<'a, Shared>);
-
-impl std::ops::Deref for ConversationsGuard<'_> {
-    type Target = Conversations;
-    fn deref(&self) -> &Conversations {
-        &self.0.conversations
-    }
-}
-
-impl std::ops::DerefMut for ConversationsGuard<'_> {
-    fn deref_mut(&mut self) -> &mut Conversations {
-        &mut self.0.conversations
+impl Conversations {
+    /// The open writer of `conv`, opened (locked) if this process has none
+    /// yet; `true` when this call opened it.
+    pub fn writer(&mut self, layout: &Layout, conv: &SessionId) -> Result<(&mut ConvWriter, bool)> {
+        let opened = !self.writers.contains_key(conv);
+        if opened {
+            let writer = ConvWriter::open(layout, conv)?;
+            self.writers.insert(conv.clone(), writer);
+        }
+        let writer = self
+            .writers
+            .get_mut(conv)
+            .expect("invariant: inserted above");
+        Ok((writer, opened))
     }
 }
 
@@ -139,213 +129,85 @@ impl SessionStore {
         Ok(dir)
     }
 
-    /// Root session `root`'s file-backup directory (#731, ADR-0212):
-    /// `<dir>/backups/<root_id>`, holding the prior content of every file its
-    /// session tree's `write`/`edit`/`apply_patch` calls replaced. Not created
-    /// here; it lives and dies with the root's log ([`delete`](Self::delete),
-    /// [`prune`](Self::prune)).
-    pub fn backups_dir(&self, root: &SessionId) -> Result<PathBuf> {
-        let name = id::path_component(root)?;
-        Ok(self.dir()?.join(BACKUPS_DIR).join(name))
-    }
-
-    /// The path of root session `id`'s JSONL file. Refuses an id that is not
-    /// a plain file name ([`id::path_component`]).
-    pub fn session_path(&self, id: &SessionId) -> Result<PathBuf> {
-        let name = id::path_component(id)?;
-        Ok(self.dir()?.join(format!("{name}.jsonl")))
-    }
-
-    /// Appends `record` to root session `id`'s file, creating it if missing.
-    ///
-    /// The first append to a file in this process cuts a torn final line an
-    /// earlier crash left; a failed append is cut back, so the file always
-    /// ends on a line boundary for the next one.
-    pub fn append(&self, id: &SessionId, record: &LogRecord) -> Result<()> {
-        let path = self.session_path(id)?;
-        let mut line = serde_json::to_vec(record).context("Failed to serialize log record")?;
-        line.push(b'\n');
-        let mut file = OpenOptions::new()
-            .create(true)
-            .read(true)
-            .append(true)
-            .open(&path)
-            .with_context(|| format!("Failed to open session file: {}", path.display()))?;
-        let first_open = !self.shared().checked_tails.contains(&path);
-        if first_open {
-            repair_torn_tail(&mut file, &path).with_context(|| {
-                format!("Failed to repair session file tail: {}", path.display())
-            })?;
-            self.shared().checked_tails.insert(path.clone());
-        }
-        let appended = append_line(&mut file, &line);
-        if appended.is_err() {
-            // The rollback may have been skipped (another process appended)
-            // or failed: the next append re-checks the tail.
-            self.shared().checked_tails.remove(&path);
-        }
-        appended.with_context(|| format!("Failed to write to session file: {}", path.display()))
-    }
-
     /// The conversation layout under this store, or `None` for
     /// [`unavailable`](Self::unavailable) — persistence is off.
     pub fn layout(&self) -> Option<Layout> {
         self.dir.clone().map(Layout::new)
     }
 
-    /// The shared conversation state: the locator and this process's open
-    /// writers. Held across a writer's I/O, so keep the guard short.
-    pub fn conversations(&self) -> ConversationsGuard<'_> {
-        ConversationsGuard(self.shared())
+    /// [`layout`](Self::layout), or the "cannot determine data directory"
+    /// error every operation of an unavailable store fails with.
+    pub(super) fn require_layout(&self) -> Result<Layout> {
+        self.layout().context("Failed to determine data directory")
     }
 
-    fn shared(&self) -> MutexGuard<'_, Shared> {
+    /// Conversation `conv`'s file-backup directory (#731, ADR-0212):
+    /// `conv/<conv>/backups`, holding the prior content of every file its
+    /// sessions' `write`/`edit`/`apply_patch` calls replaced. Not created
+    /// here; it lives and dies with the conversation's directory.
+    pub fn backups_dir(&self, conv: &SessionId) -> Result<PathBuf> {
+        self.require_layout()?.backups_dir(conv)
+    }
+
+    /// The shared conversation state: the locator and this process's open
+    /// writers. Held across a writer's I/O, so keep the guard short.
+    pub fn conversations(&self) -> MutexGuard<'_, Conversations> {
         // The state is a cache: a panic while holding it leaves nothing
         // half-updated worth refusing over.
         self.shared.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Restart root `id`'s retention clock without writing a record: the tap
-    /// calls it on the file a moved sub-agent's history lives in when it
-    /// points the adopting root at it (ADR-0234). A missing file is left
-    /// missing.
-    pub fn touch(&self, id: &SessionId) -> Result<()> {
-        let path = self.session_path(id)?;
-        match OpenOptions::new().append(true).open(&path) {
-            Ok(file) => file
-                .set_modified(SystemTime::now())
-                .with_context(|| format!("Failed to touch session file: {}", path.display())),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(e) => {
-                Err(e).with_context(|| format!("Failed to open session file: {}", path.display()))
-            }
+    /// The conversation `session` belongs to: this process's placement, else
+    /// the conversation directory holding its file. A miss is not cached
+    /// (readers ask about sessions other processes may write).
+    pub fn conversation_of(&self, session: &SessionId) -> Result<Option<SessionId>> {
+        if let Some(conv) = self.conversations().locator.known(session) {
+            return Ok(Some(conv.clone()));
         }
+        find_on_disk(&self.require_layout()?, session)
     }
 
-    /// Reads every record of root session `id` — see [`read_path`] for the
-    /// truncated-tail vs interior-corruption contract.
-    pub fn read(&self, id: &SessionId) -> Result<Vec<LogRecord>> {
-        read_path(&self.session_path(id)?)
+    /// The path of `session`'s own file, in whichever conversation holds it.
+    pub fn session_file(&self, session: &SessionId) -> Result<PathBuf> {
+        let layout = self.require_layout()?;
+        let conv = self
+            .conversation_of(session)?
+            .with_context(|| format!("no session log for `{session}` in {}", self.where_()))?;
+        layout.session_file(&conv, session)
     }
 
-    /// Deletes root session `id`'s `.jsonl` file (Issue 4, Phase 4.1).
-    ///
-    /// Removes only that file — it does not walk a spawn subtree (child
-    /// sessions persist inside their root's file). **The caller must not pass a
-    /// live session id**: the store has no notion of the TUI's live set, so the
-    /// modal/state that does is responsible for guarding against that.
-    ///
-    /// # Errors
-    ///
-    /// Errors if the file does not exist (refusing rather than treating a
-    /// missing file as success, so a stale UI row is surfaced) or if
-    /// `remove_file` fails.
-    pub fn delete(&self, id: &SessionId) -> Result<()> {
-        let path = self.session_path(id)?;
-        std::fs::remove_file(&path)
-            .with_context(|| format!("Failed to delete session file: {}", path.display()))?;
-        remove_backups(&self.dir()?, &id.0);
-        Ok(())
+    /// Every record of `session`'s own file, in written order — a torn tail
+    /// is tolerated, interior corruption fails the read
+    /// ([`read_file`](super::line::read_file)).
+    pub fn read(&self, session: &SessionId) -> Result<Vec<LogRecord>> {
+        let path = self.session_file(session)?;
+        Ok(read_file(&path)?.into_iter().map(|l| l.record).collect())
     }
 
-    /// Prunes session files older than `retention_days` (Issue 4, Phase 4.2).
-    ///
-    /// Scope is **this store's directory only** — for [`for_cwd`](Self::for_cwd)
-    /// the current project's, never a sibling project's. A file's age is its
-    /// mtime (`list_sessions` derives `last_active` the same way). An
-    /// unreadable dir or entry is logged and skipped, not fatal — startup must
-    /// not fail because pruning couldn't happen. Returns the count removed.
-    ///
-    /// Stat-only: no file is read. A file moved sub-agents were adopted from
-    /// stays fresh on its own — the tap [`touch`](Self::touch)es it when it
-    /// writes the pointer, and a live moved sub-agent keeps appending to it
-    /// (ADR-0234). Once it does age out, resuming the adopter drops that
-    /// sub-tree (`read_tree`).
-    pub fn prune(&self, retention_days: u64) -> Result<usize> {
-        let dir = self.dir()?;
-        let entries = match std::fs::read_dir(&dir) {
-            Ok(e) => e,
-            Err(e) => {
-                tracing::warn!(
-                    "session prune: could not read {}: {} — skipping",
-                    dir.display(),
-                    e
-                );
-                return Ok(0);
-            }
-        };
-
-        let cutoff = SystemTime::now()
-            .checked_sub(std::time::Duration::from_secs(retention_days * 86_400))
-            .unwrap_or(SystemTime::UNIX_EPOCH);
-
-        let mut removed = 0usize;
-        for entry in entries {
-            let path = match entry {
-                Ok(e) => e.path(),
-                Err(e) => {
-                    tracing::warn!("session prune: skipping unreadable entry: {}", e);
-                    continue;
-                }
-            };
-            if !path.is_file() || path.extension().and_then(|s| s.to_str()) != Some("jsonl") {
-                continue;
-            }
-            let mtime = match std::fs::metadata(&path).and_then(|m| m.modified()) {
-                Ok(t) => t,
-                Err(e) => {
-                    tracing::warn!(
-                        "session prune: skipping {} (no mtime): {}",
-                        path.display(),
-                        e
-                    );
-                    continue;
-                }
-            };
-            if mtime > cutoff {
-                continue;
-            }
-            match std::fs::remove_file(&path) {
-                Ok(()) => {
-                    tracing::info!("session prune: removed stale {}", path.display());
-                    removed += 1;
-                }
-                Err(e) => {
-                    tracing::warn!("session prune: could not remove {}: {}", path.display(), e);
-                }
-            }
+    /// Every line of conversation `conv`'s session files, merged by `c` — the
+    /// conversation's whole history in tap order.
+    pub fn read_lines(&self, conv: &SessionId) -> Result<Vec<Line>> {
+        let dir = self.require_layout()?.conv_dir(conv)?;
+        let mut lines = Vec::new();
+        for (_, path) in super::layout::session_files(&dir)? {
+            lines.extend(read_file(&path)?);
         }
-        prune_orphan_backups(&dir);
-        Ok(removed)
+        lines.sort_by_key(|l| l.c);
+        Ok(lines)
     }
-}
 
-/// Subdirectory of a store holding each root's file backups (ADR-0212).
-const BACKUPS_DIR: &str = "backups";
-
-/// Remove root `id`'s backup directory, if any — best-effort like `prune`
-/// itself: a leftover directory is swept by the next prune.
-fn remove_backups(store_dir: &Path, id: &str) {
-    let path = store_dir.join(BACKUPS_DIR).join(id);
-    match std::fs::remove_dir_all(&path) {
-        Ok(()) => tracing::info!("removed file backups {}", path.display()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => tracing::warn!("could not remove backups {}: {}", path.display(), e),
+    /// [`read_lines`](Self::read_lines) as records.
+    pub fn read_conversation(&self, conv: &SessionId) -> Result<Vec<LogRecord>> {
+        Ok(self
+            .read_lines(conv)?
+            .into_iter()
+            .map(|l| l.record)
+            .collect())
     }
-}
 
-/// Backups follow their root's log (ADR-0212): any backup directory whose
-/// `{root_id}.jsonl` is gone — pruned above, deleted, or removed by hand — is
-/// removed too, so retention needs no clock of its own.
-fn prune_orphan_backups(store_dir: &Path) {
-    let Ok(entries) = std::fs::read_dir(store_dir.join(BACKUPS_DIR)) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if !store_dir.join(format!("{name}.jsonl")).exists() {
-            remove_backups(store_dir, &name);
-        }
+    fn where_(&self) -> String {
+        self.dir
+            .as_deref()
+            .map_or_else(|| "no data directory".into(), |d| d.display().to_string())
     }
 }

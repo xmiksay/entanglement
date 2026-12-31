@@ -226,7 +226,7 @@ impl Locator {
 
 /// The conversation whose directory holds `session`'s file: one stat per
 /// conversation directory.
-fn find_on_disk(layout: &Layout, session: &SessionId) -> Result<Option<SessionId>> {
+pub(super) fn find_on_disk(layout: &Layout, session: &SessionId) -> Result<Option<SessionId>> {
     for conv in layout.conversations()? {
         if layout.session_file(&conv, session)?.is_file() {
             return Ok(Some(conv));

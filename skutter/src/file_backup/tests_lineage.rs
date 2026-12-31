@@ -104,31 +104,27 @@ fn rv_turns_of_moved_child_vs_successor_prompts() {
     );
 }
 
-/// An adopted manifest that cannot be read (here a directory, a real I/O
-/// error) is skipped; the root's own changes still revert.
+/// A conversation keeps one manifest (#1106), the successor's and the
+/// moved child's alike: unreadable (here a directory, a real I/O error), it
+/// fails the revert rather than reverting part of the tree.
 #[test]
-fn an_unreadable_adopted_manifest_is_skipped() {
+fn an_unreadable_manifest_fails_the_revert() {
     let f = Fixture::new();
     let (pred, succ, child) = base(&f, "pred");
     log(&f, &pred, &child, pc(&child, &succ));
     succ_starts(&f, &pred, &succ, &pred, &child);
     log(&f, &succ, &succ, exec(&succ, 1));
     f.change(&succ, "s.txt", Some(b"x"));
-    let manifest = f
+    assert_eq!(f.store.conversation_of(&succ).unwrap(), Some(pred.clone()));
+    let own = f
         .store
         .backups_dir(&pred)
         .unwrap()
         .join(super::manifest::MANIFEST);
-    std::fs::create_dir_all(&manifest).unwrap();
-    let r = f.backups.revert(&succ, Some(0)).unwrap();
-    assert_eq!(r.restored, vec!["s.txt"], "{r:?}");
-
-    // The root's own manifest unreadable is still an error.
-    let own = f
-        .store
-        .backups_dir(&succ)
-        .unwrap()
-        .join(super::manifest::MANIFEST);
+    assert!(
+        own.is_file(),
+        "the successor's change is in pred's manifest"
+    );
     std::fs::remove_file(&own).unwrap();
     std::fs::create_dir_all(&own).unwrap();
     assert!(f.backups.revert(&succ, Some(0)).is_err());

@@ -13,9 +13,10 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use entanglement_core::{
-    stream_from_response, EngineConfig, Holly, InMsg, Llm, LlmEvent, LlmRequest, LlmResponse,
-    LlmStream, OutEvent, SessionId, StopReason, Usage,
+    content_text, stream_from_response, EngineConfig, Holly, InMsg, Llm, LlmEvent, LlmRequest,
+    LlmResponse, LlmStream, OutEvent, SessionId, StopReason, Usage,
 };
+use entanglement_runtime::session_store::{LogPayload, LogRecord};
 use futures::stream;
 use futures::StreamExt;
 use skutter::persistence::spawn_persistence_subscriber;
@@ -119,7 +120,7 @@ async fn await_successor(
 }
 
 #[tokio::test]
-async fn compact_forks_a_successor_and_both_sessions_are_listed() {
+async fn compact_forks_a_successor_listed_as_the_conversations_head() {
     let tmp = tempfile::tempdir().expect("temp dir");
     let store = SessionStore::at(tmp.path());
     let (cfg, seen) = scripted(vec![
@@ -180,41 +181,37 @@ async fn compact_forks_a_successor_and_both_sessions_are_listed() {
         );
     }
 
-    // 5. Both land on disk as separate resumable roots, and the successor's
-    //    seed is recorded as its first prompt — so a `sessions` listing reads
-    //    as a lineage instead of showing a blank successor.
+    // 5. Both land on disk in one conversation (#1106) listed once, by the
+    //    successor (its head, the id `--resume` takes), with the opening
+    //    prompt; the successor's seed is recorded as its own file's first
+    //    prompt.
     // Wait for the persistence tap to have written both (#815), not a sleep;
     // the detailed assertions below report a timeout.
-    crate::eventually(|| {
-        store.list_sessions().is_ok_and(|s| {
-            s.iter().any(|m| m.id == source)
-                && s.iter().any(|m| {
-                    m.id == successor
-                        && m.first_prompt
-                            .as_deref()
-                            .is_some_and(|p| p.contains("Conversation summary"))
-                })
+    let seeded = |records: &[LogRecord]| {
+        records.iter().find_map(|r| match &r.payload {
+            LogPayload::In(InMsg::Prompt { content, .. }) => Some(content_text(content)),
+            _ => None,
         })
+    };
+    crate::eventually(|| {
+        store
+            .read(&successor)
+            .is_ok_and(|r| seeded(&r).is_some_and(|p| p.contains("Conversation summary")))
     })
     .await;
+    assert_eq!(
+        store.conversation_of(&successor).unwrap(),
+        Some(source.clone())
+    );
     let sessions = store.list_sessions().expect("listing the session store");
     let ids: Vec<&SessionId> = sessions.iter().map(|m| &m.id).collect();
-    assert!(
-        ids.contains(&&source) && ids.contains(&&successor),
-        "predecessor and successor are both listed: {ids:?}"
-    );
-    let successor_meta = sessions
-        .iter()
-        .find(|m| m.id == successor)
-        .expect("the successor is listed");
+    assert_eq!(ids, [&successor], "one row, by the head: {ids:?}");
+    let successor_meta = &sessions[0];
     assert!(successor_meta.root, "the successor is a root, not a child");
-    assert!(
-        successor_meta
-            .first_prompt
-            .as_deref()
-            .unwrap_or_default()
-            .contains("Conversation summary"),
-        "the successor's seed is its recorded first prompt: {successor_meta:?}"
+    assert_eq!(
+        successor_meta.first_prompt.as_deref(),
+        Some("hello"),
+        "the conversation's opening prompt: {successor_meta:?}"
     );
 }
 

@@ -38,7 +38,7 @@ pub(crate) async fn dispatch(
             resume,
         }) => {
             let fresh = resume.is_none();
-            let session_id = if let Some(resume_id) = &resume {
+            let mut session_id = if let Some(resume_id) = &resume {
                 SessionId::new(resume_id.clone())
             } else {
                 SessionId::new(session.unwrap_or_else(|| mint_id(IdKind::Session, None)))
@@ -49,9 +49,12 @@ pub(crate) async fn dispatch(
             if let Some(resume_id) = resume {
                 let resume_session_id = SessionId::new(resume_id);
                 let known = known_agents(&head);
-                let (records, check) = head
+                // A conversation id resumes its head, which the turn below
+                // then prompts.
+                let (resumed, records, check) = head
                     .session_store
                     .load_for_resume(&resume_session_id, |n| known.iter().any(|k| k == n))?;
+                session_id = resumed;
                 // A retired agent resumes under a fallback (ADR-0215); say so.
                 for fallback in &check.fallbacks {
                     eprintln!("{}", fallback.note(launch.explicit));
@@ -315,11 +318,10 @@ async fn launch_tui(
     attendance.watching_all(run).await
 }
 
-/// Prints the resumable past root sessions for `cwd` (no compacted-away
-/// ones, ADR-0243), most-recently-active first.
+/// Prints the past conversations for `cwd` by head id (the id `--resume`
+/// takes), most-recently-active first.
 pub(crate) fn print_sessions(store: &session_store::SessionStore) -> Result<()> {
-    let sessions = store.list_sessions()?;
-    let mut sessions = session_store::resumable_roots(sessions);
+    let mut sessions = store.list_sessions()?;
     sessions.sort_by_key(|s| std::cmp::Reverse(s.last_active));
 
     if sessions.is_empty() {

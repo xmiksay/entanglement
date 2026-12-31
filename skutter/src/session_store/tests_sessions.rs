@@ -37,18 +37,6 @@ fn list_sessions_skips_one_bad_file() {
     store
         .append(&bad, &started(&bad, 2000))
         .expect("append should succeed");
-    let bad_path = store
-        .session_path(&bad)
-        .expect("session_path should succeed");
-    let mut f = OpenOptions::new()
-        .append(true)
-        .open(&bad_path)
-        .expect("Failed to open file");
-    writeln!(f, "GARBAGE mid-file").expect("Failed to write corrupt line");
-    drop(f);
-    // A pre-0.9 file (ADR-0275) is skipped too, and stays deletable.
-    let old = r#"{"ts":1,"session":"old","payload":{"direction":"out","kind":"session_started","session":"old","parent":null,"agent":"general","model":null,"root":true,"ts":1}}"#;
-    std::fs::write(temp_dir.path().join("old.jsonl"), format!("{old}\n")).expect("write");
     store
         .append(
             &bad,
@@ -61,9 +49,20 @@ fn list_sessions_skips_one_bad_file() {
             ),
         )
         .expect("append should succeed");
+    let bad_path = store
+        .session_file(&bad)
+        .expect("session_file should succeed");
+    let text = std::fs::read_to_string(&bad_path).expect("read");
+    let (first, rest) = text.split_once('\n').expect("two lines");
+    std::fs::write(&bad_path, format!("{first}\nGARBAGE mid-file\n{rest}")).expect("write");
+    // A pre-0.9 file (ADR-0275) is not listed, and the store never touches
+    // it: it is deleted by hand (#1108).
+    let old = r#"{"ts":1,"session":"old","payload":{"direction":"out","kind":"session_started","session":"old","parent":null,"agent":"general","model":null,"root":true,"ts":1}}"#;
+    let old_path = temp_dir.path().join("old.jsonl");
+    std::fs::write(&old_path, format!("{old}\n")).expect("write");
 
-    // A crash before the start landed leaves a `Prompt`-only file (#1027):
-    // not resumable, so not listed, and it still deletes.
+    // A crash before the start landed (#1027): its `Prompt` is held for the
+    // start that never comes, so nothing reaches the disk.
     let crashed = SessionId::new("crashed");
     store
         .append(
@@ -80,10 +79,9 @@ fn list_sessions_skips_one_bad_file() {
         .expect("list_sessions should skip the bad file");
     assert_eq!(sessions.len(), 1);
     assert_eq!(sessions[0].id, good);
-    store
-        .delete(&SessionId::new("old"))
-        .expect("a pre-0.9 file deletes");
-    store.delete(&crashed).expect("a start-less file deletes");
+    assert!(store.delete(&SessionId::new("old")).is_err());
+    assert!(old_path.exists(), "a pre-0.9 file is left alone");
+    assert!(store.session_file(&crashed).is_err(), "nothing written");
 }
 
 #[test]
@@ -103,21 +101,26 @@ fn multi_session_interleaving() {
         LogPayload::In(InMsg::prompt(sub_id.clone(), "sub".to_string())),
     );
 
-    store
-        .append(&root_id, &root_record)
-        .expect("append should succeed");
-    store
-        .append(&root_id, &sub_record)
-        .expect("append should succeed");
+    for record in [
+        test_support::started("root-session", None, None),
+        test_support::started("sub-session", Some("root-session"), None),
+        root_record,
+        sub_record,
+    ] {
+        store
+            .append(&root_id, &record)
+            .expect("append should succeed");
+    }
 
-    let records = store.read(&root_id).expect("read should succeed");
-    assert_eq!(records.len(), 2);
-
-    let root_records: Vec<_> = records.iter().filter(|r| r.session == root_id).collect();
-    let sub_records: Vec<_> = records.iter().filter(|r| r.session == sub_id).collect();
-
-    assert_eq!(root_records.len(), 1);
-    assert_eq!(sub_records.len(), 1);
+    // Each session has its own file in the one conversation (#1106).
+    for id in [&root_id, &sub_id] {
+        let records = store.read(id).expect("read should succeed");
+        assert_eq!(records.len(), 2);
+        assert!(records.iter().all(|r| &r.session == id));
+    }
+    let all = store.read_conversation(&root_id).expect("conversation");
+    assert_eq!(all.len(), 4);
+    assert_eq!(store.conversation_of(&sub_id).unwrap(), Some(root_id));
 }
 
 /// A listed session with no log details: a root unless it has a parent.
@@ -259,18 +262,17 @@ fn list_sessions_captures_first_prompt_content_and_legacy_text() {
     // Session B: a legacy `text:`-shaped prompt written before the migration,
     // deserialized via the serde alias (ADR-0064 back-compat).
     let b = SessionId::new("legacy");
-    let legacy_line = r#"{"ts":1,"session":"legacy","payload":{"direction":"in","kind":"prompt","session":"legacy","text":"legacy prompt text"}}"#;
-    let b_path = store.session_path(&b).expect("session_path should succeed");
+    store
+        .append(&b, &started(&b))
+        .expect("append should succeed");
+    let legacy_line = r#"{"c":2,"ts":1,"session":"legacy","payload":{"direction":"in","kind":"prompt","session":"legacy","text":"legacy prompt text"}}"#;
+    let b_path = store.session_file(&b).expect("session_file should succeed");
     let mut f = OpenOptions::new()
-        .create(true)
         .append(true)
         .open(&b_path)
         .expect("open should succeed");
     writeln!(f, "{legacy_line}").expect("write should succeed");
     drop(f);
-    store
-        .append(&b, &started(&b))
-        .expect("append should succeed");
 
     let sessions = store.list_sessions().expect("list_sessions should succeed");
 
@@ -348,10 +350,12 @@ fn forward_compatible_multi_session_log_rebuilds_tree() {
         .expect("append should succeed");
 
     let records = store.read(&root_id).expect("read should succeed");
-    assert_eq!(records.len(), 3);
+    assert_eq!(records.len(), 1, "the root's own file");
+    let all = store.read_conversation(&root_id).expect("conversation");
+    assert_eq!(all.len(), 3);
 
     let sessions = store.list_sessions().expect("list_sessions should succeed");
-    assert_eq!(sessions.len(), 1, "Only root session file exists");
+    assert_eq!(sessions.len(), 1, "one conversation");
 
     let root_meta = sessions
         .iter()
@@ -361,21 +365,27 @@ fn forward_compatible_multi_session_log_rebuilds_tree() {
     assert!(root_meta.root);
 }
 
-/// The resume picker lists roots only, and none a listed successor names as
-/// its predecessor: that one was compacted away (ADR-0243).
+/// The listing has one row per conversation, keyed by its head: no
+/// sub-agent and no root a successor compacted away (ADR-0243) gets a row.
 #[test]
-fn resumable_roots_hide_children_and_compacted_away_roots() {
-    let [p, s, child, other] = ["p", "s", "child", "other"].map(SessionId::new);
-    let successor = SessionMeta {
-        predecessor: Some(p.clone()),
-        ..meta(&s, None)
-    };
-    let listed = vec![
-        meta(&p, None),
-        successor,
-        meta(&child, Some(&s)),
-        meta(&other, None),
-    ];
-    let ids: Vec<_> = resumable_roots(listed).into_iter().map(|m| m.id).collect();
-    assert_eq!(ids, vec![s, other]);
+fn list_sessions_lists_conversations_by_head() {
+    use test_support::started;
+    let temp_dir = tempfile::tempdir().expect("temp dir");
+    let store = SessionStore::at(temp_dir.path());
+    for (tap, r) in [
+        ("p", started("p", None, None)),
+        ("p", started("child", Some("p"), None)),
+        ("s", started("s", None, Some("p"))),
+        ("other", started("other", None, None)),
+    ] {
+        store.append(&SessionId::new(tap), &r).expect("append");
+    }
+    let mut ids: Vec<_> = store
+        .list_sessions()
+        .expect("list")
+        .into_iter()
+        .map(|m| m.id)
+        .collect();
+    ids.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(ids, ["other", "s"].map(SessionId::new));
 }

@@ -84,7 +84,7 @@ impl FileBackups {
             return Ok(());
         }
         let session = &stamp.session;
-        let root = self.root_of(session);
+        let root = self.conv_of(session);
         let dir = self.inner.store.backups_dir(&root)?;
         let blobs = dir.join(BLOBS);
         let manifest_path = dir.join(MANIFEST);

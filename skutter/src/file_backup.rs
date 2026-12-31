@@ -2,8 +2,8 @@
 //!
 //! Before `write`/`edit`/`apply_patch` (and the `script` `write`/`edit`
 //! bindings, which run those same tools) replace a file, the tool hands its
-//! prior bytes to [`FileBackups::record`], which keeps them under the root
-//! session's [`SessionStore::backups_dir`]: a content-addressed `blobs/`
+//! prior bytes to [`FileBackups::record`], which keeps them under the
+//! conversation's [`SessionStore::backups_dir`]: a content-addressed `blobs/`
 //! directory plus an append-only `manifest.jsonl` naming each change's
 //! session, call, absolute path and before/after state. No git involved, and
 //! nothing outside the session store is written.
@@ -16,8 +16,8 @@
 //! never clobbered; it is reported as skipped. Changes made through
 //! `bash`/`script` exec are not tracked at all.
 //!
-//! Backups live and die with the root's session log: [`SessionStore::delete`]
-//! and [`SessionStore::prune`] remove them alongside it.
+//! Backups live and die with the conversation's directory:
+//! [`SessionStore::delete`] and [`SessionStore::prune`] remove them with it.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};

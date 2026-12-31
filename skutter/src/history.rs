@@ -3,15 +3,15 @@
 //!
 //! Core carries no event log, so the query is `skutter`'s own frame (#939),
 //! [`CodingMsg::ReplayFrom`], answered here off the [`CodingBus`]. The
-//! responder reads the session's `{session}.jsonl` file, keeps every persisted
-//! content [`OutEvent`] whose `seq` exceeds the requested `after_seq`, and
-//! emits a single [`CodingEvent::History`] snapshot with the requester's
-//! `correlation_id` echoed so a multiplexed head can pair the reply.
+//! responder reads the session's own file in its conversation (#1107), keeps
+//! every persisted content [`OutEvent`] whose `seq` exceeds the requested
+//! `after_seq`, and emits a single [`CodingEvent::History`] snapshot with the
+//! requester's `correlation_id` echoed so a multiplexed head can pair the
+//! reply.
 //!
 //! Scope (local single-user, [ADR-0048](../../docs/adr/archive/0048-serve-head-local-trust-model.md)):
-//! the request `session` is read as a **root** log id. A child session's history
-//! lives in its root's file, so a `ReplayFrom` naming a child yields an empty
-//! reply until the per-connection replay of the WS `serve` head (#153) maps it.
+//! any session id resolves — a root or a sub-agent — and the reply holds that
+//! one session's events only, never its sub-agents'.
 
 use entanglement_core::{OutEvent, SessionId};
 use tokio::sync::broadcast::error::RecvError;

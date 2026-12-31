@@ -97,11 +97,15 @@ impl FileBackups {
             OutEvent::SessionStarted {
                 session,
                 parent,
+                predecessor,
                 root,
                 ..
             } => {
-                let root_id = match (root, parent) {
-                    (false, Some(p)) => self.root_of(p),
+                // The sink's placement rules 2–4: a sub-agent joins its
+                // parent's conversation, a successor its predecessor's.
+                let root_id = match (root, parent, predecessor) {
+                    (false, Some(p), _) => self.root_of(p),
+                    (true, _, Some(p)) => self.root_of(p),
                     _ => session.clone(),
                 };
                 self.note_root(session.clone(), root_id);
@@ -163,6 +167,23 @@ impl FileBackups {
             .get(session)
             .cloned()
             .unwrap_or_else(|| session.clone())
+    }
+
+    /// The conversation whose `backups/` holds `session`'s changes: where
+    /// the sink placed it (the store's locator, else its file on disk);
+    /// before its start reached the disk, its live ancestors' (the ancestry
+    /// probe); else what [`track_roots`](Self::track_roots) folded.
+    pub(super) fn conv_of(&self, session: &SessionId) -> SessionId {
+        let store = &self.inner.store;
+        let placed = |s: &SessionId| store.conversation_of(s).ok().flatten();
+        if let Some(conv) = placed(session) {
+            return conv;
+        }
+        if let Some(conv) = self.ancestry_of(session).iter().skip(1).find_map(placed) {
+            return conv;
+        }
+        let root = self.root_of(session);
+        placed(&root).unwrap_or(root)
     }
 
     /// Whether `session` may still write: mid-turn per its last `Status`
