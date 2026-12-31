@@ -34,7 +34,8 @@ fn log(kid_agent: &str) -> String {
             r#"{{"ts":2,"session":"kid","payload":{{"direction":"out","kind":"session_started","session":"kid","parent":"root","agent":"{kid_agent}","mode":"build","model":null,"root":false,"ts":2}}}}"#
         ),
     ]
-    .join("\n")
+    .map(|line| line + "\n")
+    .concat()
 }
 
 /// Resumes [`log`] the way `skutter run --resume` does under config
@@ -112,7 +113,8 @@ async fn a_resumed_session_keeps_its_replayed_mode_over_the_agents_default() {
         r#"{"ts":2,"session":"root","payload":{"direction":"out","kind":"mode_changed","session":"root","mode":"plan"}}"#,
         r#"{"ts":3,"session":"root","payload":{"direction":"out","kind":"mode_changed","session":"root","mode":"build"}}"#,
     ]
-    .join("\n");
+    .map(|line| format!("{line}\n"))
+    .concat();
     let tmp = tempfile::tempdir().expect("temp dir");
     let path = tmp.path().join("log.jsonl");
     std::fs::write(&path, log).unwrap();

@@ -4,8 +4,6 @@
 //! (`entanglement_runtime::session_store`); callers import them from there.
 
 use anyhow::{Context, Result};
-use std::fs::File;
-use std::io::{BufRead, BufReader};
 use std::path::Path;
 
 use entanglement_runtime::session_store::*;
@@ -20,6 +18,8 @@ pub mod layout;
 pub mod line;
 mod listing;
 pub mod locate;
+pub mod lock;
+mod repair;
 mod resume_check;
 mod revive;
 mod store;
@@ -63,12 +63,16 @@ pub fn safe_cwd_name(cwd: &Path) -> String {
 /// ([`SessionStore::read`]) or an exported/archived one.
 ///
 /// Distinguishes a crash-truncated *tail* (tolerated) from *interior*
-/// corruption (surfaced as an error) — see #104. A partial final line is the
-/// expected result of a crash mid-`append`, so it is skipped with a warning.
-/// An unparseable line with any parseable line after it is a hole (partial
-/// write, bit flip) that replay would silently fold over into a wrong
-/// `Context`, so it aborts the read instead. Blank lines are noise and are
-/// ignored without affecting tail/interior detection.
+/// corruption (surfaced as an error) — see #104. A final line without its
+/// `\n` is the expected result of a crash mid-`append`, so it is skipped with
+/// a warning even if it parses — the next append cuts it
+/// ([`tail::repair_torn_tail`]), so it must not count now either. The file is
+/// split on `\n` bytes before decoding, so a tail torn inside a multibyte
+/// character is still just a torn tail. An unparseable terminated line with
+/// any parseable line after it is a hole (partial write, bit flip) that replay
+/// would silently fold over into a wrong `Context`, so it aborts the read
+/// instead; one with nothing after it is tolerated like a torn tail. Blank
+/// lines are noise and are ignored without affecting tail/interior detection.
 ///
 /// A pre-0.9 log is refused whole with a [`RecordError::Unsupported`] in the
 /// error chain (ADR-0275).
@@ -76,20 +80,17 @@ pub fn safe_cwd_name(cwd: &Path) -> String {
 /// Gap tombstones ([`LogPayload::Gap`]) parse cleanly and are returned like any
 /// other record; [`integrity_gap`] inspects them so resume can refuse.
 pub fn read_path(path: &Path) -> Result<Vec<LogRecord>> {
-    let file = File::open(path)
-        .with_context(|| format!("Failed to open session file: {}", path.display()))?;
-
-    let reader = BufReader::new(file);
+    let bytes = std::fs::read(path)
+        .with_context(|| format!("Failed to read session file: {}", path.display()))?;
+    let (lines, rest) = line::split_lines(&bytes);
     let mut records = Vec::new();
     // An unparseable line is only tolerable as the file's tail. Hold it here
     // until we know whether another (non-blank) line follows: if one does, the
     // held line was interior corruption, not a truncated tail.
     let mut pending_corrupt: Option<String> = None;
 
-    for line in reader.lines() {
-        let line = line.with_context(|| {
-            format!("Failed to read line from session file: {}", path.display())
-        })?;
+    for raw in lines {
+        let line = String::from_utf8_lossy(raw);
         if line.trim().is_empty() {
             continue;
         }
@@ -101,8 +102,14 @@ pub fn read_path(path: &Path) -> Result<Vec<LogRecord>> {
                 bad
             ));
         }
-
-        match LogRecord::decode(&line) {
+        let decoded = match std::str::from_utf8(raw) {
+            Ok(text) => LogRecord::decode(text),
+            Err(_) => {
+                pending_corrupt = Some(line.into_owned());
+                continue;
+            }
+        };
+        match decoded {
             Ok(record) => records.push(record),
             // Not corruption: a whole log this release does not resume
             // (ADR-0275), refused with its own reason, tail or not. The
@@ -111,17 +118,14 @@ pub fn read_path(path: &Path) -> Result<Vec<LogRecord>> {
                 return Err(anyhow::Error::new(e))
                     .with_context(|| format!("cannot load {}", path.display()));
             }
-            Err(RecordError::Corrupt(_)) => pending_corrupt = Some(line),
+            Err(RecordError::Corrupt(_)) => pending_corrupt = Some(line.into_owned()),
         }
     }
 
     if let Some(bad) = pending_corrupt {
-        tracing::warn!(
-            "Tolerating truncated final line in {} (likely a crash mid-append): {}",
-            path.display(),
-            bad
-        );
+        line::warn_torn_tail(path, bad.as_bytes());
     }
+    line::warn_torn_tail(path, rest);
 
     Ok(records)
 }

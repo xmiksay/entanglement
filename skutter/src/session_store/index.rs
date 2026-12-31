@@ -2,9 +2,13 @@
 //! session's latest parent, the root lineage and its head, children,
 //! sub-trees, gaps and the name.
 //!
-//! Every edge is ordered by `c`, never by arrival, so folding entries in any
+//! Every fact is ordered by `c`, never by arrival, so folding entries in any
 //! order — or folding a repeated `started` from a resume — gives the same
 //! index.
+//!
+//! [`Index::load`] is the lock-free read path (resume, listing, history,
+//! inspect): it reads the journal and catches up past it without writing,
+//! safe while this or another process writes the conversation.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -12,19 +16,36 @@ use std::path::Path;
 use anyhow::{bail, Result};
 use entanglement_core::SessionId;
 
-use super::journal::{Entry, VERSION};
-use super::layout::session_files;
+use super::journal::{self, Entry, NewerJournal, VERSION};
+use super::layout::{session_files, Layout};
 use super::line::{scan_tail, Line};
+use super::writer::dirty_is_stale;
 
 #[derive(Debug, Clone, Default)]
 struct Node {
-    /// `c` of the session's first `started`: its place in start order.
-    first_c: u64,
-    started_ts: u64,
+    /// The session's lowest-`c` `started`: its place in start order, its
+    /// start time and its predecessor. `None` while only a `moved` is folded.
+    first: Option<FirstStart>,
     root: bool,
-    predecessor: Option<SessionId>,
     /// The latest of `started.parent` / `moved.parent`, with its `c`.
     parent: Option<(u64, Option<SessionId>)>,
+}
+
+#[derive(Debug, Clone)]
+struct FirstStart {
+    c: u64,
+    ts: u64,
+    predecessor: Option<SessionId>,
+}
+
+impl Node {
+    fn start_order(&self) -> u64 {
+        self.first.as_ref().map_or(u64::MAX, |f| f.c)
+    }
+
+    fn predecessor(&self) -> Option<&SessionId> {
+        self.first.as_ref()?.predecessor.as_ref()
+    }
 }
 
 /// The folded index of one conversation.
@@ -85,19 +106,15 @@ impl Index {
                 predecessor,
                 root,
             } => {
-                let node = self.nodes.entry(session.clone()).or_insert_with(|| Node {
-                    first_c: *c,
-                    started_ts: *ts,
-                    ..Node::default()
-                });
-                if *c < node.first_c {
-                    node.first_c = *c;
-                    node.started_ts = *ts;
+                let node = self.nodes.entry(session.clone()).or_default();
+                if node.first.as_ref().is_none_or(|f| *c < f.c) {
+                    node.first = Some(FirstStart {
+                        c: *c,
+                        ts: *ts,
+                        predecessor: predecessor.clone(),
+                    });
                 }
                 node.root |= *root;
-                if node.predecessor.is_none() {
-                    node.predecessor = predecessor.clone();
-                }
                 set_edge(node, *c, parent.clone());
             }
             Entry::Moved { c, session, parent } => {
@@ -112,6 +129,7 @@ impl Index {
                 }
             }
             Entry::ForkedFrom { from, .. } => self.forked_from = Some(from.clone()),
+            Entry::Closed { .. } => {}
         }
         Ok(())
     }
@@ -123,7 +141,7 @@ impl Index {
     /// Every started session, in start order.
     pub fn sessions(&self) -> Vec<SessionId> {
         let mut all: Vec<_> = self.nodes.iter().collect();
-        all.sort_by_key(|(id, n)| (n.first_c, id.0.clone()));
+        all.sort_by_key(|(id, n)| (n.start_order(), id.0.clone()));
         all.into_iter().map(|(id, _)| id.clone()).collect()
     }
 
@@ -132,7 +150,7 @@ impl Index {
     }
 
     pub fn started_ts(&self, session: &SessionId) -> Option<u64> {
-        self.nodes.get(session).map(|n| n.started_ts)
+        Some(self.nodes.get(session)?.first.as_ref()?.ts)
     }
 
     /// The session's latest parent.
@@ -152,7 +170,7 @@ impl Index {
     pub fn successor(&self, root: &SessionId) -> Option<SessionId> {
         self.sessions()
             .into_iter()
-            .find(|s| self.is_root(s) && self.nodes[s].predecessor.as_ref() == Some(root))
+            .find(|s| self.is_root(s) && self.nodes[s].predecessor() == Some(root))
     }
 
     /// A root some later root succeeded: not resumable, it lives on as the
@@ -171,20 +189,35 @@ impl Index {
             .find(|s| self.is_root(s) && !self.is_compacted_away(s))
     }
 
-    /// `session` and every session below it by latest edges, in start order.
+    /// `session`, every session below it by latest edges, and every
+    /// compacted-away predecessor of one of them with what still hangs
+    /// under it, in start order.
+    ///
+    /// The predecessors stay in: a sub-agent that ended under a root before
+    /// that root was compacted away never moved to the successor, yet it is
+    /// part of the head's history (the old root file held it, and
+    /// `lineage_head` walks from a predecessor to the head).
     pub fn subtree(&self, session: &SessionId) -> Vec<SessionId> {
         let mut out = vec![session.clone()];
         let mut seen: HashSet<SessionId> = out.iter().cloned().collect();
         let mut i = 0;
         // A cycle in a hand-edited log must not loop: `seen` stops it.
         while i < out.len() {
-            for child in self.children(&out[i]) {
-                if seen.insert(child.clone()) {
-                    out.push(child);
+            let node = &out[i];
+            let predecessor = self
+                .nodes
+                .get(node)
+                .and_then(Node::predecessor)
+                .filter(|p| self.contains(p))
+                .cloned();
+            for next in self.children(node).into_iter().chain(predecessor) {
+                if seen.insert(next.clone()) {
+                    out.push(next);
                 }
             }
             i += 1;
         }
+        out.sort_by_key(|s| (self.nodes.get(s).map_or(0, Node::start_order), s.0.clone()));
         out
     }
 
@@ -207,6 +240,52 @@ impl Index {
 
     pub fn forked_from(&self) -> Option<&SessionId> {
         self.forked_from.as_ref()
+    }
+
+    /// Conversation `conv`'s index without the lock and without writing:
+    /// its journal, then the lines its session files hold past the journal's
+    /// last `c`. A journal that does not read — or one its writer marked
+    /// stale in `.dirty` after a failed append — is replaced by an in-memory
+    /// fold of the session files; a newer release's journal is refused.
+    pub fn load(layout: &Layout, conv: &SessionId) -> Result<Self> {
+        let dir = layout.conv_dir(conv)?;
+        let path = layout.journal(conv)?;
+        let entries = if dirty_is_stale(&layout.dirty_marker(conv)?) {
+            None
+        } else {
+            match journal::read(&path, conv) {
+                Ok(entries) => Some(entries),
+                Err(e) if e.downcast_ref::<NewerJournal>().is_some() => return Err(e),
+                Err(e) => {
+                    tracing::debug!("{e:#}; folding the session files instead");
+                    None
+                }
+            }
+        };
+        let entries = match entries {
+            Some(entries) => entries,
+            None => journal::rebuild_entries(&dir, conv, 0)?,
+        };
+        let mut index = Self::from_entries(conv, &entries)?;
+        index.catch_up(&dir)?;
+        Ok(index)
+    }
+
+    /// Fold the lines `dir`'s session files hold past [`last_c`](Self::last_c)
+    /// and raise it to the highest `c` on disk; returns the entries those
+    /// lines call for (the ones the journal is missing). A journal ending in
+    /// [`Entry::Closed`] puts `last_c` at every file's end, so this reads only
+    /// each file's last line.
+    pub fn catch_up(&mut self, dir: &Path) -> Result<Vec<Entry>> {
+        let mut missing = Vec::new();
+        for line in lines_after(dir, self.last_c)? {
+            self.last_c = self.last_c.max(line.c);
+            if let Some(entry) = Entry::for_line(&line) {
+                self.fold(&entry)?;
+                missing.push(entry);
+            }
+        }
+        Ok(missing)
     }
 }
 

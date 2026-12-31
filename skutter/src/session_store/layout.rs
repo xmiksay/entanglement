@@ -2,14 +2,16 @@
 //!
 //! ```text
 //! <store>/conv/<conv_id>/journal.jsonl
-//!                       /<session_id>.jsonl   one per session
+//!                       /sessions/<session_id>.jsonl   one per session
 //!                       /backups/             per-conversation file backups
 //!                       /.lock                flock target of the writer
 //!                       /.dirty               present while a writer has it open
 //! ```
 //!
 //! `conv_id` is the id of the conversation's first root. Every id is checked
-//! by [`path_component`] before it becomes a name here.
+//! by [`path_component`] before it becomes a name here. Session files live in
+//! their own `sessions/` directory, so no session id (`journal`, say) can
+//! collide with the conversation's own files.
 
 use std::path::{Path, PathBuf};
 
@@ -23,6 +25,7 @@ pub const JOURNAL: &str = "journal.jsonl";
 pub const LOCK: &str = ".lock";
 pub const DIRTY: &str = ".dirty";
 pub const BACKUPS: &str = "backups";
+pub const SESSIONS: &str = "sessions";
 const LOG_EXT: &str = "jsonl";
 
 /// The conversation layout under one store directory. Paths only — nothing
@@ -62,16 +65,18 @@ impl Layout {
         Ok(self.conv_root().join(path_component(conv)?))
     }
 
-    /// The conversation directory, created if missing.
+    /// The conversation directory (and its `sessions/`), created if missing.
     pub fn create_conv_dir(&self, conv: &SessionId) -> Result<PathBuf> {
         let dir = self.conv_dir(conv)?;
-        std::fs::create_dir_all(&dir)
-            .with_context(|| format!("Failed to create conversation dir: {}", dir.display()))?;
+        let sessions = sessions_dir(&dir);
+        std::fs::create_dir_all(&sessions).with_context(|| {
+            format!("Failed to create conversation dir: {}", sessions.display())
+        })?;
         Ok(dir)
     }
 
     pub fn session_file(&self, conv: &SessionId, session: &SessionId) -> Result<PathBuf> {
-        Ok(self.conv_dir(conv)?.join(session_file_name(session)?))
+        Ok(sessions_dir(&self.conv_dir(conv)?).join(session_file_name(session)?))
     }
 
     pub fn journal(&self, conv: &SessionId) -> Result<PathBuf> {
@@ -139,21 +144,31 @@ impl Layout {
     }
 }
 
+/// `<dir>/sessions`, where conversation dir `dir` keeps its session files.
+pub fn sessions_dir(dir: &Path) -> PathBuf {
+    dir.join(SESSIONS)
+}
+
 /// `<session>.jsonl`.
 pub fn session_file_name(session: &SessionId) -> Result<String> {
     Ok(format!("{}.{LOG_EXT}", path_component(session)?))
 }
 
 /// Every session file in conversation dir `dir`: `(session, path)`, sorted by
-/// id. The journal and anything that is not a `*.jsonl` file are skipped.
+/// id. A missing `sessions/` is none; anything that is not a `*.jsonl` file is
+/// skipped.
 pub fn session_files(dir: &Path) -> Result<Vec<(SessionId, PathBuf)>> {
-    let entries =
-        std::fs::read_dir(dir).with_context(|| format!("Failed to list {}", dir.display()))?;
+    let sessions = sessions_dir(dir);
+    let entries = match std::fs::read_dir(&sessions) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e).with_context(|| format!("Failed to list {}", sessions.display())),
+    };
     let mut out = Vec::new();
     for entry in entries {
-        let entry = entry.with_context(|| format!("Failed to list {}", dir.display()))?;
+        let entry = entry.with_context(|| format!("Failed to list {}", sessions.display()))?;
         let path = entry.path();
-        if entry.file_name() == JOURNAL || !has_log_ext(&path) || !path.is_file() {
+        if !has_log_ext(&path) || !path.is_file() {
             continue;
         }
         let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
@@ -184,7 +199,7 @@ mod tests {
         assert_eq!(layout.conv_dir(&c).unwrap(), Path::new("/store/conv/c1"));
         assert_eq!(
             layout.session_file(&c, &sid("s2")).unwrap(),
-            Path::new("/store/conv/c1/s2.jsonl")
+            Path::new("/store/conv/c1/sessions/s2.jsonl")
         );
         assert_eq!(
             layout.journal(&c).unwrap(),
@@ -225,27 +240,33 @@ mod tests {
     }
 
     #[test]
-    fn session_files_skip_the_journal_and_markers() {
+    fn session_files_list_only_the_sessions_dir() {
         let temp = tempfile::tempdir().unwrap();
         let layout = Layout::new(temp.path());
-        let dir = layout.create_conv_dir(&sid("c")).unwrap();
-        for name in [
-            "journal.jsonl",
-            ".lock",
-            ".dirty",
-            "s2.jsonl",
-            "s1.jsonl",
-            "x.txt",
-        ] {
+        let c = sid("c");
+        let dir = layout.conv_dir(&c).unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(session_files(&dir).unwrap().is_empty(), "no sessions/ yet");
+        layout.create_conv_dir(&c).unwrap();
+        for name in ["journal.jsonl", ".lock", ".dirty"] {
             std::fs::write(dir.join(name), "").unwrap();
         }
         std::fs::create_dir(dir.join("backups")).unwrap();
+        for s in ["s2", "s1", "journal"] {
+            std::fs::write(layout.session_file(&c, &sid(s)).unwrap(), "").unwrap();
+        }
+        std::fs::write(sessions_dir(&dir).join("x.txt"), "").unwrap();
         let files: Vec<_> = session_files(&dir)
             .unwrap()
             .into_iter()
             .map(|(s, _)| s)
             .collect();
-        assert_eq!(files, [sid("s1"), sid("s2")]);
+        // A session named `journal` is a session, not the journal.
+        assert_eq!(files, [sid("journal"), sid("s1"), sid("s2")]);
+        assert_ne!(
+            layout.session_file(&c, &sid("journal")).unwrap(),
+            layout.journal(&c).unwrap()
+        );
     }
 
     #[test]

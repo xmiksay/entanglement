@@ -6,7 +6,7 @@
 //! after the session-file line it describes, so a crash can leave the
 //! journal behind its files (a reader catches up with
 //! [`super::line::scan_tail`]) but never ahead; [`rebuild`] regenerates it
-//! from the session files whole.
+//! from the session files whole, only under the conversation's write lock.
 
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader};
@@ -19,10 +19,31 @@ use serde::{Deserialize, Serialize};
 
 use super::layout::session_files;
 use super::line::{read_file, Line};
+use super::lock::WriteLock;
 use super::tail::{append_line, repair_torn_tail};
 
 /// The journal format this release writes and reads.
 pub const VERSION: u32 = 1;
+
+/// The journal was written by a newer release. Never rebuilt over or cut:
+/// the conversation is that release's, and this one leaves it alone.
+#[derive(Debug)]
+pub struct NewerJournal {
+    pub version: u32,
+}
+
+impl std::fmt::Display for NewerJournal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "conversation journal is format version {}; this release reads {VERSION} \
+             — open it with a newer skutter",
+            self.version
+        )
+    }
+}
+
+impl std::error::Error for NewerJournal {}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -66,6 +87,10 @@ pub enum Entry {
         session: SessionId,
         from: SessionId,
     },
+    /// A writer closed cleanly with every line up to `c` indexed: the
+    /// conversation's high-water mark, so the next open's catch-up reads only
+    /// each file's last line. No structure of its own.
+    Closed { c: u64 },
 }
 
 impl Entry {
@@ -77,7 +102,8 @@ impl Entry {
             | Self::Moved { c, .. }
             | Self::Gap { c, .. }
             | Self::Named { c, .. }
-            | Self::ForkedFrom { c, .. } => Some(*c),
+            | Self::ForkedFrom { c, .. }
+            | Self::Closed { c } => Some(*c),
         }
     }
 
@@ -184,10 +210,40 @@ impl Journal {
     }
 }
 
+/// Refuse the journal at `path` if a newer release wrote it ([`NewerJournal`]).
+/// Only the header line is read; a missing or unreadable journal passes — it
+/// is rebuilt, which is ours to do only when the header is not newer.
+pub fn check_version(path: &Path) -> Result<()> {
+    let file = match File::open(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e).with_context(|| format!("Failed to open {}", path.display())),
+    };
+    let mut first = String::new();
+    BufReader::new(file)
+        .read_line(&mut first)
+        .with_context(|| format!("Failed to read journal: {}", path.display()))?;
+    #[derive(Deserialize)]
+    struct Header {
+        kind: String,
+        version: u32,
+    }
+    match serde_json::from_str::<Header>(&first) {
+        Ok(h) if h.kind == "conversation" && h.version > VERSION => {
+            Err(anyhow::Error::new(NewerJournal { version: h.version }))
+                .with_context(|| format!("cannot open {}", path.display()))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Every entry of the journal at `path`, header first. A torn final line is
-/// skipped; an interior bad line, a missing header, another conversation's
-/// header or an unknown version is an error — the caller then [`rebuild`]s.
+/// skipped. A newer release's journal is a [`NewerJournal`] error the caller
+/// must pass on; an interior bad line, a missing header, another
+/// conversation's header or an older version is an error the writer answers
+/// by [`rebuild`]ing.
 pub fn read(path: &Path, id: &SessionId) -> Result<Vec<Entry>> {
+    check_version(path)?;
     let file =
         File::open(path).with_context(|| format!("Failed to open journal: {}", path.display()))?;
     let mut entries = Vec::new();
@@ -242,7 +298,16 @@ pub fn rebuild_entries(dir: &Path, id: &SessionId, ts: u64) -> Result<Vec<Entry>
 
 /// Regenerate the journal at `path` from conversation dir `dir`, replacing
 /// it atomically (a temp file renamed over it), and return its entries.
-pub fn rebuild(dir: &Path, path: &Path, id: &SessionId, ts: u64) -> Result<Vec<Entry>> {
+/// Writer-only: `_lock` proves the caller holds the conversation, so no other
+/// writer's appends land on the inode being replaced. Readers fold
+/// [`rebuild_entries`] in memory instead.
+pub(crate) fn rebuild(
+    dir: &Path,
+    path: &Path,
+    id: &SessionId,
+    ts: u64,
+    _lock: &WriteLock,
+) -> Result<Vec<Entry>> {
     let entries = rebuild_entries(dir, id, ts)?;
     let mut body = Vec::new();
     for entry in &entries {

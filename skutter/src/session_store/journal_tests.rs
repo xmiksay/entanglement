@@ -1,5 +1,6 @@
 use super::*;
 use crate::session_store::line::encode;
+use crate::session_store::lock::take_lock;
 use entanglement_core::InMsg;
 
 fn sid(s: &str) -> SessionId {
@@ -29,6 +30,15 @@ fn line(c: u64, s: &str, payload: LogPayload) -> Line {
             payload,
         },
     }
+}
+
+#[test]
+fn the_closed_mark_round_trips_and_is_never_derived_from_a_line() {
+    let closed = Entry::Closed { c: 7 };
+    let text = serde_json::to_string(&closed).unwrap();
+    assert_eq!(text, "{\"kind\":\"closed\",\"c\":7}");
+    assert_eq!(serde_json::from_str::<Entry>(&text).unwrap(), closed);
+    assert_eq!(closed.c(), Some(7));
 }
 
 #[test]
@@ -171,6 +181,23 @@ fn read_refuses_a_bad_header_and_interior_corruption() {
     .unwrap();
     let err = read(&path, &sid("c")).unwrap_err();
     assert!(format!("{err:#}").contains("version 2"), "{err:#}");
+    assert!(
+        err.downcast_ref::<NewerJournal>().is_some(),
+        "typed: {err:#}"
+    );
+    assert!(check_version(&path).is_err());
+    std::fs::write(
+        &path,
+        "{\"kind\":\"conversation\",\"version\":0,\"id\":\"c\",\"ts\":1}\n",
+    )
+    .unwrap();
+    let older = read(&path, &sid("c")).unwrap_err();
+    assert!(
+        older.downcast_ref::<NewerJournal>().is_none(),
+        "older is rebuilt"
+    );
+    check_version(&path).unwrap();
+    check_version(&temp.path().join("missing.jsonl")).unwrap();
 
     std::fs::remove_file(&path).unwrap();
     let mut j = Journal::open(&path, &sid("c"), 1).unwrap();
@@ -189,12 +216,14 @@ fn read_refuses_a_bad_header_and_interior_corruption() {
 fn rebuild_regenerates_the_journal_from_session_files_in_c_order() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
+    let sessions = crate::session_store::layout::sessions_dir(dir);
+    std::fs::create_dir(&sessions).unwrap();
     let write = |name: &str, lines: Vec<Line>| {
         let mut body = Vec::new();
         for l in lines {
             body.extend(encode(l.c, &l.record).unwrap());
         }
-        std::fs::write(dir.join(format!("{name}.jsonl")), body).unwrap();
+        std::fs::write(sessions.join(format!("{name}.jsonl")), body).unwrap();
     };
     let prompt = |s: &str| LogPayload::In(InMsg::prompt(sid(s), "hi".to_string()));
     write(
@@ -217,7 +246,8 @@ fn rebuild_regenerates_the_journal_from_session_files_in_c_order() {
         ],
     );
     let path = dir.join(JOURNAL_NAME);
-    let entries = rebuild(dir, &path, &sid("r"), 9).unwrap();
+    let lock = take_lock(&dir.join(".lock"), &sid("r")).unwrap();
+    let entries = rebuild(dir, &path, &sid("r"), 9, &lock).unwrap();
     let cs: Vec<_> = entries.iter().map(Entry::c).collect();
     assert_eq!(cs, [None, Some(1), Some(3), Some(5)]);
     assert_eq!(

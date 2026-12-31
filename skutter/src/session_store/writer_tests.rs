@@ -1,12 +1,13 @@
 use super::*;
 use crate::session_store::line::read_file;
+use crate::session_store::lock::{lock_holder, Holder, Locked};
 use entanglement_core::InMsg;
 
-fn sid(s: &str) -> SessionId {
+pub(super) fn sid(s: &str) -> SessionId {
     SessionId::new(s)
 }
 
-fn start(s: &str, parent: Option<&str>, root: bool) -> LogRecord {
+pub(super) fn start(s: &str, parent: Option<&str>, root: bool) -> LogRecord {
     LogRecord::new(
         sid(s),
         LogPayload::Out(OutEvent::SessionStarted {
@@ -23,19 +24,19 @@ fn start(s: &str, parent: Option<&str>, root: bool) -> LogRecord {
     )
 }
 
-fn prompt(s: &str) -> LogRecord {
+pub(super) fn prompt(s: &str) -> LogRecord {
     LogRecord::new(
         sid(s),
         LogPayload::In(InMsg::prompt(sid(s), "hi".to_string())),
     )
 }
 
-fn cs(layout: &Layout, conv: &str, s: &str) -> Vec<u64> {
+pub(super) fn cs(layout: &Layout, conv: &str, s: &str) -> Vec<u64> {
     let path = layout.session_file(&sid(conv), &sid(s)).unwrap();
     read_file(&path).unwrap().iter().map(|l| l.c).collect()
 }
 
-fn setup() -> (tempfile::TempDir, Layout) {
+pub(super) fn setup() -> (tempfile::TempDir, Layout) {
     let temp = tempfile::tempdir().unwrap();
     let layout = Layout::new(temp.path());
     (temp, layout)
@@ -60,7 +61,8 @@ fn c_runs_across_files_and_the_journal_indexes_starts() {
     assert_eq!(cs(&layout, "r", "k"), [3, 4]);
     let journal = journal::read(&layout.journal(&sid("r")).unwrap(), &sid("r")).unwrap();
     let indexed: Vec<_> = journal.iter().filter_map(Entry::c).collect();
-    assert_eq!(indexed, [1, 3]);
+    assert_eq!(indexed, [1, 3, 4]);
+    assert_eq!(journal.last(), Some(&Entry::Closed { c: 4 }), "high-water");
 
     // A later process carries on numbering.
     let mut w = ConvWriter::open(&layout, &sid("r")).unwrap();
@@ -73,22 +75,17 @@ fn a_second_writer_is_refused_while_the_first_holds_the_lock() {
     let (_t, layout) = setup();
     let w = ConvWriter::open(&layout, &sid("r")).unwrap();
     let lock = layout.lock_file(&sid("r")).unwrap();
-    assert!(held_elsewhere(&lock).unwrap());
-    let err = ConvWriter::open(&layout, &sid("r")).err().expect("locked");
-    assert!(err.downcast_ref::<Locked>().is_some(), "{err:#}");
+    assert_eq!(lock_holder(&lock).unwrap(), Holder::ThisProcess);
+    let err = ConvWriter::open(&layout, &sid("r")).expect_err("locked");
+    let locked = err.downcast_ref::<Locked>().expect("Locked");
+    assert!(locked.here, "{err:#}");
     assert!(
         layout.dirty_marker(&sid("r")).unwrap().exists(),
         "the refused open must not clean the holder's marker"
     );
     drop(w);
-    assert!(!held_elsewhere(&lock).unwrap());
+    assert_eq!(lock_holder(&lock).unwrap(), Holder::Nobody);
     ConvWriter::open(&layout, &sid("r")).unwrap();
-}
-
-#[test]
-fn a_missing_lock_file_is_not_held() {
-    let (_t, layout) = setup();
-    assert!(!held_elsewhere(&layout.lock_file(&sid("none")).unwrap()).unwrap());
 }
 
 #[test]
@@ -163,7 +160,7 @@ fn an_unclean_death_cuts_every_file_at_the_first_missing_c() {
         if torn {
             body.extend_from_slice(b"{\"c\":7,\"ts");
         }
-        std::fs::write(dir.join(format!("{s}.jsonl")), body).unwrap();
+        std::fs::write(sessions_dir(&dir).join(format!("{s}.jsonl")), body).unwrap();
     };
     write("r", &[1, 2, 4], false);
     write("k", &[3, 6], true);
@@ -187,7 +184,7 @@ fn a_clean_open_does_not_cut() {
     // triggers the scan (a reader refuses the hole later).
     let mut body = encode(1, &start("r", None, true)).unwrap();
     body.extend(encode(3, &prompt("r")).unwrap());
-    std::fs::write(dir.join("r.jsonl"), body).unwrap();
+    std::fs::write(sessions_dir(&dir).join("r.jsonl"), body).unwrap();
     let w = ConvWriter::open(&layout, &conv).unwrap();
     assert_eq!(cs(&layout, "r", "r"), [1, 3]);
     assert_eq!(w.next_c(), 4);
@@ -199,7 +196,7 @@ fn a_gap_fans_out_to_every_touched_file() {
     let mut w = ConvWriter::open(&layout, &sid("r")).unwrap();
     w.append(&sid("r"), &start("r", None, true)).unwrap();
     w.append(&sid("k"), &start("k", Some("r"), false)).unwrap();
-    w.append_gap(4).unwrap();
+    w.append_gap(&sid("r"), 4).unwrap();
     for (s, c) in [("k", 3), ("r", 4)] {
         let path = layout.session_file(&sid("r"), &sid(s)).unwrap();
         let last = read_file(&path).unwrap().pop().unwrap();

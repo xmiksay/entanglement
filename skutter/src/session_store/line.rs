@@ -7,7 +7,7 @@
 //! layout sets it.
 
 use std::fs::File;
-use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 
 use anyhow::{Context, Result};
@@ -50,43 +50,60 @@ pub fn decode(line: &str) -> Result<Line, RecordError> {
     })
 }
 
-/// Every line of the session file at `path`, under the store's read contract:
-/// a torn final line (a crash mid-append) is skipped with a warning, an
-/// undecodable line with a decodable one after it is interior corruption and
-/// fails the read, naming the file.
+/// `bytes` split into its `\n`-terminated lines (terminator dropped) and the
+/// unterminated rest — a torn tail when non-empty. Splitting bytes, not
+/// text, keeps a tail torn inside a multibyte character from failing the
+/// whole read.
+pub(crate) fn split_lines(bytes: &[u8]) -> (Vec<&[u8]>, &[u8]) {
+    let end = bytes.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
+    let (whole, rest) = bytes.split_at(end);
+    let lines = whole
+        .split(|&b| b == b'\n')
+        .take(whole.iter().filter(|&&b| b == b'\n').count())
+        .collect();
+    (lines, rest)
+}
+
+/// Warn about a torn tail [`split_lines`] left over, if any.
+pub(crate) fn warn_torn_tail(path: &Path, rest: &[u8]) {
+    if !rest.trim_ascii().is_empty() {
+        tracing::warn!(
+            "Tolerating a torn final line in {} (likely a crash mid-append): {}",
+            path.display(),
+            String::from_utf8_lossy(rest)
+        );
+    }
+}
+
+/// Every line of the session file at `path`, under the store's read contract,
+/// the same as [`scan_tail`] and the writer's tail repair: a final line
+/// without its `\n` is torn (a crash mid-append) and skipped with a warning,
+/// even if it decodes; every terminated line must decode, else it is interior
+/// corruption and fails the read, naming the file.
 pub fn read_file(path: &Path) -> Result<Vec<Line>> {
-    let file = File::open(path)
-        .with_context(|| format!("Failed to open session file: {}", path.display()))?;
+    let bytes = std::fs::read(path)
+        .with_context(|| format!("Failed to read session file: {}", path.display()))?;
+    let (raw_lines, rest) = split_lines(&bytes);
     let mut lines = Vec::new();
-    let mut held_bad: Option<String> = None;
-    for raw in BufReader::new(file).lines() {
-        let raw =
-            raw.with_context(|| format!("Failed to read session file: {}", path.display()))?;
-        if raw.trim().is_empty() {
+    for raw in raw_lines {
+        let corrupt = || format!("Interior corruption in session file {}", path.display());
+        let text = std::str::from_utf8(raw).with_context(corrupt)?;
+        if text.trim().is_empty() {
             continue;
         }
-        if let Some(bad) = held_bad.take() {
-            anyhow::bail!(
-                "Interior corruption in session file {}: an undecodable line is followed by \
-                 more records (bad line: {bad})",
-                path.display()
-            );
-        }
-        match decode(&raw) {
+        match decode(text) {
             Ok(line) => lines.push(line),
             Err(e @ RecordError::Unsupported) => {
                 return Err(anyhow::Error::new(e))
                     .with_context(|| format!("cannot load {}", path.display()));
             }
-            Err(RecordError::Corrupt(_)) => held_bad = Some(raw),
+            Err(e) => {
+                return Err(anyhow::Error::new(e))
+                    .with_context(|| format!("{} (bad line: {text})", corrupt()))
+            }
         }
     }
-    if let Some(bad) = held_bad {
-        tracing::warn!(
-            "Tolerating a torn final line in {} (likely a crash mid-append): {bad}",
-            path.display()
-        );
-    }
+    warn_torn_tail(path, rest);
     Ok(lines)
 }
 
@@ -95,7 +112,7 @@ pub fn read_file(path: &Path) -> Result<Vec<Line>> {
 /// up a journal whose last entry is `after`. A final line without its `\n` is
 /// torn and skipped even if it decodes — the writer's first append cuts it
 /// ([`super::tail::repair_torn_tail`]), so it must not count; any other
-/// undecodable line is an error.
+/// undecodable line (invalid UTF-8 included) is an error.
 pub fn scan_tail(path: &Path, after: u64) -> Result<Vec<Line>> {
     let mut file = File::open(path)
         .with_context(|| format!("Failed to open session file: {}", path.display()))?;
@@ -104,19 +121,19 @@ pub fn scan_tail(path: &Path, after: u64) -> Result<Vec<Line>> {
     for raw in ReverseLines::new(&mut file)? {
         let raw =
             raw.with_context(|| format!("Failed to read session file: {}", path.display()))?;
-        let torn_tail = std::mem::take(&mut first) && !raw.ends_with('\n');
-        let text = raw.trim_end();
-        if torn_tail || text.is_empty() {
+        let torn_tail = std::mem::take(&mut first) && !raw.ends_with(b"\n");
+        if torn_tail {
+            continue;
+        }
+        let corrupt = || format!("Interior corruption in session file {}", path.display());
+        let text = std::str::from_utf8(&raw).with_context(corrupt)?.trim_end();
+        if text.is_empty() {
             continue;
         }
         match decode(text) {
             Ok(line) if line.c <= after => break,
             Ok(line) => out.push(line),
-            Err(e) => {
-                return Err(anyhow::Error::new(e)).with_context(|| {
-                    format!("Interior corruption in session file {}", path.display())
-                })
-            }
+            Err(e) => return Err(anyhow::Error::new(e)).with_context(corrupt),
         }
     }
     out.reverse();
@@ -147,7 +164,7 @@ impl<'a> ReverseLines<'a> {
 }
 
 impl Iterator for ReverseLines<'_> {
-    type Item = io::Result<String>;
+    type Item = io::Result<Vec<u8>>;
 
     fn next(&mut self) -> Option<Self::Item> {
         loop {
@@ -155,15 +172,13 @@ impl Iterator for ReverseLines<'_> {
             // final byte (that one ends the line we are about to yield).
             let search = self.buf.len().saturating_sub(1);
             if let Some(i) = self.buf[..search].iter().rposition(|&b| b == b'\n') {
-                let line = self.buf.split_off(i + 1);
-                return Some(Ok(String::from_utf8_lossy(&line).into_owned()));
+                return Some(Ok(self.buf.split_off(i + 1)));
             }
             if self.pos == 0 {
                 if self.buf.is_empty() {
                     return None;
                 }
-                let line = std::mem::take(&mut self.buf);
-                return Some(Ok(String::from_utf8_lossy(&line).into_owned()));
+                return Some(Ok(std::mem::take(&mut self.buf)));
             }
             let start = self.pos.saturating_sub(Self::BLOCK);
             let mut block = vec![0u8; (self.pos - start) as usize];
@@ -182,136 +197,5 @@ impl Iterator for ReverseLines<'_> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use entanglement_core::{OutEvent, SessionId};
-    use entanglement_runtime::session_store::LogPayload;
-
-    fn rec(seq: u64) -> LogRecord {
-        let s = SessionId::new("s");
-        LogRecord::new(
-            s.clone(),
-            LogPayload::Out(OutEvent::Done { session: s, seq }),
-        )
-    }
-
-    fn write_lines(path: &Path, cs: impl IntoIterator<Item = u64>) {
-        let mut body = Vec::new();
-        for c in cs {
-            body.extend(encode(c, &rec(c)).unwrap());
-        }
-        std::fs::write(path, body).unwrap();
-    }
-
-    #[test]
-    fn encode_leads_with_c_and_round_trips() {
-        let line = encode(42, &rec(7)).unwrap();
-        let text = std::str::from_utf8(&line).unwrap();
-        assert!(text.starts_with("{\"c\":42,\"ts\":"), "{text}");
-        assert!(text.ends_with("}\n"));
-        let back = decode(text.trim_end()).unwrap();
-        assert_eq!(back.c, 42);
-        assert!(matches!(
-            back.record.payload,
-            LogPayload::Out(OutEvent::Done { seq: 7, .. })
-        ));
-    }
-
-    /// The `c` framing rides on `LogRecord` ignoring an unknown field; if it
-    /// ever starts refusing one, every conversation log stops loading.
-    #[test]
-    fn log_record_ignores_the_unknown_c_field() {
-        let mut v = serde_json::to_value(rec(1)).unwrap();
-        v.as_object_mut()
-            .unwrap()
-            .insert("c".into(), serde_json::json!(9));
-        LogRecord::from_value(v).expect("LogRecord must ignore `c`");
-    }
-
-    #[test]
-    fn a_line_without_c_is_corrupt() {
-        let plain = serde_json::to_string(&rec(1)).unwrap();
-        assert!(matches!(decode(&plain), Err(RecordError::Corrupt(_))));
-        let text = String::from_utf8(encode(1, &rec(1)).unwrap()).unwrap();
-        let bad_c = text.replacen("\"c\":1", "\"c\":\"one\"", 1);
-        assert!(matches!(
-            decode(bad_c.trim_end()),
-            Err(RecordError::Corrupt(_))
-        ));
-    }
-
-    #[test]
-    fn read_file_tolerates_a_torn_tail_and_refuses_a_hole() {
-        let temp = tempfile::tempdir().unwrap();
-        let path = temp.path().join("s.jsonl");
-        write_lines(&path, 1..=2);
-        let mut body = std::fs::read(&path).unwrap();
-        body.extend_from_slice(b"{\"c\":3,\"ts\"");
-        std::fs::write(&path, &body).unwrap();
-        let cs: Vec<_> = read_file(&path).unwrap().iter().map(|l| l.c).collect();
-        assert_eq!(cs, [1, 2]);
-
-        body.extend_from_slice(b"\n");
-        body.extend(encode(4, &rec(4)).unwrap());
-        std::fs::write(&path, &body).unwrap();
-        let err = read_file(&path).unwrap_err();
-        assert!(
-            format!("{err:#}").contains("Interior corruption"),
-            "{err:#}"
-        );
-        assert!(format!("{err:#}").contains("s.jsonl"), "names the file");
-    }
-
-    #[test]
-    fn scan_tail_returns_only_lines_past_the_mark() {
-        let temp = tempfile::tempdir().unwrap();
-        let path = temp.path().join("s.jsonl");
-        // Enough lines to span several read blocks.
-        write_lines(&path, 1..=400);
-        let cs: Vec<_> = scan_tail(&path, 395).unwrap().iter().map(|l| l.c).collect();
-        assert_eq!(cs, [396, 397, 398, 399, 400]);
-        assert!(scan_tail(&path, 400).unwrap().is_empty());
-        assert_eq!(scan_tail(&path, 0).unwrap().len(), 400);
-    }
-
-    #[test]
-    fn scan_tail_skips_a_torn_tail_but_not_a_hole() {
-        let temp = tempfile::tempdir().unwrap();
-        let path = temp.path().join("s.jsonl");
-        write_lines(&path, 1..=3);
-        let mut body = std::fs::read(&path).unwrap();
-        body.extend_from_slice(b"{\"c\":4,");
-        std::fs::write(&path, &body).unwrap();
-        let cs: Vec<_> = scan_tail(&path, 1).unwrap().iter().map(|l| l.c).collect();
-        assert_eq!(cs, [2, 3]);
-
-        body.extend_from_slice(b"\n");
-        body.extend(encode(5, &rec(5)).unwrap());
-        std::fs::write(&path, &body).unwrap();
-        assert!(scan_tail(&path, 1).is_err());
-    }
-
-    /// A crash between a line's bytes and its newline: the line decodes but
-    /// the next writer cuts it, so a catch-up must not count it either.
-    #[test]
-    fn scan_tail_skips_a_decodable_line_missing_its_newline() {
-        let temp = tempfile::tempdir().unwrap();
-        let path = temp.path().join("s.jsonl");
-        write_lines(&path, 1..=2);
-        let mut body = std::fs::read(&path).unwrap();
-        let mut third = encode(3, &rec(3)).unwrap();
-        third.pop();
-        body.extend(third);
-        std::fs::write(&path, &body).unwrap();
-        let cs: Vec<_> = scan_tail(&path, 0).unwrap().iter().map(|l| l.c).collect();
-        assert_eq!(cs, [1, 2]);
-    }
-
-    #[test]
-    fn scan_tail_of_an_empty_file_is_empty() {
-        let temp = tempfile::tempdir().unwrap();
-        let path = temp.path().join("s.jsonl");
-        std::fs::write(&path, "").unwrap();
-        assert!(scan_tail(&path, 0).unwrap().is_empty());
-    }
-}
+#[path = "line_tests.rs"]
+mod tests;

@@ -153,10 +153,47 @@ fn resolve_reads_memory_then_disk() {
     let mut loc = Locator::default();
     assert_eq!(loc.resolve(&layout, &sid("s")).unwrap(), None);
     on_disk(&layout, "c", "s");
+    // The miss is cached: a file another process wrote is not seen...
+    assert_eq!(loc.resolve(&layout, &sid("s")).unwrap(), None);
+    // ...until the resume path forgets it.
+    loc.forget(&sid("s"));
     assert_eq!(loc.resolve(&layout, &sid("s")).unwrap(), Some(sid("c")));
     // Cached: still answered after the file goes.
     std::fs::remove_dir_all(layout.conv_dir(&sid("c")).unwrap()).unwrap();
     assert_eq!(loc.resolve(&layout, &sid("s")).unwrap(), Some(sid("c")));
+    loc.forget(&sid("s"));
+    assert_eq!(loc.resolve(&layout, &sid("s")).unwrap(), None);
+}
+
+#[test]
+fn placing_a_session_clears_its_cached_miss() {
+    let (_t, layout) = setup();
+    let mut loc = Locator::default();
+    let r = sid("r");
+    assert_eq!(loc.resolve(&layout, &r).unwrap(), None);
+    loc.place(&layout, &start(&r, None, None, true), &r)
+        .unwrap();
+    assert_eq!(loc.resolve(&layout, &r).unwrap(), Some(sid("r")));
+}
+
+/// What the sink needs to keep a drop visible: the placed session's rows
+/// that survived, and how many were dropped ahead of them (its `Gap`).
+#[test]
+fn take_held_reports_the_rows_dropped_ahead_of_the_survivors() {
+    let mut loc = Locator::default();
+    let (s, t) = (sid("s"), sid("t"));
+    for i in 0..3 {
+        loc.hold(&s, prompt("s", &i.to_string()));
+    }
+    for i in 3..HELD_CAP + 2 {
+        loc.hold(&t, prompt("t", &i.to_string()));
+    }
+    // Two rows past the cap: the two oldest, both `s`'s.
+    let held = loc.take_held(&s);
+    assert_eq!(held.dropped, 2);
+    assert_eq!(held.records.len(), 1, "the newest of s survives");
+    let t_held = loc.take_held(&t);
+    assert_eq!((t_held.dropped, t_held.records.len()), (0, HELD_CAP - 1));
 }
 
 #[test]

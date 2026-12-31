@@ -2,13 +2,16 @@
 
 use anyhow::{Context, Result};
 use entanglement_core::SessionId;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::SystemTime;
 
+use super::layout::Layout;
+use super::locate::Locator;
 use super::tail::{append_line, repair_torn_tail};
+use super::writer::ConvWriter;
 use super::{id, read_path, safe_cwd_name, LogRecord};
 
 /// One project's session-log directory: one `{root_id}.jsonl` per root
@@ -41,6 +44,34 @@ struct Shared {
     /// torn line from an earlier crash is cut before the first append lands
     /// after it — and only then, not on every append.
     checked_tails: HashSet<PathBuf>,
+    conversations: Conversations,
+}
+
+/// The conversation layout's in-process state (#1106), shared by every clone
+/// so the sink, resume, history and backups of one process see the same
+/// placements and the same open writers.
+#[derive(Debug, Default)]
+pub struct Conversations {
+    /// Session → conversation placement and rows held before their start.
+    pub locator: Locator,
+    /// This process's open writer per conversation (each holds its flock).
+    pub writers: HashMap<SessionId, ConvWriter>,
+}
+
+/// The locked [`Conversations`] of a store ([`SessionStore::conversations`]).
+pub struct ConversationsGuard<'a>(MutexGuard<'a, Shared>);
+
+impl std::ops::Deref for ConversationsGuard<'_> {
+    type Target = Conversations;
+    fn deref(&self) -> &Conversations {
+        &self.0.conversations
+    }
+}
+
+impl std::ops::DerefMut for ConversationsGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Conversations {
+        &mut self.0.conversations
+    }
 }
 
 /// Two handles are the same store when they name the same directory; the
@@ -147,11 +178,28 @@ impl SessionStore {
             })?;
             self.shared().checked_tails.insert(path.clone());
         }
-        append_line(&mut file, &line)
-            .with_context(|| format!("Failed to write to session file: {}", path.display()))
+        let appended = append_line(&mut file, &line);
+        if appended.is_err() {
+            // The rollback may have been skipped (another process appended)
+            // or failed: the next append re-checks the tail.
+            self.shared().checked_tails.remove(&path);
+        }
+        appended.with_context(|| format!("Failed to write to session file: {}", path.display()))
     }
 
-    fn shared(&self) -> std::sync::MutexGuard<'_, Shared> {
+    /// The conversation layout under this store, or `None` for
+    /// [`unavailable`](Self::unavailable) — persistence is off.
+    pub fn layout(&self) -> Option<Layout> {
+        self.dir.clone().map(Layout::new)
+    }
+
+    /// The shared conversation state: the locator and this process's open
+    /// writers. Held across a writer's I/O, so keep the guard short.
+    pub fn conversations(&self) -> ConversationsGuard<'_> {
+        ConversationsGuard(self.shared())
+    }
+
+    fn shared(&self) -> MutexGuard<'_, Shared> {
         // The state is a cache: a panic while holding it leaves nothing
         // half-updated worth refusing over.
         self.shared.lock().unwrap_or_else(|e| e.into_inner())

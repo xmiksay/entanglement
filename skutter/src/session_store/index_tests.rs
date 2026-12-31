@@ -65,12 +65,37 @@ fn latest_edge_wins_by_c_whatever_the_fold_order() {
     let in_order = index(&entries);
     entries.reverse();
     let reversed = index(&entries);
-    for ix in [in_order, reversed] {
+    // A resume's later `started` of r2, and r1's start folded last.
+    entries.push(started(12, "r2", None, None, true));
+    entries.rotate_left(1);
+    let shuffled = index(&entries);
+    for ix in [in_order, reversed, shuffled] {
         assert_eq!(ix.parent(&sid("k")), Some(&sid("r2")));
         assert_eq!(ix.children(&sid("r2")), [sid("k")]);
         assert!(ix.children(&sid("r1")).is_empty());
         assert_eq!(ix.head(), Some(sid("r2")));
+        assert_eq!(ix.sessions(), [sid("r1"), sid("k"), sid("j"), sid("r2")]);
+        assert_eq!(ix.started_ts(&sid("k")), Some(1003), "lowest-c start");
+        assert_eq!(ix.started_ts(&sid("r2")), Some(1008));
+        assert_eq!(ix.successor(&sid("r1")), Some(sid("r2")), "its predecessor");
     }
+}
+
+#[test]
+fn a_moved_folded_first_pins_nothing() {
+    let ix = index(&[
+        moved(9, "k", "r2"),
+        started(8, "r2", None, Some("r1"), true),
+        started(3, "k", Some("r1"), None, false),
+        started(1, "r1", None, None, true),
+    ]);
+    assert_eq!(ix.started_ts(&sid("k")), Some(1003));
+    assert_eq!(ix.sessions(), [sid("r1"), sid("k"), sid("r2")]);
+    assert_eq!(ix.head(), Some(sid("r2")));
+    // Only a `moved` so far: no start time, ordered last.
+    let only_moved = index(&[started(1, "r1", None, None, true), moved(2, "x", "r1")]);
+    assert_eq!(only_moved.started_ts(&sid("x")), None);
+    assert_eq!(only_moved.sessions(), [sid("r1"), sid("x")]);
 }
 
 #[test]
@@ -89,9 +114,35 @@ fn a_repeated_start_is_idempotent() {
 #[test]
 fn subtree_follows_latest_edges() {
     let ix = index(&compacted());
-    assert_eq!(ix.subtree(&sid("r2")), [sid("r2"), sid("k"), sid("j")]);
+    assert_eq!(
+        ix.subtree(&sid("r2")),
+        [sid("r1"), sid("k"), sid("j"), sid("r2")]
+    );
     assert_eq!(ix.subtree(&sid("r1")), [sid("r1")]);
     assert_eq!(ix.subtree(&sid("k")), [sid("k"), sid("j")]);
+}
+
+/// The head's sub-tree keeps its compacted-away predecessors and what never
+/// moved off them — a sub-agent that ended before the compaction, and a
+/// compacted sub-agent's own predecessor — as the old root file did.
+#[test]
+fn subtree_of_the_head_keeps_compacted_away_predecessors() {
+    let mut entries = compacted();
+    entries.extend([
+        started(2, "dead", Some("r1"), None, false),
+        started(4, "k1", Some("k"), None, false),
+        started(6, "k2", Some("k"), Some("k1"), false),
+    ]);
+    let ix = index(&entries);
+    let tree = ix.subtree(&sid("r2"));
+    for s in ["r1", "dead", "k", "k1", "k2", "j", "r2"] {
+        assert!(tree.contains(&sid(s)), "{s} missing from {tree:?}");
+    }
+    assert_eq!(tree.len(), 7);
+    assert!(
+        !ix.subtree(&sid("r1")).contains(&sid("r2")),
+        "a predecessor's tree has no successor"
+    );
 }
 
 #[test]
@@ -151,6 +202,8 @@ fn a_header_for_another_conversation_is_refused() {
 fn lines_after_finds_unindexed_tails_across_files() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
+    let sessions = crate::session_store::layout::sessions_dir(dir);
+    std::fs::create_dir(&sessions).unwrap();
     let write = |name: &str, cs: &[u64]| {
         let mut body = Vec::new();
         for &c in cs {
@@ -160,7 +213,7 @@ fn lines_after_finds_unindexed_tails_across_files() {
             );
             body.extend(encode(c, &rec).unwrap());
         }
-        std::fs::write(dir.join(format!("{name}.jsonl")), body).unwrap();
+        std::fs::write(sessions.join(format!("{name}.jsonl")), body).unwrap();
     };
     write("r", &[1, 2, 5, 7]);
     write("k", &[3, 4, 6]);
@@ -184,7 +237,7 @@ fn lines_after_finds_unindexed_tails_across_files() {
             user: None,
         }),
     );
-    std::fs::write(dir.join("n.jsonl"), encode(8, &start).unwrap()).unwrap();
+    std::fs::write(sessions.join("n.jsonl"), encode(8, &start).unwrap()).unwrap();
     let missing: Vec<_> = lines_after(dir, 7)
         .unwrap()
         .iter()

@@ -11,8 +11,17 @@
 //!
 //! Rows that arrive before their session's start and whose conversation is
 //! not yet known are held here, capped like the tap's own hold.
+//!
+//! The disk lookup of rule 1 (one stat per conversation dir) is cached both
+//! ways for the process: a hit, and a miss. A miss stays true because a
+//! session file appears only through a writer, and a conversation has one
+//! writer process (its flock): a file this process did not write can show up
+//! in another conversation dir only when another process resumes that
+//! session — which is its own conversation's business until this process
+//! resumes it in turn. That resume path calls [`Locator::forget`] first, so
+//! the lookup runs again exactly when it can have changed.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use anyhow::Result;
 use entanglement_core::SessionId;
@@ -43,7 +52,9 @@ pub struct Placement {
     pub warning: Option<String>,
 }
 
-/// Rows held for one session, and how many older ones were dropped.
+/// Rows held for one session, and how many older ones were dropped past
+/// [`HELD_CAP`] — the caller writes a `Gap` of that many into the session's
+/// file once it is placed, ahead of the rows.
 #[derive(Debug, Default)]
 pub struct Held {
     pub records: VecDeque<LogRecord>,
@@ -53,6 +64,9 @@ pub struct Held {
 #[derive(Debug, Default)]
 pub struct Locator {
     conv_of: HashMap<SessionId, SessionId>,
+    /// Sessions the disk lookup found in no conversation (see the module
+    /// doc for why caching a miss is sound).
+    missing: HashSet<SessionId>,
     held: HashMap<SessionId, Held>,
     /// One entry per held row, oldest first.
     order: VecDeque<SessionId>,
@@ -65,16 +79,32 @@ impl Locator {
     }
 
     /// `session`'s conversation from memory, else from disk (its file in
-    /// some conversation directory), caching a disk hit.
+    /// some conversation directory), caching the answer — hit or miss.
     pub fn resolve(&mut self, layout: &Layout, session: &SessionId) -> Result<Option<SessionId>> {
         if let Some(conv) = self.conv_of.get(session) {
             return Ok(Some(conv.clone()));
         }
+        if self.missing.contains(session) {
+            return Ok(None);
+        }
         let found = find_on_disk(layout, session)?;
-        if let Some(conv) = &found {
-            self.conv_of.insert(session.clone(), conv.clone());
+        match &found {
+            Some(conv) => {
+                self.conv_of.insert(session.clone(), conv.clone());
+            }
+            None => {
+                self.missing.insert(session.clone());
+            }
         }
         Ok(found)
+    }
+
+    /// Drop what this process cached about `session`, so its next
+    /// placement looks on disk again. The resume path calls it before
+    /// resuming a session another process may have written since.
+    pub fn forget(&mut self, session: &SessionId) {
+        self.conv_of.remove(session);
+        self.missing.remove(session);
     }
 
     /// Place a started session (rules 1–5) and remember it. `tap_root` is the
@@ -87,6 +117,7 @@ impl Locator {
         tap_root: &SessionId,
     ) -> Result<Placement> {
         let placement = self.decide(layout, start, tap_root)?;
+        self.missing.remove(start.session);
         self.conv_of
             .insert(start.session.clone(), placement.conv.clone());
         Ok(placement)
@@ -160,7 +191,7 @@ impl Locator {
     }
 
     /// Take `session`'s held rows, oldest first, to write now that it is
-    /// placed.
+    /// placed, with the count of its rows dropped past the cap.
     pub fn take_held(&mut self, session: &SessionId) -> Held {
         let Some(held) = self.held.remove(session) else {
             return Held::default();

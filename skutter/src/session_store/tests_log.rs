@@ -294,3 +294,27 @@ fn clones_share_the_tail_check() {
     let text = std::fs::read_to_string(&path).expect("read");
     assert!(text.contains("torn"), "a clone re-checked the tail: {text}");
 }
+
+/// A final line without its newline does not count even if it parses (the
+/// next append cuts it); a tail torn inside a multibyte character is still
+/// just a torn tail.
+#[test]
+fn read_path_skips_an_unterminated_final_line() {
+    let temp_dir = tempfile::tempdir().expect("temp dir");
+    let path = temp_dir.path().join("s.jsonl");
+    let s = SessionId::new("s");
+    let rec = |text: &str| {
+        let r = LogRecord::new(
+            s.clone(),
+            LogPayload::In(InMsg::prompt(s.clone(), text.to_string())),
+        );
+        serde_json::to_string(&r).expect("encode")
+    };
+    std::fs::write(&path, format!("{}\n{}", rec("kept"), rec("torn"))).expect("write");
+    assert_eq!(read_path(&path).expect("read").len(), 1);
+
+    let mut body = format!("{}\n", rec("kept")).into_bytes();
+    body.extend_from_slice(b"{\"ts\":1,\"x\":\"\xC3");
+    std::fs::write(&path, body).expect("write");
+    assert_eq!(read_path(&path).expect("torn mid-character").len(), 1);
+}
