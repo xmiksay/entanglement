@@ -60,19 +60,34 @@ enum Strict {
     Retired { kind: String },
 }
 
-/// The decode error of a pre-0.9 log's `SessionStarted` — one with no
-/// `mode` (ADR-0275). Such a log is not supported: replay takes a session's
+/// Why a pre-0.9 log's `SessionStarted` — one with no `mode` (ADR-0275) —
+/// does not decode. Such a log is not supported: replay takes a session's
 /// mode from its start, so it is refused rather than resumed under the
-/// default mode. A reader can match a decode error's text on it.
+/// default mode. It is the text of
+/// [`RecordError::Unsupported`][super::RecordError::Unsupported]; tell the
+/// case by that variant ([`LogRecord::decode`][super::LogRecord::decode]),
+/// never by this text.
 pub const PRE_0_9_LOG: &str = "the session log predates entanglement 0.9: its `SessionStarted` \
      records no permission `mode` (ADR-0275), and 0.9 does not resume such a log — start a \
      fresh session";
 
-/// Whether `value` is an outbound `SessionStarted` with no `mode`.
-fn predates_start_mode(value: &serde_json::Value) -> bool {
-    value.get("direction").and_then(|d| d.as_str()) == Some("out")
-        && value.get("kind").and_then(|k| k.as_str()) == Some("session_started")
-        && value.get("mode").is_none()
+/// Whether `value` is a pre-0.9 outbound `SessionStarted`: one that lacks
+/// exactly its `mode` — it decodes once a mode is added. Any other broken
+/// start is ordinary corruption.
+pub(super) fn predates_start_mode(value: &serde_json::Value) -> bool {
+    let Some(frame) = value.as_object() else {
+        return false;
+    };
+    let field = |name: &str| frame.get(name).and_then(|v| v.as_str());
+    if field("direction") != Some("out")
+        || field("kind") != Some("session_started")
+        || frame.contains_key("mode")
+    {
+        return false;
+    }
+    let mut with_mode = frame.clone();
+    with_mode.insert("mode".into(), serde_json::Value::String(String::new()));
+    Strict::deserialize(serde_json::Value::Object(with_mode)).is_ok()
 }
 
 impl TryFrom<serde_json::Value> for LogPayload {
@@ -146,6 +161,14 @@ mod tests {
                          "ts": 1});
         let err = decode(old.clone()).expect_err("pre-0.9 start");
         assert!(err.to_string().contains(PRE_0_9_LOG), "{err}");
+        let mut broken = old.clone();
+        broken["root"] = json!("yes");
+        assert!(
+            !predates_start_mode(&broken),
+            "only a missing `mode` is pre-0.9"
+        );
+        let err = decode(broken).expect_err("a broken start");
+        assert!(!err.to_string().contains(PRE_0_9_LOG), "{err}");
         let mut new = old;
         new["mode"] = json!("plan");
         assert!(matches!(

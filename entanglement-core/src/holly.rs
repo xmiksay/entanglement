@@ -312,10 +312,11 @@ impl Holly {
     /// successor instead.
     ///
     /// `records` must be `root_id`'s own log: one that starts it (a
-    /// sub-agent's is its root's whole log, #1025), or a bare log that
-    /// starts nobody. A log that starts others but never `root_id` is
-    /// refused with an `Error`; to resume a log into a fresh id, use
-    /// [`resume_copy`][Self::resume_copy].
+    /// sub-agent's is its root's whole log, #1025), or an empty one (a
+    /// blank session). A log that starts others but never `root_id`, or a
+    /// non-empty one that starts nobody (a pre-0.9 log, or one that lost its
+    /// start row, #1027), is refused with an `Error`; to resume a log into a
+    /// fresh id, use [`resume_copy`][Self::resume_copy].
     #[allow(clippy::result_large_err)] // see `send` — the raw SendError is deliberate
     pub async fn resume(
         &self,
@@ -329,9 +330,10 @@ impl Holly {
     /// never names: the way to resume a truncated prefix into a fresh id
     /// (`resumable_prefix`). The copy is a root with the log root's
     /// conversation, agent and user, no `predecessor`, and none of its
-    /// sub-agents. Refused with an `Error` when `records` name `new_id`, or
-    /// for an id this engine has already seen (live, hibernated, ended or
-    /// known as a sub-agent). Returns `new_id`.
+    /// sub-agents. Refused with an `Error` when non-empty `records` start
+    /// no root (#1027), when they name `new_id`, or for an id this engine
+    /// has already seen (live, hibernated, ended or known as a sub-agent).
+    /// Returns `new_id`.
     ///
     /// `records` is an `Arc` slice (a `Vec` converts), so resuming several
     /// ids from one log shares it instead of copying it per call.

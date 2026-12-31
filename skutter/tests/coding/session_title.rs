@@ -184,15 +184,29 @@ async fn a_resumed_named_session_is_never_retitled() {
     let mut sub = holly.subscribe();
     let sid = SessionId::new("s1");
 
-    // A minimal resumable log: the session already has a name.
-    let log = vec![(
-        None,
-        OutEvent::SessionMetaChanged {
-            session: sid.clone(),
-            name: Some("Resumed Session Name".to_string()),
-            action: None,
-        },
-    )];
+    // A minimal resumable log: the session's start, then its name.
+    let start = OutEvent::SessionStarted {
+        session: sid.clone(),
+        parent: None,
+        predecessor: None,
+        agent: "general".into(),
+        mode: "build".into(),
+        model: None,
+        root: true,
+        ts: 0,
+        user: None,
+    };
+    let log = vec![
+        (None, start),
+        (
+            None,
+            OutEvent::SessionMetaChanged {
+                session: sid.clone(),
+                name: Some("Resumed Session Name".to_string()),
+                action: None,
+            },
+        ),
+    ];
     holly.resume(sid.clone(), log).await.unwrap();
     recv_until(
         &mut sub,

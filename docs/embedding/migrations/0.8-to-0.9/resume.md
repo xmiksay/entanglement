@@ -78,10 +78,23 @@ What it is now: [persistence §3](../../persistence.md),
   resumed sub-agent to its nearest ancestor's mode. That mode is read the
   same way: the ancestor's last start, or a `ModeChanged` after it.
 - **Old logs are not supported.** No compatibility path: a pre-0.9
-  `SessionStarted` fails to decode. `LogPayload`'s error names the reason
-  (`entanglement_runtime::session_store::PRE_0_9_LOG`), and `skutter`
-  refuses such a file with it. `resumable_prefix` reports the row as
-  `Truncation::Corrupt`, so check your decode errors for `PRE_0_9_LOG` and
-  refuse the log. Do not resume the empty prefix, which would start a blank
-  session under the id. Keep a 0.8 build around if you must read an old
-  conversation, or start fresh sessions.
+  `SessionStarted` fails to decode. Tell it apart by type, not error text:
+  `LogRecord::decode`/`from_value` (new) return
+  `RecordError::Unsupported` for it and `RecordError::Corrupt` for any
+  other bad row, and `skutter` refuses such a file with that error in the
+  chain. `resumable_prefix` now cuts there as the new
+  `Truncation::Unsupported { index }` — the prefix is the opening `Prompt`
+  (logged ahead of the start), the cut at index 1. Refuse the log on it;
+  never resume or copy that prefix. Keep a 0.8 build around if you must
+  read an old conversation, or start fresh sessions.
+- **`resumable_prefix` bounds its row error by `RowError`.** `RecordError`,
+  `anyhow::Error`, `serde_json::Error`, `String`, `&str` and `()` implement
+  it; your own decode error type adds `impl RowError for MyError {}` (it
+  then cuts as `Corrupt` only), or decode with `LogRecord::decode`. A
+  `match` over `Truncation` adds the `Unsupported` arm.
+- **A non-empty log that starts nobody is refused (#1027).** A bare log —
+  no `SessionStarted` at all, e.g. its start row lost — no longer replays
+  whole under the default agent and mode: `Holly::resume` and `resume_copy`
+  answer it with an `Error`, as does an `UnknownSession::Resume` load. An
+  empty log still starts a blank session. A test fixture that fed a bare log
+  puts the session's `SessionStarted` in front.

@@ -303,6 +303,7 @@ fn replay_rebuilds_the_note_without_calling_the_seam() {
             },
         ),
     ];
+    let records = super::common::with_start(&sid, records);
     let session = entanglement_core::session::Session::replay(&records, &cfg, &sid).unwrap();
     let last = session.ctx.messages().last().expect("note message");
     assert!(content_text(&last.content).contains("[files reverted]"));

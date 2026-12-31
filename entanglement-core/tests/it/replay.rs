@@ -3,6 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use super::common::with_start;
 use async_trait::async_trait;
 use entanglement_core::{
     stream_from_response, Agent, CompactionMode, EngineConfig, Holly, InMsg, Llm, LlmRequest,
@@ -79,7 +80,8 @@ async fn text_only_turn_replay_fidelity() {
     ];
 
     let cfg = factory(vec![]);
-    let result = entanglement_core::session::Session::replay(&records, &cfg, &sid);
+    let result =
+        entanglement_core::session::Session::replay(&with_start(&sid, records), &cfg, &sid);
 
     assert!(result.is_ok());
     let session = result.unwrap();
@@ -147,7 +149,8 @@ async fn single_tool_turn_replay_fidelity() {
     ];
 
     let cfg = factory(vec![]);
-    let result = entanglement_core::session::Session::replay(&records, &cfg, &sid);
+    let result =
+        entanglement_core::session::Session::replay(&with_start(&sid, records), &cfg, &sid);
 
     assert!(result.is_ok());
     let session = result.unwrap();
@@ -253,7 +256,8 @@ async fn multi_tool_turn_replay_fidelity() {
     ];
 
     let cfg = factory(vec![]);
-    let result = entanglement_core::session::Session::replay(&records, &cfg, &sid);
+    let result =
+        entanglement_core::session::Session::replay(&with_start(&sid, records), &cfg, &sid);
 
     assert!(result.is_ok());
     let session = result.unwrap();
@@ -329,7 +333,8 @@ async fn multi_turn_conversation_replay_fidelity() {
     ];
 
     let cfg = factory(vec![]);
-    let result = entanglement_core::session::Session::replay(&records, &cfg, &sid);
+    let result =
+        entanglement_core::session::Session::replay(&with_start(&sid, records), &cfg, &sid);
 
     assert!(result.is_ok());
     let session = result.unwrap();
@@ -392,7 +397,8 @@ async fn profile_changes_during_replay() {
         default_mode: None,
         disallowed_tools: Vec::new(),
     });
-    let result = entanglement_core::session::Session::replay(&records, &cfg, &sid);
+    let result =
+        entanglement_core::session::Session::replay(&with_start(&sid, records), &cfg, &sid);
 
     assert!(result.is_ok());
     let session = result.unwrap();
@@ -439,7 +445,8 @@ async fn seq_tracking_during_replay() {
     ];
 
     let cfg = factory(vec![]);
-    let result = entanglement_core::session::Session::replay(&records, &cfg, &sid);
+    let result =
+        entanglement_core::session::Session::replay(&with_start(&sid, records), &cfg, &sid);
 
     assert!(result.is_ok());
     let session = result.unwrap();
@@ -538,7 +545,9 @@ async fn mid_turn_tail_reconstructs_pending_turn_state() {
     ];
 
     let cfg = factory(vec![]);
-    let session = entanglement_core::session::Session::replay(&records, &cfg, &sid).unwrap();
+    let session =
+        entanglement_core::session::Session::replay(&with_start(&sid, records), &cfg, &sid)
+            .unwrap();
 
     let messages = session.ctx.messages();
     assert_eq!(messages.len(), 2, "user + committed assistant tail");
@@ -566,7 +575,9 @@ async fn partially_resolved_tail_pends_only_unanswered_calls() {
     ];
 
     let cfg = factory(vec![]);
-    let session = entanglement_core::session::Session::replay(&records, &cfg, &sid).unwrap();
+    let session =
+        entanglement_core::session::Session::replay(&with_start(&sid, records), &cfg, &sid)
+            .unwrap();
 
     let messages = session.ctx.messages();
     assert_eq!(messages.len(), 3, "user + assistant + resolved tool output");
@@ -594,7 +605,9 @@ async fn text_only_tail_stays_dropped() {
     ];
 
     let cfg = factory(vec![]);
-    let session = entanglement_core::session::Session::replay(&records, &cfg, &sid).unwrap();
+    let session =
+        entanglement_core::session::Session::replay(&with_start(&sid, records), &cfg, &sid)
+            .unwrap();
 
     assert!(session.turn.is_none(), "a mid-stream tail is not resumable");
     assert_eq!(
@@ -618,7 +631,9 @@ async fn duplicate_tool_exec_records_fold_idempotently() {
     ];
 
     let cfg = factory(vec![]);
-    let session = entanglement_core::session::Session::replay(&records, &cfg, &sid).unwrap();
+    let session =
+        entanglement_core::session::Session::replay(&with_start(&sid, records), &cfg, &sid)
+            .unwrap();
 
     let turn = session.turn.expect("tail must reconstruct");
     assert_eq!(turn.pending.len(), 1, "re-offer records must not duplicate");
@@ -637,7 +652,9 @@ async fn fully_resolved_tail_keeps_turn_live_for_continuation() {
     ];
 
     let cfg = factory(vec![]);
-    let session = entanglement_core::session::Session::replay(&records, &cfg, &sid).unwrap();
+    let session =
+        entanglement_core::session::Session::replay(&with_start(&sid, records), &cfg, &sid)
+            .unwrap();
 
     let turn = session
         .turn
@@ -712,7 +729,9 @@ async fn compacted_record_leaves_source_history_intact() {
     ];
 
     let cfg = factory(vec![]);
-    let session = entanglement_core::session::Session::replay(&records, &cfg, &sid).unwrap();
+    let session =
+        entanglement_core::session::Session::replay(&with_start(&sid, records), &cfg, &sid)
+            .unwrap();
     let messages = session.ctx.messages();
 
     // Copy-on-write (ADR-0101): the source is never mutated, so the full
@@ -762,7 +781,9 @@ async fn compacted_record_does_not_mutate_source_even_with_kept() {
     ];
 
     let cfg = factory(vec![]);
-    let session = entanglement_core::session::Session::replay(&records, &cfg, &sid).unwrap();
+    let session =
+        entanglement_core::session::Session::replay(&with_start(&sid, records), &cfg, &sid)
+            .unwrap();
     let messages = session.ctx.messages();
 
     // Copy-on-write (ADR-0101): `kept` is now wire-legacy only; the source is
@@ -817,7 +838,9 @@ async fn auto_compacted_record_leaves_source_history_intact() {
     ];
 
     let cfg = factory(vec![]);
-    let session = entanglement_core::session::Session::replay(&records, &cfg, &sid).unwrap();
+    let session =
+        entanglement_core::session::Session::replay(&with_start(&sid, records), &cfg, &sid)
+            .unwrap();
     let messages = session.ctx.messages();
 
     // No-op fold (ADR-0205): the source was never mutated, so its full
@@ -881,7 +904,9 @@ async fn auto_compacted_record_with_kept_still_leaves_the_source_intact() {
     ];
 
     let cfg = factory(vec![]);
-    let session = entanglement_core::session::Session::replay(&records, &cfg, &sid).unwrap();
+    let session =
+        entanglement_core::session::Session::replay(&with_start(&sid, records), &cfg, &sid)
+            .unwrap();
     let messages = session.ctx.messages();
 
     // `kept` describes what rode into the *successor*; this session is the

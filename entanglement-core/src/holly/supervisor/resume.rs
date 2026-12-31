@@ -64,6 +64,13 @@ impl Supervisor {
             .parent_links
             .get(session_id)
             .is_some_and(Option::is_some);
+        // A non-empty log that starts nobody (#1027): a pre-0.9 log or one
+        // that lost its start row. Folding it whole would resume it under
+        // the default agent and mode (ADR-0275). An empty log is a blank
+        // session, as it always was.
+        if !facts.starts_any && !records.is_empty() {
+            return Some(crate::session::NO_START.into());
+        }
         // A copy starts a new history, so it never takes an id this engine
         // has seen (#1025): a hibernated or ended one has a log of its own
         // (the copy's rows would fold into it), a sub-agent's history lives
@@ -80,9 +87,9 @@ impl Supervisor {
         // A log that is not `session`'s own (#1025): a loader that keyed a
         // sub-agent's id to its own (empty) rows, or handed another root's
         // file. Replaying it would cache a blank session — or fold a foreign
-        // one into this id — under a live id. A bare log that starts nobody
-        // is a single session's, folded whole, unless the id is a sub-agent.
-        let its_own = facts.starts_target || (!facts.starts_any && !sub_agent);
+        // one into this id — under a live id. An empty log is a blank root,
+        // unless the id is a sub-agent.
+        let its_own = facts.starts_target || (records.is_empty() && !sub_agent);
         (!its_own).then(|| unknown::NOT_ITS_LOG.into())
     }
 

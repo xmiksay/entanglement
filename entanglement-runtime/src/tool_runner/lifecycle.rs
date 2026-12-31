@@ -12,6 +12,8 @@ use tokio::sync::broadcast::{self, error::RecvError};
 
 use super::ladder::{self, Intercept, LadderCtx};
 
+// The per-session permission-mode fold.
+mod modes;
 // A closed or hibernated session's executor-side bookkeeping.
 mod release;
 
@@ -94,6 +96,7 @@ pub(super) async fn run(
         // first `ToolExec` can read it (#1045).
         if let Ok(ev) = &event {
             ctx.policies.fold(ev);
+            modes::fold(&ctx.perm_modes, ev);
         }
         match event {
             Ok(OutEvent::SessionStarted {
@@ -165,15 +168,6 @@ pub(super) async fn run(
                         .expect("active-agent mutex poisoned")
                         .insert(session, p);
                 }
-            }
-            // The session's permission mode changed (ADR-0207 stage 4):
-            // fold the same way `active` folds `AgentChanged`, so
-            // `ModeResolver` reads the current mode. Fires once at
-            // session start (mirroring `AgentChanged`) and again on every
-            // `InMsg::SetMode`. A running script re-reads it before each
-            // nested call (ADR-0243).
-            Ok(OutEvent::ModeChanged { session, mode }) => {
-                super::lock_modes(&ctx.perm_modes).insert(session, mode);
             }
             // A hibernated session (#318) tore down just like an ended one, so
             // its executor-side bookkeeping is equally moot — release it. Its

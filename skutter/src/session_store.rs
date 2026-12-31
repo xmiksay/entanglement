@@ -59,6 +59,9 @@ pub fn safe_cwd_name(cwd: &Path) -> String {
 /// `Context`, so it aborts the read instead. Blank lines are noise and are
 /// ignored without affecting tail/interior detection.
 ///
+/// A pre-0.9 log is refused whole with a [`RecordError::Unsupported`] in the
+/// error chain (ADR-0275).
+///
 /// Gap tombstones ([`LogPayload::Gap`]) parse cleanly and are returned like any
 /// other record; [`integrity_gap`] inspects them so resume can refuse.
 pub fn read_path(path: &Path) -> Result<Vec<LogRecord>> {
@@ -88,14 +91,16 @@ pub fn read_path(path: &Path) -> Result<Vec<LogRecord>> {
             ));
         }
 
-        match serde_json::from_str::<LogRecord>(&line) {
+        match LogRecord::decode(&line) {
             Ok(record) => records.push(record),
             // Not corruption: a whole log this release does not resume
-            // (ADR-0275), refused with its own reason, tail or not.
-            Err(e) if e.to_string().contains(PRE_0_9_LOG) => {
-                anyhow::bail!("cannot load {}: {PRE_0_9_LOG}", path.display())
+            // (ADR-0275), refused with its own reason, tail or not. The
+            // `RecordError` stays in the chain for a caller to downcast.
+            Err(e @ RecordError::Unsupported) => {
+                return Err(anyhow::Error::new(e))
+                    .with_context(|| format!("cannot load {}", path.display()));
             }
-            Err(_) => pending_corrupt = Some(line),
+            Err(RecordError::Corrupt(_)) => pending_corrupt = Some(line),
         }
     }
 

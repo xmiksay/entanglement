@@ -92,10 +92,17 @@ re-implement gap truncation over your rows. Hand the helper one item per
 stored row — `Ok(LogRecord)` for a row that decoded, `Err(_)` for one that
 didn't — and it returns a `ResumablePrefix { records, truncation }`: every
 record before the first `Gap` tombstone or undecodable row, plus
-`Option<Truncation>` (`Gap { index, dropped }` / `Corrupt { index }`) saying
-where and why it cut. A `Retired` record (a frame an older release logged,
-#720) is not a hole and stays in the prefix. Truncating is *your* policy
-choice; the in-tree heads stay strict and refuse a log with any gap
+`Option<Truncation>` (`Gap { index, dropped }` / `Corrupt { index }` /
+`Unsupported { index }`) saying where and why it cut. Decode each row with
+`LogRecord::decode(&str)` (or `LogRecord::from_value` for a parsed JSON
+column): its `RecordError` is `Unsupported` for a pre-0.9 row and
+`Corrupt(serde_json::Error)` for anything else, and the helper reads that
+through the `RowError` trait its error type must implement (`RecordError`,
+`anyhow::Error`, `serde_json::Error`, `String`, `&str` and `()` do; your own
+type takes an empty `impl RowError for MyError {}` and then always cuts as
+`Corrupt`). A `Retired` record (a frame an older release logged, #720) is
+not a hole and stays in the prefix. Truncating is *your* policy choice; the
+in-tree heads stay strict and refuse a log with any gap
 (`check_for_resume`, #104).
 
 **After a truncated resume, remove the hole before the session writes
@@ -120,17 +127,23 @@ starts in, and replay takes the mode from a session's last start, then
 folds the `ModeChanged`s after it. A prefix that lost a start-up
 `ModeChanged` therefore still resumes in the right mode, with no repair on
 your side. A row written before 0.9 (a `SessionStarted` without `mode`)
-fails to decode with an error containing
-`entanglement_runtime::session_store::PRE_0_9_LOG`. `resumable_prefix` does
-not inspect errors and reports it as `Truncation::Corrupt` at that row, so
-check your decode errors for it and refuse the log. Do not resume the
-(empty) prefix: that starts a blank session under the id.
+does not decode: `LogRecord::decode` returns `RecordError::Unsupported`, and
+`resumable_prefix` cuts there as `Truncation::Unsupported`. The opening
+`Prompt` is logged ahead of `SessionStarted`, so such a prefix is that one
+`Prompt` row with the cut at index 1 — **refuse the log on
+`Truncation::Unsupported`**; never resume or copy that prefix. A non-empty
+log that starts neither the id nor a root (a lost start row) is refused by
+`Holly::resume`/`resume_copy` with an `Error` (#1027); only an empty one
+starts a blank session.
 
 ```rust
-use entanglement_runtime::session_store::{pair_records, resumable_prefix};
+use entanglement_runtime::session_store::{pair_records, resumable_prefix, LogRecord, Truncation};
 
-let rows = db_rows.iter().map(|row| serde_json::from_value::<LogRecord>(row.payload.clone()));
+let rows = db_rows.iter().map(|row| LogRecord::from_value(row.payload.clone()));
 let prefix = resumable_prefix(rows);
+if let Some(Truncation::Unsupported { .. }) = prefix.truncation {
+    anyhow::bail!("session {root} predates 0.9 and cannot be resumed");
+}
 if let Some(cut) = prefix.truncation {
     tracing::warn!("resuming {root} from its intact prefix, cut at {cut:?}");
     // `db_rows[cut.index()..]` — the tombstone/corrupt row and everything after.

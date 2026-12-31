@@ -279,9 +279,11 @@ assistant/tool messages and the model appears to forget the conversation.
   (`skutter run --resume`, the TUI modal) **refuse** rather than fold an
   incomplete context. An embedder that prefers resuming the intact head uses
   `session_store::resumable_prefix(rows)` instead: it takes one
-  `Result<LogRecord, _>` per stored row (`Err` = undecodable) and returns the
-  records before the first gap/corrupt row plus an `Option<Truncation>`
-  (`Retired` is not a hole); it and `integrity_gap` share
+  `Result<LogRecord, E: RowError>` per stored row (`Err` = undecodable,
+  `LogRecord::decode` gives the typed `RecordError`) and returns the
+  records before the first gap/corrupt/pre-0.9 row plus an
+  `Option<Truncation>` (`Gap`/`Corrupt`/`Unsupported`; `Retired` is not a
+  hole); it and `integrity_gap` share
   `LogPayload::gap_dropped` as the one definition of a hole. Before a session
   resumed from a truncated prefix writes again, the embedder deletes the rows
   from `Truncation::index()` onward (or resumes into a fresh id with
@@ -290,13 +292,20 @@ assistant/tool messages and the model appears to forget the conversation.
   `session_store::read_path` (behind `SessionStore::read`) likewise distinguishes a
   crash-truncated *tail* line (tolerated with a warning) from *interior*
   corruption (a hole → hard error), and `list_sessions` skips-and-warns per bad
-  file instead of aborting the whole enumeration.
+  file instead of aborting the whole enumeration — a pre-0.9 file is warned
+  about once per process, not per refresh, and retention pruning (stat-only)
+  removes it like any other.
 - **Log compatibility — logs from 0.9 onward load**
   ([ADR-0275](../../adr/0275-session-started-carries-the-mode.md)). A
   session's permission mode rides its `SessionStarted { mode }`, a required
-  field: a pre-0.9 start does not decode, `LogPayload` naming the reason
-  (`session_store::PRE_0_9_LOG`), and `read_path` refuses such a file with it
-  instead of reading it as corruption — there is no fallback to `build`.
+  field: a pre-0.9 start does not decode — `LogRecord::decode` returns the
+  typed `RecordError::Unsupported` (text `session_store::PRE_0_9_LOG`) — and
+  `read_path` refuses such a file with it in the error chain instead of
+  reading it as corruption; there is no fallback to `build`. A non-empty log
+  that starts nobody (its start row lost) is refused by core too (#1027), so
+  every resumed session folds its start. The executor's mode map and the
+  TUI's view seed a session's mode from its `SessionStarted` as well, so a
+  lagged-away start-up `ModeChanged` leaves neither without it.
   Within 0.9 a protocol change still never strands a persisted log: a removed
   field is ignored (no protocol type denies unknown fields), and a removed
   variant's tag is appended to core's `RETIRED_IN_MSG_KINDS`/
@@ -308,28 +317,18 @@ assistant/tool messages and the model appears to forget the conversation.
   type, an embedder decoding its own rows inherits the same rules. The tags
   listed today (`set_agent`, the bash toggles, 0.7's `history`, #939) are
   pre-0.9 and kept only until a cleanup (#1110).
-  A log naming a retired built-in *agent* (`build`/`explore`/`research`)
-  resumes too ([ADR-0214](../../adr/archive/0214-retired-agent-logs-resume-as-general.md),
-  replacing ADR-0207 stage 6a's refusal; refined by
-  [ADR-0215](../../adr/archive/0215-resume-fallback-per-session-and-read-only-narrowing.md)).
-  Each rebuilt session is judged on its last effective agent. One whose
-  agent fell back resumes as the last agent the catalog still carries, else
-  `general`. If it was read-only (`explore`/`research`), it is narrowed to
-  the `research` mode unless `--mode` was explicit. That narrowing rides the
-  replay as a synthetic `ModeChanged` (`ResumeCheck::paired_for_resume`), so
-  a re-offered parked call is never graded under the wider mode first.
-  `skutter run --resume` and the TUI print one `note:` line per fallback.
-  The narrowing covers the forced session's rebuilt descendants too (a mode
-  spans the spawn sub-tree, ADR-0207 §6). The CLI's own `--mode`/config
-  `mode:` must not undo it: a `SetMode` on the root cascades over the whole
-  tree and would widen a forced child until a re-narrowing landed (#757,
-  [ADR-0216](../../adr/archive/0216-resume-modes-ride-the-replay.md)). So
-  `session_store::resume_with_mode` carries *every* mode in the replay when
-  anything is forced — `research` inside a forced sub-tree, the configured
-  mode everywhere else — and sends the ordinary cascading `SetMode` only when
-  nothing is (an explicit `--mode` disables forcing, so it always cascades).
-  On that replay path a non-forced session's model sees `[mode: X]` with no
-  "changed from" transition, an accepted trade-off.
+  **Pre-0.9 only, pending removal (#1110):** the retired built-in *agent*
+  fallback ([ADR-0214](../../adr/archive/0214-retired-agent-logs-resume-as-general.md),
+  [ADR-0215](../../adr/archive/0215-resume-fallback-per-session-and-read-only-narrowing.md),
+  [ADR-0216](../../adr/archive/0216-resume-modes-ride-the-replay.md)) —
+  `check_for_resume`'s `fallbacks`, the read-only narrowing to `research`
+  and `ResumeCheck::paired_for_resume`'s synthetic `ModeChanged`s — fires
+  only for a session last named `build`/`explore`/`research` that the
+  catalog no longer carries — the built-ins a 0.6 log names. Such a log no
+  longer loads, so from a 0.9 log the path is reached only by a user agent
+  of one of those names that was since removed; otherwise
+  `resume_with_mode` simply sends the cascading `SetMode` for
+  `--mode`/config `mode:`.
   The logic is the pure `skutter::session_store::check_for_resume`, which also
   refuses a gap; `SessionStore::load_for_resume` and `resume_with_mode` wrap it for the
   heads. `load_for_resume` also refuses a compacted-away root, one a later

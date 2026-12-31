@@ -77,9 +77,13 @@ impl SessionView {
             OutEvent::SessionStarted {
                 parent,
                 predecessor,
+                mode,
                 ts,
                 ..
             } => {
+                // The starting mode (ADR-0275): a `ModeChanged` lagged away
+                // from the broadcast never leaves the view on the default.
+                self.mode = mode;
                 self.parent = parent;
                 self.predecessor = predecessor;
                 self.started_ms = Some(ts);

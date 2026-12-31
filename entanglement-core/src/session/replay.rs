@@ -45,6 +45,12 @@ impl Session {
         // session's text/tool events are misattributed to `target`'s `Context`
         // (#275). See [`replay_subject`] for a log that never starts `target`.
         let subject = replay_subject(records, target);
+        // A non-empty log with no start to fold from (#1027): a pre-0.9 log
+        // or one that lost its start row. Folding it whole would resume it
+        // under the default agent and mode, so it is refused (ADR-0275).
+        if subject.is_none() && !records.is_empty() {
+            anyhow::bail!(NO_START);
+        }
         let is_target = |sid: &SessionId| subject.is_none_or(|s| sid == s);
 
         // Reconstruct `target`'s live `children` by inverting the parent edges
@@ -350,11 +356,17 @@ pub fn log_root(records: &[(Option<InMsg>, OutEvent)]) -> Option<&SessionId> {
     })
 }
 
+/// Why a non-empty log that starts neither the resumed session nor a root
+/// is refused (#1027, ADR-0275).
+pub(crate) const NO_START: &str = "cannot resume: the log records no start for this session \
+     (it predates entanglement 0.9 or lost its `SessionStarted`), so its agent and permission \
+     mode are unknown; start a fresh session";
+
 /// The session whose records a resume as `target` folds: `target` when the
 /// log starts it; else the log's root, which a copy into a fresh id
-/// (`Holly::resume_copy`) is; `None` for a bare log that starts nobody (a
-/// standalone session captured before `SessionStarted` existed), folded
-/// whole.
+/// (`Holly::resume_copy`) is; `None` for a log that starts nobody — only an
+/// empty one replays (as a blank session), any other is refused
+/// ([`NO_START`]).
 fn replay_subject<'a>(
     records: &'a [(Option<InMsg>, OutEvent)],
     target: &'a SessionId,
@@ -660,6 +672,28 @@ mod tests {
         ];
         let s = Session::replay(&records, &cfg, &sid).unwrap();
         assert_eq!(s.agent.name, "page-writer");
+    }
+
+    /// A non-empty log that starts nobody — its start row lost, or a pre-0.9
+    /// bare log — is refused, never folded under the defaults (#1027); an
+    /// empty one is a blank session.
+    #[test]
+    fn a_log_that_starts_nobody_is_refused_unless_empty() {
+        let cfg = EngineConfig::default();
+        let sid = SessionId::new("root");
+        let prompt = Some(InMsg::prompt(sid.clone(), "hi"));
+        let records = vec![(
+            prompt,
+            OutEvent::Done {
+                session: sid.clone(),
+                seq: 1,
+            },
+        )];
+        let Err(err) = Session::replay(&records, &cfg, &sid) else {
+            panic!("a log with no start replayed");
+        };
+        assert!(err.to_string().contains("records no start"), "{err}");
+        assert!(Session::replay(&[], &cfg, &sid).is_ok());
     }
 
     /// The mode comes from the last `SessionStarted` (ADR-0275), so a lost

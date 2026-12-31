@@ -84,3 +84,25 @@ where
 pub fn unknown_tool(name: &str, _input: &str) -> String {
     format!("unknown tool: `{name}`")
 }
+
+/// `records` led by `sid`'s root `SessionStarted` (in `build`): a non-empty
+/// log 0.9 replays must start its session (#1027); a fixture that exercises
+/// only the fold after the start puts one in front with this.
+#[allow(dead_code)]
+pub fn with_start(
+    sid: &SessionId,
+    records: Vec<(Option<InMsg>, OutEvent)>,
+) -> Vec<(Option<InMsg>, OutEvent)> {
+    let start = OutEvent::SessionStarted {
+        session: sid.clone(),
+        parent: None,
+        predecessor: None,
+        agent: "general".into(),
+        mode: "build".into(),
+        model: None,
+        root: true,
+        ts: 0,
+        user: None,
+    };
+    std::iter::once((None, start)).chain(records).collect()
+}

@@ -12,7 +12,7 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use entanglement_core::{OutEvent, SessionId};
 
-use super::{LogPayload, LogRecord, SessionStore};
+use super::{LogPayload, LogRecord, RecordError, SessionStore};
 
 impl SessionStore {
     /// The last link of `id`'s compaction chain as this store's logs record
@@ -59,7 +59,7 @@ fn successor_edges(dir: &Path) -> Result<HashMap<SessionId, SessionId>> {
 /// Read `path` only up to its first `SessionStarted`, a few lines in: a
 /// root's own start is its file's first, so a later one (a child's) means the
 /// root's is missing and nothing is named. An unreadable file names no
-/// predecessor either: listing skips it the same way.
+/// predecessor either, nor does a pre-0.9 one: listing skips both.
 fn own_predecessor(path: &Path, id: &SessionId) -> Option<SessionId> {
     let file = File::open(path).ok()?;
     for line in BufReader::new(file).lines() {
@@ -67,8 +67,11 @@ fn own_predecessor(path: &Path, id: &SessionId) -> Option<SessionId> {
         if !line.contains("session_started") {
             continue;
         }
-        let Ok(record) = serde_json::from_str::<LogRecord>(&line) else {
-            continue;
+        let record = match LogRecord::decode(&line) {
+            Ok(record) => record,
+            // A pre-0.9 log (ADR-0275) is not loaded, so it succeeds nobody.
+            Err(RecordError::Unsupported) => return None,
+            Err(RecordError::Corrupt(_)) => continue,
         };
         if let LogPayload::Out(OutEvent::SessionStarted {
             session,
@@ -118,6 +121,19 @@ mod tests {
         assert_eq!(store.compacted_into(&s1).unwrap(), Some(s2.clone()));
         assert_eq!(store.compacted_into(&s2).unwrap(), None, "the live end");
         assert_eq!(store.compacted_into(&other).unwrap(), None);
+    }
+
+    /// A pre-0.9 successor (its start has no `mode`, ADR-0275) is never
+    /// loaded, so it compacts nobody away.
+    #[test]
+    fn a_pre_0_9_successor_names_nobody() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let store = SessionStore::at(temp.path());
+        let p = SessionId::new("p");
+        store.append(&p, &started(&p, None)).expect("append");
+        let old = r#"{"ts":1,"session":"s","payload":{"direction":"out","kind":"session_started","session":"s","parent":null,"predecessor":"p","agent":"general","model":null,"root":true,"ts":1}}"#;
+        std::fs::write(temp.path().join("s.jsonl"), format!("{old}\n")).expect("write");
+        assert_eq!(store.compacted_into(&p).unwrap(), None);
     }
 
     #[test]

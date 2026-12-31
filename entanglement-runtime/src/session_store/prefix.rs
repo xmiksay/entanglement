@@ -2,7 +2,7 @@
 //! hole" helper (#723), so a DB-backed store stops re-implementing gap
 //! truncation.
 
-use super::{LogPayload, LogRecord};
+use super::{LogPayload, LogRecord, RowError};
 
 /// Where and why [`resumable_prefix`] cut a log.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -12,13 +12,20 @@ pub enum Truncation {
     Gap { index: usize, dropped: u64 },
     /// The row at `index` could not be decoded by the embedder.
     Corrupt { index: usize },
+    /// The row at `index` is a pre-0.9 log's `SessionStarted` (its error's
+    /// [`RowError::unsupported`], ADR-0275): the log predates 0.9 and is not
+    /// supported. Refuse it — resuming the prefix (at most the opening
+    /// `Prompt`, logged ahead of the start) would not resume that session.
+    Unsupported { index: usize },
 }
 
 impl Truncation {
     /// Index (in the input rows) of the first row not in the prefix.
     pub fn index(&self) -> usize {
         match *self {
-            Self::Gap { index, .. } | Self::Corrupt { index } => index,
+            Self::Gap { index, .. } | Self::Corrupt { index } | Self::Unsupported { index } => {
+                index
+            }
         }
     }
 }
@@ -41,8 +48,12 @@ impl ResumablePrefix {
 /// Cuts loaded log rows down to the prefix that is safe to resume from.
 ///
 /// `rows` is the log as an embedder loaded it, one item per stored row: `Ok`
-/// for a decoded [`LogRecord`], `Err` for a row it could not decode (the
-/// error is not inspected — log it before passing it in if you need it).
+/// for a decoded [`LogRecord`], `Err` for a row it could not decode. The
+/// error is only asked [`RowError::unsupported`] — a pre-0.9 row cuts as
+/// [`Truncation::Unsupported`], any other as [`Truncation::Corrupt`]; decode
+/// with [`LogRecord::decode`] to get the [`RecordError`][super::RecordError]
+/// that tells them apart, and log the error before passing it in if you
+/// need it.
 /// The prefix ends just before the first `Gap` tombstone or undecodable row:
 /// everything after a hole was recorded against a history replay can no
 /// longer reconstruct, so it is dropped too. A `Retired` record (#720) is no
@@ -61,16 +72,23 @@ impl ResumablePrefix {
 /// same id, or resume the prefix into a fresh session id with
 /// `Holly::resume_copy` (a copy of the log's root, its sub-agents left out;
 /// a plain `Holly::resume` refuses a log that never starts the id, #1025).
-pub fn resumable_prefix<E>(
+pub fn resumable_prefix<E: RowError>(
     rows: impl IntoIterator<Item = Result<LogRecord, E>>,
 ) -> ResumablePrefix {
     let mut records = Vec::new();
     for (index, row) in rows.into_iter().enumerate() {
-        let Ok(record) = row else {
-            return ResumablePrefix {
-                records,
-                truncation: Some(Truncation::Corrupt { index }),
-            };
+        let record = match row {
+            Ok(record) => record,
+            Err(err) => {
+                let truncation = match err.unsupported() {
+                    true => Truncation::Unsupported { index },
+                    false => Truncation::Corrupt { index },
+                };
+                return ResumablePrefix {
+                    records,
+                    truncation: Some(truncation),
+                };
+            }
         };
         if let Some(dropped) = record.payload.gap_dropped() {
             return ResumablePrefix {
@@ -178,6 +196,23 @@ mod tests {
             prefix.records[1].payload,
             LogPayload::Retired { .. }
         ));
+    }
+
+    /// A pre-0.9 log's opening `Prompt` precedes its mode-less start, so
+    /// the prefix keeps that one row and names the log unsupported.
+    #[test]
+    fn a_pre_0_9_start_cuts_as_unsupported() {
+        let old = r#"{"ts":1,"session":"r","payload":{"direction":"out","kind":"session_started","session":"r","parent":null,"agent":"general","model":null,"root":true,"ts":1}}"#;
+        let opening = serde_json::to_string(&prompt("r")).expect("encode");
+        let rows = [opening.as_str(), old, "not json"].map(LogRecord::decode);
+        let prefix = resumable_prefix(rows);
+        assert_eq!(texts(&prefix), ["r"]);
+        assert_eq!(
+            prefix.truncation,
+            Some(Truncation::Unsupported { index: 1 })
+        );
+        let torn = resumable_prefix([opening.as_str(), "not json"].map(LogRecord::decode));
+        assert_eq!(torn.truncation, Some(Truncation::Corrupt { index: 1 }));
     }
 
     #[test]

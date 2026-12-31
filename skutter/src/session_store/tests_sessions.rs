@@ -46,6 +46,9 @@ fn list_sessions_skips_one_bad_file() {
         .expect("Failed to open file");
     writeln!(f, "GARBAGE mid-file").expect("Failed to write corrupt line");
     drop(f);
+    // A pre-0.9 file (ADR-0275) is skipped too, and stays deletable.
+    let old = r#"{"ts":1,"session":"old","payload":{"direction":"out","kind":"session_started","session":"old","parent":null,"agent":"general","model":null,"root":true,"ts":1}}"#;
+    std::fs::write(temp_dir.path().join("old.jsonl"), format!("{old}\n")).expect("write");
     store
         .append(
             &bad,
@@ -64,6 +67,9 @@ fn list_sessions_skips_one_bad_file() {
         .expect("list_sessions should skip the bad file");
     assert_eq!(sessions.len(), 1);
     assert_eq!(sessions[0].id, good);
+    store
+        .delete(&SessionId::new("old"))
+        .expect("a pre-0.9 file deletes");
 }
 
 #[test]

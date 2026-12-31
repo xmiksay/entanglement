@@ -211,8 +211,12 @@ fn read_refuses_a_pre_0_9_log() {
         std::fs::write(&path, text).expect("write");
         let err = read_path(&path).expect_err("a pre-0.9 log is refused");
         assert!(
-            err.to_string().contains("predates entanglement 0.9"),
-            "{err}"
+            matches!(
+                err.downcast_ref::<RecordError>(),
+                Some(RecordError::Unsupported)
+            ),
+            "{err:#}"
         );
+        assert!(format!("{err:#}").contains("predates entanglement 0.9"));
     }
 }

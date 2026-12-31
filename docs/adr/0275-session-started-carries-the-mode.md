@@ -30,16 +30,26 @@ first `ModeChanged`, such as a fresh root's (#1102).
    announces the mode it starts in: a fresh spawn, a resume's re-announce,
    a compaction successor, a `ForkSession` copy and a `resume_copy`. For a
    resume this is the mode after the ADR-0246 ancestor clamp. The start-up
-   `ModeChanged` is still emitted, so heads and the runtime need no change.
+   `ModeChanged` is still emitted; the executor's mode map and the TUI
+   seed a session's mode from its start too, so a lagged-away
+   `ModeChanged` leaves neither without one.
 2. **Replay takes a session's mode from its last `SessionStarted`**, then
    folds the `ModeChanged`s after it. A mode from an earlier run never
    outlives a later start. The supervisor reads an ancestor's logged mode
    for the ADR-0246 clamp the same way.
 3. **No backward compatibility.** A `SessionStarted` without `mode` does
-   not decode. `LogPayload` names the reason (`PRE_0_9_LOG`), and
-   `skutter` refuses such a file with it rather than reading it as
-   corruption. A pre-0.9 log is not resumed, and nothing falls back to
-   `build`. The positional mode-record check is not shipped.
+   not decode. The runtime types the case: `LogRecord::decode` returns
+   `RecordError::Unsupported` (only for a start missing exactly `mode`;
+   any other bad row is `Corrupt`), `resumable_prefix` cuts there as
+   `Truncation::Unsupported`, and `skutter` refuses such a file with it
+   rather than reading it as corruption. A pre-0.9 log is not resumed, and
+   nothing falls back to `build`. The positional mode-record check is not
+   shipped.
+4. **A log must start what it resumes.** A non-empty log that starts
+   nobody — its start row lost, or a bare pre-0.9 log — is refused by
+   `Holly::resume`/`resume_copy` and `Session::replay` instead of folding
+   it whole under the default agent and mode. An empty log still starts a
+   blank session.
 
 ## Consequences
 

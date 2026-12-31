@@ -77,9 +77,12 @@ resume checks run in one order on both paths, over one pass of the log
 (`supervisor/log_facts.rs`): closed, live, then the log's compaction
 lineages are learned and a compacted-away id names its successor
 (ADR-0243), then a sub-agent the log shows ended is refused (ADR-0028), then
-a log that is not the id's own — one that starts others but never it, or an
-empty one for a sub-agent the supervisor knows — each refused per queued
-message, never cached as a blank session. Only an admitted resume whose
+a non-empty log that starts nobody (a lost start row, a pre-0.9 bare log;
+`NO_START`, #1027 — `Session::replay` refuses one too, so a copy whose log
+starts no root fails as well), then a log that is not the id's own — one
+that starts others but never it, or an empty one for a sub-agent the
+supervisor knows — each refused per queued message, never cached as a
+blank session. Only an admitted resume whose
 target replayed is fanned out as an `InMsg::Resume` on the inbound bus,
 before any resumed session starts, so a refused one teaches no runtime
 service anything. `Holly::resume_copy` (`Resume { copy: true }`) resumes a

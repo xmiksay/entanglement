@@ -10,7 +10,7 @@ use tokio::sync::broadcast::Receiver;
 use super::resume_mode::{
     done, engine_with, hibernate, is, set_mode, started_mode, Recorder, WAIT,
 };
-use super::unknown_session::Records;
+use super::unknown_session::{error_text, recv_until, Records};
 
 fn engine() -> Holly {
     engine_with(UnknownSession::SpawnBlank)
@@ -195,4 +195,38 @@ async fn a_fork_a_successor_and_a_copy_carry_the_mode() {
         .await
         .unwrap();
     assert_eq!(start_of(&mut sub, &copy).await, "plan");
+}
+
+/// A non-empty log with no `SessionStarted` (its start row lost, or a
+/// pre-0.9 bare log) is refused — resumed and copied alike — rather than
+/// folded under the default agent and mode (#1027); an empty log still
+/// starts a blank session.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_log_that_starts_nobody_is_refused_unless_empty() {
+    let holly = engine();
+    let root = SessionId::new("root");
+    let mut rec = Recorder::new(&holly, &[&root]);
+    spawn_in(&holly, &mut rec, &root, None, Some("plan")).await;
+    hibernate(&holly, &mut rec, &root).await;
+    let startless: Records = rec
+        .log
+        .into_iter()
+        .filter(|(_, ev)| !matches!(ev, OutEvent::SessionStarted { .. }))
+        .collect();
+
+    let holly = engine();
+    let mut sub = holly.subscribe();
+    holly.resume(root.clone(), startless.clone()).await.unwrap();
+    let text = error_text(recv_until(&mut sub, |e| matches!(e, OutEvent::Error { .. })).await);
+    assert!(text.contains("records no start"), "{text}");
+    assert!(!holly.is_live(&root));
+    let copy = SessionId::new("copy");
+    holly.resume_copy(copy.clone(), startless).await.unwrap();
+    let text = error_text(recv_until(&mut sub, |e| matches!(e, OutEvent::Error { .. })).await);
+    assert!(text.contains("records no start"), "{text}");
+    assert!(!holly.is_live(&copy));
+
+    let blank = SessionId::new("blank");
+    holly.resume(blank.clone(), Records::new()).await.unwrap();
+    assert_eq!(start_of(&mut sub, &blank).await, "build");
 }

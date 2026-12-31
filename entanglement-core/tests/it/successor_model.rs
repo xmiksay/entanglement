@@ -191,19 +191,21 @@ pub(crate) async fn successor_turn(
     sub: &mut Receiver<OutEvent>,
     source: &SessionId,
 ) -> (SessionId, Vec<OutEvent>) {
-    let successor = loop {
+    // The start is kept: a log 0.9 replays records it (#1027).
+    let (successor, start) = loop {
+        let ev = next(sub).await;
         if let OutEvent::SessionStarted {
             session,
             predecessor: Some(p),
             ..
-        } = next(sub).await
+        } = &ev
         {
-            if p == *source {
-                break session;
+            if p == source {
+                break (session.clone(), ev);
             }
         }
     };
-    let mut events = Vec::new();
+    let mut events = vec![start];
     loop {
         let ev = next(sub).await;
         if ev.session() == Some(&successor) {

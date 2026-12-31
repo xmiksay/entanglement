@@ -92,10 +92,9 @@ pub enum ApprovalMode {
 /// sessions when the user switches the active one.
 pub struct SessionView {
     agent: String,
-    /// The session's live permission mode (ADR-0207), folded from
-    /// `OutEvent::ModeChanged` the same way `agent` folds `AgentChanged` —
-    /// every session gets one unconditionally at start (`session.rs` sends it
-    /// right after `AgentChanged`).
+    /// The session's live permission mode (ADR-0207), seeded from
+    /// `SessionStarted.mode` (ADR-0275) and folded from every later
+    /// `OutEvent::ModeChanged`.
     mode: String,
     /// The session's working directory (#764), from `WorkdirChanged`.
     workdir: Option<String>,

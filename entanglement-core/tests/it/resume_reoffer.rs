@@ -94,7 +94,10 @@ async fn resume_reoffers_pending_calls_and_completes() {
     let mut sub = holly.subscribe();
 
     holly
-        .resume(sid.clone(), mid_turn_records(&sid))
+        .resume(
+            sid.clone(),
+            super::common::with_start(&sid, mid_turn_records(&sid)),
+        )
         .await
         .unwrap();
 
@@ -166,7 +169,7 @@ async fn resume_of_drained_tail_continues_the_turn_without_reoffer() {
     let mut sub = holly.subscribe();
 
     // The crash hit after the result was logged but before the next round.
-    let mut records = mid_turn_records(&sid);
+    let mut records = super::common::with_start(&sid, mid_turn_records(&sid));
     records.push((
         None,
         OutEvent::ToolOutput {

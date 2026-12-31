@@ -597,6 +597,31 @@ fn terminal_status_drops_the_whole_question_queue() {
     assert!(!v.is_asking());
 }
 
+/// The start's mode seeds the view (ADR-0275), so a start-up `ModeChanged`
+/// lagged away from the broadcast never leaves it on the default; a later
+/// `ModeChanged` folds over it.
+#[test]
+fn the_start_seeds_the_mode() {
+    let mut v = SessionView::new();
+    v.apply_event(OutEvent::SessionStarted {
+        session: sid(),
+        parent: None,
+        predecessor: None,
+        agent: "general".into(),
+        mode: "plan".into(),
+        model: None,
+        root: true,
+        ts: 1_000,
+        user: None,
+    });
+    assert_eq!(v.mode(), "plan");
+    v.apply_event(OutEvent::ModeChanged {
+        session: sid(),
+        mode: "auto".into(),
+    });
+    assert_eq!(v.mode(), "auto");
+}
+
 #[test]
 fn elapsed_tracks_running_then_freezes_on_end() {
     let mut v = SessionView::new();

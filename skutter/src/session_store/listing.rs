@@ -2,12 +2,13 @@
 //! first-prompt snippet, and parent/child navigation over the listing.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;
 
 use anyhow::{Context, Result};
 use entanglement_core::{content_text, InMsg, OutEvent, SessionId};
 
-use super::{read_path, LogPayload, SessionStore};
+use super::{read_path, LogPayload, RowError, SessionStore};
 
 /// Session metadata derived from the log file.
 #[derive(Debug, Clone)]
@@ -84,6 +85,24 @@ impl SessionStore {
     }
 }
 
+/// Whether this process already warned about a pre-0.9 session file.
+static PRE_0_9_NOTED: AtomicBool = AtomicBool::new(false);
+
+/// A pre-0.9 file (ADR-0275) is no corruption and comes back on every
+/// listing refresh until removed, so it is warned about once per process;
+/// retention pruning, stat-only, removes it like any other file.
+fn note_pre_0_9(path: &Path) {
+    if PRE_0_9_NOTED.swap(true, Ordering::Relaxed) {
+        tracing::debug!("Skipping pre-0.9 session file {}", path.display());
+        return;
+    }
+    tracing::warn!(
+        "Skipping session files from before entanglement 0.9 (not supported: their start \
+         records no permission mode), e.g. {} — delete them, or let session retention prune them",
+        path.display()
+    );
+}
+
 fn list_dir(dir: &Path) -> Result<Vec<SessionMeta>> {
     let mut sessions = Vec::new();
 
@@ -122,6 +141,10 @@ fn list_dir(dir: &Path) -> Result<Vec<SessionMeta>> {
 
         let records = match read_path(&path) {
             Ok(records) => records,
+            Err(e) if e.unsupported() => {
+                note_pre_0_9(&path);
+                continue;
+            }
             Err(e) => {
                 tracing::warn!("Skipping corrupt session file {}: {}", path.display(), e);
                 continue;

@@ -231,6 +231,7 @@ fn replay_folds_the_last_meta_record() {
             },
         ),
     ];
+    let records = super::common::with_start(&sid, records);
     let session = Session::replay(&records, &EngineConfig::default(), &sid).unwrap();
     // Last write wins, both fields overwritten from the final record's full state.
     assert_eq!(session.name.as_deref(), Some("second"));
@@ -323,6 +324,7 @@ fn replayed_name_survives_a_later_if_unset_fold() {
             action: None,
         },
     )];
+    let records = super::common::with_start(&sid, records);
     let session = Session::replay(&records, &EngineConfig::default(), &sid).unwrap();
     assert_eq!(session.name.as_deref(), Some("Resumed Session Name"));
 }

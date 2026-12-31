@@ -89,9 +89,12 @@ permission mode (next section).
   Any other unknown key still fails the load (`deny_unknown_fields`), also
   after the retired keys are dropped. Cross-vendor agent files read only
   `name`/`description` and ignore the rest. The built-in roster is
-  `general`/`plan`/`debug`. A 0.6.0 log naming `build` or `explore` resumes
-  as `general`
-  ([ADR-0214](../../adr/archive/0214-retired-agent-logs-resume-as-general.md)).
+  `general`/`plan`/`debug`. A 0.6.0 log naming `build` or `explore` resumed
+  as `general` up to 0.8
+  ([ADR-0214](../../adr/archive/0214-retired-agent-logs-resume-as-general.md));
+  since 0.9 no pre-0.9 log loads at all
+  ([ADR-0275](../../adr/0275-session-started-carries-the-mode.md); the
+  leftover fallback is removed in #1110).
 
 ## Permission modes carry authority (ADR-0207/0209/0218, #560, #763)
 
@@ -172,7 +175,11 @@ permission mode (next section).
   missing from `EngineConfig.mode_ladder`, but only when the ladder is
   non-empty.
 - **Wire:** `SessionStarted.profile` and `SessionInfo.profile` → `agent`. A
-  `#[serde(alias = "profile")]` keeps 0.6.0 frames and logs loadable.
+  `#[serde(alias = "profile")]` kept 0.6.0 frames and logs loadable up to
+  0.8. Since 0.9 a pre-0.9 log does not load
+  ([ADR-0275](../../adr/0275-session-started-carries-the-mode.md)); only
+  `SessionInfo.agent` still carries the alias, for a 0.6.0 `SessionList`
+  frame (cleanup in #1110).
   `AgentChanged.profile_detail`, `SessionInfo.profile_detail` and the
   `ProfileDetail` type are gone.
 - **Behaviour:** a `Spawn` with an empty `prompt` binds the session and

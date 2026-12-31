@@ -64,6 +64,7 @@ pub(crate) use ops::CompactRequest;
 use predecessor::Final;
 pub(crate) use predecessor::{collect_tail, Ending, ExitSignal, Records};
 pub use replay::log_root;
+pub(crate) use replay::NO_START;
 
 use std::collections::VecDeque;
 

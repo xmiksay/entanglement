@@ -80,8 +80,9 @@ pub(super) fn emit_supervisor_error(
 /// [`Session::replay`][crate::session::Session::replay]). A log that never
 /// starts `session` is resumed as a copy of the log's root
 /// ([`log_root`]), so the copy takes that root's agent and user, as a
-/// parentless root succeeding nobody. A bare log (an older one, which starts
-/// nobody) is treated as a root under the base `build` agent.
+/// parentless root succeeding nobody. An empty log (a blank session; a
+/// non-empty one that starts nobody is refused, #1027) is a root under the
+/// default agent.
 pub(super) fn resume_meta(
     session: &SessionId,
     records: &[(Option<InMsg>, OutEvent)],

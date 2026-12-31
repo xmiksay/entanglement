@@ -10,7 +10,7 @@ use crate::protocol::{InMsg, OutEvent, SessionId};
 pub(super) struct LogFacts {
     /// The log starts the target (a `SessionStarted` for it).
     pub(super) starts_target: bool,
-    /// The log starts anyone at all (else it is a bare single-session log).
+    /// The log starts anyone at all (else, unless empty, it is refused).
     pub(super) starts_any: bool,
     /// The log names the target anywhere: an event or message of its own,
     /// or a start, adoption or succession naming it.
