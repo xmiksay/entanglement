@@ -12,8 +12,11 @@ use crate::session_store::SessionStore;
 use entanglement_runtime::session_store::LogRecord;
 
 /// Appends each record to its session's file in its conversation
-/// ([`SessionStore::sink_append`]). Dropped when the tap ends — after its
-/// last record — it closes the writers it opened (each conversation's
+/// ([`SessionStore::sink_append`]). A conversation's writer closes as soon
+/// as its last live session ends or hibernates (the next record reopens
+/// it), so a long-lived head holds no lock on a conversation nothing writes.
+/// Dropped when the tap ends — after its last record — it closes the writers
+/// still open (each conversation's
 /// `closed` mark, `.dirty` removed, lock released) and discards rows held
 /// for sessions that never started.
 pub struct FileSink {

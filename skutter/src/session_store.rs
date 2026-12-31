@@ -24,6 +24,7 @@ mod retention;
 mod revive;
 mod sink;
 mod store;
+mod succession;
 mod tail;
 pub mod writer;
 pub use id::path_component;
@@ -33,6 +34,7 @@ pub use resume_check::{check_for_resume, resume_with_mode, Fallback, LaunchMode,
 pub use revive::revived_with;
 pub use sink::SinkWrite;
 pub use store::{Conversations, SessionStore};
+pub use succession::compacted_branch;
 
 /// Sanitizes a path for safe filesystem use.
 ///

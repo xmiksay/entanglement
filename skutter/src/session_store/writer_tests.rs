@@ -1,4 +1,5 @@
 use super::*;
+use crate::session_store::layout::Layout;
 use crate::session_store::line::read_file;
 use crate::session_store::lock::{lock_holder, Holder, Locked};
 use entanglement_core::InMsg;

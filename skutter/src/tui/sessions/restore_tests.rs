@@ -141,3 +141,51 @@ fn an_expired_cards_notice_renders_on_replay() {
     );
     assert_eq!(front(&reg), None, "both cards left the view");
 }
+
+/// A cold resume of a compacted conversation: the merged records carry the
+/// compacted-away root and the sub-agent that ended under it, neither of
+/// which is resumed — only the head and the sub-agent it took along get a
+/// view.
+#[test]
+fn a_cold_restore_leaves_out_the_compacted_away_branch() {
+    fn sid(s: &str) -> SessionId {
+        SessionId::new(s)
+    }
+    let started = |s: &str, parent: Option<&str>, predecessor: Option<&str>| {
+        LogRecord::new(
+            sid(s),
+            LogPayload::Out(OutEvent::SessionStarted {
+                session: sid(s),
+                parent: parent.map(sid),
+                predecessor: predecessor.map(sid),
+                agent: "general".into(),
+                mode: "build".into(),
+                model: None,
+                root: parent.is_none(),
+                ts: 1,
+                user: None,
+            }),
+        )
+    };
+    let moved = |s: &str, parent: &str| {
+        LogRecord::new(
+            sid(s),
+            LogPayload::Out(OutEvent::ParentChanged {
+                session: sid(s),
+                parent: sid(parent),
+            }),
+        )
+    };
+    let records = [
+        started("p", None, None),
+        started("a", Some("p"), None),
+        started("k", Some("p"), None),
+        started("s", None, Some("p")),
+        moved("k", "s"),
+    ];
+    let mut reg = SessionRegistry::new(SessionId::new("other"));
+    reg.restore_from_records(SessionId::new("s"), &records);
+    for (id, shown) in [("s", true), ("k", true), ("p", false), ("a", false)] {
+        assert_eq!(reg.view_for(&SessionId::new(id)).is_some(), shown, "{id}");
+    }
+}

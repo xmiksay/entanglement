@@ -11,13 +11,17 @@
 //! under them ([`Index::subtree`]); its files are merged by `c`, the order
 //! the tap wrote them in.
 
+use std::path::Path;
+
 use anyhow::{bail, Context, Result};
 use entanglement_core::SessionId;
 
 use super::index::Index;
-use super::layout::Layout;
+use super::journal;
+use super::layout::{session_files, Layout};
 use super::line::read_file;
 use super::lock::{lock_holder, Holder};
+use super::repair::contiguous_len;
 use super::{check_for_resume, integrity_gap, LogRecord, ResumeCheck, SessionStore};
 
 /// What [`SessionStore::load_for_resume`] hands a head: the session to
@@ -34,11 +38,30 @@ impl SessionStore {
     pub fn read_resume_set(&self, id: &SessionId) -> Result<(SessionId, Vec<LogRecord>)> {
         let layout = self.require_layout()?;
         let conv = self.resume_conversation(&layout, id)?;
-        if lock_holder(&layout.lock_file(&conv)?)? == Holder::OtherProcess {
+        let holder = lock_holder(&layout.lock_file(&conv)?)?;
+        if holder == Holder::OtherProcess {
             bail!("conversation `{conv}` is open in another skutter");
         }
-        let index = Index::load(&layout, &conv)
-            .with_context(|| format!("Failed to read conversation `{conv}`"))?;
+        let dir = layout.conv_dir(&conv)?;
+        // A dead writer's `.dirty` (nobody holds the lock): the next writer
+        // cuts every file at the first missing `c`, so read only that prefix
+        // — the history as it will be once resumed — and index it alone.
+        let keep = if holder == Holder::Nobody && layout.dirty_marker(&conv)?.exists() {
+            Some(contiguous_prefix(&dir)?)
+        } else {
+            None
+        };
+        let index = match keep {
+            None => Index::load(&layout, &conv),
+            Some(keep) => journal::rebuild_entries(&dir, &conv, 0).and_then(|entries| {
+                let kept: Vec<_> = entries
+                    .into_iter()
+                    .filter(|e| e.c().is_none_or(|c| c <= keep))
+                    .collect();
+                Index::from_entries(&conv, &kept)
+            }),
+        }
+        .with_context(|| format!("Failed to read conversation `{conv}`"))?;
         let head = index
             .head()
             .with_context(|| format!("conversation `{conv}` has no started main session"))?;
@@ -71,7 +94,10 @@ impl SessionStore {
             if !path.is_file() {
                 continue;
             }
-            let file = read_file(&path)?;
+            let mut file = read_file(&path)?;
+            if let Some(keep) = keep {
+                file.retain(|l| l.c <= keep);
+            }
             let records: Vec<_> = file.iter().map(|l| l.record.clone()).collect();
             if let Some(dropped) = integrity_gap(&records) {
                 bail!(
@@ -83,6 +109,10 @@ impl SessionStore {
             }
             lines.extend(file);
         }
+        // Merged by `c`, the stream starts at the conversation's first root,
+        // not the head: core's `log_root(records)` names that first root —
+        // only a resume *copy* takes its identity from it, and skutter never
+        // resumes as a copy.
         lines.sort_by_key(|l| l.c);
         Ok((head, lines.into_iter().map(|l| l.record).collect()))
     }
@@ -118,6 +148,16 @@ impl SessionStore {
         }
         bail!("no session log for `{id}` in this directory — run `skutter sessions`")
     }
+}
+
+/// The highest `k` with `1..=k` all present across `dir`'s session files —
+/// where [`contiguity_cut`](super::repair::contiguity_cut) would cut.
+fn contiguous_prefix(dir: &Path) -> Result<u64> {
+    let mut all = Vec::new();
+    for (_, path) in session_files(dir)? {
+        all.extend(read_file(&path)?.into_iter().map(|l| l.c));
+    }
+    Ok(contiguous_len(all))
 }
 
 #[cfg(test)]

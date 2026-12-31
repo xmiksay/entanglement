@@ -157,7 +157,7 @@ impl FileBackups {
     /// (#1109): position within such a file and the clock across files place
     /// a change exactly as before.
     pub(super) fn read_logs(&self, session: &SessionId) -> Result<Logs> {
-        let conv = self.conv_of(session);
+        let conv = self.conv_of(session)?;
         let records = self
             .inner
             .store

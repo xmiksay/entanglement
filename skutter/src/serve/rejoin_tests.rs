@@ -66,3 +66,28 @@ fn a_stopped_turn_reoffers_nothing() {
     ];
     assert!(reoffered_ids(&stopped, &sid(), agents()).is_empty());
 }
+
+/// A wake for an id whose conversation's head is another session (the
+/// id names a conversation compacted into a later root) resumes nothing.
+#[tokio::test]
+async fn a_wake_whose_head_is_another_session_resumes_nothing() {
+    use crate::session_store::test_support::{prompt, started};
+    let temp = tempfile::tempdir().unwrap();
+    let store = SessionStore::at(temp.path());
+    let p = SessionId::new("p");
+    for r in [
+        started("p", None, None),
+        prompt("p", "hi"),
+        started("s", None, Some("p")),
+    ] {
+        store.append(&p, &r).unwrap();
+    }
+    let rejoin = Rejoin::new(store, Arc::new(RwLock::new(agents())));
+    let holly = Holly::spawn(EngineConfig::default());
+    rejoin.wake(&holly, &p).await;
+    assert!(
+        !holly.is_live(&SessionId::new("s")),
+        "the head is not woken"
+    );
+    assert!(!holly.is_live(&p));
+}

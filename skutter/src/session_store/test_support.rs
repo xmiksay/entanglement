@@ -60,3 +60,13 @@ pub fn prompts(records: &[LogRecord]) -> Vec<String> {
         })
         .collect()
 }
+
+pub fn ended(s: &str) -> LogRecord {
+    out(
+        s,
+        OutEvent::SessionEnded {
+            session: sid(s),
+            ts: 2,
+        },
+    )
+}

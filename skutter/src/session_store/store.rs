@@ -49,11 +49,22 @@ pub struct Conversations {
 
 impl Conversations {
     /// The open writer of `conv`, opened (locked) if this process has none
-    /// yet; `true` when this call opened it.
-    pub fn writer(&mut self, layout: &Layout, conv: &SessionId) -> Result<(&mut ConvWriter, bool)> {
+    /// yet; `true` when this call opened it. Only a conversation a start
+    /// just created (`create`) may be made on disk: any other must still be
+    /// there ([`ConvWriter::reopen`]).
+    pub fn writer(
+        &mut self,
+        layout: &Layout,
+        conv: &SessionId,
+        create: bool,
+    ) -> Result<(&mut ConvWriter, bool)> {
         let opened = !self.writers.contains_key(conv);
         if opened {
-            let writer = ConvWriter::open(layout, conv)?;
+            let writer = if create {
+                ConvWriter::open(layout, conv)?
+            } else {
+                ConvWriter::reopen(layout, conv)?
+            };
             self.writers.insert(conv.clone(), writer);
         }
         let writer = self
@@ -61,6 +72,18 @@ impl Conversations {
             .get_mut(conv)
             .expect("invariant: inserted above");
         Ok((writer, opened))
+    }
+
+    /// Close `conv`'s writer when its last live session just ended or
+    /// hibernated ([`ConvWriter::idle`]): a long-lived TUI or `serve` then
+    /// keeps no lock, fd or `.dirty` on a conversation nothing writes, so
+    /// another skutter can resume or delete it. `true` when closed.
+    pub fn release_if_idle(&mut self, conv: &SessionId) -> bool {
+        if !self.writers.get(conv).is_some_and(ConvWriter::idle) {
+            return false;
+        }
+        drop(self.writers.remove(conv));
+        true
     }
 }
 

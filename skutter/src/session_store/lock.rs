@@ -15,12 +15,13 @@
 //!   failure (an I/O error with context), never taken for "unlocked" or
 //!   "locked elsewhere".
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use entanglement_core::SessionId;
 
 /// The lock files this process holds, canonical paths. A probe consults it
@@ -83,15 +84,88 @@ impl Drop for WriteLock {
     }
 }
 
-/// Take the lock at `path` for conversation `conv`, creating the file:
-/// [`Locked`] if this or another process holds it.
+/// Waits between a writer's attempts at a lock another process holds
+/// (≈200 ms in all): a [`lock_holder`] probe or a delete/prune holds it only
+/// for an instant, and a writer refused by one would drop a record and leave
+/// a `Gap` that makes the conversation unresumable.
+const RETRY_WAITS_MS: &[u64] = &[10, 20, 40, 60, 70];
+
+/// After a writer's retries all failed, how long further takes of that lock
+/// try once only: the holder is a real writer in another skutter, and every
+/// record the tap retries during the outage must not stall on the waits.
+const REFUSED_FOR: Duration = Duration::from_secs(2);
+
+static REFUSED: Mutex<Option<HashMap<PathBuf, Instant>>> = Mutex::new(None);
+
+fn with_refused<R>(f: impl FnOnce(&mut HashMap<PathBuf, Instant>) -> R) -> R {
+    let mut refused = REFUSED.lock().unwrap_or_else(|e| e.into_inner());
+    f(refused.get_or_insert_with(HashMap::new))
+}
+
+/// Take the lock at `path` for conversation `conv` for writing, creating
+/// the file: [`Locked`] if this process holds it, or another one still does
+/// after a few short waits ([`RETRY_WAITS_MS`]).
 pub(crate) fn take_lock(path: &Path, conv: &SessionId) -> Result<WriteLock> {
+    let key = path.to_path_buf();
+    let recently_refused = with_refused(|r| {
+        r.retain(|_, at| at.elapsed() < REFUSED_FOR);
+        r.contains_key(&key)
+    });
+    let waits = if recently_refused {
+        &[][..]
+    } else {
+        RETRY_WAITS_MS
+    };
+    let mut waits = waits.iter();
+    loop {
+        match try_lock(path, conv) {
+            Ok(lock) => {
+                with_refused(|r| r.remove(&key));
+                return Ok(lock);
+            }
+            Err(e) if e.downcast_ref::<Locked>().is_some_and(|l| !l.here) => {
+                let Some(ms) = waits.next() else {
+                    with_refused(|r| r.insert(key, Instant::now()));
+                    return Err(e);
+                };
+                std::thread::sleep(Duration::from_millis(*ms));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// One attempt at the lock at `path`, creating the file: [`Locked`] if this
+/// or another process holds it. A delete or prune takes it this way and
+/// holds it across the removal, so no writer opens the conversation under
+/// it.
+///
+/// The lock is only granted on the file the path still names: a lock taken
+/// on a file a delete or prune unlinked meanwhile (this process opened it
+/// before the removal) guards nothing, so it is dropped and the path
+/// re-opened — re-created, or a missing directory's open error.
+pub(crate) fn try_lock(path: &Path, conv: &SessionId) -> Result<WriteLock> {
+    // Bounded: each round means a whole directory was removed under us.
+    for _ in 0..8 {
+        if let Some(lock) = lock_once(path, conv)? {
+            return Ok(lock);
+        }
+    }
+    bail!(
+        "the lock file {} keeps being replaced; is something removing the conversation?",
+        path.display()
+    )
+}
+
+/// `None` when the lock was granted on a file the path no longer names.
+fn lock_once(path: &Path, conv: &SessionId) -> Result<Option<WriteLock>> {
     let file = OpenOptions::new()
         .create(true)
         .write(true)
         .truncate(false)
         .open(path)
         .with_context(|| format!("Failed to open lock file: {}", path.display()))?;
+    let ident = file_ident(&file);
     let canonical = canonical(path);
     // Registered before `flock` so a same-process race cannot both pass;
     // undone below if `flock` refuses.
@@ -107,10 +181,14 @@ pub(crate) fn take_lock(path: &Path, conv: &SessionId) -> Result<WriteLock> {
     let taken = lock.try_write().map(std::mem::forget);
     let refused = match taken {
         Ok(()) => {
-            return Ok(WriteLock {
+            let lock = WriteLock {
                 _file: lock,
                 path: canonical,
-            })
+            };
+            // Checked holding the lock: a remover holds it across the
+            // unlink, so a path still naming this file now stays so.
+            let current = std::fs::metadata(path).ok().map(|m| meta_ident(&m));
+            return Ok((current.is_some() && current == ident).then_some(lock));
         }
         Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => anyhow::Error::new(Locked {
             conv: conv.clone(),
@@ -122,11 +200,28 @@ pub(crate) fn take_lock(path: &Path, conv: &SessionId) -> Result<WriteLock> {
     Err(refused)
 }
 
+fn file_ident(file: &File) -> Option<(u64, u64)> {
+    file.metadata().ok().map(|m| meta_ident(&m))
+}
+
+#[cfg(unix)]
+fn meta_ident(meta: &std::fs::Metadata) -> (u64, u64) {
+    use std::os::unix::fs::MetadataExt;
+    (meta.dev(), meta.ino())
+}
+
+/// Elsewhere an open file cannot be unlinked, so the path still names it.
+#[cfg(not(unix))]
+fn meta_ident(_meta: &std::fs::Metadata) -> (u64, u64) {
+    (0, 0)
+}
+
 /// Who holds the lock at `lock_path`. A missing lock file is unheld. This
 /// process's own writers answer from the registry without touching `flock`;
-/// otherwise the probe briefly takes a shared lock, so a writer opening at
-/// that instant can see a spurious [`Locked`] — callers probe only for a
-/// user-facing refusal (delete, prune, resume), never on the write path.
+/// otherwise the probe briefly takes a shared lock — a writer opening at
+/// that instant waits it out ([`take_lock`] retries). Callers probe only for
+/// a user-facing answer (resume), never on the write path; a delete or prune
+/// takes the lock itself ([`try_lock`]).
 pub fn lock_holder(lock_path: &Path) -> Result<Holder> {
     let file = match OpenOptions::new().read(true).open(lock_path) {
         Ok(f) => f,
@@ -183,5 +278,56 @@ mod tests {
         assert!(locked.to_string().contains("another skutter"));
         drop(guard);
         drop(take_lock(&path, &sid("c")).expect("free again, registry undone"));
+    }
+
+    /// Another process's brief hold (a `lock_holder` probe, a prune that
+    /// skipped) is waited out, not reported as `Locked`.
+    #[test]
+    fn a_writer_waits_out_a_brief_holder() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join(".lock");
+        std::fs::write(&path, "").unwrap();
+        let file = File::open(&path).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let holder = std::thread::spawn(move || {
+            let mut other = fd_lock::RwLock::new(file);
+            let guard = other.try_write().unwrap();
+            tx.send(()).unwrap();
+            std::thread::sleep(Duration::from_millis(30));
+            drop(guard);
+        });
+        rx.recv().unwrap();
+        drop(take_lock(&path, &sid("c")).expect("taken after the wait"));
+        holder.join().unwrap();
+    }
+
+    /// A pruner holds the lock across the removal: a writer that opened the
+    /// `.lock` before it gets the lock only on the unlinked file, which is
+    /// refused — the conversation is not written (nor re-created) after it
+    /// is gone.
+    #[test]
+    fn a_lock_on_a_removed_conversation_is_not_granted() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("conv");
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join(".lock");
+        std::fs::write(&path, "").unwrap();
+        let file = File::open(&path).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let pruner = {
+            let dir = dir.clone();
+            std::thread::spawn(move || {
+                let mut other = fd_lock::RwLock::new(file);
+                let guard = other.try_write().unwrap();
+                tx.send(()).unwrap();
+                std::thread::sleep(Duration::from_millis(30));
+                std::fs::remove_dir_all(&dir).unwrap();
+                drop(guard);
+            })
+        };
+        rx.recv().unwrap();
+        assert!(take_lock(&path, &sid("c")).is_err());
+        pruner.join().unwrap();
+        assert!(!dir.exists(), "not re-created");
     }
 }

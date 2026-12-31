@@ -30,13 +30,7 @@ pub fn contiguity_cut(dir: &Path) -> Result<usize> {
         all.extend(offsets.iter().map(|(_, c)| *c));
         per_file.push((path, file, offsets));
     }
-    all.sort_unstable();
-    all.dedup();
-    let keep = all
-        .iter()
-        .enumerate()
-        .take_while(|(i, c)| **c == *i as u64 + 1)
-        .count() as u64;
+    let keep = contiguous_len(all);
     let mut cut = 0;
     for (path, file, offsets) in per_file {
         let Some(at) = offsets.iter().position(|(_, c)| *c > keep) else {
@@ -52,6 +46,14 @@ pub fn contiguity_cut(dir: &Path) -> Result<usize> {
         );
     }
     Ok(cut)
+}
+
+/// The highest `k` with every `c` of `1..=k` among `cs`: the prefix every
+/// write completed.
+pub fn contiguous_len(mut cs: Vec<u64>) -> u64 {
+    cs.sort_unstable();
+    cs.dedup();
+    cs.iter().zip(1..).take_while(|(c, i)| **c == *i).count() as u64
 }
 
 /// Each line's start offset and `c`. An undecodable line is an error: the

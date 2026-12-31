@@ -237,3 +237,25 @@ fn past_the_cap_the_oldest_row_is_dropped_and_counted() {
     assert_eq!(held.dropped, 1);
     assert_eq!(loc.take_held(&new).records.len(), HELD_CAP);
 }
+
+/// A session whose parent (or predecessor) this process placed joins that
+/// conversation straight from memory — no scan of the conversation dirs, so
+/// even a same-named file elsewhere (a hand-made one) does not divert it.
+#[test]
+fn a_start_under_a_placed_session_skips_the_disk_lookup() {
+    let (_t, layout) = setup();
+    let mut loc = Locator::default();
+    let (p, k, s) = (sid("p"), sid("k"), sid("s"));
+    loc.place(&layout, &start(&p, None, None, true), &p)
+        .unwrap();
+    on_disk(&layout, "elsewhere", "k");
+    on_disk(&layout, "elsewhere", "s");
+    let kid = loc
+        .place(&layout, &start(&k, Some(&p), None, false), &p)
+        .unwrap();
+    assert_eq!(kid.conv, p);
+    let succ = loc
+        .place(&layout, &start(&s, None, Some(&p), true), &s)
+        .unwrap();
+    assert_eq!(succ.conv, p);
+}

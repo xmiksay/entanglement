@@ -12,6 +12,10 @@
 //! Rows that arrive before their session's start and whose conversation is
 //! not yet known are held here, capped like the tap's own hold.
 //!
+//! A session whose parent (rule 2) or predecessor (rule 3) is already placed
+//! here skips rule 1's disk lookup: it can only be fresh or resumed along
+//! with that parent, in the same conversation.
+//!
 //! The disk lookup of rule 1 (one stat per conversation dir) is cached both
 //! ways for the process: a hit, and a miss. A miss stays true because a
 //! session file appears only through a writer, and a conversation has one
@@ -134,7 +138,23 @@ impl Locator {
             new: false,
             warning: None,
         };
-        // Rule 1, and a session this process already placed.
+        if let Some(conv) = self.conv_of.get(start.session) {
+            return Ok(existing(conv.clone()));
+        }
+        // Rules 2 and 3 straight from memory, before rule 1's scan of every
+        // conversation dir: a session whose parent (or predecessor) this
+        // process placed is either fresh — on disk nowhere — or resumed
+        // with it, and a resume set is one conversation's, so its file is
+        // in that same conversation either way.
+        let linked = match (start.root, start.parent, start.predecessor) {
+            (false, Some(parent), _) => self.conv_of.get(parent),
+            (true, _, Some(predecessor)) => self.conv_of.get(predecessor),
+            _ => None,
+        };
+        if let Some(conv) = linked {
+            return Ok(existing(conv.clone()));
+        }
+        // Rule 1.
         if let Some(conv) = self.resolve(layout, start.session)? {
             return Ok(existing(conv));
         }

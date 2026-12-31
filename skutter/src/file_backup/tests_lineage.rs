@@ -242,3 +242,24 @@ fn a_move_within_the_tree_keeps_every_write() {
     restored.sort();
     assert_eq!(restored, vec!["post.txt", "pre.txt"]);
 }
+
+/// A successor whose predecessor is placed nowhere (neither by the sink nor
+/// on disk) gets no guessed `conv/<pred>/backups` beside no journal; a
+/// fresh root's conversation is named after it before its start lands.
+#[test]
+fn an_unplaced_lineage_gets_no_guessed_backups_dir() {
+    let f = Fixture::new();
+    let (pred, succ, fresh) = (sid("gone"), sid("succ2"), sid("fresh"));
+    let fold = |p: LogPayload| match p {
+        LogPayload::Out(ev) => f.backups.fold_for_test(&ev),
+        other => unreachable!("{other:?}"),
+    };
+    fold(started(&succ, None, Some(&pred)));
+    let err = f.backups.conv_of(&succ).unwrap_err();
+    assert!(
+        format!("{err:#}").contains("no conversation known"),
+        "{err:#}"
+    );
+    fold(started(&fresh, None, None));
+    assert_eq!(f.backups.conv_of(&fresh).unwrap(), fresh);
+}

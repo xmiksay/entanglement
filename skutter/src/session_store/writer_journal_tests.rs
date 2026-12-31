@@ -3,6 +3,7 @@
 
 use super::tests::{cs, prompt, setup, sid, start};
 use super::*;
+use crate::session_store::layout::{session_files, Layout};
 
 fn started_cs(layout: &Layout, conv: &str) -> Vec<u64> {
     journal::read(&layout.journal(&sid(conv)).unwrap(), &sid(conv))

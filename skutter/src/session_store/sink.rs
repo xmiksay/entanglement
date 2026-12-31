@@ -9,6 +9,11 @@
 //! are dropped — a moved sub-agent's history and its move both live in its
 //! own file, in the one conversation.
 //!
+//! A writer lives while its conversation has a live session: the append
+//! that ends or hibernates the last one closes it (`closed` mark, `.dirty`
+//! removed, lock released), and the next record reopens it — refused if the
+//! conversation was deleted or pruned meanwhile, never re-created.
+//!
 //! [`ConvWriter`]: super::writer::ConvWriter
 
 use anyhow::Result;
@@ -124,7 +129,7 @@ fn gap(
             }
         },
     };
-    let (writer, opened) = convs.writer(layout, &conv)?;
+    let (writer, opened) = convs.writer(layout, &conv, false)?;
     writer.append_gap(&record.session, dropped)?;
     Ok(SinkWrite {
         conv: Some(conv),
@@ -150,7 +155,7 @@ fn started(
     let conv = placement.conv;
     // The writer before the held rows: a refused open (locked elsewhere)
     // must not lose them.
-    let opened = convs.writer(layout, &conv)?.1;
+    let opened = convs.writer(layout, &conv, placement.new)?.1;
     let held = convs.locator.take_held(session);
     let writer = convs
         .writers
@@ -169,6 +174,7 @@ fn started(
         writer.append(session, held)?;
     }
     writer.append(session, record)?;
+    convs.release_if_idle(&conv);
     Ok(SinkWrite {
         conv: Some(conv),
         opened,
@@ -191,9 +197,15 @@ fn row(
             None if tap_root != session => convs.locator.resolve(layout, tap_root)?,
             None => None,
         };
+        // The tap-root fallback must agree with where the session's start
+        // goes (rule 2: a sub-agent joins its parent's conversation): were
+        // they to differ, the session's file would be split across two
+        // directories, and every lookup by id (`find_on_disk`) would read
+        // only the first.
         if let Some(conv) = conv {
-            let (writer, opened) = convs.writer(layout, &conv)?;
+            let (writer, opened) = convs.writer(layout, &conv, false)?;
             writer.append(session, record)?;
+            convs.release_if_idle(&conv);
             return Ok(SinkWrite {
                 conv: Some(conv),
                 opened,
@@ -209,6 +221,12 @@ fn row(
     Ok(SinkWrite::default())
 }
 
+#[cfg(test)]
+#[path = "sink_flow_tests.rs"]
+mod flow_tests;
+#[cfg(test)]
+#[path = "sink_life_tests.rs"]
+mod life_tests;
 #[cfg(test)]
 #[path = "sink_tests.rs"]
 mod tests;

@@ -172,18 +172,36 @@ impl FileBackups {
     /// The conversation whose `backups/` holds `session`'s changes: where
     /// the sink placed it (the store's locator, else its file on disk);
     /// before its start reached the disk, its live ancestors' (the ancestry
-    /// probe); else what [`track_roots`](Self::track_roots) folded.
-    pub(super) fn conv_of(&self, session: &SessionId) -> SessionId {
+    /// probe); else what [`track_roots`](Self::track_roots) folded — a
+    /// placed root, or a fresh root whose conversation is named after it
+    /// (also the guess for a session the fold never saw). A session the
+    /// fold linked to a root placed nowhere yet (a successor, a sub-agent)
+    /// is an error rather than a guessed `conv/<id>/backups` beside no
+    /// journal.
+    pub(super) fn conv_of(&self, session: &SessionId) -> anyhow::Result<SessionId> {
         let store = &self.inner.store;
         let placed = |s: &SessionId| store.conversation_of(s).ok().flatten();
         if let Some(conv) = placed(session) {
-            return conv;
+            return Ok(conv);
         }
         if let Some(conv) = self.ancestry_of(session).iter().skip(1).find_map(placed) {
-            return conv;
+            return Ok(conv);
         }
         let root = self.root_of(session);
-        placed(&root).unwrap_or(root)
+        if let Some(conv) = placed(&root) {
+            return Ok(conv);
+        }
+        // The fold maps a fresh root (and only one) to itself; a session it
+        // never saw (no `track_roots`) has no lineage to contradict the
+        // guess. One it linked to an unplaced root does: refused.
+        let linked_elsewhere = lock(&self.inner.roots)
+            .get(session)
+            .is_some_and(|r| r != session);
+        anyhow::ensure!(
+            !linked_elsewhere,
+            "no conversation known yet for session `{session}`; its file backup is skipped"
+        );
+        Ok(root)
     }
 
     /// Whether `session` may still write: mid-turn per its last `Status`

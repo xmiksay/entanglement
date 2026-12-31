@@ -270,8 +270,13 @@ impl SessionRegistry {
         // get. Folding them all into the root mixed sub-agents' streams into
         // its transcript and ran their independent `seq` counters through
         // one view's dedupe guard, dropping events.
+        // Compacted-away roots and what ended under them are not resumed: no view.
+        let not_resumed = crate::session_store::compacted_branch(records);
         let mut views: Vec<(SessionId, SessionView)> = vec![(id.clone(), SessionView::new())];
         for record in records {
+            if record.session != id && not_resumed.contains(&record.session) {
+                continue;
+            }
             let slot = match views.iter().position(|(s, _)| s == &record.session) {
                 Some(i) => i,
                 None => {

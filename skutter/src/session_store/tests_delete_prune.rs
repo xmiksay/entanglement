@@ -282,3 +282,22 @@ fn delete_refuses_a_conversation_open_in_this_or_another_process() {
     drop(guard);
     store.delete(&p).expect("free again");
 }
+
+/// Prune takes each conversation's lock itself: one a writer here holds is
+/// skipped however old its files look, and it prunes once the writer closed.
+#[test]
+fn prune_skips_a_conversation_this_process_writes() {
+    use crate::session_store::test_support::started;
+    let temp = tempfile::tempdir().expect("temp dir");
+    let store = SessionStore::at(temp.path());
+    let p = SessionId::new("p");
+    store.sink_append(&p, &started("p", None, None)).unwrap();
+    let dir = store.layout().unwrap().conv_dir(&p).unwrap();
+    backdate(&dir, 40);
+    assert_eq!(store.prune(30).unwrap(), 0);
+    assert!(dir.exists());
+    store.close_writers([&p]);
+    backdate(&dir, 40);
+    assert_eq!(store.prune(30).unwrap(), 1);
+    assert!(!dir.exists());
+}

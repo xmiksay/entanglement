@@ -129,11 +129,21 @@ impl Rejoin {
             store.load_for_resume(&id, |name| known.iter().any(|a| a.name == name))
         })
         .await;
-        let (_, records, check) = match loaded {
+        let (head, records, check) = match loaded {
             Ok(Ok(loaded)) => loaded,
             Ok(Err(e)) => return tracing::warn!(%session, "serve: cannot resume: {e:#}"),
             Err(e) => return tracing::warn!(%session, "serve: resume load failed: {e}"),
         };
+        // The sleeper is the root that hibernated, so it is its
+        // conversation's head; were it not (the id named the conversation of
+        // a later head), waking the head would answer for a session the
+        // listing did not ask about.
+        if &head != session {
+            return tracing::warn!(
+                %session, %head,
+                "serve: not waking: the conversation's current session is another one"
+            );
+        }
         let revived = revived_with(&records, session);
         let replay = check.paired_for_resume(&records, false, None);
         let mut parked: HashSet<(SessionId, String)> = std::iter::once(session)

@@ -234,21 +234,59 @@ fn a_revived_child_gets_its_fallback_and_forced_mode() {
     );
 }
 
-/// The resumed root is the one no later root succeeds — not the first root
-/// a tree with a compaction predecessor's records lists.
-#[test]
-fn the_resumed_root_is_the_unsucceeded_one() {
-    let succ = out(OutEvent::SessionStarted {
-        session: SessionId::new("succ"),
+fn successor(sid: &str, predecessor: &str, agent: &str) -> LogRecord {
+    out(OutEvent::SessionStarted {
+        session: SessionId::new(sid),
         parent: None,
-        predecessor: Some(SessionId::new("pred")),
-        agent: "general".into(),
+        predecessor: Some(SessionId::new(predecessor)),
+        agent: agent.into(),
         mode: "build".into(),
         model: None,
         root: true,
         ts: 0,
         user: None,
-    });
-    let records = [started("pred", None, "general"), succ];
-    assert_eq!(resumed_root(&records), Some(SessionId::new("succ")));
+    })
+}
+
+/// The resumed root is the one no later root succeeds — not the first root
+/// a conversation's merged stream lists.
+#[test]
+fn the_resumed_root_is_the_unsucceeded_one() {
+    let records = [
+        started("pred", None, "general"),
+        successor("succ", "pred", "general"),
+    ];
+    let succeeded = predecessors(&records);
+    assert_eq!(
+        resumed_root(&records, &succeeded),
+        Some(SessionId::new("succ"))
+    );
+}
+
+/// A conversation's merged set starts at its compacted-away root: that root
+/// is not rebuilt, so it gets no fallback note and no synthetic mode, while
+/// a live sub-agent the compaction moved is forced through its new parent.
+#[test]
+fn a_compacted_away_root_is_not_resumed() {
+    let records = [
+        started("pred", None, "explore"),
+        started("kid", Some("pred"), "general"),
+        successor("succ", "pred", "explore"),
+        out(OutEvent::ParentChanged {
+            session: SessionId::new("kid"),
+            parent: SessionId::new("succ"),
+        }),
+    ];
+    let c = check(&records);
+    let fell_back: Vec<&str> = c.fallbacks.iter().map(|f| f.session.0.as_str()).collect();
+    assert_eq!(fell_back, ["succ"]);
+    let mut modes = injected(&c, &records, Some("plan"));
+    modes.sort();
+    assert_eq!(
+        modes,
+        [
+            ("kid".to_string(), "research".to_string()),
+            ("succ".to_string(), "research".to_string()),
+        ]
+    );
 }

@@ -8,6 +8,7 @@ use std::sync::Arc;
 use anyhow::{bail, Result};
 use entanglement_core::{Holly, InMsg, OutEvent, SessionId, DEFAULT_AGENT};
 
+use super::succession::predecessors;
 use super::{integrity_gap, LogPayload, LogRecord};
 
 /// Agent names ADR-0207 stage 6a retired from the built-in roster: `build`
@@ -151,32 +152,22 @@ impl ResumeCheck {
 }
 
 /// The root a resume of `records` targets: the last root no later
-/// `SessionStarted` names as its compaction predecessor — a tree read for
-/// resume may carry a predecessor root's records (ADR-0234), which is never
-/// the one resumed (ADR-0243).
-fn resumed_root(records: &[LogRecord]) -> Option<SessionId> {
+/// `SessionStarted` names as its compaction predecessor — a conversation's
+/// merged stream carries its compacted-away roots' records (ADR-0234), and
+/// none of them is the one resumed (ADR-0243).
+fn resumed_root(records: &[LogRecord], succeeded: &HashSet<SessionId>) -> Option<SessionId> {
     let mut roots: Vec<&SessionId> = Vec::new();
-    let mut succeeded: HashSet<&SessionId> = HashSet::new();
     for record in records {
-        if let LogPayload::Out(OutEvent::SessionStarted {
-            session,
-            root,
-            predecessor,
-            ..
-        }) = &record.payload
-        {
+        if let LogPayload::Out(OutEvent::SessionStarted { session, root, .. }) = &record.payload {
             if *root && !roots.contains(&session) {
                 roots.push(session);
-            }
-            if let Some(p) = predecessor {
-                succeeded.insert(p);
             }
         }
     }
     roots
         .into_iter()
         .rev()
-        .find(|r| !succeeded.contains(r))
+        .find(|r| !succeeded.contains(*r))
         .cloned()
 }
 
@@ -215,6 +206,14 @@ pub fn check_for_resume(
         let LogPayload::Out(ev) = &record.payload else {
             continue;
         };
+        if let OutEvent::ParentChanged { session, parent } = ev {
+            // A live sub-agent a compaction moved: its forced-mode ancestry
+            // runs through the successor, not the root it started under.
+            if let Some(s) = seen.get_mut(session) {
+                s.parent = Some(parent.clone());
+            }
+            continue;
+        }
         let (sid, name) = match ev {
             OutEvent::SessionStarted { session, agent, .. }
             | OutEvent::AgentChanged { session, agent } => (session, agent),
@@ -244,7 +243,8 @@ pub fn check_for_resume(
     // `resume_with_mode` also revives each child the root's hibernate put
     // down (ADR-0247): it is rebuilt like a live one, so it gets the same
     // fallback note and forced mode.
-    let revived = resumed_root(records)
+    let succeeded = predecessors(records);
+    let revived = resumed_root(records, &succeeded)
         .map(|root| super::revived_with(records, &root))
         .unwrap_or_default();
     let mut check = ResumeCheck::default();
@@ -252,8 +252,10 @@ pub fn check_for_resume(
         let Some(s) = seen.remove(&sid) else {
             continue;
         };
-        // Resume rebuilds the root plus every still-live child (ADR-0112).
-        if !(s.root || s.live || revived.contains(&sid)) {
+        // Resume rebuilds the root plus every still-live child (ADR-0112) —
+        // never a compacted-away root the merged stream carries: no note,
+        // no synthetic `ModeChanged`, and its retired agent forces nothing.
+        if succeeded.contains(&sid) || !(s.root || s.live || revived.contains(&sid)) {
             continue;
         }
         check.resumed.push((sid.clone(), s.parent));

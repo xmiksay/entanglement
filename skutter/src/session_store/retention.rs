@@ -1,6 +1,6 @@
 //! Deleting a conversation and pruning old ones (#1108): both remove whole
 //! conversation directories (backups included) and refuse one a writer has
-//! open. Pre-0.9 files directly under the store are never touched.
+//! open, holding its lock across the removal. Pre-0.9 files directly under the store are never touched.
 
 use std::path::Path;
 use std::time::SystemTime;
@@ -9,8 +9,8 @@ use anyhow::{bail, Context, Result};
 use entanglement_core::SessionId;
 
 use super::index::Index;
-use super::layout::Layout;
-use super::lock::{lock_holder, Holder};
+use super::layout::{Layout, LOCK};
+use super::lock::{try_lock, Locked};
 use super::SessionStore;
 
 impl SessionStore {
@@ -37,11 +37,21 @@ impl SessionStore {
             }
             conv
         };
-        match lock_holder(&layout.lock_file(&conv)?)? {
-            Holder::Nobody => {}
-            Holder::ThisProcess => bail!("conversation `{conv}` is open in this skutter"),
-            Holder::OtherProcess => bail!("conversation `{conv}` is open in another skutter"),
-        }
+        // Held across the removal: a writer (here or in another skutter)
+        // cannot open the conversation under it, and one that opened its
+        // `.lock` before finds it gone once it gets the lock.
+        let _lock = match try_lock(&layout.lock_file(&conv)?, &conv) {
+            Ok(lock) => lock,
+            Err(e) => match e.downcast_ref::<Locked>() {
+                Some(Locked { here: true, .. }) => {
+                    bail!("conversation `{conv}` is open in this skutter")
+                }
+                Some(Locked { here: false, .. }) => {
+                    bail!("conversation `{conv}` is open in another skutter")
+                }
+                None => return Err(e),
+            },
+        };
         let dir = layout.conv_dir(&conv)?;
         std::fs::remove_dir_all(&dir)
             .with_context(|| format!("Failed to delete conversation: {}", dir.display()))?;
@@ -80,7 +90,14 @@ fn prune_one(layout: &Layout, conv: &SessionId, cutoff: SystemTime) -> Result<bo
     if newest_mtime(&dir)? > cutoff {
         return Ok(false);
     }
-    if lock_holder(&layout.lock_file(conv)?)? != Holder::Nobody {
+    // Held across the removal, like `delete`; a writer anywhere skips it.
+    let _lock = match try_lock(&layout.lock_file(conv)?, conv) {
+        Ok(lock) => lock,
+        Err(e) if e.downcast_ref::<Locked>().is_some() => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    // Again under the lock: a writer may have appended since the first look.
+    if newest_mtime(&dir)? > cutoff {
         return Ok(false);
     }
     std::fs::remove_dir_all(&dir).with_context(|| format!("removing {}", dir.display()))?;
@@ -88,13 +105,19 @@ fn prune_one(layout: &Layout, conv: &SessionId, cutoff: SystemTime) -> Result<bo
     Ok(true)
 }
 
-/// The newest mtime of `dir` and the entries one level below it and below
+/// The newest mtime of the entries of `dir` and of those one level below
 /// its subdirectories (`sessions/`, `backups/`) — every file an append or a
-/// backup touches.
+/// backup touches. The directory itself and its `.lock` are left out: taking
+/// the lock (which may create the file) must not make a conversation look
+/// fresh to the re-check under it.
 fn newest_mtime(dir: &Path) -> Result<SystemTime> {
     let mtime = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified());
-    let mut newest = mtime(dir).with_context(|| format!("stat {}", dir.display()))?;
-    for entry in std::fs::read_dir(dir)?.flatten() {
+    let mut newest = SystemTime::UNIX_EPOCH;
+    let entries = std::fs::read_dir(dir).with_context(|| format!("listing {}", dir.display()))?;
+    for entry in entries.flatten() {
+        if entry.file_name() == LOCK {
+            continue;
+        }
         let path = entry.path();
         if let Ok(t) = mtime(&path) {
             newest = newest.max(t);
