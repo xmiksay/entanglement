@@ -73,11 +73,13 @@ pub(super) async fn spawn(
     // like the agent-target check below — an unknown id refuses the whole
     // spawn rather than silently falling back to inherit.
     let model_request = crate::subagent::target_model(&input);
-    let model_result = crate::permission::resolve_model(
-        model_request.as_deref(),
-        ctx.catalog.snapshot().as_deref(),
-        |entry| ctx.catalog.is_usable(entry),
-    );
+    // Only a spawn naming a model reads the catalog; the snapshot is already
+    // cut to usable providers (the hook ran without the catalog lock).
+    let catalog = model_request
+        .as_ref()
+        .and_then(|_| ctx.catalog.usable_snapshot());
+    let model_result =
+        crate::permission::resolve_model(model_request.as_deref(), catalog.as_ref(), |_| true);
     let refusal = {
         let profiles = ctx
             .agents
@@ -345,8 +347,8 @@ pub(super) async fn discover(
                 .expect("agent-profile registry lock poisoned"),
         )),
         LIST_MODELS_TOOL => Some(discover::models_list(
-            ctx.catalog.snapshot().as_deref(),
-            |entry| ctx.catalog.is_usable(entry),
+            ctx.catalog.usable_snapshot().as_ref(),
+            |_| true,
         )),
         LIST_MCP_TOOL | MCP_TOOLS_TOOL => None,
         _ => {

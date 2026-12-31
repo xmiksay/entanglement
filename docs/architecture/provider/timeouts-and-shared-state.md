@@ -87,8 +87,11 @@ and `model_usage`, the same per capped model (#1030,
 `throttle_status()` leaves those two `Default`. The
 runtime's `throttle::spawn_throttle_responder` polls it every 500ms and emits
 a wire-visible `OutEvent::Throttle` on each limiter's own enter/exit
-transition, keyed by `ThrottleStatus::key` (base URL + key hash) so two keys
-on one URL never flap, so a stdio/WS head sees the same stall the TUI renders directly
+transition, keyed by `ThrottleStatus::key` (base URL + truncated key hash)
+so two keys on one URL never flap in the responder. The event itself carries
+only the `endpoint` label, though: two keys on one URL emit interleaved
+transitions under the same label, so a head that tracks throttle state by
+label can be wrong while both are parked. A stdio/WS head sees the same stall the TUI renders directly
 (ADR-0141 — engine-global, not per-session, matching this pool's own
 per-endpoint model). `RetryConfig` (`max_attempts`, `initial_backoff`,
 `max_backoff`, the `rate_limit_*` 429 schedule, `response_header_timeout`)

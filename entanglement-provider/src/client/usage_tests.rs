@@ -140,18 +140,24 @@ async fn a_key_with_no_rpm_or_tpm_counts_only_in_flight() {
     assert_eq!(usage.in_flight, 1);
 }
 
-#[tokio::test]
-async fn a_model_request_without_limits_drops_the_models_stale_gate() {
-    let http = test_http_client();
-    let ep = http.endpoint("https://api.dropped/v1", ENDPOINT);
-    let capped = RequestLimits {
+fn capped_model(concurrency: usize) -> RequestLimits {
+    RequestLimits {
         endpoint: ENDPOINT,
         model: RateLimits {
-            concurrency: Some(1),
+            concurrency: Some(concurrency),
             ..RateLimits::default()
         },
-    };
-    let held = ep.admit("m", capped, 0, far_deadline()).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_model_request_without_limits_hides_the_models_gate_until_limits_return() {
+    let http = test_http_client();
+    let ep = http.endpoint("https://api.dropped/v1", ENDPOINT);
+    let held = ep
+        .admit("m", capped_model(1), 0, far_deadline())
+        .await
+        .unwrap();
     assert_eq!(http.throttle_statuses()[0].model_usage.len(), 1);
 
     // A swap removed m's limits: its next request brings none.
@@ -162,9 +168,46 @@ async fn a_model_request_without_limits_drops_the_models_stale_gate() {
     );
     let status = &http.throttle_statuses()[0];
     assert!(status.model_usage.is_empty(), "no stale limits reported");
-    assert_eq!(status.model, None, "a dropped gate never binds");
-    // The permit held across the drop still releases cleanly.
+    assert_eq!(status.model, None, "a hidden gate never binds");
+
+    // A caller still on the limits shows the gate again, permit and all.
     drop(held);
+    let _again = ep
+        .admit("m", capped_model(1), 0, far_deadline())
+        .await
+        .unwrap();
+    let status = &http.throttle_statuses()[0];
+    assert_eq!(status.model_usage["m"].in_flight, 1);
+    assert_eq!(status.model.as_deref(), Some("m"));
+}
+
+#[tokio::test]
+async fn mixed_limit_callers_never_exceed_a_models_cap() {
+    use futures::FutureExt;
+    // X1 holds the cap-1 model's only permit; Y (catalog without the
+    // model's limits) admits past it; X2 (still on the limits) must wait.
+    let http = test_http_client();
+    let ep = http.endpoint("https://api.mixed/v1", ENDPOINT);
+    let x1 = ep
+        .admit("m", capped_model(1), 0, far_deadline())
+        .await
+        .unwrap();
+    let y = ep
+        .admit("m", only_endpoint(ENDPOINT), 0, far_deadline())
+        .await
+        .unwrap();
+    let mut x2 = Box::pin(ep.admit("m", capped_model(1), 0, far_deadline()));
+    assert!(
+        (&mut x2).now_or_never().is_none(),
+        "the cap holds across mixed callers"
+    );
+    drop(y);
+    assert!(
+        (&mut x2).now_or_never().is_none(),
+        "Y never held m's permit"
+    );
+    drop(x1);
+    assert!((&mut x2).now_or_never().is_some(), "X1's release admits X2");
 }
 
 #[tokio::test]
@@ -191,7 +234,7 @@ async fn throttle_status_skips_usage_while_statuses_fill_it() {
 }
 
 #[tokio::test]
-async fn losing_both_rpm_and_tpm_clears_the_window() {
+async fn losing_both_rpm_and_tpm_keeps_the_window() {
     let http = test_http_client().with_default_limits(RateLimits::default());
     let ep = http.endpoint("https://api.unwindow/v1", ENDPOINT);
     drop(
@@ -210,8 +253,11 @@ async fn losing_both_rpm_and_tpm_clears_the_window() {
             .await
             .unwrap(),
     );
+    // A caller still on the old rpm/tpm shares this window, so it stays:
+    // the earlier entry shows against a `None` limit until it ages out.
     let usage = http.throttle_statuses()[0].usage;
-    assert_eq!((usage.requests_in_window, usage.tokens_in_window), (0, 0));
+    assert_eq!((usage.limits.rpm, usage.limits.tpm), (None, None));
+    assert_eq!((usage.requests_in_window, usage.tokens_in_window), (1, 10));
 }
 
 #[test]

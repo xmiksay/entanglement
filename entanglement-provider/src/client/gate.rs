@@ -116,11 +116,6 @@ impl Gate {
             let shrink = old - new;
             config.debt += shrink - self.semaphore.forget_permits(shrink);
         }
-        if limits.rpm.is_none() && limits.tpm.is_none() {
-            // No window any more: its entries would otherwise linger in
-            // `usage` and pace a later rpm/tpm against stale requests.
-            self.sent.lock().expect("limiter window poisoned").clear();
-        }
         config.limits = limits;
         true
     }

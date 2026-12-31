@@ -7,7 +7,12 @@
 What it is now: [embedding §4c](../../provider-catalog.md),
 [timeouts & shared state](../../../architecture/provider/timeouts-and-shared-state.md).
 
-All additive except a `ThrottleStatus` struct literal.
+Additive except three breaking signatures: the public
+`entanglement_runtime::permission::resolve_model(requested, catalog)` and
+`entanglement_runtime::discover::models_list(catalog)` take a new third
+argument `is_usable: impl Fn(&ProviderEntry) -> bool`, and `ThrottleStatus`
+gains the public fields `key`, `usage` and `model_usage`, so a struct
+literal no longer compiles.
 
 | 0.8 | 0.9 |
 | --- | --- |
@@ -15,11 +20,15 @@ All additive except a `ThrottleStatus` struct literal.
 | `ProviderEntry` / `ModelEntry` literals name every field | both `Default`: `ProviderEntry { name, default_model, ..Default::default() }` |
 | `EngineBuilder::catalog(Arc<Catalog>)` / `ToolExecutorBuilder::catalog` — fixed at build | also `live_catalog(Arc<RwLock<Catalog>>)`: `list_models` and the `agent` tool's `model` check read each swap |
 | usable provider = `key_env` set in the process env, always | also `provider_usable(ProviderUsable)` on both builders: the embedder's own rule (`entanglement_runtime::provider_catalog::ProviderUsable`; `entanglement_core::ProviderEntry` re-exported) |
-| `ThrottleStatus { endpoint, in_flight, cap, backoff_remaining, model, next_request_in, waiters, shared_leases }` | adds `key: String` (unique per entry: base URL + key hash), `usage: LimitUsage` and `model_usage: BTreeMap<String, LimitUsage>` — both filled by `throttle_statuses()` only; `LimitUsage { limits, requests_in_window, tokens_in_window, in_flight }` is `Default` and re-exported at the crate root; `RateLimits::cap()` is the floored in-flight cap |
+| `resolve_model(requested, catalog)` / `models_list(catalog)` | `resolve_model(requested, catalog, is_usable)` / `models_list(catalog, is_usable)` — `is_usable: impl Fn(&ProviderEntry) -> bool` filters the providers considered |
+| `ThrottleStatus { endpoint, in_flight, cap, backoff_remaining, model, next_request_in, waiters, shared_leases }` | adds `key: String` (unique, opaque per entry: base URL + the key hash's first 16 hex chars), `usage: LimitUsage` and `model_usage: BTreeMap<String, LimitUsage>` — both filled by `throttle_statuses()` only; `LimitUsage { limits, requests_in_window, tokens_in_window, in_flight }` is `Default` and re-exported at the crate root; `RateLimits::cap()` is the floored in-flight cap |
 | a client-default `tpm` (`with_default_limits`) counted no tokens | it counts them like a catalog `tpm` |
 
 What an embedder does:
 
+- A direct call to `resolve_model` or `models_list` adds the usability
+  rule: `ProviderEntry::is_usable` keeps the 0.8 behavior (key in the
+  process env), or pass the embedder's own.
 - A `ThrottleStatus` literal (a test fixture) adds `key`,
   `usage: Default::default(), model_usage: Default::default()`.
 - Per-endpoint bookkeeping keyed by `ThrottleStatus::endpoint` keys by

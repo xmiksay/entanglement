@@ -99,9 +99,12 @@ catalog. So, sharing one `HttpClient` across every resolution:
   stays in the pool, idle, and `throttle_statuses()` keeps listing it.
 - **Per-model caps:** a model gate is created the first time a model with
   its own `limits:` sends. When a swap removes those limits, the model's
-  next request drops the gate, so `model_usage` stops listing it; a model
-  the swap removed entirely and that never sends again keeps its last
-  entry (pruning idle limiters and gates: #1119).
+  next request admits past the gate and hides it — `model_usage` stops
+  listing it and it never binds `in_flight`/`cap` — but the gate stays: a
+  session still on the old catalog keeps admitting under its cap, together
+  with the requests already holding its slots, and its next request lists
+  the gate again. A model the swap removed entirely and that never sends
+  again keeps its last entry (pruning idle limiters and gates: #1119).
 
 ## Per-endpoint limiter status
 
@@ -115,7 +118,7 @@ short locks per endpoint and does no I/O unless cross-process sharing is on
 | field | meaning |
 | --- | --- |
 | `endpoint` | the base URL — a label: two keys on one URL are two entries with the same label |
-| `key` | the unique identity: base URL plus a SHA-256 hash of the key (never the key); key your own per-endpoint state by it |
+| `key` | the unique, opaque identity: base URL plus the first 16 hex chars of the key's SHA-256 (never the key; a guessable placeholder key is recoverable by hashing guesses); key your own per-endpoint state by it |
 | `usage: LimitUsage` | the endpoint's own limits and use, every axis |
 | `model_usage: BTreeMap<String, LimitUsage>` | each model that carried its own `limits:`, by id |
 | `in_flight` / `cap` / `model` | the binding concurrency cap — the endpoint's, or a tighter model's (named) |
@@ -134,11 +137,15 @@ short locks per endpoint and does no I/O unless cross-process sharing is on
 `limits` is what the key admits under now: an endpoint's unset axes are
 filled from the client's defaults (`RateLimits::DEFAULT`, 50 rpm and 3 in
 flight, or `HttpClient::with_default_limits`); `None` is unlimited. The
-window counts only on a key with an `rpm` or a `tpm` (a key that loses
-both drops its window), and tokens are estimated only for a request whose
+window records only a request under an `rpm` or a `tpm`; a key that
+loses both keeps its window, since a caller still on the old limits shares
+it, so for up to 60 s it can show entries against a `None` limit. Tokens are estimated only for a request whose
 endpoint — client defaults included — or model has a `tpm`; else they read
 `0`. Output tokens are not counted: they are unknown at
 admission. `ThrottleStatus::is_throttled()` classifies an entry;
 `throttle_status()` returns only the most throttled one. On the wire,
 `OutEvent::Throttle` carries only the enter/leave transitions (ADR-0141),
-not this usage.
+not this usage, and only the `endpoint` label, not `key`: two keys on one
+URL each emit their own transitions under the same label, interleaved, so a
+head tracking throttle state by label can read "left" while the other key
+is still parked.

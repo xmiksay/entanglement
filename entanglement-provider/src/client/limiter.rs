@@ -106,13 +106,24 @@ impl super::HttpClient {
     }
 }
 
+/// One model's gate on an endpoint, and whether its last request carried
+/// limits.
+struct ModelGate {
+    gate: Arc<Gate>,
+    /// `false` once a request for the model came without limits (a catalog
+    /// swap removed them): the gate is then hidden from status, never
+    /// removed — a caller still on the old catalog must keep admitting
+    /// under the same window and in-flight count.
+    configured: bool,
+}
+
 /// One endpoint's limiter: its own gate, a gate per capped model, the
 /// `Retry-After` cool-down, and the cross-process lease file.
 pub(super) struct Limiter {
     /// The client's fallback for unset endpoint axes.
     defaults: RateLimits,
     endpoint: Arc<Gate>,
-    pub(super) models: Mutex<HashMap<String, Arc<Gate>>>,
+    models: Mutex<HashMap<String, ModelGate>>,
     /// Callers queued on the endpoint permit — display only.
     pub(super) waiters: AtomicUsize,
     /// Instant before which no request to this endpoint may start.
@@ -157,22 +168,43 @@ impl Limiter {
     /// The gate for `model` on this endpoint, `None` when the model carries
     /// no limits of its own. Set to `limits` like
     /// [`endpoint_gate`][Self::endpoint_gate].
+    ///
+    /// A request without model limits admits past the model's gate without
+    /// touching its limits, window or permits, and only marks it
+    /// unconfigured. Removing or loosening it here would let a caller that
+    /// still carries the limits (a session on the pre-swap catalog) mint a
+    /// fresh gate and exceed the cap its peers are holding.
     pub(super) fn model_gate(&self, model: &str, limits: RateLimits) -> Option<Arc<Gate>> {
         let mut models = self.models.lock().expect("model gates poisoned");
         if limits == RateLimits::default() {
-            // A swap removed the model's limits: its gate would otherwise be
-            // reported with the old ones forever. A request still holding
-            // one of its permits keeps it alive through its own `Arc`.
-            models.remove(model);
+            if let Some(entry) = models.get_mut(model) {
+                entry.configured = false;
+            }
             return None;
         }
-        let gate = models
+        let entry = models
             .entry(model.to_string())
-            .or_insert_with(|| Arc::new(Gate::new(limits)));
-        if gate.update(limits) {
+            .or_insert_with(|| ModelGate {
+                gate: Arc::new(Gate::new(limits)),
+                configured: true,
+            });
+        entry.configured = true;
+        if entry.gate.update(limits) {
             tracing::debug!(model, ?limits, "model limits changed");
         }
-        Some(gate.clone())
+        Some(entry.gate.clone())
+    }
+
+    /// The model gates whose last request carried limits, for status
+    /// display — an unconfigured one never binds or reports.
+    pub(super) fn configured_model_gates(&self) -> Vec<(String, Arc<Gate>)> {
+        self.models
+            .lock()
+            .expect("model gates poisoned")
+            .iter()
+            .filter(|(_, entry)| entry.configured)
+            .map(|(model, entry)| (model.clone(), entry.gate.clone()))
+            .collect()
     }
 
     /// Admit one request: model permit and window, then endpoint permit and

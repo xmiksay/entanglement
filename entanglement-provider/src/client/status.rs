@@ -5,10 +5,8 @@
 
 use std::collections::BTreeMap;
 use std::sync::atomic::Ordering as AtomicOrdering;
-use std::sync::Arc;
 use std::time::Duration;
 
-use super::gate::Gate;
 use super::limiter::{Limiter, RateLimits};
 use super::HttpClient;
 
@@ -22,9 +20,12 @@ pub struct LimitUsage {
     /// The limits the key admits under right now: the last ones a request
     /// brought, an endpoint's unset axes filled from the client's defaults.
     pub limits: RateLimits,
-    /// Requests admitted in the last 60 s. Only a key with an `rpm` or a
-    /// `tpm` keeps a window: on one with neither this reads `0`, and a key
-    /// that loses both drops the window it had.
+    /// Requests admitted in the last 60 s. Only a request under an `rpm` or
+    /// a `tpm` is recorded: on a key that never had either this reads `0`.
+    /// A key whose `rpm`/`tpm` were removed keeps its window — a caller
+    /// still carrying them shares it — so for up to 60 s after the removal
+    /// this (and `tokens_in_window`) can show entries against a `None`
+    /// limit.
     pub requests_in_window: usize,
     /// Estimated input tokens (body bytes / 4) admitted in the last 60 s.
     /// A request's tokens are estimated only when its endpoint (client
@@ -44,8 +45,12 @@ pub struct ThrottleStatus {
     /// it.
     pub endpoint: String,
     /// This limiter's stable identity, unique per entry: the normalized base
-    /// URL plus a SHA-256 hash of the API key (never the key itself). Key
-    /// per-endpoint bookkeeping by this, not by `endpoint`.
+    /// URL plus the first 16 hex chars of the API key's SHA-256
+    /// (`{url}#{digest}`; the bare URL when keyless). An opaque identifier —
+    /// key per-endpoint bookkeeping by this, not by `endpoint` — never the
+    /// key itself: not reversible for a real (high-entropy) key, but a
+    /// guessable placeholder key (`ollama`, `none`) is recoverable by
+    /// hashing guesses, so it is no secret either.
     pub key: String,
     /// Requests currently in flight against the **binding** cap (see `model`)
     /// — either this endpoint's own, or a tighter per-model cap (#521).
@@ -80,8 +85,10 @@ pub struct ThrottleStatus {
     pub usage: LimitUsage,
     /// Each model whose last request on this endpoint carried its own
     /// `limits:`, by id — empty when none did. A request without model
-    /// limits (a catalog swap removed them) drops the model's entry; a model
-    /// never requested again keeps its last one (#1119). Filled by
+    /// limits (a catalog swap removed them) hides the model's entry, and
+    /// one with limits shows it again; the gate itself stays, so callers
+    /// still on the old limits keep sharing its cap. A model never requested
+    /// again keeps its last entry (#1119). Filled by
     /// [`HttpClient::throttle_statuses`] only, like `usage`.
     pub model_usage: BTreeMap<String, LimitUsage>,
 }
@@ -125,13 +132,7 @@ impl Limiter {
         };
         let shared_leases = shared_snapshot.map(|s| s.leases);
         let next_request_in = gate.window_full_for();
-        let models: Vec<(String, Arc<Gate>)> = self
-            .models
-            .lock()
-            .expect("model gates poisoned")
-            .iter()
-            .map(|(model, gate)| (model.clone(), gate.clone()))
-            .collect();
+        let models = self.configured_model_gates();
 
         // An unset cap never binds: `usize::MAX` reads as never full.
         let ep_cap = gate.cap().unwrap_or(usize::MAX);
@@ -163,7 +164,7 @@ impl Limiter {
 
         ThrottleStatus {
             endpoint: host_label(key),
-            key: key.to_string(),
+            key: status_key(key),
             in_flight,
             cap,
             backoff_remaining,
@@ -226,6 +227,16 @@ fn occupancy_ratio(in_flight: usize, cap: usize) -> f64 {
     in_flight as f64 / cap as f64
 }
 
+/// The pool key as [`ThrottleStatus::key`] shows it: the hash suffix cut to
+/// 16 hex chars. The pool keeps the full key internally; 64 bits stay
+/// unique across the handful of keys one process uses.
+fn status_key(key: &str) -> String {
+    match key.rsplit_once('#') {
+        Some((endpoint, hash)) => format!("{endpoint}#{}", hash.get(..16).unwrap_or(hash)),
+        None => key.to_string(),
+    }
+}
+
 /// Strip the API-key hash suffix (`"{endpoint}#{hash}"`, see `pool_key`) from a
 /// pool key, leaving the base URL as a human label.
 fn host_label(key: &str) -> String {
@@ -266,6 +277,33 @@ mod tests {
         );
         // Keyless endpoints have no suffix and pass through unchanged.
         assert_eq!(host_label("https://api.z.ai/v4"), "https://api.z.ai/v4");
+    }
+
+    #[test]
+    fn status_key_truncates_the_hash_and_keeps_the_url() {
+        let full = format!("https://api.z.ai/v4#{}", "ab".repeat(32));
+        assert_eq!(
+            status_key(&full),
+            format!("https://api.z.ai/v4#{}", "ab".repeat(8))
+        );
+        assert_eq!(status_key("https://api.z.ai/v4"), "https://api.z.ai/v4");
+    }
+
+    #[test]
+    fn statuses_show_a_truncated_key_per_api_key() {
+        let http = test_http_client();
+        for key in ["k1", "k2"] {
+            let pool_key = crate::client::endpoint::pool_key("https://api.two/v1", Some(key));
+            let _ = http.endpoint(&pool_key, RateLimits::default());
+        }
+        let statuses = http.throttle_statuses();
+        assert_eq!(statuses.len(), 2);
+        assert_ne!(statuses[0].key, statuses[1].key);
+        for status in &statuses {
+            let (url, digest) = status.key.rsplit_once('#').expect("keyed");
+            assert_eq!(url, "https://api.two/v1");
+            assert_eq!(digest.len(), 16);
+        }
     }
 
     #[test]

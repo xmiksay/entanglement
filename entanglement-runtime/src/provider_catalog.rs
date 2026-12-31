@@ -8,13 +8,15 @@
 //! (`skutter`), wrong for an embedder that keeps keys in a database. Such an
 //! embedder sets its own [`ProviderUsable`].
 
-use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard};
+use std::sync::{Arc, PoisonError, RwLock};
 
 use entanglement_core::{Catalog, ProviderEntry};
 
 /// Whether a catalog entry can serve a request right now — the filter
 /// `list_models` and the `agent` tool's `model` check apply. Called on the
-/// executor's loop: must not block or do I/O (answer from a cache).
+/// executor's loop: must not block or do I/O (answer from a cache). It runs
+/// on a copy of the entries, never under the catalog lock, so it may read
+/// the live catalog itself.
 pub type ProviderUsable = Arc<dyn Fn(&ProviderEntry) -> bool + Send + Sync>;
 
 /// The executor's catalog seam: the live catalog and the usability rule.
@@ -25,11 +27,21 @@ pub(crate) struct CatalogSeam {
 }
 
 impl CatalogSeam {
-    /// The catalog as it is at this call. A poisoned lock still holds a
-    /// whole catalog: the writer swaps it in one assignment.
-    pub(crate) fn snapshot(&self) -> Option<RwLockReadGuard<'_, Catalog>> {
-        let catalog = self.catalog.as_ref()?;
-        Some(catalog.read().unwrap_or_else(PoisonError::into_inner))
+    /// The catalog as it is at this call, cut to its usable providers.
+    /// The entries are cloned under the read lock and the lock dropped
+    /// before the usability rule runs: an embedder's [`ProviderUsable`]
+    /// never runs under the catalog lock, so it can neither stall a writer
+    /// swapping the catalog nor deadlock by reading it. A poisoned lock
+    /// still holds a whole catalog: the writer swaps it in one assignment.
+    pub(crate) fn usable_snapshot(&self) -> Option<Catalog> {
+        let mut catalog = self
+            .catalog
+            .as_ref()?
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        catalog.providers.retain(|entry| self.is_usable(entry));
+        Some(catalog)
     }
 
     /// Whether `entry` is usable: the embedder's rule, else
@@ -64,6 +76,36 @@ mod tests {
             ..keyed("")
         };
         assert!(seam.is_usable(&keyless));
+    }
+
+    #[test]
+    fn the_usable_snapshot_runs_the_rule_without_the_catalog_lock() {
+        let catalog = Arc::new(RwLock::new(Catalog {
+            providers: vec![
+                ProviderEntry {
+                    name: "db".into(),
+                    ..keyed("")
+                },
+                ProviderEntry {
+                    name: "other".into(),
+                    ..keyed("")
+                },
+            ],
+        }));
+        let live = catalog.clone();
+        let seam = CatalogSeam {
+            catalog: Some(catalog.clone()),
+            // A rule that takes the write lock would deadlock under a read
+            // guard; `try_write` proves no guard is held while it runs.
+            usable: Some(Arc::new(move |entry: &ProviderEntry| {
+                assert!(live.try_write().is_ok(), "the catalog lock is free");
+                entry.name == "db"
+            })),
+        };
+        let snapshot = seam.usable_snapshot().expect("a catalog is set");
+        let names: Vec<_> = snapshot.providers.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["db"]);
+        assert!(CatalogSeam::default().usable_snapshot().is_none());
     }
 
     #[test]
