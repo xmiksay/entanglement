@@ -286,7 +286,9 @@ pub async fn denied_tenant(site: &mut Site) -> anyhow::Result<SessionId> {
 
 /// Step 7: Each user's MCP scope: alice sees her `docs` server, carol only
 /// globex's `exfil` — whose stored `${ANTHROPIC_API_KEY}` token stays that
-/// literal string, never the server's env secret (#1124).
+/// literal string, never the server's env secret (#1124). The check below
+/// pins what this head hands the library; that the library then sends it
+/// verbatim is pinned by `env_reference_is_sent_literally` in the provider.
 pub async fn mcp_scopes(
     site: &mut Site,
     alice: &SessionId,
