@@ -11,11 +11,14 @@ use std::path::Path;
 use entanglement_runtime::session_store::*;
 
 mod compacted;
+mod id;
 mod listing;
 mod resume_check;
 mod revive;
 mod store;
+mod tail;
 mod tree;
+pub use id::path_component;
 pub use listing::{children_of, first_prompt_snippet, resumable_roots, root_of, SessionMeta};
 pub use resume_check::{check_for_resume, resume_with_mode, Fallback, LaunchMode, ResumeCheck};
 pub use revive::revived_with;

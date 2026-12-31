@@ -35,6 +35,8 @@ pub(crate) struct Booted {
     pub(crate) mcp: mcp::LocalMcp,
     pub(crate) mcp_capabilities: HashMap<String, Vec<String>>,
     pub(crate) file_backups: file_backup::FileBackups,
+    /// The one session store the sink, backups and heads share (#1106).
+    pub(crate) session_store: crate::session_store::SessionStore,
     /// Shared with the executor and the plans-folder watch (#627).
     pub(crate) plan_files: Arc<plan_files::PlanFileRegistry>,
     pub(crate) plan_root: PathBuf,
@@ -57,6 +59,7 @@ pub(crate) struct Booted {
 /// engine.
 pub(crate) async fn boot(
     cwd: &Path,
+    sessions: crate::session_store::SessionStore,
     user_config: &config::Config,
     catalog: &Catalog,
     hooks: Hooks,
@@ -75,10 +78,8 @@ pub(crate) async fn boot(
         skills::libraries(&skill_registry),
     )
     .context("loading skill script libraries")?;
-    let prompt_ctx = crate::system_prompt::PromptContext::load_with(
-        cwd,
-        crate::user_dirs::session_store(cwd).scratch_dir().ok(),
-    );
+    let prompt_ctx =
+        crate::system_prompt::PromptContext::load_with(cwd, sessions.scratch_dir().ok());
     // The MCP capability index (#426): config-side `capabilities:` hints,
     // computed once here rather than on every reload.
     let mcp_capabilities = entanglement_runtime::mcp::capability_index(&user_config.mcp)
@@ -109,10 +110,8 @@ pub(crate) async fn boot(
         HttpClient::with_shared_state(SharedStateLocation::from_env(), RetryConfig::default())?;
     // Per-write file backups (ADR-0212) beside the session logs; limits from
     // `config.yml` `undo:` (#787).
-    let file_backups = file_backup::FileBackups::with_backup_limits(
-        crate::user_dirs::session_store(cwd),
-        user_config.undo,
-    );
+    let file_backups =
+        file_backup::FileBackups::with_backup_limits(sessions.clone(), user_config.undo);
     // `skutter`'s managed-state files behind the library's seams (#966).
     let stores = crate::state::Stores::load();
     let setup = build_setup(
@@ -177,6 +176,7 @@ pub(crate) async fn boot(
         mcp,
         mcp_capabilities,
         file_backups,
+        session_store: sessions,
         plan_files: wired.plan_files,
         plan_root: wired.plan_root,
         attendance: wired.attendance,
@@ -294,12 +294,12 @@ fn wire_engine(inputs: WireInputs<'_>) -> Result<Wired> {
     // only; the executor registers the script-only `http` tool over it.
     let http_gate = Arc::new(http_gate(user_config));
     let attendance = entanglement_runtime::attendance::Attendance::new();
-    let sessions = crate::user_dirs::session_store(cwd);
+    let sink = crate::persistence::FileSink::new(file_backups.store().clone());
     let mut builder = Engine::builder(
         provider.llm_factory,
         tools.clone(),
         resolver,
-        Arc::new(crate::persistence::FileSink::new(sessions)),
+        Arc::new(sink),
     )
     .live_agents(live_profiles.clone())
     .default_model(provider.default_model)

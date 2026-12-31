@@ -80,8 +80,9 @@ pub(crate) async fn build_setup(
     let sandbox = host::SandboxPolicy::from_env();
     // Per-project scratch dir (#524, ADR-0142) — a pre-trusted write location
     // the model is steered toward over `/tmp` (see `system_prompt`'s env
-    // block) — a general-purpose scratch carve-out.
-    let scratch_base = crate::user_dirs::session_store(&root).scratch_dir().ok();
+    // block) — a general-purpose scratch carve-out. The boot's shared store,
+    // so the prompt and the pre-trust name the same dir.
+    let scratch_base = file_backups.store().scratch_dir().ok();
     // Escape-root grants (ADR-0109, #968): what `/cd` records and the
     // escape-root check (`host::EscapeResolver`, wrapped around the resolver
     // in `services`) lets through without asking. The scratch dir itself is

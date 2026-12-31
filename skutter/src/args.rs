@@ -39,7 +39,7 @@ pub(crate) enum Cmd {
         /// Prompt text.
         prompt: Vec<String>,
         /// Session id to use (generates UUID if not specified).
-        #[arg(long)]
+        #[arg(long, value_parser = session_id)]
         session: Option<String>,
         /// Agent profile to run under (general | plan | debug | custom).
         #[arg(long)]
@@ -48,17 +48,17 @@ pub(crate) enum Cmd {
         #[arg(long, value_name = "text|json", default_value = "text")]
         format: String,
         /// Resume a session from log records.
-        #[arg(long)]
+        #[arg(long, value_parser = session_id)]
         resume: Option<String>,
     },
     /// Bidirectional NDJSON relay (stdin: InMsg, stdout: OutEvent).
     Pipe {
-        #[arg(long)]
+        #[arg(long, value_parser = session_id)]
         session: Option<String>,
     },
     /// Terminal UI mode.
     Tui {
-        #[arg(long)]
+        #[arg(long, value_parser = session_id)]
         session: Option<String>,
         /// Agent profile to run under (general | plan | debug | custom).
         #[arg(long)]
@@ -154,7 +154,10 @@ pub(crate) enum InspectCmd {
     /// Print one session's resolved live state folded from its persisted log
     /// (#558) — agent, model and name, which have no managed file of their
     /// own. Takes a **root** session id (see `skutter sessions`).
-    Session { id: String },
+    Session {
+        #[arg(value_parser = session_id)]
+        id: String,
+    },
     /// List the four permission modes (no `name`), or print one mode's
     /// resolved rules — built-in shape plus any `config.yml` `modes:` tuning
     /// — plus its limits and per-tool outcome for a known roster
@@ -170,6 +173,16 @@ pub(crate) enum InspectCmd {
 /// which falls through to the TUI as the default head. Both hold the terminal in
 /// raw mode, so both must route logs to the file sink (see [`crate::logging::init`]).
 /// Must stay in sync with the `Cmd::Tui`/`None` dispatch arms in [`crate::heads::dispatch`].
+/// A session id the store can name a file after (#1106): `--session ../x`
+/// is refused at parse time, before an engine starts a session whose log
+/// could not be written.
+fn session_id(raw: &str) -> Result<String, String> {
+    let id = entanglement_core::SessionId::new(raw);
+    crate::session_store::path_component(&id)
+        .map(str::to_owned)
+        .map_err(|e| format!("{e:#}"))
+}
+
 pub(crate) fn launches_tui_head(cmd: &Option<Cmd>, prompt: &[String]) -> bool {
     match cmd {
         Some(Cmd::Tui { .. }) => true,
@@ -180,7 +193,23 @@ pub(crate) fn launches_tui_head(cmd: &Option<Cmd>, prompt: &[String]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{launches_tui_head, Cmd};
+    use super::{launches_tui_head, Cli, Cmd};
+    use clap::Parser;
+
+    /// `--session ../x` must not name a log outside the store (#1106).
+    #[test]
+    fn a_path_like_session_id_is_refused_at_parse_time() {
+        for argv in [
+            &["skutter", "run", "--session", "../x", "hi"][..],
+            &["skutter", "run", "--resume", "a/b", "hi"],
+            &["skutter", "pipe", "--session", ".."],
+            &["skutter", "tui", "--session", "x\\y"],
+            &["skutter", "inspect", "session", "../../etc"],
+        ] {
+            assert!(Cli::try_parse_from(argv).is_err(), "{argv:?} parsed");
+        }
+        assert!(Cli::try_parse_from(["skutter", "run", "--session", "s-1", "hi"]).is_ok());
+    }
 
     #[test]
     fn tui_head_covers_bare_skutter_and_explicit_subcommand() {

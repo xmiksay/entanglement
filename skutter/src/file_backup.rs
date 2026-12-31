@@ -123,6 +123,11 @@ impl FileBackups {
         )
     }
 
+    /// The session store the backups live in — the boot's shared one.
+    pub fn store(&self) -> &SessionStore {
+        &self.inner.store
+    }
+
     /// Backups kept under `store`, recording per `limits`.
     pub fn with_backup_limits(store: SessionStore, limits: BackupLimits) -> Self {
         Self {

@@ -220,3 +220,77 @@ fn read_refuses_a_pre_0_9_log() {
         assert!(format!("{err:#}").contains("predates entanglement 0.9"));
     }
 }
+
+/// `--session ../x` (or a `ReplayFrom` naming one) must not reach a file
+/// outside the store: every path the store builds from an id refuses it.
+#[test]
+fn an_id_that_would_escape_the_store_is_refused() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let store = SessionStore::at(temp.path().join("store"));
+    store.dir().expect("store dir");
+    for bad in ["../x", "..", "a/../../x", "..\\x"] {
+        let id = SessionId::new(bad);
+        let record = LogRecord::new(id.clone(), LogPayload::Gap { dropped: 1 });
+        assert!(store.append(&id, &record).is_err(), "{bad} appended");
+        assert!(store.read(&id).is_err(), "{bad} read");
+        assert!(store.session_path(&id).is_err(), "{bad} path");
+        assert!(store.backups_dir(&id).is_err(), "{bad} backups");
+        assert!(store.delete(&id).is_err(), "{bad} deleted");
+    }
+    assert!(!temp.path().join("x.jsonl").exists());
+    let outside: Vec<_> = std::fs::read_dir(temp.path())
+        .expect("read temp")
+        .map(|e| e.expect("entry").file_name())
+        .collect();
+    assert_eq!(outside, ["store"], "nothing written beside the store");
+}
+
+/// A torn final line from a crash is cut before the next process's first
+/// append, so it stays a tolerated tail instead of becoming a hole that
+/// refuses the whole log.
+#[test]
+fn the_first_append_cuts_a_torn_tail() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let store = SessionStore::at(temp.path());
+    let sid = SessionId::new("s");
+    let rec = |n| {
+        LogRecord::new(
+            sid.clone(),
+            LogPayload::Out(OutEvent::Done {
+                session: sid.clone(),
+                seq: n,
+            }),
+        )
+    };
+    store.append(&sid, &rec(1)).expect("append");
+    let path = store.session_path(&sid).expect("path");
+    let mut file = OpenOptions::new().append(true).open(&path).expect("open");
+    write!(file, "{{\"ts\":1,\"sess").expect("torn write");
+
+    // A fresh store is a fresh process: it has not checked this file yet.
+    let reopened = SessionStore::at(temp.path());
+    reopened.append(&sid, &rec(2)).expect("append after crash");
+    let records = reopened.read(&sid).expect("no interior corruption");
+    assert_eq!(records.len(), 2);
+    assert!(std::fs::read_to_string(&path)
+        .expect("read")
+        .ends_with('\n'));
+}
+
+/// Clones share the once-per-process tail check: a torn line written behind
+/// the store's back after its first append is not "repaired" by a clone, so
+/// the check really runs once per file, not once per handle.
+#[test]
+fn clones_share_the_tail_check() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let store = SessionStore::at(temp.path());
+    let sid = SessionId::new("s");
+    let rec = LogRecord::new(sid.clone(), LogPayload::Gap { dropped: 1 });
+    store.append(&sid, &rec).expect("append");
+    let path = store.session_path(&sid).expect("path");
+    let mut file = OpenOptions::new().append(true).open(&path).expect("open");
+    write!(file, "torn").expect("write");
+    store.clone().append(&sid, &rec).expect("append via clone");
+    let text = std::fs::read_to_string(&path).expect("read");
+    assert!(text.contains("torn"), "a clone re-checked the tail: {text}");
+}

@@ -13,25 +13,24 @@
 //! ([`crate::session_store::SessionStore::session_path`]).
 
 use std::fmt::Write as _;
-use std::path::Path;
 
 use anyhow::{Context, Result};
 use entanglement_core::{OutEvent, SessionId};
 
 use entanglement_runtime::session_store::{LogPayload, LogRecord};
 
+use crate::session_store::SessionStore;
+
 /// Read `id`'s persisted log and print its resolved agent/model/name
 /// (folded from the log's events, last write wins).
-pub fn inspect_session(cwd: &Path, id: &str) -> Result<()> {
+pub fn inspect_session(sessions: &SessionStore, id: &str) -> Result<()> {
     let session_id = SessionId::new(id);
-    let records = crate::user_dirs::session_store(cwd)
-        .read(&session_id)
-        .with_context(|| {
-            format!(
-                "no session log for `{id}` in this directory — run `skutter sessions` for root \
+    let records = sessions.read(&session_id).with_context(|| {
+        format!(
+            "no session log for `{id}` in this directory — run `skutter sessions` for root \
              session ids (a spawned child has no log file of its own)"
-            )
-        })?;
+        )
+    })?;
     print!("{}", render_session(&session_id, &records));
     Ok(())
 }

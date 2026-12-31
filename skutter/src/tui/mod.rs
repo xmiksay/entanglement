@@ -94,12 +94,12 @@ pub async fn tui(
     mcp_handles: crate::mcp::McpHandles,
     coding: crate::protocol::CodingBus, // `/mcp`'s frames + replies (#939)
     // The shared ADR-0196 §2-3 pinned-mode/discovered-tool-set handle (#560
-    // P9, ADR-0199 part 3) — the same `Arc` the tool executor and the
-    // resolver closures in `boot.rs` read/write. `/tools`' status column
-    // reads it; nothing else in the TUI does.
+    // P9, ADR-0199 part 3) — the same `Arc` the tool executor and `boot.rs`'s
+    // resolver closures read/write; only `/tools`' status column reads it.
     advertising_state: std::sync::Arc<crate::tool_advertising::AdvertisingState>,
     launch_mode: crate::session_store::LaunchMode,
     user_commands: crate::slash_commands::LiveCommands,
+    session_store: crate::session_store::SessionStore,
 ) -> Result<()> {
     setup_panic_handler();
 
@@ -168,7 +168,7 @@ pub async fn tui(
     app.slash_mut().set_user_commands(user_commands.clone());
     app.init_head_context(root.clone());
     let config_root = root.clone();
-    app.set_session_store(crate::user_dirs::session_store(&root));
+    app.set_session_store(session_store);
     app.set_user_layers(crate::inspect::UserLayers::from_env());
     app.set_statusline_config(tui_config.statusline.clone());
     app.apply_appearance(&tui_config, app::appearance::no_color_env(), true);

@@ -2,12 +2,14 @@
 
 use anyhow::{Context, Result};
 use entanglement_core::SessionId;
+use std::collections::HashSet;
 use std::fs::OpenOptions;
-use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
-use super::{read_path, safe_cwd_name, LogRecord};
+use super::tail::{append_line, repair_torn_tail};
+use super::{id, read_path, safe_cwd_name, LogRecord};
 
 /// One project's session-log directory: one `{root_id}.jsonl` per root
 /// session, plus the runtime's `tmp/` scratch dir.
@@ -17,7 +19,10 @@ use super::{read_path, safe_cwd_name, LogRecord};
 /// and never reads, writes or prunes the developer's real session logs. The
 /// in-tree heads use [`SessionStore::for_cwd`], the
 /// `<data_dir>/entanglement/sessions/<safe cwd>` layout.
-#[derive(Clone, Debug, PartialEq, Eq)]
+///
+/// Clones share one in-process state ([`Shared`]), so the heads build one
+/// store at boot and clone it into the sink, backups, history and the TUI.
+#[derive(Clone, Debug)]
 pub struct SessionStore {
     /// `None` when the platform has no data dir (or [`unavailable`]): every
     /// operation then fails with the same "cannot determine data directory"
@@ -26,7 +31,27 @@ pub struct SessionStore {
     ///
     /// [`unavailable`]: Self::unavailable
     dir: Option<PathBuf>,
+    shared: Arc<Mutex<Shared>>,
 }
+
+/// What every clone of one store learns once per process.
+#[derive(Debug, Default)]
+struct Shared {
+    /// Logs whose tail this process has already checked (and repaired), so a
+    /// torn line from an earlier crash is cut before the first append lands
+    /// after it — and only then, not on every append.
+    checked_tails: HashSet<PathBuf>,
+}
+
+/// Two handles are the same store when they name the same directory; the
+/// shared state is a cache of it.
+impl PartialEq for SessionStore {
+    fn eq(&self, other: &Self) -> bool {
+        self.dir == other.dir
+    }
+}
+
+impl Eq for SessionStore {}
 
 impl SessionStore {
     /// One store per working directory under `base`:
@@ -40,13 +65,17 @@ impl SessionStore {
     /// A store with nowhere to keep logs: every operation fails (listing
     /// nothing, naming no scratch dir) — a head that was never given one.
     pub fn unavailable() -> Self {
-        Self { dir: None }
+        Self {
+            dir: None,
+            shared: Arc::default(),
+        }
     }
 
     /// A store rooted directly at `dir` (created on first use).
     pub fn at(dir: impl Into<PathBuf>) -> Self {
         Self {
             dir: Some(dir.into()),
+            shared: Arc::default(),
         }
     }
 
@@ -85,26 +114,47 @@ impl SessionStore {
     /// here; it lives and dies with the root's log ([`delete`](Self::delete),
     /// [`prune`](Self::prune)).
     pub fn backups_dir(&self, root: &SessionId) -> Result<PathBuf> {
-        Ok(self.dir()?.join(BACKUPS_DIR).join(&root.0))
+        let name = id::path_component(root)?;
+        Ok(self.dir()?.join(BACKUPS_DIR).join(name))
     }
 
-    /// The path of root session `id`'s JSONL file.
+    /// The path of root session `id`'s JSONL file. Refuses an id that is not
+    /// a plain file name ([`id::path_component`]).
     pub fn session_path(&self, id: &SessionId) -> Result<PathBuf> {
-        Ok(self.dir()?.join(format!("{}.jsonl", id.0)))
+        let name = id::path_component(id)?;
+        Ok(self.dir()?.join(format!("{name}.jsonl")))
     }
 
     /// Appends `record` to root session `id`'s file, creating it if missing.
+    ///
+    /// The first append to a file in this process cuts a torn final line an
+    /// earlier crash left; a failed append is cut back, so the file always
+    /// ends on a line boundary for the next one.
     pub fn append(&self, id: &SessionId, record: &LogRecord) -> Result<()> {
         let path = self.session_path(id)?;
+        let mut line = serde_json::to_vec(record).context("Failed to serialize log record")?;
+        line.push(b'\n');
         let mut file = OpenOptions::new()
             .create(true)
+            .read(true)
             .append(true)
             .open(&path)
             .with_context(|| format!("Failed to open session file: {}", path.display()))?;
-        let line = serde_json::to_string(record).context("Failed to serialize log record")?;
-        writeln!(file, "{}", line)
-            .with_context(|| format!("Failed to write to session file: {}", path.display()))?;
-        Ok(())
+        let first_open = !self.shared().checked_tails.contains(&path);
+        if first_open {
+            repair_torn_tail(&mut file, &path).with_context(|| {
+                format!("Failed to repair session file tail: {}", path.display())
+            })?;
+            self.shared().checked_tails.insert(path.clone());
+        }
+        append_line(&mut file, &line)
+            .with_context(|| format!("Failed to write to session file: {}", path.display()))
+    }
+
+    fn shared(&self) -> std::sync::MutexGuard<'_, Shared> {
+        // The state is a cache: a panic while holding it leaves nothing
+        // half-updated worth refusing over.
+        self.shared.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Restart root `id`'s retention clock without writing a record: the tap

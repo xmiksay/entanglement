@@ -49,7 +49,8 @@ pub(crate) async fn dispatch(
             if let Some(resume_id) = resume {
                 let resume_session_id = SessionId::new(resume_id);
                 let known = known_agents(&head);
-                let (records, check) = crate::user_dirs::session_store(cwd)
+                let (records, check) = head
+                    .session_store
                     .load_for_resume(&resume_session_id, |n| known.iter().any(|k| k == n))?;
                 // A retired agent resumes under a fallback (ADR-0215); say so.
                 for fallback in &check.fallbacks {
@@ -98,10 +99,8 @@ pub(crate) async fn dispatch(
             // Runs until Ctrl-C; the executor/persistence teardown in `main`
             // then runs as for any other head. A fresh `Holly` clone keeps the
             // outer handle for that shutdown path.
-            let rejoin = crate::serve::Rejoin::new(
-                crate::user_dirs::session_store(cwd),
-                head.live_profiles.clone(),
-            );
+            let rejoin =
+                crate::serve::Rejoin::new(head.session_store.clone(), head.live_profiles.clone());
             crate::serve::serve(
                 holly.clone(),
                 head.coding,
@@ -309,6 +308,7 @@ async fn launch_tui(
             head.advertising_state,
             launch,
             head.live_commands,
+            head.session_store,
         )
         .await
     };
@@ -317,8 +317,8 @@ async fn launch_tui(
 
 /// Prints the resumable past root sessions for `cwd` (no compacted-away
 /// ones, ADR-0243), most-recently-active first.
-pub(crate) fn print_sessions(cwd: &Path) -> Result<()> {
-    let sessions = crate::user_dirs::session_store(cwd).list_sessions()?;
+pub(crate) fn print_sessions(store: &session_store::SessionStore) -> Result<()> {
+    let sessions = store.list_sessions()?;
     let mut sessions = session_store::resumable_roots(sessions);
     sessions.sort_by_key(|s| std::cmp::Reverse(s.last_active));
 

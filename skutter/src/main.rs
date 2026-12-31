@@ -65,11 +65,14 @@ async fn main() -> Result<()> {
     // once here and handed to `inspect config` and the services.
     let hooks = hooks::Hooks::parse(&user_config.hooks).context("loading user config")?;
 
+    // This cwd's one session store, cloned into every head and service so
+    // they share its in-process state (#1106).
+    let sessions = crate::user_dirs::session_store(&cwd);
     // Session-log auto-prune on startup (Issue 4, Phase 4.2): best-effort,
     // scoped to this cwd's session dir only. A read-only data dir or a transient
     // error is logged and skipped — never fatal to startup. Runs before any head
     // so the TUI's resume modal and `sessions` both reflect the pruned set.
-    match crate::user_dirs::session_store(&cwd).prune(user_config.session_retention_days) {
+    match sessions.prune(user_config.session_retention_days) {
         Ok(removed) if removed > 0 => {
             tracing::info!(
                 "startup prune removed {removed} session log(s) older than {} day(s)",
@@ -124,7 +127,7 @@ async fn main() -> Result<()> {
     // `sessions` only reads the log store — handle it before spinning up a
     // provider/engine so it stays cheap and prints nothing about providers.
     if matches!(cli.cmd, Some(Cmd::Sessions)) {
-        return heads::print_sessions(&cwd);
+        return heads::print_sessions(&sessions);
     }
 
     // `inspect` re-runs prompt/registry discovery only — no provider or engine —
@@ -140,7 +143,7 @@ async fn main() -> Result<()> {
             InspectCmd::AuxModels => inspect::inspect_aux_models(),
             InspectCmd::McpTokens => inspect::inspect_mcp_tokens(),
             InspectCmd::Mcp => inspect::inspect_mcp(&cwd),
-            InspectCmd::Session { id } => inspect::inspect_session(&cwd, id),
+            InspectCmd::Session { id } => inspect::inspect_session(&sessions, id),
             InspectCmd::Modes { name } => inspect::inspect_modes(&cwd, name.as_deref()),
             InspectCmd::Commands { name } => inspect::inspect_commands(&cwd, name.as_deref()),
         };
@@ -214,7 +217,7 @@ async fn main() -> Result<()> {
         }
     }
 
-    let booted = boot::boot(&cwd, &user_config, &catalog, hooks).await?;
+    let booted = boot::boot(&cwd, sessions, &user_config, &catalog, hooks).await?;
     let (holly, head, services) = services::start(booted, &cwd)?;
     let result = heads::dispatch(cli, &holly, head, catalog, &user_config, &cwd).await;
     services.shutdown().await;

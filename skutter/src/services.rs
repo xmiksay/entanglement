@@ -36,6 +36,9 @@ pub(crate) struct Head {
     /// The registry the tool executor reads: a watching head registers here
     /// so its sessions' cards wait for it (ADR-0247).
     pub(crate) attendance: entanglement_runtime::attendance::Attendance,
+    /// The store the engine's sink writes; resume, `serve` and the TUI read
+    /// it through this clone (#1106).
+    pub(crate) session_store: crate::session_store::SessionStore,
 }
 
 /// The engine and the background tasks [`Services::shutdown`] tears down.
@@ -65,6 +68,7 @@ pub(crate) fn start(booted: Booted, cwd: &Path) -> Result<(Holly, Head, Services
         mcp,
         mcp_capabilities,
         file_backups,
+        session_store,
         plan_files,
         plan_root,
         attendance,
@@ -117,8 +121,7 @@ pub(crate) fn start(booted: Booted, cwd: &Path) -> Result<(Holly, Head, Services
 
     // Answer `ReplayFrom` late-subscriber history queries (#160), off the
     // coding bus, from the same store the engine's persistence tap writes.
-    let history_handle =
-        history::spawn_history_responder(&coding, crate::user_dirs::session_store(cwd));
+    let history_handle = history::spawn_history_responder(&coding, session_store.clone());
 
     // Live definitions watcher (#329, ADR-0084): inotify on the resolved
     // agent/skill dirs + managed files, debounced, reloading straight into the
@@ -141,7 +144,8 @@ pub(crate) fn start(booted: Booted, cwd: &Path) -> Result<(Holly, Head, Services
         mcp_capabilities.clone(),
     )
     .with_libraries(live_libraries)
-    .with_file_backups(file_backups);
+    .with_file_backups(file_backups)
+    .with_sessions(session_store.clone());
     let (reload_tx, reload_rx) = tokio::sync::mpsc::unbounded_channel::<watch::ReloadNotice>();
     let watcher_handle = watch::spawn_watcher(cwd.to_path_buf(), live, Some(reload_tx));
 
@@ -175,6 +179,7 @@ pub(crate) fn start(booted: Booted, cwd: &Path) -> Result<(Holly, Head, Services
         coding,
         advertising_state: engine.advertising().clone(),
         attendance,
+        session_store,
     };
     let services = Services {
         engine,
