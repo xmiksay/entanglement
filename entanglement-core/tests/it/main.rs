@@ -10,6 +10,7 @@ mod agent_generation_pin;
 mod agent_model_pin;
 mod ambiguous_stop;
 mod auto_compact;
+mod await_live;
 mod cache_key;
 mod compact_answer_order;
 mod compact_with_prompt;

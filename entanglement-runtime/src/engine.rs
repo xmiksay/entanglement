@@ -20,7 +20,7 @@ use entanglement_core::{
 use tokio::task::JoinHandle;
 
 use crate::mode::ModeTable;
-use crate::persistence::{spawn_persistence_subscriber_with_sink, RecordSink};
+use crate::persistence::{spawn_persistence_tap, FlushHandle, RecordSink};
 use crate::policy::PermissionResolver;
 use crate::session_policy::SessionPolicies;
 use crate::subagent::FinishedSubagent;
@@ -29,6 +29,8 @@ use crate::tool_advertising::{AdvertisingState, SharedAdvertisingState};
 use crate::tool_runner::{DiscoverySurface, ToolExecutorBuilder};
 use crate::{mode, system_prompt_mode, SharedRegistry};
 
+// The flush barrier and the shutdown drain (#1028).
+mod drain;
 // Script checks and test runs against a session (#1042).
 mod scripts;
 mod setters;
@@ -36,8 +38,9 @@ mod setters;
 mod tests;
 
 /// How long [`Engine::shutdown`] waits for the persistence tap to drain
-/// before giving up on it: a sink write that never returns must not hang the
-/// embedder's shutdown forever.
+/// before giving up on it, unless [`EngineBuilder::persistence_drain`] says
+/// otherwise: a sink write that never returns must not hang the embedder's
+/// shutdown forever.
 const PERSISTENCE_DRAIN: Duration = Duration::from_secs(5);
 
 /// A running engine: the core actor plus the runtime tasks around it.
@@ -51,6 +54,8 @@ pub struct Engine {
     probes: tokio::sync::mpsc::UnboundedSender<crate::tool_runner::Probe>,
     executor: JoinHandle<()>,
     persistence: JoinHandle<()>,
+    flush: FlushHandle,
+    drain: Duration,
 }
 
 /// Configures and starts an [`Engine`]; see [`Engine::builder`].
@@ -67,6 +72,8 @@ pub struct EngineBuilder {
     mode_table: Option<Arc<ModeTable>>,
     /// The default backend's provider, for the session policy's context.
     default_provider: Option<String>,
+    /// How long `shutdown` waits for the tap (#1046).
+    drain: Duration,
 }
 
 impl Engine {
@@ -106,6 +113,7 @@ impl Engine {
             advertising: Arc::new(AdvertisingState::new()),
             mode_table: None,
             default_provider: None,
+            drain: PERSISTENCE_DRAIN,
         }
     }
 
@@ -126,19 +134,6 @@ impl Engine {
     /// changed. Never reachable from the wire.
     pub fn policies(&self) -> &SessionPolicies {
         &self.policies
-    }
-
-    /// Stop the executor, shut the engine down and let the persistence tap
-    /// write what is still buffered, waiting at most 5 s for it.
-    pub async fn shutdown(self) {
-        self.executor.abort();
-        self.holly.shutdown().await;
-        if tokio::time::timeout(PERSISTENCE_DRAIN, self.persistence)
-            .await
-            .is_err()
-        {
-            tracing::warn!("persistence tap did not drain within 5s; shutting down without it");
-        }
     }
 }
 
@@ -204,6 +199,7 @@ impl EngineBuilder {
             mut executor,
             mode_table,
             default_provider,
+            drain,
         } = self;
         // A hibernated child is reachable again only through a lazy resume
         // (#1026): `agent_send` resumes it on its next prompt.
@@ -300,14 +296,16 @@ impl EngineBuilder {
                 validation: Default::default(),
             })
             .spawn_on(&holly, probed);
-        let persistence = spawn_persistence_subscriber_with_sink(&holly, sink);
+        let tap = spawn_persistence_tap(&holly, sink);
         Ok(Engine {
             holly,
             advertising,
             policies,
             probes,
             executor,
-            persistence,
+            persistence: tap.task,
+            flush: tap.flush,
+            drain,
         })
     }
 }

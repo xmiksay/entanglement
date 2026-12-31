@@ -36,6 +36,8 @@ moved sub-agents, prepend the named root's records for that sub-tree, as
 `skutter`'s `SessionStore::read_tree` does for files. `RecordSink::touch(from)` is called
 alongside, so a sink with time-based retention can keep the named root
 ([ADR-0234](../adr/archive/0234-live-sub-agents-survive-compaction.md)).
+To wait until a session's records reached your sink, use the tap's flush
+barrier, `Engine::flush` ([§3a](barriers.md)).
 
 **Gap ownership (#723): return `Err` for every record you lose.** An `Err`
 from `append` means "this record is gone", and the tap marks it for you: it
@@ -259,7 +261,8 @@ fresh process) resumes normally. A task resumed for an id whose hibernated
 task is still tearing down waits for that task's exit before it starts, so
 the two never run side by side (ADR-0244), and folds what that task emitted
 during its teardown first (ADR-0246). `Holly::is_live(&id)` answers "is it running right now" cheaply,
-for display — not for check-then-send.
+for display — not for check-then-send; to wait for a start (or its
+refusal), use `Holly::await_live` ([§3a](barriers.md)).
 
 **Ownership of a live session: `Holly::session_info(&id)`**
 ([ADR-0211](../adr/archive/0211-idgen-context-and-tenant-prefix-inheritance.md)). A

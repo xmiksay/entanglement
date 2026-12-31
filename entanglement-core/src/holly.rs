@@ -16,6 +16,7 @@ use crate::protocol::{InMsg, OutEvent, SessionId, SessionInfo};
 use entanglement_provider::ContentPart;
 
 mod agent_catalog;
+mod await_live;
 mod config;
 mod directory;
 mod emit;
@@ -29,6 +30,7 @@ mod unknown_session;
 mod wire_policy;
 
 pub use agent_catalog::AgentCatalog;
+pub use await_live::LiveError;
 pub use config::{
     ConfigError, EngineConfig, FileReverter, SessionModel, SystemPromptResolver, ToolSpecResolver,
     WorkdirResolver,

@@ -31,7 +31,7 @@ let engine = Engine::builder(
 .build()?; // Err(ConfigError) for a catalog without `general`
 let holly = engine.holly().clone(); // send / subscribe, as before
 // …
-engine.shutdown().await; // stop the executor, close the engine, drain the tap (≤ 5 s)
+engine.shutdown().await; // stop the executor, close the engine, drain the tap (≤ persistence_drain, 5 s)
 ```
 
 The engine knobs forward to the `EngineConfig` field of the same name (a

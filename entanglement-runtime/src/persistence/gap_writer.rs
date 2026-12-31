@@ -25,6 +25,9 @@ pub(super) struct GapWriter {
     /// and signals both to the heads (#767), so exactly these transitions go
     /// on the wire.
     pub(super) outage: HashSet<SessionId>,
+    /// Roots that ever lost a record (#1028): their log has a `Gap`, or one
+    /// pending, for as long as the tap runs.
+    holed: HashSet<SessionId>,
     signal: PersistenceSignal,
 }
 
@@ -34,6 +37,7 @@ impl GapWriter {
             sink,
             pending: HashMap::new(),
             outage: HashSet::new(),
+            holed: HashSet::new(),
             signal,
         }
     }
@@ -115,7 +119,15 @@ impl GapWriter {
         }
     }
 
+    /// Whether `root` ever lost a record.
+    pub(super) fn holed(&self, root: &SessionId) -> bool {
+        self.holed.contains(root)
+    }
+
     fn add_pending(&mut self, root: &SessionId, n: u64) {
+        if n > 0 && !self.holed.contains(root) {
+            self.holed.insert(root.clone());
+        }
         let slot = self.pending.entry(root.clone()).or_default();
         *slot = slot.saturating_add(n);
     }

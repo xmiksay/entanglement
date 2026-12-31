@@ -38,6 +38,7 @@ This module is split into the pages below, one per seam; each stays under the 40
 | --- | --- |
 | [tenants-and-heads](embedding/tenants-and-heads.md) | §1–§2 — Many tenants & a custom head |
 | [persistence](embedding/persistence.md) | §3 — Custom persistence |
+| [barriers](embedding/barriers.md) | §3a — Live and flush barriers: await a session's start, its records in the sink, the shutdown drain |
 | [tool-execution](embedding/tool-execution.md) | §4 — Custom tool execution / policy |
 | [script-bindings](embedding/script-bindings.md) | §4a — Script bindings & libraries: the embedder's typed script functions |
 | [script-check](embedding/script-check.md) | §4b — Script check & test run: diagnostics on save, a run's outcome and prints |

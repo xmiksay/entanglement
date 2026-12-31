@@ -4,10 +4,13 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use tokio::sync::broadcast::error::RecvError;
 
+mod barrier;
 mod gap_writer;
 mod held;
 mod roots;
 mod tap;
+use barrier::{Barriers, Progress};
+pub use barrier::{FlushError, FlushHandle, FlushUpTo};
 use gap_writer::GapWriter;
 
 /// A pluggable append target for the persistence tap.
@@ -168,51 +171,95 @@ pub fn spawn_persistence_subscriber_with_sink(
     holly: &Holly,
     sink: Arc<dyn RecordSink>,
 ) -> tokio::task::JoinHandle<()> {
+    spawn_persistence_tap(holly, sink).task
+}
+
+/// A running persistence tap: its task, which ends once the engine has shut
+/// down and every buffered record went to the sink, and the handle on its
+/// flush barrier (#1028).
+pub struct PersistenceTap {
+    pub task: tokio::task::JoinHandle<()>,
+    pub flush: FlushHandle,
+}
+
+/// [`spawn_persistence_subscriber_with_sink`], keeping the tap's
+/// [`FlushHandle`] — what [`crate::Engine::flush`] awaits.
+pub fn spawn_persistence_tap(holly: &Holly, sink: Arc<dyn RecordSink>) -> PersistenceTap {
     let mut events = holly.subscribe();
     let mut inbound = holly.subscribe_inbound();
     // Weak, so the tap still ends when the engine does (see `PersistenceSignal`).
     let signal = holly.persistence_signal();
+    let (flush, mut requests) = FlushHandle::new();
 
-    tokio::spawn(async move {
+    let task = tokio::spawn(async move {
         let mut writer = GapWriter::new(sink, signal);
         let mut tap = tap::Tap::default();
+        let mut progress = Progress::default();
+        let mut barriers = Barriers::default();
         // Each side closes independently on shutdown (the supervisor drops the
         // inbound sender when it exits, then sessions drop the outbound senders).
         // Keep draining the still-open side so buffered events aren't lost — a
         // one-shot `run` shuts the engine down the instant the turn ends.
         let mut in_open = true;
         let mut out_open = true;
+        let mut requests_open = true;
 
         while in_open || out_open {
-            // Bias toward inbound: a `Prompt` is causally before the outbound
-            // events it produces, so draining inbound first keeps `In` records
-            // ahead of their paired `Out` records on disk (record pairing on
-            // replay assumes that order).
+            // A barrier is taken first, so what it snapshots as queued is
+            // exactly what was broadcast before it. Then inbound: a `Prompt`
+            // is causally before the outbound events it produces, so
+            // draining inbound first keeps `In` records ahead of their
+            // paired `Out` records on disk (record pairing on replay assumes
+            // that order).
             tokio::select! {
                 biased;
 
+                request = requests.recv(), if requests_open => match request {
+                    Some(request) => {
+                        let queued = (inbound.len() as u64, events.len() as u64);
+                        barriers.register(request, &progress, queued);
+                    }
+                    None => requests_open = false,
+                },
+
                 in_msg = inbound.recv(), if in_open => match in_msg {
-                    Ok(msg) => tap.on_in(&mut writer, msg),
+                    Ok(msg) => {
+                        progress.inbound(1);
+                        tap.on_in(&mut writer, msg);
+                    }
                     Err(RecvError::Lagged(n)) => {
                         tracing::warn!("Persistence lagged, skipped {n} inbound messages");
+                        progress.inbound(n);
                         record_gap(&mut writer, &tap.roots, n, "inbound");
                     }
                     Err(RecvError::Closed) => in_open = false,
                 },
 
                 out = events.recv(), if out_open => match out {
-                    Ok(ev) => tap.on_out(&mut writer, ev),
+                    Ok(ev) => {
+                        progress.event(&ev);
+                        tap.on_out(&mut writer, ev);
+                    }
                     Err(RecvError::Lagged(n)) => {
                         tracing::warn!("Persistence lagged, skipped {n} outbound events");
+                        progress.outbound(n);
                         record_gap(&mut writer, &tap.roots, n, "outbound");
                     }
                     Err(RecvError::Closed) => out_open = false,
                 },
             }
+            barriers.settle(&progress, &tap, &writer);
         }
-        tap.finish();
         writer.flush_all();
-    })
+        // Requests that raced the end: everything is consumed now.
+        requests.close();
+        while let Ok(request) = requests.try_recv() {
+            barriers.register(request, &progress, (0, 0));
+        }
+        barriers.close(&progress, &tap, &writer);
+        tap.finish();
+    });
+    PersistenceTap { task, flush }
 }
 
 #[cfg(test)]

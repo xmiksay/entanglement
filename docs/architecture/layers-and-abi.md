@@ -135,6 +135,10 @@ and the loop counters — no cached tool set (the schemas come from
   `send` fails and a fresh `subscribe()` is already closed. Dropping every
   clone without calling it still stops the engine (the inbox closes). `skutter`
   calls it at teardown, before the bounded persistence drain (#545).
+- `holly.await_live(&id, timeout).await` — resolve once a session is live
+  (at once, or on its `SessionStarted`, subscribed before it checks), or
+  `LiveError::{Refused, Timeout, Closed}` (#1028,
+  [embedding §3a](../embedding/barriers.md)).
 
 This **is** the ABI. The other three heads are adapters that translate their
 wire format to/from `InMsg`/`OutEvent`. Adding a head never touches the engine;

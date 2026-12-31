@@ -74,6 +74,11 @@ impl Tap {
         }
     }
 
+    /// Whether `session` has records held for a root not known yet.
+    pub(super) fn holds(&self, session: &SessionId) -> bool {
+        self.held.holds(session)
+    }
+
     /// Write the held records of every session whose root is now known,
     /// each session's in arrival order.
     fn flush_rooted(&mut self, writer: &mut GapWriter) {

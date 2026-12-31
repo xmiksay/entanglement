@@ -236,7 +236,17 @@ assistant/tool messages and the model appears to forget the conversation.
 - **One-shot flush**: a `run` invocation ends the moment the turn does, so `main`
   aborts the tool executor and drops its `Holly` handle to close the broadcast
   channels, then awaits the persistence task so buffered events reach disk before
-  the process exits.
+  the process exits. `Engine::shutdown` waits for the tap at most the
+  `EngineBuilder::persistence_drain` (5 s by default, #1046);
+  `Engine::shutdown_with_tap` hands its task to the embedder's own deadline.
+- **Flush barrier** (#1028, `persistence/barrier.rs`). `Engine::flush(id,
+  FlushUpTo::{Seq(n), Emitted}, timeout)` asks the tap over its own channel,
+  taken ahead of inbound and outbound, so `Emitted` snapshots what the
+  receivers still queue. It answers once the tap consumed what it waits for
+  and the session has nothing held for an unknown root: `Ok`, or
+  `Degraded`/`Lost` when the root is in an outage or ever lost a record
+  (its `Gap`), `Closed` at tap end, `Timeout` behind a stalled sink
+  ([embedding §3a](../../embedding/barriers.md)).
 - **Log integrity — never resume a hole** (#104). The persistence tap reads
   Holly's *lossy* broadcast, so a fast turn that outruns disk appends can drop a
   contiguous run of events (`RecvError::Lagged`) — a well-formed file whose
