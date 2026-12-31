@@ -22,7 +22,7 @@ use gap_writer::GapWriter;
 /// one method and inherits the tap's gap/lag handling instead of forking the
 /// whole subscriber.
 ///
-/// `append` is synchronous (`skutter`'s file sink writes one `writeln!`). A
+/// `append` is synchronous (`skutter`'s file sink writes one line). A
 /// sink whose backing store can block (network, DB) must **not** block the tap —
 /// that starves the broadcast receiver and manufactures the very `Gap`
 /// tombstones this trait exists to avoid. Such a sink should put a bounded
@@ -60,7 +60,8 @@ pub trait RecordSink: Send + Sync {
     /// Restart `root`'s retention clock: the tap calls it on the root a moved
     /// sub-agent's history lives in when it points the adopting root at it
     /// (ADR-0234), so a stat-only retention keeps it. Best-effort; the
-    /// default does nothing.
+    /// default does nothing, and `skutter` keeps the default: its conversation
+    /// store holds a moved session's history in the one conversation (ADR-0277).
     fn touch(&self, root: &SessionId) {
         let _ = root;
     }

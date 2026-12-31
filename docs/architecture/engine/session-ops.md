@@ -37,7 +37,8 @@ at_turn, context }`. Replay folds that event with `Context::seed`, which
 still rebuilds the live order. The fork's own prompts count from 1, so `/fork
 0` on a fork keeps exactly its seed. The source emits nothing and keeps
 running. The fork has no children (it is a root), and its undo history is empty
-(backups are per root).
+(in `skutter` it starts its own conversation, and backups are per
+conversation).
 
 **Working directory — `InMsg::SetWorkdir` / `Spawn.workdir`
 (`session/workdir.rs`, `holly/supervisor/workdir.rs`, #764,

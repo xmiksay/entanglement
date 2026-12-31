@@ -297,10 +297,12 @@ grows at its end: `Spawn` refuses a second successor of one source, a
 resume re-learning an older log's lineage never branches or prepends a
 known chain, and a compacted-away session is not resumable (resume its
 successor; fork the successor to branch)
-([ADR-0243](../../adr/archive/0243-running-script-reads-mode-and-overlay-epochs.md)). A moved child keeps logging to the predecessor's
-root file; the successor's file gets an adoption pointer that resume follows,
-so a cold resume of the successor restores it (see
-[heads & persistence](../heads-and-persistence.md)).
+([ADR-0243](../../adr/archive/0243-running-script-reads-mode-and-overlay-epochs.md)). The tap keeps routing a moved child to the
+predecessor's root and points the successor's root at it (an `Adopted`
+row, for an embedder's sink); `skutter` keeps the child's history and its
+move in the child's own file of the one conversation, so a cold resume of
+the successor restores it (see [heads & persistence](../heads-and-persistence.md),
+[ADR-0277](../../adr/0277-skutter-conversation-store.md)).
 
 **The successor keeps the live binding** (#768/#776). The successor is the
 same session continuing, so a live `SetModel`/`SetGeneration`/`SetMode` on

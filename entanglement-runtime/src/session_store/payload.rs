@@ -30,10 +30,11 @@ pub enum LogPayload {
     /// Adoption pointer (ADR-0234): the record's session moved under a
     /// session of *this* root's tree while its history stays in root `from`'s
     /// file (the tap routes by spawn-time root). Written by the tap into the
-    /// adopting root on `OutEvent::ParentChanged`; a resume (`skutter`'s
-    /// `SessionStore::read_tree`) follows it so this root restores the moved
-    /// sub-tree. Carries
-    /// no state of its own.
+    /// adopting root on `OutEvent::ParentChanged`; an embedder's loader that
+    /// stores by root follows it so this root restores the moved sub-tree
+    /// (`skutter`'s conversation store drops it: the moved session's own
+    /// records already sit in its conversation, ADR-0277). Carries no state
+    /// of its own.
     Adopted {
         from: entanglement_core::SessionId,
     },

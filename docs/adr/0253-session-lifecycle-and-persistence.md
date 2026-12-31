@@ -1,5 +1,5 @@
 # 0253. Session lifecycle and event-sourced persistence
-- Status: Proposed — Amended by ADR-0275
+- Status: Proposed — Amended by ADR-0275, ADR-0277
 - Date: 2026-12-01
 
 ## Context

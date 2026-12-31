@@ -132,7 +132,10 @@ engine's (#939): `skutter`'s coding extension carries
 `ReplayFrom{session,correlation_id,after_seq}` → one
 `History{correlation_id,session,events}` snapshot of every persisted content
 event whose `seq` exceeds `after_seq`, answered by `skutter/src/history.rs`
-from the session store ([heads §6](../heads/stdio-and-serve.md#skutters-coding-protocol-extension-939)).
+from the session's own file in its conversation — that session's events
+only, a root's or a sub-agent's, never its sub-agents'
+([ADR-0277](../../adr/0277-skutter-conversation-store.md),
+[heads §6](../heads/stdio-and-serve.md#skutters-coding-protocol-extension-939)).
 An embedder with its own log answers its own head's equivalent. Neither frame is
 persisted nor folded on replay.
 

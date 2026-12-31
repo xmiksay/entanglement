@@ -34,7 +34,7 @@ Four crates, dependency direction `provider (leaf) ← core ← runtime ← skut
 | `entanglement-provider` | leaf: the `Llm` trait + DTOs, all LLM clients (OpenAI-compat, Anthropic, Gemini, Responses — crate-private; a backend is built only by `factory_for`/`resolve_model` from a catalog entry + key, #940), per-endpoint pool/retry/rate-limit, the YAML catalog, the MCP client mechanism (HTTP transport + OAuth). [provider](../docs/architecture/provider.md) | no `entanglement-*` deps; owns `reqwest`. |
 | `entanglement-core` | actor engine: `Holly`, protocol, turn loop, `Context`. Advertises tool *schemas* only — no executable tools, no policy. Re-exports the provider ABI. [engine](../docs/architecture/engine.md) | no UI/web-server deps (`clap`/`axum`/`crossterm`/`ratatui`); `make tree` enforces. |
 | `entanglement-runtime` | embedder library: `Engine::builder(llm, tools, resolver, sink)` — engine + executor + persistence tap in one chain (#935), `Tool`/`ToolRegistry`, permission dispatch, sub-agents, the per-session `SessionPolicy` snapshot (#1045), the persistence tap over a `RecordSink` + the log record types. Ships no host tool and keeps no filesystem-root logic (#968). Reads no config/env file and resolves no user dir — the embedder hands it plain values (#967). Stores no session log, loads no agent/skill file, runs no aux model, keeps no global MCP roster (#932) — MCP servers attach only through a session's scope (#941). No binary. One feature, `provider` (default, the throttle relay) ([ADR-0025](../docs/adr/archive/0025-runtime-cargo-feature-gates.md), changed by #931, #968, #932, #933, #942); both MCP transports and the `script` tool (Rune, #1019) are native (#942, #933); no Rune type in its public API (ADR-0269). [gates & host tools](../docs/architecture/gates-and-host-tools.md) | default and `--no-default-features` stay CLI/TUI/web-server-free; `make check-lean` enforces. |
-| `skutter` | the coding CLI (binary `skutter`, `publish = false`): `run`/`pipe`/`tui`/`serve` + `sessions`/`inspect`/`config set-key`, the host tools with their containment, escape-root check, `/cd` and bwrap sandbox (#968), user slash commands, lifecycle hooks (#964), the file-backed grants/MCP/escape-root stores (#966), the layered `config.yml` + managed pin files + definitions watcher + key writer (#967), the on-disk session store + file sink + `ReplayFrom` answerer + per-write backups, file-based agents/skills + system-prompt assembly, the aux models (titles, narrator), its one MCP scope over the `mcp:` map + live add/remove + OAuth flows (#932, #941), its coding protocol extension — the MCP admin and `ReplayFrom` frames on a `CodingBus` (#939), log setup. Built on the runtime's public API. [heads & persistence](../docs/architecture/heads-and-persistence.md) | the only crate allowed `clap`/`axum`/`ratatui`/`crossterm`. |
+| `skutter` | the coding CLI (binary `skutter`, `publish = false`): `run`/`pipe`/`tui`/`serve` + `sessions`/`inspect`/`config set-key`, the host tools with their containment, escape-root check, `/cd` and bwrap sandbox (#968), user slash commands, lifecycle hooks (#964), the file-backed grants/MCP/escape-root stores (#966), the layered `config.yml` + managed pin files + definitions watcher + key writer (#967), the on-disk conversation store (ADR-0277) + file sink + `ReplayFrom` answerer + per-write backups, file-based agents/skills + system-prompt assembly, the aux models (titles, narrator), its one MCP scope over the `mcp:` map + live add/remove + OAuth flows (#932, #941), its coding protocol extension — the MCP admin and `ReplayFrom` frames on a `CodingBus` (#939), log setup. Built on the runtime's public API. [heads & persistence](../docs/architecture/heads-and-persistence.md) | the only crate allowed `clap`/`axum`/`ratatui`/`crossterm`. |
 
 ## Commands — drive through `make`
 
@@ -203,6 +203,11 @@ doc, never here**:
   is clamped to its nearest ancestor's mode and folds its predecessor's
   teardown tail
   ([engine](../docs/architecture/engine.md), [heads §6b](../docs/architecture/heads/persistence.md), [ADR-0077](../docs/adr/archive/0077-session-hibernation-evictable-resumable.md)/[ADR-0210](../docs/adr/archive/0210-unknown-session-policy.md)/[ADR-0211](../docs/adr/archive/0211-idgen-context-and-tenant-prefix-inheritance.md)/[ADR-0246](../docs/adr/archive/0246-resume-under-ancestors-and-the-teardown-tail.md)).
+- **`skutter` stores a directory per conversation** — a file per session
+  ordered by a conversation sequence `c`, a journal index, one writer
+  process per conversation (flock); resume reads the head's set merged by
+  `c`, pre-0.9 logs are reported, never read
+  ([heads §6b store](../docs/architecture/heads/conversation-store.md), [ADR-0277](../docs/adr/0277-skutter-conversation-store.md)).
 - **A session has a working directory** — relative path args are rewritten
   onto it *before* grading; the model learns it from the per-round notice
   ([gates §8 session working directory](../docs/architecture/gates/host-tools.md), [engine](../docs/architecture/engine.md), [ADR-0224](../docs/adr/archive/0224-session-working-directory.md)).
@@ -213,9 +218,10 @@ doc, never here**:
   ([gates §8](../docs/architecture/gates/host-tools.md), [ADR-0054](../docs/adr/archive/0054-canonicalizing-symlink-safe-root-containment.md)/[ADR-0109](../docs/adr/archive/0109-escape-root-access-via-approval.md)/[ADR-0104](../docs/adr/archive/0104-bubblewrap-sandbox-for-bash-call.md)).
 - **Undo/rewind is per-write backups, not git** (`skutter`'s; the library
   only scopes each call's `ToolExec` seq, #932) — exec changes are never
-  tracked; replay never touches the disk; each change records the live tree
-  it was made in, so a successor's rewind reaches its moved sub-agents' writes
-  ([gates §undo](../docs/architecture/gates/web-fetch-and-undo.md), [ADR-0212](../docs/adr/archive/0212-undo-rewind-via-per-write-file-backups.md)/[ADR-0236](../docs/adr/archive/0236-rewind-follows-adopted-sub-agents.md)).
+  tracked; replay never touches the disk; backups are per conversation and
+  each change records the live tree it was made in, so a successor's rewind
+  reaches its moved sub-agents' writes, placed in turns by `c`
+  ([gates §undo](../docs/architecture/gates/web-fetch-and-undo.md), [ADR-0212](../docs/adr/archive/0212-undo-rewind-via-per-write-file-backups.md)/[ADR-0236](../docs/adr/archive/0236-rewind-follows-adopted-sub-agents.md)/[ADR-0277](../docs/adr/0277-skutter-conversation-store.md)).
 - **`script` is a sandboxed Rune tool whose every binding is an async
   call (one in flight) through the executor's dispatch seam** —
   `mcp::<server>::<tool>` namespaces, embedder binding sets
@@ -364,5 +370,5 @@ trusted; system < user < repo) and
 ## Open work
 
 Release history lives in [`../CHANGELOG.md`](../CHANGELOG.md) and the closed
-GitHub issues; open work is the open issue list. Current focus: cutting the
-**0.7.0** release (issue #741).
+GitHub issues; open work is the open issue list. Current focus: the
+**0.9.0** release (epic #1018).

@@ -112,7 +112,7 @@ reads to name its log record. Only a session's run (`run_for_session`) is
 recorded; a bare `run` is not.
 
 - **Storage** (`skutter/src/file_backup.rs`): one directory per
-  conversation (#1106) — `SessionStore::backups_dir` =
+  conversation (#1106, [ADR-0277](../../adr/0277-skutter-conversation-store.md)) — `SessionStore::backups_dir` =
   `<store>/conv/<conv_id>/backups/` — holding a content-addressed
   `blobs/<sha256>` (write-then-rename, deduped per conversation) and an
   append-only `manifest.jsonl`: one `change` line per mutation

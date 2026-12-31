@@ -8,16 +8,13 @@ The library's persistence tap (`entanglement_runtime::persistence`) hands
 every record to a `RecordSink`; the record types and the pure resume helpers
 (`LogRecord`, `LogPayload`, `pair_records`, `integrity_gap`,
 `resumable_prefix`) are the library's `session_store`. Everything on disk is
-`skutter`'s (#932): sessions are event-sourced to one JSONL file per **root**
-session under `<data_dir>/entanglement/sessions/<safe-cwd>/<root_id>.jsonl`
-(`skutter::session_store`). That directory is a `SessionStore` value handed to
-every reader/writer — the file sink, the `ReplayFrom` responder
-(`skutter::history`), the startup prune, resume and the TUI resume modal —
-rather than re-resolved from the data dir at each call (#747): `skutter`
-builds `SessionStore::for_cwd(<data_dir>/entanglement/sessions, cwd)` (the
-layout above; `user_dirs::session_store`), a test pins `SessionStore::at(dir)`.
-Under `cfg(test)` skutter's data-dir resolution panics, so a unit test can
-never read, write or prune the developer's real logs.
+`skutter`'s (#932): a directory per **conversation**, a JSONL file per
+session and a journal index under
+`<data_dir>/entanglement/sessions/<safe-cwd>/conv/<conv_id>/`
+([ADR-0277](../../adr/0277-skutter-conversation-store.md)); the layout,
+write path, crash consistency, resume set, listing and retention are
+[§6b — the conversation store](conversation-store.md). This page is the
+tap and resume semantics every sink shares.
 `skutter::persistence::spawn_persistence_subscriber(holly, store)` runs the
 library's tap over a `FileSink`; the tap taps **both** directions of the
 ABI — `holly.subscribe()` for `OutEvent`s and `holly.subscribe_inbound()` for
@@ -64,19 +61,19 @@ assistant/tool messages and the model appears to forget the conversation.
   just its eventual reply. The cache entry is consumed on first use, so a
   resumed child's re-announced `SessionStarted` (resume never re-sends `Spawn`)
   never re-synthesizes or duplicates the record.
-- **Spawned children fold into the root file** via a `roots` map built from
-  `SessionStarted { root, parent }`, so each root file is a self-contained,
-  replayable record of the whole session tree. A sub-agent's compaction
-  successor starts under that sub-agent's parent, so it folds into the same
-  root file like any sub-agent. **A session logs to the root it started under
-  for life** ([ADR-0234](../../adr/archive/0234-live-sub-agents-survive-compaction.md)):
+- **The tap routes every record to a root** via a `roots` map built from
+  `SessionStarted { root, parent }`, the contract an embedder's sink keeps
+  ([embedding §3](../../embedding/persistence.md)). A session keeps the root
+  it started under for life
+  ([ADR-0234](../../adr/archive/0234-live-sub-agents-survive-compaction.md)):
   when a parent's compaction moves a live child under the successor
-  (`OutEvent::ParentChanged`), the child's records, the move included, keep
-  going to the predecessor's file, and the tap appends a
-  `LogPayload::Adopted { from }` pointer (record session = the child) to the
-  successor's root file, deferred until that root resolves and skipped when
-  both are the same file. Moving the history instead would need the tap to
-  re-read its sink, which `RecordSink` (append-only) cannot.
+  (`OutEvent::ParentChanged`), the tap appends a `LogPayload::Adopted { from }`
+  pointer to the successor's root and calls `RecordSink::touch(from)`.
+  `skutter`'s sink uses the root only as a fallback: it places each session
+  by its own `SessionStarted` (a sub-agent and a successor join their
+  parent's or predecessor's conversation), writes the `ParentChanged` into
+  the moved child's own file and drops the pointer
+  ([conversation store §writing](conversation-store.md#writing-sinkrs-locaters-writerrs-lockrs)).
 - **The `<env>` date is pinned per session** ([ADR-0202](../../adr/archive/0202-prompt-cache-discipline-anchors-deferral-replay-compaction-date.md) §5,
   `env_date::EnvDatePins` on the shared `AdvertisingState`): the system-prompt
   resolver stamps the date a session first resolves and patches every later
@@ -84,28 +81,19 @@ assistant/tool messages and the model appears to forget the conversation.
   re-bakes a newer one — so the cached system block stays byte-identical. The
   executor forgets the pin on `SessionEnded`/`SessionHibernated`; a resumed
   session re-pins to its resume day.
-- **Resume** reads the root's tree (`SessionStore::read_tree`: the file, with
-  each `Adopted` pointer resolved to the adopted sub-tree's records from the
-  file it names, recursively, those records first — a session's records come
-  from one file in order and a pointer always names an older file, so every
-  session's history stays chronological; a pointer to a deleted or pruned file
-  drops that sub-tree, including any post-resume records it wrote into this
-  file, rather than resuming it from a partial history; a pointer the tap
-  never wrote — it is held in memory until the successor's root resolves —
-  is covered by also reading the resumed root's immediate predecessor's tree
-  (with its pointers resolved) for sessions whose last `ParentChanged` names
-  this tree — one hop, since
-  only the newest compaction can lack its pointer; each file is read once
-  per call; ADR-0234),
+- **Resume** reads the head's resume set — every session file of the
+  conversation that belongs to the head's sub-tree, merged by the
+  conversation sequence `c`
+  ([conversation store §resume](conversation-store.md#resume-resumers-successionrs)),
   `pair_records` builds the `(Option<InMsg>, OutEvent)`
   stream, and `Holly::resume` seeds a session from `Session::replay`. The CLI
-  exposes `skutter run --resume <id>` and `skutter sessions` (lists the cwd's
-  past conversations by head id, #1108); the TUI `/resume` modal restores the full visible
+  exposes `skutter run --resume <id>` and `skutter sessions` (one row per
+  conversation, by head id, #1108); the TUI `/resume` modal restores the full visible
   transcript (`restore_from_records`) *and* reseeds engine context. **Resume
   cascades over the spawn sub-tree** (#415,
-  [ADR-0112](../../adr/archive/0112-resume-cascades-over-the-spawn-subtree.md)): since a
-  root file already carries every spawned child's interleaved records
-  (previous bullet), the supervisor doesn't stop at re-materializing the
+  [ADR-0112](../../adr/archive/0112-resume-cascades-over-the-spawn-subtree.md)): since the
+  merged stream carries every sub-agent's records,
+  the supervisor doesn't stop at re-materializing the
   requested id — it walks that session's replay-reconstructed `children` and
   recursively `Session::replay`s + re-spawns each one still "live" in the log
   (a `SessionStarted` with no matching `SessionEnded`/`SessionHibernated`),
@@ -120,24 +108,8 @@ assistant/tool messages and the model appears to forget the conversation.
   `AgentRegistry` (under the handle the parent knew, `Holly::lineage_head`:
   the resume re-records every compaction lineage its log names) with a
   watcher for its next answer, so `poll`,
-  `agent_send` and `ListOperations` reach it again. Resume and
-  file-backup reads follow pointers (backups are still *written* per file;
-  a revert reads them across the tree through `SessionStore::tree_files`
-  and takes the changes whose recorded `ancestry` names its target,
-  [ADR-0236](../../adr/archive/0236-rewind-follows-adopted-sub-agents.md));
-  `skutter sessions` and `ReplayFrom` stay per file.
-  **Listing** (#1108): `SessionStore::list_conversations` gives one
-  `ConversationMeta` row per `conv/<C>/` — the head id (the resume key), the
-  head's agent/model, created (first root's start), last active (newest
-  session-file mtime), the name (latest set on a root), the first root's
-  **first-prompt snippet** (#327, ~60 chars on a word boundary with `…`),
-  "forked from" and the session and compaction counts. The structure comes
-  from the journal's index; only the head file (to its `SessionStarted`) and
-  the first root's (to its first prompt) are read. `skutter sessions`
-  prints `ID AGENT MODEL CREATED ACTIVE SESS COMP DESCRIPTION`, most recent
-  first (DESCRIPTION = name — first prompt (forked from X)); the `/resume`
-  rows show the same. The in-memory `ListSessions`/`SessionList` supervisor
-  query is unaffected.
+  `agent_send` and `ListOperations` reach it again. `ReplayFrom` reads one
+  session's own file.
 - **Mid-turn tails are resumable** (#271/#272,
   [ADR-0061](../../adr/archive/0061-parked-turn-state-batch-tool-resolution.md)). A log
   ending after `ToolCall`/`ToolExec` with no matching `ToolOutput` replays into
@@ -231,7 +203,8 @@ assistant/tool messages and the model appears to forget the conversation.
   engine is built with `Engine::builder(.., Arc::new(FileSink::new(store)))`,
   which spawns the tap over it (#935); its `spawn_persistence_subscriber(holly,
   store)` is the same tap for a bare `Holly` in tests.
-  `append` is **synchronous** — `skutter`'s file sink is one `writeln!`. A sink whose
+  `append` is **synchronous** — `skutter`'s file sink writes one line (plus a
+  journal line for a structural record). A sink whose
   store can block (DB, network) must **not** block the tap: that starves the
   broadcast receiver and manufactures the very `Gap` tombstones the tap exists to
   avoid. Such a sink puts a bounded channel + writer task behind `append` and
@@ -261,8 +234,9 @@ assistant/tool messages and the model appears to forget the conversation.
   Holly's *lossy* broadcast, so a fast turn that outruns disk appends can drop a
   contiguous run of events (`RecvError::Lagged`) — a well-formed file whose
   history is silently incomplete. On lag the tap writes a `Gap { dropped }`
-  tombstone into every known root file (a lag can't say *which* session lost
-  records, so all are marked). A record the `RecordSink` *refuses* (`append`
+  tombstone into every known root (a lag can't say *which* session lost
+  records, so all are marked; `skutter` writes it into every session file
+  it appended to in that root's conversation). A record the `RecordSink` *refuses* (`append`
   returns `Err`: full backlog, failed insert) is the same kind of hole (#723):
   the tap's `GapWriter` tombstones it as `Gap { dropped: 1 }` in its root, and
   if the tombstone write fails too it keeps the count pending per root and
@@ -311,18 +285,18 @@ assistant/tool messages and the model appears to forget the conversation.
   from `Truncation::index()` onward (or resumes into a fresh id with
   `Holly::resume_copy`, a copy of the log's root, #1025) — else the
   old tombstone stays the first gap and the next load drops the new work.
-  `session_store::read_path` (behind `SessionStore::read`) likewise distinguishes a
-  crash-truncated *tail* line (tolerated with a warning) from *interior*
-  corruption (a hole → hard error), and `list_sessions` skips-and-warns per bad
-  file instead of aborting the whole enumeration — a pre-0.9 file is warned
-  about once per process, not per refresh, and retention pruning (stat-only)
-  removes it like any other.
+  `skutter`'s line reader (`session_store::line::read_file`, behind
+  `SessionStore::read` and resume) likewise distinguishes an unterminated
+  *tail* line (tolerated with a warning) from *interior*
+  corruption (a hole → hard error), naming the file; the conversation
+  listing skips-and-warns per bad conversation instead of aborting the
+  whole enumeration.
 - **Log compatibility — logs from 0.9 onward load**
   ([ADR-0275](../../adr/0275-session-started-carries-the-mode.md)). A
   session's permission mode rides its `SessionStarted { mode }`, a required
   field: a pre-0.9 start does not decode — `LogRecord::decode` returns the
   typed `RecordError::Unsupported` (text `session_store::PRE_0_9_LOG`) — and
-  `read_path` refuses such a file with it in the error chain instead of
+  the line reader refuses such a file with it in the error chain instead of
   reading it as corruption; there is no fallback to `build`. A non-empty log
   that starts nobody (its start row lost) is refused by core too (#1027), so
   every resumed session folds its start. The executor's mode map and the
@@ -353,10 +327,9 @@ assistant/tool messages and the model appears to forget the conversation.
   `--mode`/config `mode:`.
   The logic is the pure `skutter::session_store::check_for_resume`, which also
   refuses a gap; `SessionStore::load_for_resume` and `resume_with_mode` wrap it for the
-  heads. `load_for_resume` also refuses a compacted-away root, one a later
-  root log's own `SessionStarted` names as its predecessor
-  (`SessionStore::compacted_into`), naming the end of its chain to resume
-  instead. `resume_with_mode` also resumes, parents first, every sub-agent
+  heads. `load_for_resume` also refuses a compacted-away root (from the
+  conversation's journal), naming the head to resume instead, and a
+  sub-agent id, naming its conversation. `resume_with_mode` also resumes, parents first, every sub-agent
   the root's own hibernate put down (`session_store::revived_with`,
   [ADR-0247](../../adr/archive/0247-attended-sessions-wait-for-their-approver.md)),
   which core's cascade skips, so their parked cards come back on every
@@ -365,28 +338,9 @@ assistant/tool messages and the model appears to forget the conversation.
   compacted-away root or a sub-agent; a refusal that still happens is a TUI
   status line
   ([ADR-0243](../../adr/archive/0243-running-script-reads-mode-and-overlay-epochs.md)).
-- **Deletion + startup auto-prune** (Issue 4, #1108). A conversation is
-  deleted whole — `conv/<C>/` with its backups — by `d`/`Delete` on the TUI
-  resume modal (by head id; the sessions modal refuses its live rows). It
-  is **refused**, as a status line, while any of its sessions is in the
-  TUI's live set or a writer holds its lock: "conversation `C` is open in
-  this skutter" / "… open in another skutter". There is no CLI delete.
-  Conversations also age out: `SessionStore::prune(retention_days)` runs
-  **best-effort at startup** (`main.rs`, before any head, so the resume
-  modal and `skutter sessions` reflect it), removing every conversation
-  whose newest file is older than the window from **the current project's
-  store only** — stat-only, skipping (debug line) one another skutter holds
-  locked. The window resolves `config.yml`'s `session_retention_days` > the
-  embedded default `30` ([ADR-0213](../../adr/archive/0213-prune-env-vars-and-catalog-knobs.md));
-  an unreadable entry is a warn-and-skip, never fatal.
-- **Pre-0.9 layout** (#1108). Root logs (`<store>/*.jsonl`) and the old
-  `backups/` directly under the store are never read, modified, pruned or
-  deleted: `skutter sessions` prints one stderr notice ("N logs at <dir> use
-  the pre-0.9 layout this release cannot read; left untouched, delete them
-  by hand"), the TUI resume modal shows it as a status line, the startup
-  prune logs it at debug, and `run --resume <id>` / `inspect session <id>`
-  of such an id fail with "session `<id>` is a pre-0.9 log at <path> …".
+- **Listing, deletion, retention and the pre-0.9 layout** are per
+  conversation: [§6b — the conversation store](conversation-store.md).
 
 ---
 
-Previous: [§6c–§6d — Managed key file, onboarding & auxiliary models](keys-and-aux-models.md)
+Previous: [§6c–§6d — Managed key file, onboarding & auxiliary models](keys-and-aux-models.md) · Next: [§6b — The conversation store](conversation-store.md)

@@ -11,6 +11,7 @@ This module is split into the pages below, one per seam; each stays under the 40
 | [tui-controls](heads/tui-controls.md) | §6 — The TUI head: lifecycle controls, commands & editor |
 | [keys-and-aux-models](heads/keys-and-aux-models.md) | §6c–§6d — Managed key file, onboarding & auxiliary models |
 | [persistence](heads/persistence.md) | §6b — Session persistence & resume |
+| [conversation-store](heads/conversation-store.md) | §6b — `skutter`'s conversation store: layout, journal, write path, resume set, listing, retention ([ADR-0277](../adr/0277-skutter-conversation-store.md)) |
 
 ## 6. Heads — ADRs [0005](../adr/archive/0005-ndjson-stdio-head.md) (stdio), 0001 (ABI), [0010](../adr/archive/0010-single-head-crate-and-bash-opt-in.md) (packaging), [0011](../adr/archive/0011-tui-head-ratatui-crossterm.md)–[0015](../adr/archive/0015-rich-text-pipeline-syntect.md) (TUI)
 
@@ -29,3 +30,4 @@ Now in [§6c–§6d — Managed key file, onboarding & auxiliary models](heads/k
 ## 6b. Session persistence & resume — [ADR-0020](../adr/archive/0020-event-sourced-session-persistence.md) (`persistence` + `session_store`)
 
 Now in [§6b — Session persistence & resume](heads/persistence.md#6b-session-persistence--resume--adr-0020-persistence--session_store).
+The on-disk store is in [§6b — The conversation store](heads/conversation-store.md).

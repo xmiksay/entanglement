@@ -32,10 +32,16 @@ history. A session keeps the root it started under for life; when a parent's
 compaction moves a live sub-agent under the successor, your sink also gets a
 `LogPayload::Adopted { from }` row for the successor's root, naming the root
 whose stream holds the sub-agent's history. To resume that root with its
-moved sub-agents, prepend the named root's records for that sub-tree, as
-`skutter`'s `SessionStore::read_tree` does for files. `RecordSink::touch(from)` is called
-alongside, so a sink with time-based retention can keep the named root
+moved sub-agents, prepend the named root's records for that sub-tree.
+`RecordSink::touch(from)` is called alongside, so a sink with time-based
+retention can keep the named root
 ([ADR-0234](../adr/archive/0234-live-sub-agents-survive-compaction.md)).
+`skutter` does neither: its sink groups by **conversation** instead of by
+root — it places each session by its own `SessionStarted`, writes a moved
+sub-agent's `ParentChanged` into that sub-agent's own records and drops the
+pointer — so one conversation holds the whole tree
+([ADR-0277](../adr/0277-skutter-conversation-store.md)). Either shape works
+with the tap.
 To wait until a session's records reached your sink, use the tap's flush
 barrier, `Engine::flush` ([§3a](barriers.md)).
 

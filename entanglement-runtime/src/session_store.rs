@@ -1,7 +1,7 @@
 //! The session log's record types and the pure helpers an embedder resumes
 //! with. Where the records are stored is the embedder's
-//! ([`crate::persistence::RecordSink`]); `skutter` keeps them in JSONL files
-//! (#932).
+//! ([`crate::persistence::RecordSink`]); `skutter` keeps them in a JSONL file
+//! per session, a directory per conversation (#932, ADR-0277).
 
 use entanglement_core::SessionId;
 use serde::{Deserialize, Serialize};
