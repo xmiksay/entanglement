@@ -120,27 +120,85 @@ fn mode(sid: &str) -> LogRecord {
     out(OutEvent::ModeChanged { session, mode })
 }
 
-/// #1027: a resumed session that lost its mode record refuses the log; one
-/// from before modes (no `ModeChanged` at all) and an ended child do not.
-#[test]
-fn a_resumed_session_without_its_mode_refuses() {
-    let kid = || started("kid", Some("root"), "general");
-    let root = || started("root", None, "general");
-    let err = check_for_resume(&[root(), mode("root"), kid()], known).unwrap_err();
-    assert!(err.to_string().contains("`kid`'s permission-mode"), "{err}");
-    let err = check_for_resume(&[root(), kid(), mode("kid")], known).unwrap_err();
-    assert!(
-        err.to_string().contains("`root`'s permission-mode"),
-        "{err}"
-    );
+fn hibernated(sid: &str) -> LogRecord {
+    out(OutEvent::SessionHibernated {
+        session: SessionId::new(sid),
+        ts: 0,
+    })
+}
 
-    check(&[root(), mode("root"), kid(), mode("kid")]);
-    check(&[root(), kid()]);
+/// #1027: the resumed root that lost its mode record refuses the log; a
+/// sub-agent that lost its own — a crash between its start and its mode
+/// record, the torn tail no gap marks — stays down with its sub-tree, and
+/// the rest resumes.
+#[test]
+fn a_lost_mode_record_refuses_the_root_and_leaves_a_sub_agent_down() {
+    let root = || started("root", None, "general");
+    let kid = || started("kid", Some("root"), "general");
+    let grandkid = started("grandkid", Some("kid"), "general");
+    let c = check(&[
+        root(),
+        mode("root"),
+        kid(),
+        grandkid,
+        started("sib", Some("root"), "general"),
+        mode("sib"),
+    ]);
+    let resumed: Vec<&str> = c.resumed.iter().map(|(s, _)| s.0.as_str()).collect();
+    assert_eq!(resumed, ["root", "sib"]);
+    assert_eq!(c.down, [SessionId::new("kid"), SessionId::new("grandkid")]);
+    assert!(ResumeCheck::down_note(&c.down[0]).contains("`kid` stays down"));
+    // The root's resume re-announced its start; its earlier record does
+    // not stand in for the one that start lost.
+    let err = check_for_resume(&[root(), mode("root"), root()], known).unwrap_err();
+    assert!(err.to_string().contains("of its root `root`"), "{err}");
+
+    assert!(check(&[root(), mode("root"), kid(), mode("kid")])
+        .down
+        .is_empty());
     let ended = out(OutEvent::SessionEnded {
         session: SessionId::new("kid"),
         ts: 0,
     });
-    check(&[root(), mode("root"), kid(), ended]);
+    assert!(check(&[root(), mode("root"), kid(), ended]).down.is_empty());
+}
+
+/// A 0.6.0 log records no mode; its root's 0.9 resume does. A 0.6.0 child
+/// hibernated before that still resumes, under the default, like the rest.
+#[test]
+fn a_pre_modes_child_resumes_after_its_root_recorded_a_mode() {
+    let records = [
+        started("root", None, "general"),
+        started("kid", Some("root"), "general"),
+        hibernated("kid"),
+        started("root", None, "general"),
+        mode("root"),
+        hibernated("root"),
+    ];
+    let c = check(&records);
+    assert!(c.down.is_empty());
+    let resumed: Vec<&str> = c.resumed.iter().map(|(s, _)| s.0.as_str()).collect();
+    // Revived with its root (no hibernate of its own is logged).
+    assert_eq!(resumed, ["root", "kid"]);
+}
+
+/// Only what resume rebuilds is checked: a compacted-away predecessor root
+/// that lost its record does not refuse its successor's log (ADR-0243).
+#[test]
+fn a_predecessor_root_is_not_checked() {
+    let succ = out(OutEvent::SessionStarted {
+        session: SessionId::new("succ"),
+        parent: None,
+        predecessor: Some(SessionId::new("pred")),
+        agent: "general".into(),
+        model: None,
+        root: true,
+        ts: 0,
+        user: None,
+    });
+    let pred = || started("pred", None, "general");
+    let c = check(&[pred(), mode("pred"), pred(), succ, mode("succ")]);
+    assert!(c.down.is_empty());
 }
 
 /// The synthetic `ModeChanged`s `paired_for_resume` appends, as `(session, mode)`.
@@ -178,24 +236,13 @@ fn a_forced_sub_tree_gets_research_and_the_rest_the_configured_mode() {
             pair("sibling", "build"),
         ]
     );
-    // No configured mode: the forced sub-tree gets `research`, the rest of a
-    // log recording no mode the default it replays under — else core would
-    // read its silence as a lost `ModeChanged` (#1027).
+    // No configured mode: only the forced sub-tree is touched — appended
+    // after every start, its records never make core read the 0.6 root's
+    // silence as a lost one (#1027).
     assert_eq!(
         injected(&c, &records, None),
-        [
-            pair("root", "build"),
-            pair("kid", "research"),
-            pair("grandkid", "research"),
-            pair("sibling", "build"),
-        ]
+        [pair("kid", "research"), pair("grandkid", "research")]
     );
-    // A session whose log records its mode keeps it.
-    let mut moded = records.to_vec();
-    moded.extend(["root", "kid", "grandkid", "sibling"].map(mode));
-    let c = check(&moded);
-    let got = injected(&c, &moded, None);
-    assert!(!got.iter().any(|(s, _)| s == "root"), "{got:?}");
     // Nothing forced: nothing injected, the head's `SetMode` cascades as usual.
     let records = [started("root", None, "general")];
     assert!(injected(&check(&records), &records, Some("build")).is_empty());

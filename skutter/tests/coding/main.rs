@@ -35,6 +35,7 @@ mod record_sink;
 mod reparent_persistence;
 mod replay_from;
 mod resume_config_mode;
+mod resume_lost_mode;
 mod resume_mode_narrowing;
 mod session_fork;
 mod session_title;

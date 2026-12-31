@@ -8,9 +8,7 @@ use super::{unknown, Supervisor};
 use crate::holly::routing::{emit_supervisor_error, resume_meta};
 use crate::holly::SESSION_CMD_CAPACITY;
 use crate::protocol::{InMsg, OutEvent, SessionId};
-use crate::session::{
-    log_root, mode_missing, session_loop, Records, Session, SessionCmd, SessionStart, MISSING_MODE,
-};
+use crate::session::{missing_mode, session_loop, Records, Session, SessionCmd, SessionStart};
 
 impl Supervisor {
     /// `Resume`: refuse a closed, live, compacted-away or ended id, a log
@@ -78,9 +76,11 @@ impl Supervisor {
             if facts.names_target || seen {
                 return Some(unknown::COPY_NOT_FRESH.into());
             }
-            return log_root(records)
-                .is_some_and(|root| mode_missing(events(records), root))
-                .then(|| MISSING_MODE.into());
+            // A copy rebuilds the log's root under a fresh id.
+            return facts
+                .root
+                .filter(|root| facts.modes.missing(root))
+                .map(|root| refused_for(&root));
         }
         // A log that is not `session`'s own (#1025): a loader that keyed a
         // sub-agent's id to its own (empty) rows, or handed another root's
@@ -93,7 +93,10 @@ impl Supervisor {
         }
         // Refused here, not only by the replay, so a loaded session's queued
         // messages each get the refusal (#1027).
-        mode_missing(events(records), session_id).then(|| MISSING_MODE.into())
+        facts
+            .modes
+            .missing(session_id)
+            .then(|| refused_for(session_id))
     }
 
     /// Replay an admitted `session_id` and cascade over its sub-tree. Only
@@ -263,7 +266,7 @@ impl Supervisor {
     }
 }
 
-/// A log's events, for the checks that read only those.
-fn events(records: &[(Option<InMsg>, OutEvent)]) -> impl Iterator<Item = &OutEvent> {
-    records.iter().map(|(_, ev)| ev)
+/// The refusal of a log that lost `subject`'s mode record (#1027).
+fn refused_for(subject: &SessionId) -> String {
+    format!("cannot resume: {}", missing_mode(subject))
 }

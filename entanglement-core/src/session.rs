@@ -35,6 +35,7 @@ mod immediate;
 mod leftover;
 mod mcp_envelope;
 mod mode;
+mod mode_record;
 mod ops;
 mod predecessor;
 mod replay;
@@ -60,11 +61,12 @@ pub use turn_state::TurnState;
 use cmd::{cap_meta_field, stash_or_reject};
 use fork::PendingFork;
 pub(crate) use fork::{ForkFrame, Inherited};
+pub(crate) use mode_record::missing_mode;
+pub use mode_record::{mode_missing, ModeFacts};
 pub(crate) use ops::CompactRequest;
 use predecessor::Final;
 pub(crate) use predecessor::{collect_tail, Ending, ExitSignal, Records};
-pub(crate) use replay::MISSING_MODE;
-pub use replay::{log_root, mode_missing};
+pub use replay::log_root;
 
 use std::collections::VecDeque;
 

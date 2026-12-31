@@ -6,8 +6,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use entanglement_core::session::mode_missing;
-use entanglement_core::{Holly, InMsg, OutEvent, SessionId, DEFAULT_AGENT, DEFAULT_MODE};
+use entanglement_core::session::ModeFacts;
+use entanglement_core::{Holly, InMsg, OutEvent, SessionId, DEFAULT_AGENT};
 
 use super::{integrity_gap, LogPayload, LogRecord, SessionStore};
 
@@ -70,6 +70,9 @@ pub struct ResumeCheck {
     pub fallbacks: Vec<Fallback>,
     /// Every session resume will rebuild, with its parent, in log order.
     resumed: Vec<(SessionId, Option<SessionId>)>,
+    /// Sub-agents left down because the log lost their mode record (#1027),
+    /// with every descendant that went down with them, in log order.
+    pub down: Vec<SessionId>,
 }
 
 impl ResumeCheck {
@@ -134,20 +137,13 @@ impl ResumeCheck {
         if forced.is_empty() {
             return paired;
         }
-        // A session whose log records no mode (a 0.6 log) gets the default
-        // it would replay under: once the forced ones carry a `ModeChanged`,
-        // core would take its silence for a lost record (#1027).
-        let unmoded = |sid: &SessionId| {
-            !records.iter().any(|r| {
-                matches!(&r.payload, LogPayload::Out(OutEvent::ModeChanged { session, .. })
-                    if session == sid)
-            })
-        };
+        // Appended after every start, these never make core take a 0.6
+        // session's silence for a lost record: that is positional (#1027).
         for (sid, _) in &self.resumed {
             let target = if forced.contains(sid) {
                 Some(READ_ONLY_MODE)
             } else {
-                mode.or_else(|| unmoded(sid).then_some(DEFAULT_MODE))
+                mode
             };
             if let Some(target) = target {
                 paired.push((
@@ -160,6 +156,22 @@ impl ResumeCheck {
             }
         }
         paired
+    }
+
+    /// The descendants `root`'s hibernate put down that resume revives
+    /// ([`super::revived_with`]), less those left [`down`](Self::down).
+    pub fn revived(&self, records: &[LogRecord], root: &SessionId) -> Vec<SessionId> {
+        let mut revived = super::revived_with(records, root);
+        revived.retain(|sid| !self.down.contains(sid));
+        revived
+    }
+
+    /// The line a resume head prints for a sub-agent left [`down`](Self::down).
+    pub fn down_note(session: &SessionId) -> String {
+        format!(
+            "note: session `{session}` stays down: its log lost its permission-mode record, so \
+             its mode is unknown (#1027)"
+        )
     }
 }
 
@@ -203,8 +215,9 @@ struct Seen {
 }
 
 /// Checks a root log before resume: refuses a log with a gap tombstone
-/// (#104 — replay would fold an incomplete conversation) or one that lost a
-/// resumed session's mode record (#1027), and lists every
+/// (#104 — replay would fold an incomplete conversation) or one that lost
+/// the resumed root's mode record (#1027) — a sub-agent's lost one leaves it
+/// [`down`](ResumeCheck::down) — and lists every
 /// session resume will rebuild whose effective agent is retired. `known`
 /// says whether the agent catalog carries a name — it mirrors replay, which
 /// folds a `SessionStarted`/`AgentChanged` only for a known agent, so a user
@@ -225,10 +238,12 @@ pub fn check_for_resume(
     }
     let mut order: Vec<SessionId> = Vec::new();
     let mut seen: HashMap<SessionId, Seen> = HashMap::new();
+    let mut modes = ModeFacts::default();
     for record in records {
         let LogPayload::Out(ev) = &record.payload else {
             continue;
         };
+        modes.observe(ev);
         let (sid, name) = match ev {
             OutEvent::SessionStarted { session, agent, .. }
             | OutEvent::AgentChanged { session, agent } => (session, agent),
@@ -258,8 +273,10 @@ pub fn check_for_resume(
     // `resume_with_mode` also revives each child the root's hibernate put
     // down (ADR-0247): it is rebuilt like a live one, so it gets the same
     // fallback note and forced mode.
-    let revived = resumed_root(records)
-        .map(|root| super::revived_with(records, &root))
+    let root = resumed_root(records);
+    let revived = root
+        .as_ref()
+        .map(|root| super::revived_with(records, root))
         .unwrap_or_default();
     let mut check = ResumeCheck::default();
     for sid in order {
@@ -270,16 +287,23 @@ pub fn check_for_resume(
         if !(s.root || s.live || revived.contains(&sid)) {
             continue;
         }
-        // Core refuses it too (#1027); refused here, before anything runs,
-        // the whole log is, as for a gap.
-        let events = records.iter().filter_map(|r| match &r.payload {
-            LogPayload::Out(ev) => Some(ev),
-            _ => None,
-        });
-        if mode_missing(events, &sid) {
+        // Lost mode records matter only for what resume rebuilds: a
+        // compacted-away predecessor root is not (ADR-0243). Core refuses
+        // each such session too; the resumed root refuses the log here,
+        // before anything runs, while a sub-agent — torn off between its
+        // start and its mode record, say — stays down with the sub-tree under
+        // it, as core's cascade leaves it, and the rest resumes.
+        let rebuilt = root.as_ref() == Some(&sid) || !s.root;
+        let parent_down = s.parent.as_ref().is_some_and(|p| check.down.contains(p));
+        if rebuilt && (modes.missing(&sid) || parent_down) {
+            if !s.root {
+                tracing::warn!(session = %sid, "resume leaves a sub-agent down: lost mode record");
+                check.down.push(sid);
+                continue;
+            }
             anyhow::bail!(
-                "its session log lost session `{sid}`'s permission-mode record, so replay \
-                 cannot tell which mode it ran in. Start a fresh session instead."
+                "its session log lost the permission-mode record of its root `{sid}`, so \
+                 replay cannot tell which mode it ran in. Start a fresh session instead."
             );
         }
         check.resumed.push((sid.clone(), s.parent));
@@ -347,7 +371,7 @@ pub async fn resume_with_mode(
         .into();
     holly.resume(root.clone(), replay.clone()).await?;
     // Before the `SetMode` below, so its cascade reaches them too.
-    for child in super::revived_with(records, root) {
+    for child in check.revived(records, root) {
         holly.resume(child, replay.clone()).await?;
     }
     if let Some(mode) = mode.filter(|_| check.forced(explicit_mode).is_empty()) {

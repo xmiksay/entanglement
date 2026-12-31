@@ -79,8 +79,9 @@ lineages are learned and a compacted-away id names its successor
 (ADR-0243), then a sub-agent the log shows ended is refused (ADR-0028), then
 a log that is not the id's own — one that starts others but never it, or an
 empty one for a sub-agent the supervisor knows — then a log that starts the
-id (for a copy, its root) but lost its `ModeChanged` while holding another
-session's (`session::mode_missing`, #1027; a log with none predates modes) —
+id (for a copy, its root) but lost its `ModeChanged` — its last start comes
+after some `ModeChanged` with none of its own after it (`session::ModeFacts`,
+#1027; a session started before the log's first one predates modes) —
 each refused per queued message, never cached as a blank session or rebuilt
 under the default mode. `Session::replay` refuses the same log, so a
 cascaded sub-agent that lost its mode stays down with an `Error`. Only an admitted resume whose

@@ -172,6 +172,10 @@ pub(super) async fn resume_selected(app: &mut App, holly: &Holly) {
                 for fallback in &check.fallbacks {
                     app.record_status("resume", fallback.note(launch.explicit));
                 }
+                for down in &check.down {
+                    let note = crate::session_store::ResumeCheck::down_note(down);
+                    app.record_status("resume", note);
+                }
                 let resumed = crate::session_store::resume_with_mode(
                     holly,
                     &id,

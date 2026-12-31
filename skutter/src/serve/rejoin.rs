@@ -1,9 +1,11 @@
 //! Listing wakes a hibernated session (ADR-0247): a reconnecting client's
 //! `ListPending{root}`/`ListQuestions{session}` for a session this process
 //! hibernated resumes it from the log first — with the sub-agents its own
-//! hibernate put down ([`revived_with`]) — then waits until every
-//! call core re-offers on that resume (each replayed turn's unresolved
-//! batch) is back as a card, a question or a result, so that one listing
+//! hibernate put down
+//! ([`ResumeCheck::revived`](crate::session_store::ResumeCheck::revived)) —
+//! then waits until every call core re-offers on that resume (each replayed
+//! turn's unresolved batch) is back as a card, a question or a result, so
+//! that one listing
 //! shows them. Only roots are woken; a sub-agent's listing wakes its root.
 //! One wake per root: a second listing waits for the first. The
 //! connection's frames for any session in the woken tree queue behind the
@@ -25,7 +27,7 @@ use super::sleepers::{Begin, Sleepers};
 
 use crate::protocol::{CodingBus, Frame};
 
-use crate::session_store::{resume_with_mode, revived_with, SessionStore};
+use crate::session_store::{resume_with_mode, SessionStore};
 use crate::tool_names::{AGENT_SEND_TOOL, AGENT_TOOL, POLL_TOOL};
 
 /// How long a listing waits for the re-offers before answering anyway.
@@ -134,7 +136,7 @@ impl Rejoin {
             Ok(Err(e)) => return tracing::warn!(%session, "serve: cannot resume: {e:#}"),
             Err(e) => return tracing::warn!(%session, "serve: resume load failed: {e}"),
         };
-        let revived = revived_with(&records, session);
+        let revived = check.revived(&records, session);
         let replay = check.paired_for_resume(&records, false, None);
         let mut parked: HashSet<(SessionId, String)> = std::iter::once(session)
             .chain(&revived)

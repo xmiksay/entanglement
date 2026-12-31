@@ -4,6 +4,7 @@
 
 use anyhow::Result;
 
+use super::mode_record::{missing_mode, mode_missing};
 use super::replay_pending::TurnFold;
 use super::Session;
 use crate::holly::DEFAULT_AGENT;
@@ -45,8 +46,8 @@ impl Session {
         // session's text/tool events are misattributed to `target`'s `Context`
         // (#275). See [`replay_subject`] for a log that never starts `target`.
         let subject = replay_subject(records, target);
-        if subject.is_some_and(|s| mode_missing(records.iter().map(|(_, ev)| ev), s)) {
-            anyhow::bail!(MISSING_MODE);
+        if let Some(s) = subject.filter(|s| mode_missing(records.iter().map(|(_, ev)| ev), s)) {
+            anyhow::bail!(missing_mode(s));
         }
         let is_target = |sid: &SessionId| subject.is_none_or(|s| sid == s);
 
@@ -330,38 +331,6 @@ pub(crate) fn starts(records: &[(Option<InMsg>, OutEvent)], id: &SessionId) -> b
     records
         .iter()
         .any(|(_, ev)| matches!(ev, OutEvent::SessionStarted { session, .. } if session == id))
-}
-
-/// Why a log whose session lost its mode record does not replay (#1027).
-pub(crate) const MISSING_MODE: &str = "cannot resume: the log starts this session but holds no \
-     `ModeChanged` for it (a record lost to a persistence gap), so its permission mode is \
-     unknown; resume an intact log or start a fresh session";
-
-/// Whether a log's `events` start `subject` yet hold no `ModeChanged` for it
-/// while they do for another session (#1027): replay refuses such a log
-/// ([`MISSING_MODE`]), and a head can check it before resuming.
-///
-/// WHY: `SessionStarted` carries the agent (#638) but not the mode, which
-/// only the start-up `ModeChanged` records; without it replay would rebuild
-/// the session under `DEFAULT_MODE` — wider than a `plan`/`research` one.
-/// A log with no `ModeChanged` at all predates modes (0.6.0, ADR-0214): its
-/// sessions resume under the default as they always did.
-pub fn mode_missing<'a>(
-    events: impl IntoIterator<Item = &'a OutEvent>,
-    subject: &SessionId,
-) -> bool {
-    let (mut started, mut own, mut any) = (false, false, false);
-    for ev in events {
-        match ev {
-            OutEvent::SessionStarted { session, .. } => started |= session == subject,
-            OutEvent::ModeChanged { session, .. } => {
-                any = true;
-                own |= session == subject;
-            }
-            _ => {}
-        }
-    }
-    started && any && !own
 }
 
 /// A log's root: the session its first parentless `SessionStarted` starts
@@ -703,60 +672,5 @@ mod tests {
         )];
         let s = Session::replay(&records, &cfg, &SessionId::new("child")).unwrap();
         assert_eq!(s.agent.name, "general");
-    }
-
-    fn mode(session: &str, mode: &str) -> (Option<InMsg>, OutEvent) {
-        let session = SessionId::new(session);
-        let mode = mode.into();
-        (None, OutEvent::ModeChanged { session, mode })
-    }
-
-    /// #1027: a log that starts a session but lost its mode record is a gap,
-    /// not a session to rebuild under the default mode — for the root and
-    /// for a child of its tree alike.
-    #[test]
-    fn replay_refuses_a_started_session_without_its_mode() {
-        let cfg = EngineConfig::default();
-        let tree = |root_mode: bool, kid_mode: bool| {
-            let mut log = vec![(None, started("root", None, None))];
-            log.extend(root_mode.then(|| mode("root", "plan")));
-            log.push((None, started("kid", Some("root"), None)));
-            log.extend(kid_mode.then(|| mode("kid", "plan")));
-            log
-        };
-        for (log, target) in [(tree(false, true), "root"), (tree(true, false), "kid")] {
-            let err = Session::replay(&log, &cfg, &SessionId::new(target))
-                .err()
-                .unwrap_or_else(|| panic!("`{target}` must be refused"));
-            assert_eq!(err.to_string(), MISSING_MODE);
-        }
-        let whole = tree(true, true);
-        for target in ["root", "kid"] {
-            let s = Session::replay(&whole, &cfg, &SessionId::new(target)).unwrap();
-            assert_eq!(s.mode, "plan");
-        }
-    }
-
-    /// A log with no `ModeChanged` at all predates modes (0.6.0, ADR-0214)
-    /// and still resumes under the default; a bare log that starts nobody
-    /// is no gap either.
-    #[test]
-    fn mode_missing_spares_pre_mode_and_bare_logs() {
-        let legacy = vec![
-            (None, started("root", None, None)),
-            (None, started("kid", Some("root"), None)),
-        ];
-        let root = SessionId::new("root");
-        assert!(!mode_missing(legacy.iter().map(|(_, ev)| ev), &root));
-        let cfg = EngineConfig::default();
-        let s = Session::replay(&legacy, &cfg, &root).unwrap();
-        assert_eq!(s.mode, crate::holly::DEFAULT_MODE);
-
-        let bare = vec![mode("other", "plan")];
-        assert!(
-            !mode_missing(bare.iter().map(|(_, ev)| ev), &root),
-            "never starts `root`"
-        );
-        assert!(Session::replay(&bare, &cfg, &root).is_ok());
     }
 }

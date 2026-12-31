@@ -55,6 +55,9 @@ pub(crate) async fn dispatch(
                 for fallback in &check.fallbacks {
                     eprintln!("{}", fallback.note(launch.explicit));
                 }
+                for down in &check.down {
+                    eprintln!("{}", session_store::ResumeCheck::down_note(down));
+                }
 
                 // Forced modes ride the replay itself, so a re-offered
                 // parked call is never graded under the wider mode first, and

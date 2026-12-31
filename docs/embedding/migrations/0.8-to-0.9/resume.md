@@ -65,23 +65,34 @@ A session's agent comes from its own `SessionStarted` (since 0.7, #638);
 its permission mode only from the start-up `ModeChanged` right after it. A
 log that starts a session but lost that record — a persistence-tap hole
 kept in a `resumable_prefix` cut (the `Gap` tombstone lands after the
-hole), a filtered slice — used to resume it under the default `build`
-mode. Now it is refused:
+hole), a filtered slice, a crash between the two — used to resume it under
+the default `build` mode. Now it is refused when the session's last
+`SessionStarted` comes after some `ModeChanged` in the log and no
+`ModeChanged` of its own follows that start:
 
 - **`Holly::resume`, `Holly::resume_copy` and a `SessionLoader` load**
-  answer with an `Error` ("…holds no `ModeChanged` for it…") — one per
+  answer with an `Error` ("…holds no `ModeChanged` for it since its last
+  start…", naming the session — for a copy, the log's root) — one per
   queued message on the loader path — and start nothing.
 - **A sub-agent its root's cascade would revive** gets that `Error` and
-  stays down; the root (and its other sub-agents) still resume.
+  stays down; the root (and its other sub-agents) still resume. `skutter`
+  matches it: only the resumed root refuses the log; a sub-agent is listed
+  in `ResumeCheck::down` and left down with a note.
 - **`Session::replay`** returns the same error;
-  `entanglement_core::session::mode_missing(events, id)` is the check, for
+  `entanglement_core::session::ModeFacts` (fed event by event, to fold into
+  a pass you already make) or `mode_missing(events, id)` is the check, for
   an embedder that wants to refuse before it resumes (`skutter` does).
-- **Unchanged:** a log with no `ModeChanged` at all predates modes (0.6,
-  ADR-0214) and still resumes under the default mode; a log that starts
-  nobody (or none, a first message) still starts fresh; an unknown agent
-  name still falls back to `general` (ADR-0214/0215). A one-session 0.7/0.8
-  log that lost its only `ModeChanged` cannot be told from a 0.6 one and
-  resumes under the default too.
+- **Unchanged:** a session started before the log's first `ModeChanged`
+  predates modes (0.6, ADR-0214) and still resumes under the default mode —
+  per session, so a 0.6 sub-agent hibernated before a 0.9 resume of its
+  root still resumes by id; a log that starts nobody (or none, a first
+  message) still starts fresh; an unknown agent name still falls back to
+  `general` (ADR-0214/0215).
+- **Not caught (#1102):** a session whose lost start-up `ModeChanged` was to
+  be the log's first — a fresh root's, cut by a `resumable_prefix` right
+  after its start or lost before any other session's mode record, in a log
+  of any size — cannot be told from a 0.6 one and resumes under the
+  default.
 
 Drop a `repair_profile`-style workaround that re-seeded a lost agent or
 mode: the agent never needs one now, and a refused log is one to resume
