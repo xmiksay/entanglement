@@ -10,10 +10,13 @@
 //! The `GrantStore` keeps the two wider approval scopes apart, as the trait
 //! asks (`entanglement_runtime::policy::GrantStore`):
 //! - `Session` — in memory, per session, released by `forget_session` when
-//!   the session ends or hibernates; a session belongs to one user, so it
-//!   never reaches another's;
-//! - `Always` — a `grants` row keyed by the principal, so one user's grant
-//!   structurally cannot answer another user's (or tenant's) ask.
+//!   the session ends or hibernates; it reaches another user only if they
+//!   can drive the session, which `head::relay` refuses (it checks the
+//!   session's owning user, not just its tenant);
+//! - `Always` — a `grants` row keyed by the principal of the session that
+//!   was approved, so one user's grant cannot answer another user's (or
+//!   tenant's) ask — and, since only the owner may answer a card
+//!   (`head::relay`), nobody else can store one under her name.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};

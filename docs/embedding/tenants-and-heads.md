@@ -147,6 +147,14 @@ convention above is a naming idiom and not a core type: core has no concept of
 **evicted** sessions: an unchecked frame naming another tenant's hibernated id
 would revive it — with that tenant's history and `user` (hence provider key) —
 so validate ownership before `send_from_wire`, not only for live ids.
+When a tenant has several users, check the **owning user**, not just the
+tenant prefix: grants and MCP scopes are per user, so a colleague who may
+`Approve` or `Prompt` the session acts under the owner's approvals and
+credentials. The owner is `Holly::session_info(id).user` while the session is
+live (a sub-agent inherits its root's) and the `user` of its persisted
+`SessionStarted` once evicted — the
+[multi-tenant example](../../entanglement-runtime/examples/multi_tenant_db/head.rs)'s
+`relay` does both.
 
 ---
 

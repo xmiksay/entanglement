@@ -370,8 +370,9 @@ load is unbounded. Worse, a resumed session restores its `user` from its own
 log: a frame naming another tenant's *evicted* session would bring it back with
 that tenant's history and provider key (under `SpawnBlank` it got a blank
 session with `user = None`). The rule from §2 therefore applies to evicted ids
-too: **validate tenant ownership of the id in your head before
-`send_from_wire`.** The loader gets no provenance and needs none if the head
+too: **validate ownership of the id in your head before `send_from_wire`** —
+its tenant and, with several users per tenant, its owning user (the `user` on
+its `SessionStarted` row). The loader gets no provenance and needs none if the head
 does; bound its I/O (and rate-limit, if your store needs it) inside `load`.
 
 [`examples/embedded_lifecycle.rs`](../../entanglement-runtime/examples/embedded_lifecycle.rs)

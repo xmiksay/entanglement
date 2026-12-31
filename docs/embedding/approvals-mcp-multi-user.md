@@ -188,7 +188,9 @@ seam implementations over it. Per seam:
   scope's tools (otherwise the first `mcp_tools`/`mcp(...)` connects); call
   `scopes.evict_scope(key)` **and** `engine.policies().refresh_tenant(..)`
   (or `refresh` per session) on logout or whenever a user's server set or
-  credentials change (the cache keys on `key` alone), or
+  credentials change (the cache keys on `key` alone) — on logout your
+  resolver must also stop returning that user's scope, or the refreshed
+  session re-resolves (and reconnects) the same one; or
   `scopes.evict_server(key, server)` when only one server changed —
   `scopes.retire_server(key, server)` when it was removed, so a call still
   holding the old snapshot cannot reconnect it (an explicit

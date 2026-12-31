@@ -13,13 +13,18 @@
 //!   `Spawn`, both inherited by sub-agents;
 //! - the head's `relay`: `wire_policy` decides which frame kinds a user may
 //!   send (a wire `Spawn` is refused, `hibernate_session` admitted), the head
-//!   which sessions — never another tenant's;
+//!   which sessions — only the caller's own: same tenant **and** owning user
+//!   (a live session's from `Holly::session_info`, an evicted one's from its
+//!   start row), since grants and MCP scopes are per user;
 //! - sub-agent profiles (`researcher`) and `finished_subagents(Hibernate)`:
 //!   a finished child is hibernated, and prompting it later resumes it by its
 //!   own id through the loader;
 //! - one `SessionPolicy` resolver (#1045) giving each user their MCP scope
 //!   over HTTP (config only — never connected here), and each tenant its
 //!   binding sets and script libraries; `refresh_tenant` after an admin edit;
+//! - a logout that revokes: the DB marks the user logged out, each of their
+//!   live sessions is refreshed (`policies().refresh`) and their MCP
+//!   connections evicted;
 //! - an embedder `BindingSets` (`kb::search`/`kb::note`/`kb::publish`)
 //!   reaching the tenant's rows, called from scripts and a tenant library;
 //! - `live_catalog` + `provider_usable` (keys from the DB, not the env);
@@ -42,6 +47,7 @@ use entanglement_runtime::mcp::McpScopes;
 use entanglement_runtime::subagent::FinishedSubagent;
 use entanglement_runtime::{Engine, ToolRegistry};
 
+mod admin;
 mod db;
 mod grants;
 mod head;
@@ -87,7 +93,8 @@ pub async fn run() -> anyhow::Result<()> {
     .agents(agents())
     .grants(grants.clone())
     .unknown_session(UnknownSession::Resume(db.clone()))
-    // Users may hibernate their own conversations; `relay` checks whose.
+    // Users may hibernate their own conversations; `relay` checks they own
+    // the one named.
     .wire_policy(WirePolicy::default().allow("hibernate_session")?)
     .finished_subagents(FinishedSubagent::Hibernate)
     .session_policy(policy::session_policy(db.clone(), principals.clone()))
@@ -110,13 +117,8 @@ pub async fn run() -> anyhow::Result<()> {
     let sessions = steps::grants(&mut site, &acme).await?;
     let globex = steps::denied_tenant(&mut site).await?;
     steps::mcp_scopes(&mut site, &sessions.alice, &globex).await?;
-    steps::admin_edits(&mut site, &engine, &catalog, &sessions.alice).await?;
-
-    // Logout of alice: drop her MCP connections and mark acme's sessions
-    // stale, so a session still running re-resolves (and reconnects)
-    // instead of reusing the evicted scope's snapshot.
-    mcp.evict_scope("acme:alice");
-    engine.policies().refresh_tenant("acme")?;
+    admin::admin_edits(&mut site, &engine, &catalog, &sessions.alice).await?;
+    admin::logout(&mut site, &engine, &mcp, &sessions.alice, &sessions.bob).await?;
 
     let roots = [
         &acme.root,

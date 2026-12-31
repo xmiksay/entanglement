@@ -32,11 +32,14 @@ storage seam over in-memory stand-ins for the database — a per-tenant
 `{tenant}:{user}`, a `RecordSink` storing each row beside its root, a
 `SessionLoader` behind `UnknownSession::Resume` that maps any id (a
 sub-agent's too) to the root holding its `SessionStarted` row — plus the
-head's `relay`, which refuses any frame naming another tenant's session
-before `send_from_wire` (the `wire_policy` admits `hibernate_session`),
+head's `relay`, which refuses any frame naming a session its caller does not
+own — another tenant's, or a colleague's in the same tenant (the owning user
+from `Holly::session_info`, or an evicted id's start row) — before
+`send_from_wire` (the `wire_policy` admits `hibernate_session`),
 sub-agent profiles with `finished_subagents(Hibernate)`, a `SessionPolicy`
 resolver giving each user their HTTP MCP scope (refusing a tenant value with
-`${`, #1124) and each tenant its binding sets and script libraries, a `kb::`
+`${`, #1124) and each tenant its binding sets and script libraries, a logout
+that revokes (the user's sessions refreshed, their MCP connections evicted), a `kb::`
 binding set reaching tenant rows, `live_catalog` + `provider_usable` with
 keys from the DB, `await_live`, the `Engine::flush` barrier, and a shutdown
 that hibernates every tree over the privileged handle before

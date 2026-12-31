@@ -84,9 +84,13 @@ impl PermissionResolver for TenantResolver {
 /// on the executor's loop — memory only.
 pub fn session_policy(db: Arc<Db>, principals: Arc<Principals>) -> SessionPolicyResolver {
     Arc::new(move |ctx: &PolicyContext| {
+        let principal = principals.of(&ctx.session);
+        let logged_out = principal.as_deref().is_some_and(|p| db.is_logged_out(p));
         let tenants = db.tenants.read().unwrap_or_else(PoisonError::into_inner);
-        let Some(row) = tenant_of(&ctx.session).and_then(|t| tenants.get(t)) else {
-            // No tenant row: no servers, no bindings, no libraries.
+        let row = tenant_of(&ctx.session).and_then(|t| tenants.get(t));
+        let Some(row) = row.filter(|_| !logged_out) else {
+            // No tenant row, or its user logged out: no servers, no
+            // bindings, no libraries.
             return SessionPolicy {
                 binding_sets: Some(Vec::new()),
                 ..SessionPolicy::default()
@@ -95,7 +99,7 @@ pub fn session_policy(db: Arc<Db>, principals: Arc<Principals>) -> SessionPolicy
         // The MCP scope is per user (`{tenant}:{user}`): the connection cache
         // keys on it, so `McpScopes::evict_scope(principal)` on logout drops
         // that user's connections only. A session with no user gets none.
-        let mcp = principals.of(&ctx.session).map(|principal| {
+        let mcp = principal.map(|principal| {
             let servers: HashMap<String, McpServerConfig> = row
                 .mcp
                 .iter()
@@ -133,12 +137,18 @@ pub fn session_policy(db: Arc<Db>, principals: Arc<Principals>) -> SessionPolicy
 /// every header value (#1124), so a tenant whose stored token is
 /// `${ANTHROPIC_API_KEY}` would make the engine send that server secret to
 /// the tenant's own URL. Until #1124 gives tenant data a verbatim path, a
-/// value carrying `${` is refused here, never passed on.
+/// token (the one header built from tenant data) carrying `${` is refused
+/// here, never passed on.
+///
+/// The URL is tenant data too: a real head validates it against an allowlist
+/// before storing it, or the engine connects wherever a tenant points it —
+/// the site's own internal services included (SSRF; an address-filter hook
+/// is #1077).
 pub fn http_server(url: &str, token: &SecretString) -> anyhow::Result<McpServerConfig> {
     let token = token.expose_secret();
     anyhow::ensure!(
-        !url.contains("${") && !token.contains("${"),
-        "a tenant value contains `${{`, which the MCP transport would expand \
+        !token.contains("${"),
+        "a tenant token contains `${{`, which the MCP transport would expand \
          from the server's environment (#1124)"
     );
     Ok(McpServerConfig {
