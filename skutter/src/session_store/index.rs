@@ -158,6 +158,12 @@ impl Index {
         self.nodes.get(session)?.parent.as_ref()?.1.as_ref()
     }
 
+    /// The `c` of the session's latest parent edge (its start, or the last
+    /// move): when it joined the tree it is in now.
+    pub fn parent_c(&self, session: &SessionId) -> Option<u64> {
+        Some(self.nodes.get(session)?.parent.as_ref()?.0)
+    }
+
     /// The sessions whose latest parent is `session`, in start order.
     pub fn children(&self, session: &SessionId) -> Vec<SessionId> {
         self.sessions()

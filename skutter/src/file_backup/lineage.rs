@@ -1,93 +1,114 @@
-//! The session tree as the logs tell it (ADR-0212, ADR-0236).
+//! The session tree as the conversation's index tells it (ADR-0212,
+//! ADR-0236, #1109).
 //!
 //! A session's parent is set by its `SessionStarted` and changed by each
-//! `ParentChanged` a compaction logs when it moves the session (ADR-0234).
-//! Each session's *latest* edge gives the tree now: the sessions a revert
-//! waits on (the busy check), and the membership of a change that recorded
-//! no `ancestry` (ADR-0236 §8).
+//! `ParentChanged` a compaction logs when it moves the session (ADR-0234);
+//! the index keeps each session's *latest* edge with its `c`. That gives the
+//! tree now: the sessions a revert waits on (the busy check), the membership
+//! of a change that recorded no `ancestry` (ADR-0236 §8), and when a session
+//! joined the target's tree.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use entanglement_core::{OutEvent, SessionId};
+use entanglement_core::SessionId;
 
-use entanglement_runtime::session_store::{LogPayload, LogRecord};
+use crate::session_store::index::Index;
 
-/// `target` plus every session under it now, by each session's latest parent
-/// edge. Edges are merged across files by wall clock (record order within
-/// one), since a cold-resumed child's later edges sit in another file.
-pub(super) fn current_tree(
-    files: &[(SessionId, Vec<LogRecord>)],
-    target: &SessionId,
-) -> HashSet<SessionId> {
-    let per_file: Vec<Vec<(&SessionId, &SessionId, u64)>> = files
-        .iter()
-        .map(|(_, records)| records.iter().filter_map(edge).collect())
-        .collect();
-    let mut latest: HashMap<&SessionId, &SessionId> = HashMap::new();
-    for (session, parent, _) in merge_by(per_file, |(_, _, ts)| *ts) {
-        latest.insert(session, parent);
-    }
-    let mut children: HashMap<&SessionId, Vec<&SessionId>> = HashMap::new();
-    for (session, parent) in latest {
-        children.entry(parent).or_default().push(session);
+/// `target` plus every session under it now, by each session's latest
+/// parent edge. Unlike [`Index::subtree`], a compacted-away predecessor is
+/// not in it: a successor's revert never reaches its predecessor's own era.
+pub(super) fn current_tree(index: &Index, target: &SessionId) -> HashSet<SessionId> {
+    let mut children: HashMap<SessionId, Vec<SessionId>> = HashMap::new();
+    for session in index.sessions() {
+        if let Some(parent) = index.parent(&session) {
+            children.entry(parent.clone()).or_default().push(session);
+        }
     }
     let mut out = HashSet::from([target.clone()]);
-    let mut queue = VecDeque::from([target]);
+    let mut queue = VecDeque::from([target.clone()]);
     while let Some(s) = queue.pop_front() {
-        for child in children.get(s).into_iter().flatten() {
-            if out.insert((*child).clone()) {
-                queue.push_back(child);
+        for child in children.get(&s).into_iter().flatten() {
+            if out.insert(child.clone()) {
+                queue.push_back(child.clone());
             }
         }
     }
     out
 }
 
-/// A parent edge `(session, parent, ts)`, if `r` is one.
-fn edge(r: &LogRecord) -> Option<(&SessionId, &SessionId, u64)> {
-    match &r.payload {
-        LogPayload::Out(OutEvent::SessionStarted {
-            session,
-            parent: Some(parent),
-            ..
-        })
-        | LogPayload::Out(OutEvent::ParentChanged { session, parent }) => {
-            Some((session, parent, r.ts))
+/// The `c` from which `writer` has been in `target`'s tree by latest edges:
+/// the newest edge on its chain up to `target` (a move of the writer or of
+/// any ancestor below `target`). `0` when `writer` is `target`, or when the
+/// chain no longer reaches `target` (the writer moved on since; its call then
+/// dates its change).
+pub(super) fn joined_at(index: &Index, writer: &SessionId, target: &SessionId) -> u64 {
+    let mut joined = 0;
+    let mut node = writer;
+    // Bounded, so a cycle in a hand-edited log can't spin forever.
+    for _ in 0..64 {
+        if node == target {
+            return joined;
         }
-        _ => None,
-    }
-}
-
-/// Merge `lists` by `key`, keeping each list's own order: the head with the
-/// smallest key goes next, the earlier list on a tie. Every list is already
-/// in record order, which the wall clock must never reorder; only *between*
-/// lists, which share no positions, does the clock decide.
-pub(super) fn merge_by<T>(lists: Vec<Vec<T>>, key: impl Fn(&T) -> u64) -> Vec<T> {
-    let mut iters: Vec<_> = lists
-        .into_iter()
-        .map(|l| l.into_iter().peekable())
-        .collect();
-    let mut out = Vec::new();
-    loop {
-        let next = iters
-            .iter_mut()
-            .enumerate()
-            .filter_map(|(i, it)| it.peek().map(|head| (key(head), i)))
-            .min();
-        match next.and_then(|(_, i)| iters.get_mut(i)?.next()) {
-            Some(item) => out.push(item),
-            None => return out,
+        joined = joined.max(index.parent_c(node).unwrap_or(0));
+        match index.parent(node) {
+            Some(parent) => node = parent,
+            None => return 0,
         }
     }
+    0
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session_store::journal::Entry;
+
+    fn sid(s: &str) -> SessionId {
+        SessionId::new(s)
+    }
+
+    fn started(c: u64, s: &str, parent: Option<&str>, pred: Option<&str>) -> Entry {
+        Entry::Started {
+            c,
+            ts: c,
+            session: sid(s),
+            parent: parent.map(sid),
+            predecessor: pred.map(sid),
+            root: parent.is_none(),
+        }
+    }
+
+    /// `r1` spawned `k` (which spawned `j`), compacted into `r2`, which
+    /// adopted `k` at `c` 9.
+    fn index() -> Index {
+        let entries = [
+            started(1, "r1", None, None),
+            started(3, "k", Some("r1"), None),
+            started(5, "j", Some("k"), None),
+            started(8, "r2", None, Some("r1")),
+            Entry::Moved {
+                c: 9,
+                session: sid("k"),
+                parent: sid("r2"),
+            },
+        ];
+        Index::from_entries(&sid("r1"), &entries).unwrap()
+    }
 
     #[test]
-    fn merge_keeps_each_lists_order_and_interleaves_by_key() {
-        let merged = merge_by(vec![vec![5, 1, 9], vec![2, 6]], |x| *x);
-        assert_eq!(merged, vec![2, 5, 1, 6, 9], "list order is never re-sorted");
+    fn the_tree_follows_latest_edges_and_leaves_predecessors_out() {
+        let ix = index();
+        let tree = current_tree(&ix, &sid("r2"));
+        assert_eq!(tree, HashSet::from([sid("r2"), sid("k"), sid("j")]));
+        assert_eq!(current_tree(&ix, &sid("r1")), HashSet::from([sid("r1")]));
+    }
+
+    #[test]
+    fn a_writer_joins_by_the_newest_edge_on_its_chain() {
+        let ix = index();
+        assert_eq!(joined_at(&ix, &sid("j"), &sid("r2")), 9, "k's move");
+        assert_eq!(joined_at(&ix, &sid("j"), &sid("k")), 5, "its own start");
+        assert_eq!(joined_at(&ix, &sid("r2"), &sid("r2")), 0);
+        assert_eq!(joined_at(&ix, &sid("j"), &sid("r1")), 0, "moved on since");
     }
 }

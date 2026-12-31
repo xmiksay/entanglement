@@ -15,7 +15,7 @@ fn embedded_defaults_report_the_default_layer_and_engine_fallback_text() {
     assert!(rendered.contains("session_retention_days: 30") && rendered.contains("← default"));
     assert!(
         rendered.contains(
-            "undo:     enabled=true max_file_bytes=8 MiB max_root_bytes=256 MiB ← default"
+            "undo:     enabled=true max_file_bytes=8 MiB max_conversation_bytes=256 MiB ← default"
         ),
         "{rendered}"
     );
@@ -25,13 +25,18 @@ fn embedded_defaults_report_the_default_layer_and_engine_fallback_text() {
 fn undo_block_renders_effective_sizes_and_its_layer() {
     let dir = tempfile::tempdir().unwrap();
     let user_file = dir.path().join("user-config.yml");
-    std::fs::write(&user_file, "undo: {enabled: false, max_root_bytes: 1GiB}\n").unwrap();
+    std::fs::write(
+        &user_file,
+        "undo: {enabled: false, max_conversation_bytes: 1GiB}\n",
+    )
+    .unwrap();
     let resolved = Config::resolve_with(dir.path(), Some(&user_file)).unwrap();
 
     let rendered = render_config(&resolved, &Hooks::default());
     assert!(
-        rendered
-            .contains("undo:     enabled=false max_file_bytes=8 MiB max_root_bytes=1 GiB ← user"),
+        rendered.contains(
+            "undo:     enabled=false max_file_bytes=8 MiB max_conversation_bytes=1 GiB ← user"
+        ),
         "{rendered}"
     );
 }

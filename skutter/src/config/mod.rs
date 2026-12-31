@@ -61,8 +61,9 @@
 //!   `theme` ([`theme`]) warns per bad slot/colour and `keybindings`
 //!   ([`keybindings`]) once per rejected remap (#735).
 //! - `undo` — per-write file backups behind `/undo`/`/rewind` (#787,
-//!   ADR-0212): `enabled`, `max_file_bytes`, `max_root_bytes` in the size
-//!   grammar of `BackupLimits`' serde form. Live-reloaded by the definitions watcher; caps
+//!   ADR-0212): `enabled`, `max_file_bytes`, `max_conversation_bytes` (#1109;
+//!   the old `max_root_bytes` is an unknown-field error) in the size grammar
+//!   of `BackupLimits`' serde form. Live-reloaded by the definitions watcher; caps
 //!   apply to the next write, and disabling keeps existing backups
 //!   restorable.
 //! - general settings — `agent` / `mode` / `provider` / `model` / `verbose` /

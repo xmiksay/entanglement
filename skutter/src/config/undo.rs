@@ -23,7 +23,7 @@ pub fn reapply(backups: &FileBackups, loaded: anyhow::Result<Config>) {
 
 #[cfg(test)]
 mod tests {
-    use crate::file_backup::{BackupLimits, DEFAULT_MAX_ROOT_BYTES};
+    use crate::file_backup::{BackupLimits, DEFAULT_MAX_CONVERSATION_BYTES};
 
     use super::*;
 
@@ -43,13 +43,13 @@ mod tests {
             BackupLimits {
                 enabled: false,
                 max_file_bytes: 1024 * 1024,
-                max_root_bytes: DEFAULT_MAX_ROOT_BYTES,
+                max_conversation_bytes: DEFAULT_MAX_CONVERSATION_BYTES,
             }
         );
         let prov: std::collections::HashMap<_, _> = resolved.provenance.into_iter().collect();
         assert_eq!(prov.get("undo"), Some(&super::super::ConfigLayer::Project));
 
-        std::fs::write(&user, "undo:\n  max_root_bytes: lots\n").unwrap();
+        std::fs::write(&user, "undo:\n  max_conversation_bytes: lots\n").unwrap();
         let err = Config::resolve_with(dir.path(), Some(&user)).err().unwrap();
         assert!(format!("{err:#}").contains("not a size"), "{err:#}");
 
@@ -58,6 +58,11 @@ mod tests {
             Config::resolve_with(dir.path(), Some(&user)).is_err(),
             "an unknown `undo:` key is a config error"
         );
+
+        // The pre-#1109 per-root key is not read under its old name.
+        std::fs::write(&user, "undo:\n  max_root_bytes: 1GiB\n").unwrap();
+        let err = Config::resolve_with(dir.path(), Some(&user)).err().unwrap();
+        assert!(format!("{err:#}").contains("max_root_bytes"), "{err:#}");
     }
 
     #[test]

@@ -84,19 +84,19 @@ impl FileBackups {
             return Ok(());
         }
         let session = &stamp.session;
-        let root = self.conv_of(session)?;
-        let dir = self.inner.store.backups_dir(&root)?;
+        let conv = self.conv_of(session)?;
+        let dir = self.inner.store.backups_dir(&conv)?;
         let blobs = dir.join(BLOBS);
         let manifest_path = dir.join(MANIFEST);
         let mut manifests = lock(&self.inner.manifests);
-        if !manifests.contains_key(&root) {
+        if !manifests.contains_key(&conv) {
             std::fs::create_dir_all(&blobs)
                 .with_context(|| format!("creating {}", blobs.display()))?;
             let stats = Stats::of(&manifest::read(&manifest_path)?);
-            manifests.insert(root.clone(), stats);
+            manifests.insert(conv.clone(), stats);
         }
         let stats = manifests
-            .get_mut(&root)
+            .get_mut(&conv)
             .context("backup stats vanished under the lock")?;
         let before = match before {
             None => Prior::Absent,
@@ -142,11 +142,11 @@ fn store_prior(limits: &BackupLimits, blobs: &Path, stats: &Stats, bytes: &[u8])
     if stats.blobs.contains_key(&hash) {
         return Prior::Stored { hash, size };
     }
-    if stats.stored_bytes().saturating_add(size) > limits.max_root_bytes {
+    if stats.stored_bytes().saturating_add(size) > limits.max_conversation_bytes {
         return Prior::Skipped {
             reason: format!(
-                "the session's {} backup budget is used up",
-                format_size(limits.max_root_bytes)
+                "the conversation's {} backup budget is used up",
+                format_size(limits.max_conversation_bytes)
             ),
         };
     }

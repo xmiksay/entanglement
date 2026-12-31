@@ -30,7 +30,7 @@ impl FileBackups {
     /// The session's turns that still have unreverted tracked edits, oldest
     /// first.
     pub fn turns(&self, session: &SessionId) -> Result<Vec<TurnEdits>> {
-        let loaded = self.load(&self.read_logs(session)?)?;
+        let loaded = self.load(&mut self.read_logs(session)?)?;
         let mut files: HashMap<u32, HashSet<&Path>> = HashMap::new();
         for l in &loaded.live {
             files.entry(l.turn).or_default().insert(&l.change.path);
@@ -60,9 +60,9 @@ impl FileBackups {
         // large tree's revert never stalls them. A change recorded after this
         // read is still read under the lock, and the session making it is
         // busy, which refuses the revert anyway.
-        let logs = self.read_logs(session)?;
+        let mut logs = self.read_logs(session)?;
         let _guard = lock(&self.inner.manifests);
-        let loaded = self.load(&logs)?;
+        let loaded = self.load(&mut logs)?;
         let refuse = |busy: &SessionId| {
             anyhow::anyhow!(
                 "refused: session `{}` in this session's tree is still working (a turn or \
@@ -106,7 +106,7 @@ impl FileBackups {
         if order.is_empty() && !self.limits().enabled {
             return Err(disabled());
         }
-        // The busy set comes from the logs, which can lag a move: a moved
+        // The busy set comes from the index, which can lag a move: a moved
         // child whose `ParentChanged` is not logged yet is missing from it,
         // though its recorded changes are selected. Their writers must be
         // idle too.
@@ -123,14 +123,13 @@ impl FileBackups {
             to_turn: target,
             ..Default::default()
         };
-        // Per backup dir: a change's id is only unique within its manifest.
-        let mut marks: HashMap<usize, (Vec<u64>, Vec<u64>)> = HashMap::new();
+        let (mut done, mut attempted) = (Vec::new(), Vec::new());
         for path in order {
             let group = &groups[path];
             let (first, last) = (group[0], group[group.len() - 1]);
-            // The prior bytes are a blob beside the first change's manifest.
+            // The prior bytes are a blob in the conversation's backups.
             let outcome = restore(
-                &loaded.dirs[first.dir],
+                &loaded.dir,
                 path,
                 &first.change.before,
                 last.change.after.as_deref(),
@@ -149,17 +148,18 @@ impl FileBackups {
                     skip.consumed
                 }
             };
-            for l in group {
-                let (done, attempted) = marks.entry(l.dir).or_default();
-                if consumed { done } else { attempted }.push(l.change.id);
-            }
+            let ids = group.iter().map(|l| l.change.id);
+            if consumed { &mut done } else { &mut attempted }.extend(ids);
         }
-        for (dir, (ids, attempted)) in marks {
+        if !done.is_empty() || !attempted.is_empty() {
             // The files are already restored: a lost marker must not turn
             // that into a failure. The next revert finds them back at
             // `before` and counts them restored again.
-            let line = Line::Reverted { ids, attempted };
-            if let Err(e) = manifest::append(&loaded.dirs[dir].join(MANIFEST), &line) {
+            let line = Line::Reverted {
+                ids: done,
+                attempted,
+            };
+            if let Err(e) = manifest::append(&loaded.dir.join(MANIFEST), &line) {
                 tracing::warn!("revert succeeded but its marker was not recorded: {e:#}");
             }
         }

@@ -127,9 +127,9 @@ mod tests {
                 ..BackupLimits::default()
             }
         );
-        let l = parse("enabled: false\nmax_root_bytes: 1GiB");
+        let l = parse("enabled: false\nmax_conversation_bytes: 1GiB");
         assert!(!l.enabled);
-        assert_eq!(l.max_root_bytes, GIB);
+        assert_eq!(l.max_conversation_bytes, GIB);
         assert_eq!(l.max_file_bytes, DEFAULT_MAX_FILE_BYTES);
     }
 
@@ -138,8 +138,10 @@ mod tests {
         for bad in [
             "max_file_bytes: 0",
             "max_file_bytes: 8 parsecs",
-            "max_root_bytes: 100GiB",
+            "max_conversation_bytes: 100GiB",
             "max_file_mb: 8",
+            // Renamed with the per-conversation budget (#1109): no shim.
+            "max_root_bytes: 1GiB",
         ] {
             assert!(
                 serde_yaml::from_str::<BackupLimits>(bad).is_err(),

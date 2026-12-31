@@ -160,7 +160,7 @@ impl SessionStore {
 
     /// [`layout`](Self::layout), or the "cannot determine data directory"
     /// error every operation of an unavailable store fails with.
-    pub(super) fn require_layout(&self) -> Result<Layout> {
+    pub(crate) fn require_layout(&self) -> Result<Layout> {
         self.layout().context("Failed to determine data directory")
     }
 

@@ -1,12 +1,12 @@
-//! Tree-membership edge cases from the #870 reviews (ADR-0236): grandchildren
-//! across a move, cross-file turns, an unreadable adopted manifest, the merge
-//! order across and within manifests, edges across files, and a move inside
-//! one tree.
+//! Tree-membership edge cases from the #870 reviews (ADR-0236), within one
+//! conversation (#1106): grandchildren across a move, a moved child's turns,
+//! an unreadable manifest, the order within the manifest, edges ordered by
+//! `c` across files, and a move inside one tree.
 
 use entanglement_core::{AgentState, OutEvent, SessionId};
 
 use super::tests::Fixture;
-use super::tests_adopted::{exec, log, moved, prompt, sid, started, LiveTree};
+use super::tests_moved::{exec, log, moved, prompt, sid, started, LiveTree};
 use entanglement_runtime::session_store::LogPayload;
 
 fn pc(child: &SessionId, parent: &SessionId) -> LogPayload {
@@ -16,23 +16,19 @@ fn pc(child: &SessionId, parent: &SessionId) -> LogPayload {
     })
 }
 
-/// `pred` spawned `child`; both log (and back up) under `pred`'s file.
+/// `pred` spawned `child`; both log (and back up) in `pred`'s conversation.
 fn base(f: &Fixture, pred: &str) -> (SessionId, SessionId, SessionId) {
     let (pred, succ, child) = (sid(pred), sid("succ"), sid("child"));
-    f.backups.note_root(pred.clone(), pred.clone());
-    f.backups.note_root(child.clone(), pred.clone());
-    f.backups.note_root(succ.clone(), succ.clone());
-    log(f, &pred, &pred, started(&pred, None, None));
-    log(f, &pred, &pred, prompt(&pred, "delegate"));
-    log(f, &pred, &child, started(&child, Some(&pred), None));
-    log(f, &pred, &child, prompt(&child, "task"));
+    log(f, &pred, started(&pred, None, None));
+    log(f, &pred, prompt(&pred, "delegate"));
+    log(f, &child, started(&child, Some(&pred), None));
+    log(f, &child, prompt(&child, "task"));
     (pred, succ, child)
 }
 
-fn succ_starts(f: &Fixture, pred: &SessionId, succ: &SessionId, from: &SessionId, kid: &SessionId) {
-    log(f, succ, succ, started(succ, None, Some(pred)));
-    log(f, succ, kid, LogPayload::Adopted { from: from.clone() });
-    log(f, succ, succ, prompt(succ, "[Conversation summary]"));
+fn succ_starts(f: &Fixture, pred: &SessionId, succ: &SessionId) {
+    log(f, succ, started(succ, None, Some(pred)));
+    log(f, succ, prompt(succ, "[Conversation summary]"));
 }
 
 #[test]
@@ -44,20 +40,18 @@ fn rv_grandchild_before_and_after_move() {
     tree.set(&pred, None);
     tree.set(&child, Some(&pred));
     tree.set(&gk, Some(&child));
-    f.backups.note_root(gk.clone(), pred.clone());
-    f.backups.note_root(gk2.clone(), pred.clone());
-    log(&f, &pred, &gk, started(&gk, Some(&child), None));
-    log(&f, &pred, &gk, exec(&gk, 1));
+    log(&f, &gk, started(&gk, Some(&child), None));
+    log(&f, &gk, exec(&gk, 1));
     f.change(&gk, "gpre.txt", Some(b"x"));
     tree.set(&succ, None);
     tree.set(&child, Some(&succ));
-    log(&f, &pred, &child, pc(&child, &succ));
-    succ_starts(&f, &pred, &succ, &pred, &child);
-    log(&f, &pred, &gk, exec(&gk, 2));
+    log(&f, &child, pc(&child, &succ));
+    succ_starts(&f, &pred, &succ);
+    log(&f, &gk, exec(&gk, 2));
     f.change(&gk, "gpost.txt", Some(b"x"));
     tree.set(&gk2, Some(&child));
-    log(&f, &pred, &gk2, started(&gk2, Some(&child), None));
-    log(&f, &pred, &gk2, exec(&gk2, 1));
+    log(&f, &gk2, started(&gk2, Some(&child), None));
+    log(&f, &gk2, exec(&gk2, 1));
     f.change(&gk2, "g2.txt", Some(b"x"));
     let status = |state| OutEvent::Status {
         session: gk2.clone(),
@@ -79,12 +73,12 @@ fn rv_grandchild_before_and_after_move() {
 fn rv_turns_of_moved_child_vs_successor_prompts() {
     let f = Fixture::new();
     let (pred, succ, child) = base(&f, "pred");
-    log(&f, &pred, &child, pc(&child, &succ));
-    succ_starts(&f, &pred, &succ, &pred, &child);
-    log(&f, &pred, &child, exec(&child, 1));
+    log(&f, &child, pc(&child, &succ));
+    succ_starts(&f, &pred, &succ);
+    log(&f, &child, exec(&child, 1));
     f.change(&child, "t1.txt", Some(b"x"));
-    log(&f, &succ, &succ, prompt(&succ, "p2"));
-    log(&f, &pred, &child, exec(&child, 2));
+    log(&f, &succ, prompt(&succ, "p2"));
+    log(&f, &child, exec(&child, 2));
     f.change(&child, "t2.txt", Some(b"x"));
     let t: Vec<u32> = f
         .backups
@@ -111,9 +105,9 @@ fn rv_turns_of_moved_child_vs_successor_prompts() {
 fn an_unreadable_manifest_fails_the_revert() {
     let f = Fixture::new();
     let (pred, succ, child) = base(&f, "pred");
-    log(&f, &pred, &child, pc(&child, &succ));
-    succ_starts(&f, &pred, &succ, &pred, &child);
-    log(&f, &succ, &succ, exec(&succ, 1));
+    log(&f, &child, pc(&child, &succ));
+    succ_starts(&f, &pred, &succ);
+    log(&f, &succ, exec(&succ, 1));
     f.change(&succ, "s.txt", Some(b"x"));
     assert_eq!(f.store.conversation_of(&succ).unwrap(), Some(pred.clone()));
     let own = f
@@ -159,23 +153,21 @@ fn one_manifests_order_survives_a_clock_step_back() {
     assert_eq!(f.read("a.txt").unwrap(), b"v0");
 }
 
-/// A child's edges sit in two files whose name order is the reverse of
-/// their time order (`zpred` holds the older move): merged by time, its
-/// latest parent is `succ2`, so its post-resume write is `succ2`'s.
+/// A child resumed under `succ` and moved again to `succ2` (in a conversation
+/// named `zpred`, so no name order helps): the index takes each edge by `c`,
+/// its latest parent is `succ2`, so its post-resume write is `succ2`'s.
 #[test]
-fn edges_across_files_are_merged_by_time_not_file_order() {
+fn a_resumed_childs_latest_edge_is_taken_by_c() {
     let f = Fixture::new();
     let (pred, succ, child) = base(&f, "zpred");
     let succ2 = sid("succ2");
-    f.backups.note_root(succ2.clone(), succ2.clone());
-    log(&f, &pred, &child, pc(&child, &succ));
-    succ_starts(&f, &pred, &succ, &pred, &child);
+    log(&f, &child, pc(&child, &succ));
+    succ_starts(&f, &pred, &succ);
     // A cold resume: the child re-announces itself under `succ`'s root.
-    f.backups.note_root(child.clone(), succ.clone());
-    log(&f, &succ, &child, started(&child, Some(&succ), None));
-    log(&f, &succ, &child, pc(&child, &succ2));
-    succ_starts(&f, &succ, &succ2, &succ, &child);
-    log(&f, &succ, &child, exec(&child, 1));
+    log(&f, &child, started(&child, Some(&succ), None));
+    log(&f, &child, pc(&child, &succ2));
+    succ_starts(&f, &succ, &succ2);
+    log(&f, &child, exec(&child, 1));
     f.change(&child, "late.txt", Some(b"x"));
 
     f.backups.fold_for_test(&OutEvent::Status {
@@ -196,18 +188,17 @@ fn edges_across_files_are_merged_by_time_not_file_order() {
     );
 }
 
-/// The same file changed by the child first (its manifest) and the successor
-/// after (another): the merge must put the child's change first, so the
-/// child's `before` is restored and the successor's `after` is what the
-/// conflict check expects.
+/// The same file changed by the moved child first and the successor after:
+/// the manifest keeps the child's change first, so the child's `before` is
+/// restored and the successor's `after` is what the conflict check expects.
 #[test]
 fn a_rewind_merges_the_child_manifest_first_when_it_wrote_first() {
     let m = moved();
     let f = &m.f;
     std::fs::write(f.path("a.txt"), "v0").unwrap();
-    log(f, &m.pred, &m.child, exec(&m.child, 2));
+    log(f, &m.child, exec(&m.child, 2));
     f.change(&m.child, "a.txt", Some(b"child"));
-    log(f, &m.succ, &m.succ, exec(&m.succ, 1));
+    log(f, &m.succ, exec(&m.succ, 1));
     f.change(&m.succ, "a.txt", Some(b"succ"));
 
     let report = f.backups.revert(&m.succ, Some(0)).unwrap();
@@ -223,18 +214,15 @@ fn a_rewind_merges_the_child_manifest_first_when_it_wrote_first() {
 fn a_move_within_the_tree_keeps_every_write() {
     let f = Fixture::new();
     let (root, sub, sub2, kid) = (sid("root"), sid("sub"), sid("sub2"), sid("kid"));
-    for s in [&root, &sub, &sub2, &kid] {
-        f.backups.note_root(s.clone(), root.clone());
-    }
-    log(&f, &root, &root, started(&root, None, None));
-    log(&f, &root, &root, prompt(&root, "go"));
-    log(&f, &root, &sub, started(&sub, Some(&root), None));
-    log(&f, &root, &kid, started(&kid, Some(&sub), None));
-    log(&f, &root, &kid, exec(&kid, 1));
+    log(&f, &root, started(&root, None, None));
+    log(&f, &root, prompt(&root, "go"));
+    log(&f, &sub, started(&sub, Some(&root), None));
+    log(&f, &kid, started(&kid, Some(&sub), None));
+    log(&f, &kid, exec(&kid, 1));
     f.change(&kid, "pre.txt", Some(b"pre"));
-    log(&f, &root, &kid, pc(&kid, &sub2));
-    log(&f, &root, &sub2, started(&sub2, Some(&root), Some(&sub)));
-    log(&f, &root, &kid, exec(&kid, 2));
+    log(&f, &kid, pc(&kid, &sub2));
+    log(&f, &sub2, started(&sub2, Some(&root), Some(&sub)));
+    log(&f, &kid, exec(&kid, 2));
     f.change(&kid, "post.txt", Some(b"post"));
 
     let report = f.backups.revert(&root, Some(0)).unwrap();
@@ -243,9 +231,11 @@ fn a_move_within_the_tree_keeps_every_write() {
     assert_eq!(restored, vec!["post.txt", "pre.txt"]);
 }
 
-/// A successor whose predecessor is placed nowhere (neither by the sink nor
-/// on disk) gets no guessed `conv/<pred>/backups` beside no journal; a
-/// fresh root's conversation is named after it before its start lands.
+/// Before a session's start lands, its folded link decides: a successor of
+/// a placed root joins that conversation; one whose predecessor is placed
+/// nowhere (neither by the sink nor on disk) gets no guessed
+/// `conv/<pred>/backups` beside no journal; a fresh root's conversation is
+/// named after it.
 #[test]
 fn an_unplaced_lineage_gets_no_guessed_backups_dir() {
     let f = Fixture::new();
@@ -262,4 +252,7 @@ fn an_unplaced_lineage_gets_no_guessed_backups_dir() {
     );
     fold(started(&fresh, None, None));
     assert_eq!(f.backups.conv_of(&fresh).unwrap(), fresh);
+    let next = sid("next");
+    fold(started(&next, None, Some(&f.sid)));
+    assert_eq!(f.backups.conv_of(&next).unwrap(), f.sid);
 }

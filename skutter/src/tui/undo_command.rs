@@ -5,9 +5,7 @@
 //! `/rewind` lists the turns that still have edits to revert — the picker —
 //! read straight from the backup store, no engine traffic.
 
-use std::collections::HashMap;
-
-use entanglement_core::{Holly, InMsg, SessionId};
+use entanglement_core::{Holly, InMsg};
 
 use crate::file_backup::FileBackups;
 use crate::tui::app::App;
@@ -40,7 +38,6 @@ async fn send_revert(app: &App, holly: &Holly, to_turn: Option<u32>) {
 pub(crate) fn list_turns(app: &mut App) {
     let session = app.active_session_id().clone();
     let backups = FileBackups::new(app.session_store().clone());
-    backups.note_root(session.clone(), root_of(app, &session));
     let text = match backups.turns(&session) {
         Ok(turns) => turns_listing(&turns),
         Err(e) => format!("can't list revertable turns: {e:#}"),
@@ -66,26 +63,6 @@ fn turns_listing(turns: &[crate::file_backup::TurnEdits]) -> String {
     out
 }
 
-/// The root of `session`'s spawn tree, from the views' parent links — a
-/// child's backups live under its root's directory.
-fn root_of(app: &App, session: &SessionId) -> SessionId {
-    let parents: HashMap<&SessionId, &SessionId> = app
-        .sessions()
-        .into_iter()
-        .filter_map(|(id, view)| view.parent().map(|p| (id, p)))
-        .collect();
-    let mut root = session;
-    // Bounded by the number of sessions, so a malformed (cyclic) link set
-    // can't spin forever.
-    for _ in 0..=parents.len() {
-        match parents.get(root) {
-            Some(parent) => root = parent,
-            None => break,
-        }
-    }
-    root.clone()
-}
-
 /// `/rewind [N]` → `Ok(None)` (list), `Ok(Some(N))`, or a usage error.
 fn parse_rewind_args(text: &str) -> Result<Option<u32>, String> {
     let rest = text.trim().strip_prefix("/rewind").unwrap_or("").trim();
@@ -101,6 +78,7 @@ fn parse_rewind_args(text: &str) -> Result<Option<u32>, String> {
 mod tests {
     use super::*;
     use crate::file_backup::TurnEdits;
+    use entanglement_core::SessionId;
 
     #[test]
     fn rewind_args_parse_a_turn_or_nothing() {

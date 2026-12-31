@@ -45,9 +45,9 @@ pub use tracker::{detached_work_probe, holly_ancestry, AncestryProbe, BusyProbe}
 /// Default per-file cap: a prior version larger than this is not backed up
 /// (its change is recorded as skipped, and a revert reports it).
 pub const DEFAULT_MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
-/// Default per-root budget for stored prior versions; past it, further
-/// changes are recorded as skipped.
-pub const DEFAULT_MAX_ROOT_BYTES: u64 = 256 * 1024 * 1024;
+/// Default per-conversation budget for stored prior versions; past it,
+/// further changes are recorded as skipped.
+pub const DEFAULT_MAX_CONVERSATION_BYTES: u64 = 256 * 1024 * 1024;
 
 /// What a [`FileBackups`] records: whether it records at all, and its size
 /// caps in bytes. `skutter` reads it from `config.yml`'s `undo:` block (#787)
@@ -62,10 +62,10 @@ pub struct BackupLimits {
     /// A prior version larger than this is recorded as skipped.
     #[serde(deserialize_with = "size::de_size")]
     pub max_file_bytes: u64,
-    /// Per-root budget for stored prior versions; past it, further changes
-    /// are recorded as skipped.
+    /// Per-conversation budget for stored prior versions; past it, further
+    /// changes are recorded as skipped.
     #[serde(deserialize_with = "size::de_size")]
-    pub max_root_bytes: u64,
+    pub max_conversation_bytes: u64,
 }
 
 impl Default for BackupLimits {
@@ -73,13 +73,13 @@ impl Default for BackupLimits {
         Self {
             enabled: true,
             max_file_bytes: DEFAULT_MAX_FILE_BYTES,
-            max_root_bytes: DEFAULT_MAX_ROOT_BYTES,
+            max_conversation_bytes: DEFAULT_MAX_CONVERSATION_BYTES,
         }
     }
 }
 
 /// Handle to one project's file backups. Cheap to clone; every clone shares
-/// the session lineage/busy state and the per-root manifest cache.
+/// the session lineage/busy state and the per-conversation manifest cache.
 #[derive(Clone)]
 pub struct FileBackups {
     inner: Arc<Inner>,
@@ -87,9 +87,10 @@ pub struct FileBackups {
 
 struct Inner {
     store: SessionStore,
-    /// session → root, folded from `SessionStarted` (see
-    /// [`FileBackups::track_roots`]), so a child's backups land under its root.
-    roots: Mutex<HashMap<SessionId, SessionId>>,
+    /// Each live session's link folded from its `SessionStarted` (see
+    /// [`FileBackups::track_roots`]): the parent or predecessor whose
+    /// conversation it joins, `None` for a fresh root.
+    links: Mutex<HashMap<SessionId, Option<SessionId>>>,
     /// Sessions whose last `Status` was not at rest — a revert refuses while
     /// any session of the target's sub-tree is in here.
     busy: Mutex<HashSet<SessionId>>,
@@ -98,8 +99,9 @@ struct Inner {
     probe: OnceLock<BusyProbe>,
     /// The live tree a change is recorded in (ADR-0236).
     ancestry: OnceLock<AncestryProbe>,
-    /// Per-root manifest stats, and the lock that serializes every manifest
-    /// read-modify-append: a parallel tool batch records from several tasks.
+    /// Per-conversation manifest stats, and the lock that serializes every
+    /// manifest read-modify-append: a parallel tool batch records from
+    /// several tasks.
     manifests: Mutex<HashMap<SessionId, manifest::Stats>>,
     /// Read at every record, so a config reload applies to the next write.
     limits: Mutex<BackupLimits>,
@@ -112,13 +114,17 @@ impl FileBackups {
     }
 
     /// Backups kept under `store` with explicit caps (bytes).
-    pub fn with_limits(store: SessionStore, max_file_bytes: u64, max_root_bytes: u64) -> Self {
+    pub fn with_limits(
+        store: SessionStore,
+        max_file_bytes: u64,
+        max_conversation_bytes: u64,
+    ) -> Self {
         Self::with_backup_limits(
             store,
             BackupLimits {
                 enabled: true,
                 max_file_bytes,
-                max_root_bytes,
+                max_conversation_bytes,
             },
         )
     }
@@ -133,7 +139,7 @@ impl FileBackups {
         Self {
             inner: Arc::new(Inner {
                 store,
-                roots: Mutex::new(HashMap::new()),
+                links: Mutex::new(HashMap::new()),
                 busy: Mutex::new(HashSet::new()),
                 probe: OnceLock::new(),
                 ancestry: OnceLock::new(),
@@ -209,11 +215,11 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-mod tests_adopted;
-#[cfg(test)]
 mod tests_limits;
 #[cfg(test)]
 mod tests_lineage;
+#[cfg(test)]
+mod tests_moved;
 #[cfg(test)]
 mod tests_recorded;
 #[cfg(test)]

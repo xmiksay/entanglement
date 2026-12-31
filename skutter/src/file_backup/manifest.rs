@@ -1,4 +1,4 @@
-//! The per-root backup manifest (ADR-0212): an append-only JSONL of every
+//! The per-conversation backup manifest (ADR-0212): an append-only JSONL of every
 //! tracked file change plus revert markers, beside a content-addressed
 //! `blobs/` directory holding each change's prior bytes.
 
@@ -97,7 +97,7 @@ pub(super) struct Manifest {
     pub attempted: HashSet<u64>,
 }
 
-/// What recording needs from a root's manifest, kept in memory so a write
+/// What recording needs from a conversation's manifest, kept in memory so a write
 /// never re-reads the whole file: the next id and the stored blobs.
 #[derive(Debug, Default)]
 pub(super) struct Stats {

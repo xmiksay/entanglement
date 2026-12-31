@@ -1,5 +1,6 @@
-//! Reverting a compaction successor reaches the sub-agents it adopted
-//! (#870, ADR-0234): their backups stay under the root they started in.
+//! Reverting a compaction successor reaches the sub-agents a compaction moved
+//! under it (#870, ADR-0234): within one conversation (#1106), their changes
+//! share its manifest, and each is placed by its call's `c` (#1109).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -46,11 +47,12 @@ pub(super) fn sid(s: &str) -> SessionId {
     SessionId::new(s)
 }
 
-/// Append `payload` by `session` to root file `file`, between clock ticks.
-pub(super) fn log(f: &Fixture, file: &SessionId, session: &SessionId, payload: LogPayload) {
+/// Append `payload` by `session` the way the sink does (into its own file of
+/// its conversation), between clock ticks.
+pub(super) fn log(f: &Fixture, session: &SessionId, payload: LogPayload) {
     tick();
     f.store
-        .append(file, &LogRecord::new(session.clone(), payload))
+        .append(session, &LogRecord::new(session.clone(), payload))
         .unwrap();
     tick();
 }
@@ -77,6 +79,13 @@ pub(super) fn prompt(session: &SessionId, text: &str) -> LogPayload {
     LogPayload::In(InMsg::prompt(session.clone(), text))
 }
 
+pub(super) fn moved_to(child: &SessionId, parent: &SessionId) -> LogPayload {
+    LogPayload::Out(OutEvent::ParentChanged {
+        session: child.clone(),
+        parent: parent.clone(),
+    })
+}
+
 /// The `ToolExec` a following `Fixture::change` (request id `req`) is placed by.
 pub(super) fn exec(session: &SessionId, seq: u64) -> LogPayload {
     LogPayload::Out(OutEvent::ToolExec {
@@ -91,10 +100,9 @@ pub(super) fn exec(session: &SessionId, seq: u64) -> LogPayload {
     })
 }
 
-/// Root `pred` spawned `child` (logging and backing up under `pred`'s
-/// file), then compacted into root `succ`, which adopted `child` through a
-/// pointer and got its seed prompt. Before the move, `child` wrote `pre.txt`
-/// and `pred` wrote `own.txt`.
+/// Root `pred` spawned `child`, then compacted into root `succ`, which got
+/// the child by a move and its seed prompt — one conversation. Before the
+/// move, `child` wrote `pre.txt` and `pred` wrote `own.txt`.
 pub(super) struct Moved {
     pub(super) f: Fixture,
     pub(super) pred: SessionId,
@@ -103,44 +111,27 @@ pub(super) struct Moved {
 }
 
 pub(super) fn moved() -> Moved {
-    moved_with(true)
-}
-
-/// `pointer: false` is a crash that lost the `Adopted` pointer: the
-/// successor still finds the child through its predecessor's log.
-fn moved_with(pointer: bool) -> Moved {
     let f = Fixture::new();
     let tree = LiveTree::install(&f.backups);
     let (pred, succ, child) = (sid("pred"), sid("succ"), sid("child"));
     tree.set(&pred, None);
     tree.set(&child, Some(&pred));
-    f.backups.note_root(pred.clone(), pred.clone());
-    f.backups.note_root(child.clone(), pred.clone());
-    f.backups.note_root(succ.clone(), succ.clone());
 
-    log(&f, &pred, &pred, started(&pred, None, None));
-    log(&f, &pred, &pred, prompt(&pred, "delegate"));
-    log(&f, &pred, &pred, exec(&pred, 1));
+    log(&f, &pred, started(&pred, None, None));
+    log(&f, &pred, prompt(&pred, "delegate"));
+    log(&f, &pred, exec(&pred, 1));
     f.change(&pred, "own.txt", Some(b"pred"));
-    log(&f, &pred, &child, started(&child, Some(&pred), None));
-    log(&f, &pred, &child, prompt(&child, "task"));
-    log(&f, &pred, &child, exec(&child, 1));
+    log(&f, &child, started(&child, Some(&pred), None));
+    log(&f, &child, prompt(&child, "task"));
+    log(&f, &child, exec(&child, 1));
     f.change(&child, "pre.txt", Some(b"before the move"));
 
-    let moved = LogPayload::Out(OutEvent::ParentChanged {
-        session: child.clone(),
-        parent: succ.clone(),
-    });
     // The directory moves the child first; the logs follow.
     tree.set(&succ, None);
     tree.set(&child, Some(&succ));
-    log(&f, &pred, &child, moved);
-    log(&f, &succ, &succ, started(&succ, None, Some(&pred)));
-    if pointer {
-        let adopted = LogPayload::Adopted { from: pred.clone() };
-        log(&f, &succ, &child, adopted);
-    }
-    log(&f, &succ, &succ, prompt(&succ, "[Conversation summary]"));
+    log(&f, &child, moved_to(&child, &succ));
+    log(&f, &succ, started(&succ, None, Some(&pred)));
+    log(&f, &succ, prompt(&succ, "[Conversation summary]"));
     Moved {
         f,
         pred,
@@ -153,8 +144,12 @@ fn moved_with(pointer: bool) -> Moved {
 fn a_successor_rewind_restores_a_moved_childs_later_write() {
     let m = moved();
     let f = &m.f;
+    assert_eq!(
+        f.store.conversation_of(&m.succ).unwrap(),
+        Some(m.pred.clone())
+    );
     std::fs::write(f.path("a.txt"), "v0").unwrap();
-    log(f, &m.pred, &m.child, exec(&m.child, 2));
+    log(f, &m.child, exec(&m.child, 2));
     f.change(&m.child, "a.txt", Some(b"child, after the move"));
 
     let turns = f.backups.turns(&m.succ).unwrap();
@@ -179,7 +174,7 @@ fn a_successor_rewind_restores_a_moved_childs_later_write() {
         "the predecessor's own write stays"
     );
 
-    // The marker landed in the child's manifest: nothing is left to revert.
+    // The marker landed in the conversation's manifest: nothing is left.
     assert!(f.backups.turns(&m.succ).unwrap().is_empty());
     let again = f.backups.revert(&m.succ, Some(0)).unwrap();
     assert!(
@@ -189,16 +184,16 @@ fn a_successor_rewind_restores_a_moved_childs_later_write() {
 }
 
 #[test]
-fn a_rewind_orders_one_files_changes_across_both_manifests() {
+fn a_rewind_orders_the_successors_and_the_childs_changes_of_one_file() {
     let m = moved();
     let f = &m.f;
     std::fs::write(f.path("a.txt"), "v0").unwrap();
-    log(f, &m.succ, &m.succ, exec(&m.succ, 1));
+    log(f, &m.succ, exec(&m.succ, 1));
     f.change(&m.succ, "a.txt", Some(b"succ"));
-    log(f, &m.pred, &m.child, exec(&m.child, 2));
+    log(f, &m.child, exec(&m.child, 2));
     f.change(&m.child, "a.txt", Some(b"child"));
-    log(f, &m.succ, &m.succ, prompt(&m.succ, "more"));
-    log(f, &m.pred, &m.child, exec(&m.child, 3));
+    log(f, &m.succ, prompt(&m.succ, "more"));
+    log(f, &m.child, exec(&m.child, 3));
     f.change(&m.child, "b.txt", Some(b"turn two"));
 
     // Undo takes turn 2 only.
@@ -216,20 +211,41 @@ fn a_rewind_orders_one_files_changes_across_both_manifests() {
     assert_eq!(f.read("a.txt").unwrap(), b"v0");
 }
 
+/// The successor's second prompt carries a clock far ahead (a skewed or
+/// stepped clock): the moved child's call comes after it in the
+/// conversation, so `c` — not the clock — puts its change in turn 2.
 #[test]
-fn a_cold_resumed_childs_writes_in_both_roots_are_reverted() {
+fn a_moved_childs_call_is_placed_by_c_not_the_clock() {
     let m = moved();
     let f = &m.f;
-    log(f, &m.pred, &m.child, exec(&m.child, 2));
+    let mut ahead = LogRecord::new(m.succ.clone(), prompt(&m.succ, "two"));
+    ahead.ts = u64::MAX / 2;
+    f.store.append(&m.succ, &ahead).unwrap();
+    log(f, &m.child, exec(&m.child, 2));
+    f.change(&m.child, "a.txt", Some(b"x"));
+
+    let turns: Vec<u32> = f
+        .backups
+        .turns(&m.succ)
+        .unwrap()
+        .iter()
+        .map(|t| t.turn)
+        .collect();
+    assert_eq!(turns, vec![2]);
+}
+
+#[test]
+fn a_resumed_childs_writes_before_and_after_the_restart_are_reverted() {
+    let m = moved();
+    let f = &m.f;
+    log(f, &m.child, exec(&m.child, 2));
     f.change(&m.child, "live.txt", Some(b"before the restart"));
 
-    // A restart: the child re-announces itself under the successor and now
-    // logs, and backs up, into the successor's root.
-    let backups = super::FileBackups::new(f.store.clone());
-    backups.note_root(m.succ.clone(), m.succ.clone());
-    backups.note_root(m.child.clone(), m.succ.clone());
-    log(f, &m.succ, &m.child, started(&m.child, Some(&m.succ), None));
-    log(f, &m.succ, &m.child, exec(&m.child, 3));
+    // A restart: a fresh handle (no fold, no probe), and the child
+    // re-announces itself under the successor in the same conversation.
+    let backups = FileBackups::new(f.store.clone());
+    log(f, &m.child, started(&m.child, Some(&m.succ), None));
+    log(f, &m.child, exec(&m.child, 3));
     std::fs::write(f.path("resumed.txt"), "after").unwrap();
     backups.record(
         &m.child,
@@ -252,7 +268,7 @@ fn a_cold_resumed_childs_writes_in_both_roots_are_reverted() {
 fn a_busy_moved_child_refuses_the_successors_revert() {
     let m = moved();
     let f = &m.f;
-    log(f, &m.pred, &m.child, exec(&m.child, 2));
+    log(f, &m.child, exec(&m.child, 2));
     f.change(&m.child, "a.txt", Some(b"x"));
     f.backups.fold_for_test(&OutEvent::Status {
         session: m.child.clone(),
@@ -264,18 +280,21 @@ fn a_busy_moved_child_refuses_the_successors_revert() {
 }
 
 #[test]
-fn a_root_without_adoptions_never_reaches_another_roots_backups() {
+fn another_conversation_never_reaches_this_ones_backups() {
     let m = moved();
     let f = &m.f;
-    // `other` was never compacted into: no pointer, no move names it.
+    // `other` is a fresh root: a conversation of its own.
     let other = sid("other");
-    f.backups.note_root(other.clone(), other.clone());
-    log(f, &other, &other, started(&other, None, None));
-    log(f, &other, &other, prompt(&other, "unrelated"));
-    log(f, &m.pred, &m.child, exec(&m.child, 2));
+    log(f, &other, started(&other, None, None));
+    log(f, &other, prompt(&other, "unrelated"));
+    log(f, &m.child, exec(&m.child, 2));
     f.change(&m.child, "a.txt", Some(b"child"));
-    log(f, &other, &other, exec(&other, 1));
+    log(f, &other, exec(&other, 1));
     f.change(&other, "o.txt", Some(b"other"));
+    assert_eq!(
+        f.store.conversation_of(&other).unwrap(),
+        Some(other.clone())
+    );
 
     let report = f.backups.revert(&other, Some(0)).unwrap();
     assert_eq!(report.restored, vec!["o.txt"]);
@@ -284,17 +303,6 @@ fn a_root_without_adoptions_never_reaches_another_roots_backups() {
         b"child",
         "the moved child is not other's"
     );
-}
-
-#[test]
-fn a_lost_pointer_still_reaches_the_moved_child() {
-    let m = moved_with(false);
-    let f = &m.f;
-    log(f, &m.pred, &m.child, exec(&m.child, 2));
-    f.change(&m.child, "a.txt", Some(b"child"));
-    let report = f.backups.revert(&m.succ, Some(0)).unwrap();
-    assert_eq!(report.restored, vec!["a.txt"]);
-    assert_eq!(f.read("a.txt"), None);
 }
 
 /// A switched background script's change (ADR-0241) keeps the launch's
@@ -307,7 +315,7 @@ async fn an_adopted_change_is_placed_by_its_clock_not_a_reused_request_id() {
     let s = f.sid.clone();
     f.prompt(&s, "one");
     // The same request id `req` the change below is recorded with.
-    log(&f, &s, &s, exec(&s, 1));
+    log(&f, &s, exec(&s, 1));
     f.prompt(&s, "two");
     let adopted = without_exec_seq(async { f.change(&s, "f.txt", Some(b"x")) });
     with_exec_seq(9, adopted).await;

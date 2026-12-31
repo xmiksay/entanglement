@@ -340,7 +340,7 @@ an off switch live in one block, picked up live for the next write:
 undo:
   enabled: true          # false: record nothing new; existing backups still restore
   max_file_bytes: 8MiB   # a bigger prior version is skipped (undo says so)
-  max_root_bytes: 256MiB # stored budget per root session
+  max_conversation_bytes: 256MiB # stored budget per conversation
 ```
 
 A size is plain bytes or `<n><unit>` — `B`, `KB`/`MB`/`GB` (×1000),

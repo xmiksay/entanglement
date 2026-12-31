@@ -111,31 +111,30 @@ dispatched call's `ToolExec` seq in scope (`exec_scope`), which a change
 reads to name its log record. Only a session's run (`run_for_session`) is
 recorded; a bare `run` is not.
 
-- **Storage** (`skutter/src/file_backup.rs`): under the root session's
-  `SessionStore::backups_dir` — `<store>/backups/<root_id>/` — a
-  content-addressed `blobs/<sha256>` (write-then-rename, deduped per root) and
-  an append-only `manifest.jsonl`: one `change` line per mutation
+- **Storage** (`skutter/src/file_backup.rs`): one directory per
+  conversation (#1106) — `SessionStore::backups_dir` =
+  `<store>/conv/<conv_id>/backups/` — holding a content-addressed
+  `blobs/<sha256>` (write-then-rename, deduped per conversation) and an
+  append-only `manifest.jsonl`: one `change` line per mutation
   `{id, ts, session, request_id, exec_seq?, path (absolute, resolved),
   display, before: absent | stored{hash,size} | skipped{reason}, after:
   sha256 | null, mode?, ancestry?, adopted?}` plus `reverted{ids, attempted}` markers; the id
-  counter and blob set are cached per root, so a write never re-reads the
-  manifest. A spawned child's changes land in its root's directory
-  (`FileBackups::track_roots` folds `SessionStarted` lineage, and `Status`
-  for the busy check below). A child a compaction moved under the successor
-  ([ADR-0234](../../adr/archive/0234-live-sub-agents-survive-compaction.md)) keeps
-  writing to its spawn-time root's directory until a cold resume
-  re-announces it under the successor's root.
-  Backups ride the log's lifecycle: `SessionStore::delete` removes them with
-  the `.jsonl`, and `prune` removes any backup directory whose log is gone —
-  session retention is the only retention.
-- **Reading across the tree** (`file_backup/load.rs`,
-  [ADR-0236](../../adr/archive/0236-rewind-follows-adopted-sub-agents.md), #870): a
-  revert, an undo and the `/rewind` picker read the log and manifest of
-  every file `SessionStore::tree_files` reaches from the target's root (the
-  `Adopted` pointers plus the one-hop predecessor fallback, as
-  `read_tree`), so a successor's rewind covers its moved sub-agents. The
-  logs are parsed before the manifest lock and the manifests read under
-  it. An unreadable adopted manifest is warned about and skipped.
+  counter and blob set are cached per conversation, so a write never
+  re-reads the manifest. Every session of a conversation — sub-agents,
+  compaction successors and a child moved under one
+  ([ADR-0234](../../adr/archive/0234-live-sub-agents-survive-compaction.md)) —
+  backs up into it: the store's locator names the conversation, and before a
+  session's start reaches the disk its live ancestors' (Holly's ancestry
+  probe) or its folded `SessionStarted` link's (a successor's predecessor)
+  does (`FileBackups::track_roots`, which also folds `Status` for the busy
+  check below). Backups live and die with the conversation directory:
+  `SessionStore::delete` and `prune` remove them with it.
+- **Reading** (`file_backup/load.rs`, #1109): a revert, an undo and the
+  `/rewind` picker read the conversation's index (journal + catch-up), the
+  target's own session file and the files of the sessions that wrote its
+  candidate changes — never the whole conversation. The logs are parsed
+  before the manifest lock (the manifest peeked unlocked for the writers)
+  and the manifest is read under it.
 - **Which changes are the target's**: each change records `ancestry`, the
   writing session and its live ancestors. The host tools take it with the
   change's `ts` through `FileBackups::stamp` *before* they write, and
@@ -148,19 +147,18 @@ recorded; a bare `run` is not.
   sub-tree's. A change with no `ancestry` (an older manifest, no engine
   wired, or a session already gone from the directory, such as a closed
   child's background script) uses the pre-#870 rule: its session is in
-  `T`'s tree now, by each session's latest parent edge in the logs
-  (`file_backup/lineage.rs`). The busy check uses that same set and also
-  every selected change's writer. Manifests are merged by `ts` without
-  re-sorting any one of them. Each restore uses the blob beside its first
-  change, and each `reverted` marker goes back to the manifest holding its
-  ids.
+  `T`'s tree now, by each session's latest parent edge in the index
+  (`file_backup/lineage.rs`; compacted-away predecessors are not in it).
+  The busy check uses that same set and also every selected change's
+  writer. Changes keep the manifest's record order.
 - **Caps**: a prior version over `max_file_bytes` (default 8 MiB), or past a
-  root's `max_root_bytes` stored budget (default 256 MiB), is recorded as
+  conversation's `max_conversation_bytes` stored budget (default 256 MiB;
+  `max_root_bytes` before #1109, now an unknown-field error), is recorded as
   `skipped` (the change is still listed, so a revert names it as "can't
   restore … no backup (…)"). A backup failure is logged, never a tool error —
   the edit already happened.
 - **Configuration** (#787): `config.yml` `undo: {enabled, max_file_bytes,
-  max_root_bytes}` deserializes straight into the library's
+  max_conversation_bytes}` deserializes straight into the library's
   `file_backup::BackupLimits`, whose serde form owns the size grammar
   (`file_backup/size.rs`: bytes or `B`/`KB`/`MB`/`GB`/`KiB`/`MiB`/`GiB`,
   1 byte – 64 GiB, `0` rejected in favor of `enabled: false`); `skutter`'s
@@ -177,22 +175,25 @@ recorded; a bare `run` is not.
 - **Turns**: the executor runs each permission-graded/`script` call task under
   `exec_scope::with_exec_seq(ToolExec.seq)` — a task-local the backups
   read, so the executor never names them (#930) — so a change records the exact
-  `(session, seq)` of its call and belongs to the turn of the session's last
-  user `Prompt` logged before that record. Request ids are never the key
+  `(session, seq)` of its call. The call is found as that `ToolExec` in the
+  writer's own session file, and the change's turn in target `T` is the
+  number of `T`'s `Prompt`s with a lower conversation sequence `c` than the
+  call. Request ids are never the key
   (Gemini's `name#ordinal` repeats every turn). Without a seq (a tool run
   outside the executor's call task): the latest `(session, request_id)`
   call logged no later than the change (`<id>:script:<tool>` → outer call),
-  then timestamps. A background script's call after it switched to its
+  then the wall clock against `T`'s prompts' timestamps. A background script's call after it switched to its
   session's compaction successor runs with the launch seq masked and its
   change marked `adopted` (`exec_scope::without_exec_seq`): the launch's
   seq and request id belong to the predecessor's log, so it is placed by
   timestamp alone
   ([ADR-0243](../../adr/archive/0243-running-script-reads-mode-and-overlay-epochs.md)).
-  A prompt in another file than the change (a moved
-  sub-agent's write against the successor's prompts) is compared by the
-  change's wall-clock `ts`, since two files share no positions. A change
-  made inside the target's tree is in turn 1 at least: a successor's seed
-  prompt is logged only once its own start arrives, after the move.
+  A call logged before the writer joined `T`'s tree (the latest edge on its
+  chain up to `T`: a background script launched before a compaction moved
+  its session) cannot date a later write, so that change also goes by the
+  wall clock. A change recorded inside the target's tree is in turn 1 at
+  least: a successor's seed prompt is logged only after its start and the
+  moves.
 - **Revert** (`FileBackups::revert`, behind core's `EngineConfig::file_reverter`
   seam — see [protocol](../protocol.md) `RevertFiles`/`FilesReverted`): refused
   with an `Error` while any session of the sub-tree is mid-turn or running

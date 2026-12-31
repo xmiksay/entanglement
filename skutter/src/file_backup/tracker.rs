@@ -1,7 +1,10 @@
-//! Engine-state folds a revert depends on: which root a session belongs to,
-//! and whether a session is still doing work that could write files.
+//! Engine-state folds a revert depends on: whether a session is still doing
+//! work that could write files, the live tree a write is made in, and where
+//! a session's conversation is before its start reaches the disk.
 
 use std::sync::Arc;
+
+use anyhow::Context;
 
 use entanglement_core::{AgentState, Holly, OutEvent, SessionId};
 use tokio::sync::broadcast::error::RecvError;
@@ -73,10 +76,11 @@ pub fn detached_work_probe(jobs: JobRegistry, scripts: ScriptRegistry) -> BusyPr
 }
 
 impl FileBackups {
-    /// Fold `holly`'s lifecycle into this handle: `SessionStarted` lineage
-    /// (the persistence tap's root rule) so a child's backups and reverts
-    /// resolve to its root, and `Status` so a revert can refuse while any
-    /// session of its sub-tree is mid-turn.
+    /// Fold `holly`'s lifecycle into this handle: `Status` so a revert can
+    /// refuse while any session of its sub-tree is mid-turn, and each
+    /// `SessionStarted`'s link (parent or predecessor) for the sessions a
+    /// lag poisons and for [`conv_of`](Self::conv_of) before the sink placed
+    /// a session. Installs Holly's ancestry probe.
     pub fn track_roots(&self, holly: &Holly) -> tokio::task::JoinHandle<()> {
         self.set_ancestry_probe(holly_ancestry(holly.clone()));
         let mut events = holly.subscribe();
@@ -103,12 +107,11 @@ impl FileBackups {
             } => {
                 // The sink's placement rules 2–4: a sub-agent joins its
                 // parent's conversation, a successor its predecessor's.
-                let root_id = match (root, parent, predecessor) {
-                    (false, Some(p), _) => self.root_of(p),
-                    (true, _, Some(p)) => self.root_of(p),
-                    _ => session.clone(),
+                let link = match (root, parent, predecessor) {
+                    (false, Some(p), _) | (true, _, Some(p)) => Some(p.clone()),
+                    _ => None,
                 };
-                self.note_root(session.clone(), root_id);
+                lock(&self.inner.links).insert(session.clone(), link);
             }
             OutEvent::Status { session, state } => {
                 let mut busy = lock(&self.inner.busy);
@@ -124,6 +127,7 @@ impl FileBackups {
             OutEvent::SessionEnded { session, .. }
             | OutEvent::SessionHibernated { session, .. } => {
                 lock(&self.inner.busy).remove(session);
+                lock(&self.inner.links).remove(session);
             }
             _ => {}
         }
@@ -133,13 +137,8 @@ impl FileBackups {
     /// treat every known session as busy until it reports a fresh `Status`
     /// (or ends) — refusing is safe, racing a write is not.
     fn poison(&self) {
-        let known: Vec<SessionId> = lock(&self.inner.roots).keys().cloned().collect();
+        let known: Vec<SessionId> = lock(&self.inner.links).keys().cloned().collect();
         lock(&self.inner.busy).extend(known);
-    }
-
-    /// Record that `session` belongs to root `root`.
-    pub fn note_root(&self, session: SessionId, root: SessionId) {
-        lock(&self.inner.roots).insert(session, root);
     }
 
     /// Install the ancestry lookup each recorded change carries (once; later
@@ -162,22 +161,14 @@ impl FileBackups {
         let _ = self.inner.probe.set(probe);
     }
 
-    pub(super) fn root_of(&self, session: &SessionId) -> SessionId {
-        lock(&self.inner.roots)
-            .get(session)
-            .cloned()
-            .unwrap_or_else(|| session.clone())
-    }
-
     /// The conversation whose `backups/` holds `session`'s changes: where
     /// the sink placed it (the store's locator, else its file on disk);
     /// before its start reached the disk, its live ancestors' (the ancestry
-    /// probe); else what [`track_roots`](Self::track_roots) folded — a
-    /// placed root, or a fresh root whose conversation is named after it
-    /// (also the guess for a session the fold never saw). A session the
-    /// fold linked to a root placed nowhere yet (a successor, a sub-agent)
-    /// is an error rather than a guessed `conv/<id>/backups` beside no
-    /// journal.
+    /// probe), else its folded link's (a successor's predecessor, which the
+    /// probe does not walk). A fresh root's conversation is named after it
+    /// (also the guess for a session the fold never saw); a session linked
+    /// to one placed nowhere yet is an error rather than a guessed
+    /// `conv/<id>/backups` beside no journal.
     pub(super) fn conv_of(&self, session: &SessionId) -> anyhow::Result<SessionId> {
         let store = &self.inner.store;
         let placed = |s: &SessionId| store.conversation_of(s).ok().flatten();
@@ -187,21 +178,13 @@ impl FileBackups {
         if let Some(conv) = self.ancestry_of(session).iter().skip(1).find_map(placed) {
             return Ok(conv);
         }
-        let root = self.root_of(session);
-        if let Some(conv) = placed(&root) {
-            return Ok(conv);
-        }
-        // The fold maps a fresh root (and only one) to itself; a session it
-        // never saw (no `track_roots`) has no lineage to contradict the
-        // guess. One it linked to an unplaced root does: refused.
-        let linked_elsewhere = lock(&self.inner.roots)
-            .get(session)
-            .is_some_and(|r| r != session);
-        anyhow::ensure!(
-            !linked_elsewhere,
-            "no conversation known yet for session `{session}`; its file backup is skipped"
-        );
-        Ok(root)
+        let link = lock(&self.inner.links).get(session).cloned().flatten();
+        let Some(link) = link else {
+            return Ok(session.clone());
+        };
+        placed(&link).with_context(|| {
+            format!("no conversation known yet for session `{session}`; its file backup is skipped")
+        })
     }
 
     /// Whether `session` may still write: mid-turn per its last `Status`

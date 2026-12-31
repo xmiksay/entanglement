@@ -163,10 +163,10 @@ fn render_config(resolved: &Resolved, hooks: &Hooks) -> String {
     );
     let _ = writeln!(
         out,
-        "  undo:     enabled={} max_file_bytes={} max_root_bytes={} ← {}",
+        "  undo:     enabled={} max_file_bytes={} max_conversation_bytes={} ← {}",
         c.undo.enabled,
         format_size(c.undo.max_file_bytes),
-        format_size(c.undo.max_root_bytes),
+        format_size(c.undo.max_conversation_bytes),
         from("undo")
     );
 

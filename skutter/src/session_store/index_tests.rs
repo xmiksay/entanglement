@@ -78,6 +78,8 @@ fn latest_edge_wins_by_c_whatever_the_fold_order() {
         assert_eq!(ix.started_ts(&sid("k")), Some(1003), "lowest-c start");
         assert_eq!(ix.started_ts(&sid("r2")), Some(1008));
         assert_eq!(ix.successor(&sid("r1")), Some(sid("r2")), "its predecessor");
+        assert_eq!(ix.parent_c(&sid("k")), Some(9), "the move's c");
+        assert_eq!(ix.parent_c(&sid("j")), Some(5), "its start's c");
     }
 }
 

@@ -26,22 +26,21 @@ fn exec(f: &Fixture, session: &SessionId, seq: u64, request_id: &str) {
     ));
 }
 
+/// `child` starts under the root: logged, and folded as `track_roots` would.
 fn started(f: &Fixture, child: &SessionId) {
-    f.log(LogRecord::new(
-        child.clone(),
-        LogPayload::Out(OutEvent::SessionStarted {
-            session: child.clone(),
-            parent: Some(f.sid.clone()),
-            predecessor: None,
-            agent: "general".into(),
-            mode: "build".into(),
-            model: None,
-            root: false,
-            ts: 0,
-            user: None,
-        }),
-    ));
-    f.backups.note_root(child.clone(), f.sid.clone());
+    let start = OutEvent::SessionStarted {
+        session: child.clone(),
+        parent: Some(f.sid.clone()),
+        predecessor: None,
+        agent: "general".into(),
+        mode: "build".into(),
+        model: None,
+        root: false,
+        ts: 0,
+        user: None,
+    };
+    f.backups.fold_for_test(&start);
+    f.log(LogRecord::new(child.clone(), LogPayload::Out(start)));
 }
 
 /// Gemini call ids are `name#ordinal`, so `edit#0` recurs every turn and in
@@ -293,7 +292,6 @@ fn a_lagged_tracker_refuses_until_sessions_report_again() {
     f.prompt(&f.sid, "one");
     f.change(&f.sid, "a.txt", Some(b"x"));
     started(&f, &child);
-    f.backups.note_root(f.sid.clone(), f.sid.clone());
 
     f.backups.poison_for_test();
     assert!(f.backups.revert(&f.sid, None).is_err(), "child unknown");

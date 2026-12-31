@@ -279,7 +279,6 @@ fn a_spawned_childs_edits_revert_with_its_parent() {
             user: None,
         }),
     ));
-    f.backups.note_root(child.clone(), f.sid.clone());
     f.prompt(&child, "do it");
     f.change(&child, "c.txt", Some(b"child wrote"));
 

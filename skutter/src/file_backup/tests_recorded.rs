@@ -1,12 +1,14 @@
 //! Changes that record the live tree they were made in (ADR-0236): a revert
 //! takes exactly those naming its target, whatever the logs' order or clock.
+//! Every session here is in one conversation (#1106), each logging into its
+//! own file, and a change is placed by its call's `c` (#1109).
 
 use std::time::Duration;
 
 use entanglement_core::{AgentState, EngineConfig, Holly, InMsg, OutEvent, SessionId};
 
 use super::tests::Fixture;
-use super::tests_adopted::{exec, log, prompt, sid, started, LiveTree};
+use super::tests_moved::{exec, log, prompt, sid, started, LiveTree};
 use super::tracker::ancestry_walk;
 use super::{holly_ancestry, lock, FileBackups};
 use crate::exec_scope::with_exec_seq;
@@ -34,19 +36,16 @@ fn started_output(session: &SessionId, seq: u64) -> LogPayload {
     })
 }
 
-/// `pred` (a root) spawned `child`; both live and logged under `pred`.
+/// `pred` (a root) spawned `child`; both live, in `pred`'s conversation.
 fn base(f: &Fixture) -> (LiveTree, SessionId, SessionId, SessionId) {
     let tree = LiveTree::install(&f.backups);
     let (pred, succ, child) = (sid("pred"), sid("succ"), sid("child"));
-    f.backups.note_root(pred.clone(), pred.clone());
-    f.backups.note_root(child.clone(), pred.clone());
-    f.backups.note_root(succ.clone(), succ.clone());
     tree.set(&pred, None);
     tree.set(&child, Some(&pred));
-    log(f, &pred, &pred, started(&pred, None, None));
-    log(f, &pred, &pred, prompt(&pred, "delegate"));
-    log(f, &pred, &child, started(&child, Some(&pred), None));
-    log(f, &pred, &child, prompt(&child, "task"));
+    log(f, &pred, started(&pred, None, None));
+    log(f, &pred, prompt(&pred, "delegate"));
+    log(f, &child, started(&child, Some(&pred), None));
+    log(f, &child, prompt(&child, "task"));
     (tree, pred, succ, child)
 }
 
@@ -54,10 +53,9 @@ fn base(f: &Fixture) -> (LiveTree, SessionId, SessionId, SessionId) {
 fn compact(f: &Fixture, tree: &LiveTree, pred: &SessionId, succ: &SessionId, child: &SessionId) {
     tree.set(succ, None);
     tree.set(child, Some(succ));
-    log(f, pred, child, pc(child, succ));
-    log(f, succ, succ, started(succ, None, Some(pred)));
-    log(f, succ, child, LogPayload::Adopted { from: pred.clone() });
-    log(f, succ, succ, prompt(succ, "[Conversation summary]"));
+    log(f, child, pc(child, succ));
+    log(f, succ, started(succ, None, Some(pred)));
+    log(f, succ, prompt(succ, "[Conversation summary]"));
 }
 
 /// A write on call `seq`'s task — what a background script does.
@@ -77,8 +75,8 @@ async fn write_on_task(f: &Fixture, session: &SessionId, seq: u64, rel: &str) {
 async fn a_background_scripts_writes_follow_the_move() {
     let f = Fixture::new();
     let (tree, pred, succ, child) = base(&f);
-    log(&f, &pred, &child, exec(&child, 2));
-    log(&f, &pred, &child, started_output(&child, 3));
+    log(&f, &child, exec(&child, 2));
+    log(&f, &child, started_output(&child, 3));
     write_on_task(&f, &child, 2, "pre.txt").await;
     compact(&f, &tree, &pred, &succ, &child);
     write_on_task(&f, &child, 2, "bg.txt").await;
@@ -109,16 +107,10 @@ fn a_write_racing_the_move_goes_by_its_recorded_tree() {
     tree.set(&child, Some(&succ));
     // Recorded after the directory moved, before any of the move's records.
     f.change(&child, "late.txt", Some(b"x"));
-    log(&f, &pred, &child, pc(&child, &succ));
-    log(&f, &pred, &child, exec(&child, 2));
-    log(&f, &succ, &succ, started(&succ, None, Some(&pred)));
-    log(
-        &f,
-        &succ,
-        &child,
-        LogPayload::Adopted { from: pred.clone() },
-    );
-    log(&f, &succ, &succ, prompt(&succ, "[Conversation summary]"));
+    log(&f, &child, pc(&child, &succ));
+    log(&f, &child, exec(&child, 2));
+    log(&f, &succ, started(&succ, None, Some(&pred)));
+    log(&f, &succ, prompt(&succ, "[Conversation summary]"));
 
     assert_eq!(
         f.backups.revert(&succ, Some(0)).unwrap().restored,
@@ -137,34 +129,25 @@ fn legacy_changes_are_still_placed_by_the_logs() {
     let f = Fixture::new();
     let (pred, succ, child) = (sid("pred"), sid("succ"), sid("child"));
     let legacy = FileBackups::new(f.store.clone());
-    legacy.note_root(child.clone(), pred.clone());
-    log(&f, &pred, &pred, started(&pred, None, None));
-    log(&f, &pred, &pred, prompt(&pred, "delegate"));
-    log(&f, &pred, &child, started(&child, Some(&pred), None));
-    log(&f, &pred, &child, prompt(&child, "task"));
-    log(&f, &pred, &child, exec(&child, 1));
+    log(&f, &pred, started(&pred, None, None));
+    log(&f, &pred, prompt(&pred, "delegate"));
+    log(&f, &child, started(&child, Some(&pred), None));
+    log(&f, &child, prompt(&child, "task"));
+    log(&f, &child, exec(&child, 1));
     let record = |b: &FileBackups, rel: &str| {
         std::fs::write(f.path(rel), rel).unwrap();
         b.record(&child, "req", &f.path(rel), rel, None, Some(rel.as_bytes()));
     };
     record(&legacy, "old_pre.txt");
-    log(&f, &pred, &child, pc(&child, &succ));
-    log(&f, &succ, &succ, started(&succ, None, Some(&pred)));
-    log(
-        &f,
-        &succ,
-        &child,
-        LogPayload::Adopted { from: pred.clone() },
-    );
-    log(&f, &succ, &succ, prompt(&succ, "[Conversation summary]"));
-    log(&f, &pred, &child, exec(&child, 2));
+    log(&f, &child, pc(&child, &succ));
+    log(&f, &succ, started(&succ, None, Some(&pred)));
+    log(&f, &succ, prompt(&succ, "[Conversation summary]"));
+    log(&f, &child, exec(&child, 2));
     record(&legacy, "old_post.txt");
 
     let tree = LiveTree::install(&f.backups);
     tree.set(&succ, None);
     tree.set(&child, Some(&succ));
-    f.backups.note_root(child.clone(), pred.clone());
-    f.backups.note_root(succ.clone(), succ.clone());
     record(&f.backups, "new_post.txt");
 
     let mut r = f.backups.revert(&succ, Some(0)).unwrap().restored;
@@ -180,26 +163,18 @@ fn twice_moved_child_and_grandchild_follow_their_recorded_trees() {
     let f = Fixture::new();
     let (tree, pred, succ, child) = base(&f);
     let (succ2, gk) = (sid("succ2"), sid("gk"));
-    f.backups.note_root(succ2.clone(), succ2.clone());
-    f.backups.note_root(gk.clone(), pred.clone());
     tree.set(&gk, Some(&child));
-    log(&f, &pred, &gk, started(&gk, Some(&child), None));
+    log(&f, &gk, started(&gk, Some(&child), None));
     f.change(&gk, "e1.txt", Some(b"1"));
     compact(&f, &tree, &pred, &succ, &child);
     f.change(&gk, "e2.txt", Some(b"2"));
-    log(&f, &succ, &succ, prompt(&succ, "two"));
+    log(&f, &succ, prompt(&succ, "two"));
     f.change(&child, "e2b.txt", Some(b"2"));
     tree.set(&succ2, None);
     tree.set(&child, Some(&succ2));
-    log(&f, &pred, &child, pc(&child, &succ2));
-    log(&f, &succ2, &succ2, started(&succ2, None, Some(&succ)));
-    log(
-        &f,
-        &succ2,
-        &child,
-        LogPayload::Adopted { from: pred.clone() },
-    );
-    log(&f, &succ2, &succ2, prompt(&succ2, "[Conversation summary]"));
+    log(&f, &child, pc(&child, &succ2));
+    log(&f, &succ2, started(&succ2, None, Some(&succ)));
+    log(&f, &succ2, prompt(&succ2, "[Conversation summary]"));
     f.change(&gk, "e3.txt", Some(b"3"));
 
     let turns: Vec<u32> = f
@@ -285,12 +260,16 @@ async fn hollys_directory_is_moved_before_the_event() {
 /// A moved child's background script writes on after the child closed: the
 /// directory no longer knows it, so the change records no ancestry and goes
 /// by each session's latest edge — the successor's, not the predecessor's.
+/// Its call was logged before the move, ahead of the successor's seed
+/// prompt: by `c` alone it would be turn 0, out of every revert's reach. A
+/// call older than the writer's move into the target's tree cannot date the
+/// write, so the clock places it — in turn 1.
 #[tokio::test]
 async fn a_closed_childs_background_write_goes_by_its_latest_edge() {
     let f = Fixture::new();
     let (tree, pred, succ, child) = base(&f);
-    log(&f, &pred, &child, exec(&child, 2));
-    log(&f, &pred, &child, started_output(&child, 3));
+    log(&f, &child, exec(&child, 2));
+    log(&f, &child, started_output(&child, 3));
     compact(&f, &tree, &pred, &succ, &child);
     tree.remove(&child);
     write_on_task(&f, &child, 2, "bg.txt").await;
@@ -308,7 +287,7 @@ async fn a_closed_childs_background_write_goes_by_its_latest_edge() {
 }
 
 /// The logs lag the move (no `ParentChanged` logged yet), so the busy set
-/// read from them misses the moved child — but its recorded change is
+/// read from the index misses the moved child — but its recorded change is
 /// selected, and its writer must be idle too.
 #[test]
 fn a_selected_changes_writer_is_busy_checked_even_if_the_logs_lag() {
@@ -316,14 +295,8 @@ fn a_selected_changes_writer_is_busy_checked_even_if_the_logs_lag() {
     let (tree, pred, succ, child) = base(&f);
     tree.set(&succ, None);
     tree.set(&child, Some(&succ));
-    log(&f, &succ, &succ, started(&succ, None, Some(&pred)));
-    log(
-        &f,
-        &succ,
-        &child,
-        LogPayload::Adopted { from: pred.clone() },
-    );
-    log(&f, &succ, &succ, prompt(&succ, "[Conversation summary]"));
+    log(&f, &succ, started(&succ, None, Some(&pred)));
+    log(&f, &succ, prompt(&succ, "[Conversation summary]"));
     f.change(&child, "a.txt", Some(b"x"));
     f.backups.fold_for_test(&OutEvent::Status {
         session: child.clone(),
