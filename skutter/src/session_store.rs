@@ -12,12 +12,20 @@ use entanglement_runtime::session_store::*;
 
 mod compacted;
 mod id;
+// The conversation store (#1106): a directory per conversation, a file per
+// session, a journal. Built here, not yet wired into the sink or readers.
+pub mod index;
+pub mod journal;
+pub mod layout;
+pub mod line;
 mod listing;
+pub mod locate;
 mod resume_check;
 mod revive;
 mod store;
 mod tail;
 mod tree;
+pub mod writer;
 pub use id::path_component;
 pub use listing::{children_of, first_prompt_snippet, resumable_roots, root_of, SessionMeta};
 pub use resume_check::{check_for_resume, resume_with_mode, Fallback, LaunchMode, ResumeCheck};
