@@ -27,17 +27,23 @@ snippets quoted here can't silently drift from the real API.
 [`entanglement-runtime/examples/multi_tenant_db/`](../entanglement-runtime/examples/multi_tenant_db/main.rs)
 (`cargo run -p entanglement-runtime --example multi_tenant_db`, #1031): every
 storage seam over in-memory stand-ins for the database — a per-tenant
-`PermissionResolver`, a DB `GrantStore`, a `RecordSink` storing each row
-beside its root, a `SessionLoader` behind `UnknownSession::Resume` that maps
-any id (a sub-agent's too) to the root holding its `SessionStarted` row —
-plus `wire_policy`, sub-agent profiles with `finished_subagents(Hibernate)`,
-a `SessionPolicy` resolver giving each tenant its HTTP MCP scope, binding
-sets and script libraries, a `kb::` binding set reaching tenant rows,
-`live_catalog` + `provider_usable` with keys from the DB, `await_live`, the
-`Engine::flush` barrier and `persistence_drain`. It runs offline (a scripted
-model, no key, no network) and `make test` runs it
-(`entanglement-runtime/tests/it/multi_tenant_example.rs`), failing when an
-effect it shows is missing.
+`PermissionResolver` with its own deny reason, a `GrantStore` keeping
+`Session` grants in memory per session and `Always` grants as rows keyed by
+`{tenant}:{user}`, a `RecordSink` storing each row beside its root, a
+`SessionLoader` behind `UnknownSession::Resume` that maps any id (a
+sub-agent's too) to the root holding its `SessionStarted` row — plus the
+head's `relay`, which refuses any frame naming another tenant's session
+before `send_from_wire` (the `wire_policy` admits `hibernate_session`),
+sub-agent profiles with `finished_subagents(Hibernate)`, a `SessionPolicy`
+resolver giving each user their HTTP MCP scope (refusing a tenant value with
+`${`, #1124) and each tenant its binding sets and script libraries, a `kb::`
+binding set reaching tenant rows, `live_catalog` + `provider_usable` with
+keys from the DB, `await_live`, the `Engine::flush` barrier, and a shutdown
+that hibernates every tree over the privileged handle before
+`persistence_drain`. It runs offline (a scripted model, no key, no network)
+and `make test` runs it
+(`entanglement-runtime/tests/it/multi_tenant_example.rs`); every step
+asserts the effect it shows, so the test fails when one is missing.
 
 Until this guide, the only wiring reference was `skutter`'s `main.rs`/`run.rs` — written
 for a single-user CLI. Every head starts the same way: `Engine::builder(llm, tools, resolver,

@@ -1,8 +1,8 @@
 //! The in-memory stand-in for the embedder's database: tenant rows, the
-//! session-log table, the grants table, the provider keys and the tenant
-//! data a script binding reaches. Every engine seam that touches storage is
-//! implemented over it here — `RecordSink`, `SessionLoader`, `GrantStore` —
-//! the way a Postgres-backed head implements them over its pool.
+//! session-log table, the provider keys and the tenant data a script binding
+//! reaches. The storage seams are implemented over it — `RecordSink` and
+//! `SessionLoader` here, `GrantStore` in `grants.rs` — the way a
+//! Postgres-backed head implements them over its pool.
 //!
 //! The rule every seam below follows: the engine calls them on its own hot
 //! paths, so they answer from memory and never block. A real `RecordSink`
@@ -10,26 +10,29 @@
 //! a cache the embedder refreshes on its own schedule.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, RwLock};
 
 use anyhow::Context;
 use async_trait::async_trait;
 use entanglement_core::{
-    ApprovalScope, InMsg, OutEvent, Permission, SecretString, SessionId, SessionLoader,
+    InMsg, OutEvent, PermissionProfile, SecretString, SessionId, SessionLoader,
 };
 use entanglement_runtime::persistence::RecordSink;
-use entanglement_runtime::policy::GrantStore;
 use entanglement_runtime::session_store::{integrity_gap, pair_records, LogPayload, LogRecord};
 
 /// One `tenants` row: everything the session policy and the resolver read.
 pub struct TenantRow {
-    /// The tenant's permission baseline (a real head stores rules per role).
-    pub permission: Permission,
+    /// The tenant's rules: a default plus per-tool rules (a real head stores
+    /// them per role).
+    pub permission: PermissionProfile,
     /// The embedder binding sets its scripts may call.
     pub binding_sets: Vec<String>,
     /// Its own script libraries: `(name, Rune source)`.
     pub libraries: Vec<(String, String)>,
-    /// Its MCP servers: `(name, url, bearer token)` — HTTP only.
+    /// Its MCP servers: `(name, url, bearer token)` — HTTP only. Tenant
+    /// data: the session policy refuses a value it cannot pass on verbatim
+    /// (`policy::http_server`, #1124).
     pub mcp: Vec<(String, String, SecretString)>,
 }
 
@@ -44,31 +47,26 @@ pub struct LogRow {
     pub record: serde_json::Value,
 }
 
-/// One `grants` row — an "always allow" a tenant earned, kept per tenant so
-/// it outlives the session it was approved in.
-#[derive(PartialEq, Eq)]
-struct GrantRow {
-    tenant: String,
-    tool: String,
-    arg: Option<String>,
-    mode: String,
-}
-
 #[derive(Default)]
 pub struct Db {
     pub tenants: RwLock<HashMap<String, TenantRow>>,
     pub log: Mutex<Vec<LogRow>>,
-    grants: Mutex<Vec<GrantRow>>,
+    /// How often the `SessionLoader` ran — the example checks a resume
+    /// really went through it.
+    pub loads: AtomicUsize,
     /// The tenant data the `kb::` bindings read and write: `(tenant, note)`.
     pub notes: Mutex<Vec<(String, String)>>,
+    /// What `kb::publish` put on a tenant's site: `(tenant, text)`.
+    pub published: Mutex<Vec<(String, String)>>,
     /// Provider name → API key, as the site's admin stored it.
     pub provider_keys: RwLock<HashMap<String, SecretString>>,
 }
 
 /// The `{tenant}:{uuid}` convention: the tenant is the id up to its first
-/// `:`, which every sub-agent, successor and fork inherits (ADR-0211).
-pub fn tenant_of(session: &SessionId) -> &str {
-    session.tenant().unwrap_or(&session.0)
+/// `:`, which every sub-agent, successor and fork inherits (ADR-0211). An id
+/// without one belongs to no tenant: every seam below denies it.
+pub fn tenant_of(session: &SessionId) -> Option<&str> {
+    session.tenant().filter(|tenant| !tenant.is_empty())
 }
 
 impl Db {
@@ -76,6 +74,11 @@ impl Db {
     pub fn rows_under(&self, root: &SessionId) -> usize {
         let log = self.log.lock().expect("log table lock");
         log.iter().filter(|row| &row.root == root).count()
+    }
+
+    /// The last record stored under `root`, decoded.
+    pub fn last_record(&self, root: &SessionId) -> anyhow::Result<Option<LogRecord>> {
+        Ok(self.records_of(root)?.pop())
     }
 
     /// The root whose log holds `id`'s `SessionStarted` — the #1025 lookup:
@@ -123,6 +126,7 @@ impl SessionLoader for Db {
     /// log, paired. `None` for an id with no start row — never
     /// `Some(vec![])`, which would start a blank session under it.
     async fn load(&self, id: &SessionId) -> anyhow::Result<Option<Vec<(Option<InMsg>, OutEvent)>>> {
+        self.loads.fetch_add(1, Ordering::Relaxed);
         let Some(root) = self.root_of(id) else {
             return Ok(None);
         };
@@ -132,40 +136,4 @@ impl SessionLoader for Db {
         }
         Ok(Some(pair_records(&records)))
     }
-}
-
-#[async_trait]
-impl GrantStore for Db {
-    fn is_granted(&self, session: &SessionId, tool: &str, arg: Option<&str>, mode: &str) -> bool {
-        let wanted = GrantRow {
-            tenant: tenant_of(session).to_string(),
-            tool: tool.to_string(),
-            arg: arg.map(String::from),
-            mode: mode.to_string(),
-        };
-        self.grants.lock().expect("grants lock").contains(&wanted)
-    }
-
-    async fn record(
-        &self,
-        session: &SessionId,
-        tool: &str,
-        arg: Option<&str>,
-        scope: ApprovalScope,
-        mode: &str,
-    ) {
-        // `Once` keeps nothing; this store makes `Session` and `Always`
-        // both tenant-wide rows (a real one would expire `Session` rows).
-        if scope == ApprovalScope::Once {
-            return;
-        }
-        self.grants.lock().expect("grants lock").push(GrantRow {
-            tenant: tenant_of(session).to_string(),
-            tool: tool.to_string(),
-            arg: arg.map(String::from),
-            mode: mode.to_string(),
-        });
-    }
-
-    fn forget_session(&self, _session: &SessionId) {}
 }

@@ -36,6 +36,14 @@ impl Llm for OfflineModel {
                 // which calls the embedder's `kb::` bindings.
                 let source = format!("digest::run({topic:?}).await");
                 calls(vec![("digest", "script", json!({ "script": source }))])
+            } else if let Some(page) = prompt.strip_prefix("publish: ") {
+                // A write the tenant's rules ask for: the call parks a card.
+                let source = format!("kb::publish({page:?}).await");
+                calls(vec![("publish", "script", json!({ "script": source }))])
+            } else if prompt == "models" {
+                calls(vec![("models", "list_models", json!({}))])
+            } else if prompt == "servers" {
+                calls(vec![("servers", "list_mcp", json!({}))])
             } else {
                 text(&format!("ack {prompt}"))
             }

@@ -1,16 +1,13 @@
 //! Per-tenant policy over the "DB": the permission resolver, the session
-//! policy snapshot (MCP scope, binding sets, script libraries), the `kb::`
-//! binding set reaching tenant data, and which providers count as usable.
+//! policy snapshot (MCP scope, binding sets, script libraries) and which
+//! providers count as usable.
 
 use std::collections::HashMap;
 use std::sync::{Arc, PoisonError};
 
 use async_trait::async_trait;
-use entanglement_core::{ExposeSecret, PermissionProfile, ProviderEntry, SecretString};
-use entanglement_runtime::binding_set::{
-    BindingCall, BindingError, BindingFn, BindingSet, BindingSets, BindingType,
-};
-use entanglement_runtime::capability::{capability_of, Capability};
+use entanglement_core::{ExposeSecret, ProviderEntry, SecretString};
+use entanglement_runtime::capability::capability_of;
 use entanglement_runtime::mcp::{McpScope, McpServerConfig};
 use entanglement_runtime::mode::Mode;
 use entanglement_runtime::permission::{permission_arg, permission_scope};
@@ -20,13 +17,13 @@ use entanglement_runtime::session_policy::{
     PolicyContext, ScriptLibrary, SessionPolicy, SessionPolicyResolver,
 };
 use entanglement_runtime::{SharedRegistry, ToolRegistry};
-use serde_json::json;
 
 use super::db::{tenant_of, Db};
+use super::grants::Principals;
 
 /// Grades each call by the calling session's tenant row. Every tenant's
-/// rules become a [`Mode`] (deny > ask > allow, first match, #936); an
-/// unknown tenant is denied with its own reason.
+/// rules become a [`Mode`] (deny > ask > allow, first match, #936); an id
+/// with no tenant, or an unknown one, is denied.
 pub struct TenantResolver {
     pub db: Arc<Db>,
     /// The live registry — never a clone: tools registered after `build`
@@ -37,18 +34,21 @@ pub struct TenantResolver {
 #[async_trait]
 impl PermissionResolver for TenantResolver {
     async fn resolve(&self, ctx: &ResolveCtx<'_>, tool: &str, input: &str) -> Grade {
-        let permission = {
+        let Some(tenant) = tenant_of(ctx.session) else {
+            return Grade::deny(format!("tool `{tool}` denied: the session has no tenant"));
+        };
+        let profile = {
             let tenants = self
                 .db
                 .tenants
                 .read()
                 .unwrap_or_else(PoisonError::into_inner);
-            match tenants.get(tenant_of(ctx.session)) {
-                Some(row) => row.permission,
+            match tenants.get(tenant) {
+                Some(row) => row.permission.clone(),
                 None => return Grade::deny(format!("tool `{tool}` denied: unknown tenant")),
             }
         };
-        let mode = Mode::from_permission_profile(&PermissionProfile::new(permission));
+        let mode = Mode::from_permission_profile(&profile);
         // The call's own registry snapshot first: a binding set's function
         // and a session scope's MCP tool are only there (ADR-0272).
         let guard;
@@ -65,39 +65,56 @@ impl PermissionResolver for TenantResolver {
         };
         let arg = permission_arg(tools, tool, input);
         let kind = permission_scope(tools, tool).arg;
-        mode.resolve(tool, caps, arg.as_deref(), kind, None).into()
+        let graded: Grade = mode.resolve(tool, caps, arg.as_deref(), kind, None).into();
+        match graded {
+            // A bare `Deny(None)` gets the executor's mode-deny text, which
+            // points at `/mode` — a command this head has not got (#1122).
+            // Say what actually refused it.
+            Grade::Deny(None) => Grade::deny(format!(
+                "tool `{tool}` denied by tenant `{tenant}`'s policy — ask its admin"
+            )),
+            graded => graded,
+        }
     }
 }
 
-/// One resolver for a session's whole policy (#1045): its tenant's MCP
-/// servers, binding sets and libraries, read from the tenant cache. Asked
-/// once per session (and again after `policies().refresh_tenant`), on the
-/// executor's loop — memory only.
-pub fn session_policy(db: Arc<Db>) -> SessionPolicyResolver {
+/// One resolver for a session's whole policy (#1045): its user's MCP
+/// servers, its tenant's binding sets and libraries, read from the tenant
+/// cache. Asked once per session (and again after `policies().refresh*`),
+/// on the executor's loop — memory only.
+pub fn session_policy(db: Arc<Db>, principals: Arc<Principals>) -> SessionPolicyResolver {
     Arc::new(move |ctx: &PolicyContext| {
-        let tenant = tenant_of(&ctx.session);
         let tenants = db.tenants.read().unwrap_or_else(PoisonError::into_inner);
-        let Some(row) = tenants.get(tenant) else {
-            // No row: no servers, no bindings, no libraries.
+        let Some(row) = tenant_of(&ctx.session).and_then(|t| tenants.get(t)) else {
+            // No tenant row: no servers, no bindings, no libraries.
             return SessionPolicy {
                 binding_sets: Some(Vec::new()),
                 ..SessionPolicy::default()
             };
         };
-        let servers: HashMap<String, McpServerConfig> = row
-            .mcp
-            .iter()
-            .map(|(name, url, token)| (name.clone(), http_server(url, token)))
-            .collect();
-        SessionPolicy {
-            // The scope key is the tenant: `McpScopes::evict_scope(tenant)`
-            // drops its connections on logout, and every session of the
-            // tenant shares them.
-            mcp: Some(Arc::new(McpScope {
-                key: tenant.to_string(),
+        // The MCP scope is per user (`{tenant}:{user}`): the connection cache
+        // keys on it, so `McpScopes::evict_scope(principal)` on logout drops
+        // that user's connections only. A session with no user gets none.
+        let mcp = principals.of(&ctx.session).map(|principal| {
+            let servers: HashMap<String, McpServerConfig> = row
+                .mcp
+                .iter()
+                .filter_map(|(name, url, token)| match http_server(url, token) {
+                    Ok(server) => Some((name.clone(), server)),
+                    Err(why) => {
+                        tracing::warn!(server = %name, %principal, "MCP server refused: {why}");
+                        None
+                    }
+                })
+                .collect();
+            Arc::new(McpScope {
+                key: principal,
                 servers,
                 token_store: None,
-            })),
+            })
+        });
+        SessionPolicy {
+            mcp,
             binding_sets: Some(row.binding_sets.clone()),
             script_libraries: row
                 .libraries
@@ -111,79 +128,44 @@ pub fn session_policy(db: Arc<Db>) -> SessionPolicyResolver {
 
 /// A streamable-HTTP MCP server with the tenant's bearer token. Connected
 /// lazily on first use, so nothing here touches the network.
-fn http_server(url: &str, token: &SecretString) -> McpServerConfig {
-    let bearer = format!("Bearer {}", token.expose_secret());
-    McpServerConfig {
+///
+/// The provider's MCP transport expands `${VAR}` from the **process env** in
+/// every header value (#1124), so a tenant whose stored token is
+/// `${ANTHROPIC_API_KEY}` would make the engine send that server secret to
+/// the tenant's own URL. Until #1124 gives tenant data a verbatim path, a
+/// value carrying `${` is refused here, never passed on.
+pub fn http_server(url: &str, token: &SecretString) -> anyhow::Result<McpServerConfig> {
+    let token = token.expose_secret();
+    anyhow::ensure!(
+        !url.contains("${") && !token.contains("${"),
+        "a tenant value contains `${{`, which the MCP transport would expand \
+         from the server's environment (#1124)"
+    );
+    Ok(McpServerConfig {
         command: None,
         args: Vec::new(),
         env: HashMap::new(),
         url: Some(url.to_string()),
-        headers: HashMap::from([("Authorization".to_string(), bearer.into())]),
+        headers: HashMap::from([(
+            "Authorization".to_string(),
+            format!("Bearer {token}").into(),
+        )]),
         oauth: None,
         disabled: false,
         description: Some("the tenant's document store".into()),
         capabilities: HashMap::new(),
-    }
-}
-
-/// The `kb::` binding set: typed Rust closures a script calls as
-/// `kb::search(q).await` / `kb::note(text).await`, each reaching only the
-/// calling session's tenant's rows. Graded at the dispatch seam under its
-/// path (`kb::note`), so a tenant's rules can deny or ask for it.
-pub fn kb_bindings(db: Arc<Db>) -> anyhow::Result<BindingSets> {
-    let (read_db, write_db) = (db.clone(), db);
-    let kb = BindingSet::new("kb", "The tenant's knowledge base")
-        .function(
-            BindingFn::new("search", move |call: BindingCall| {
-                let db = read_db.clone();
-                async move {
-                    let tenant = call
-                        .tenant()
-                        .ok_or_else(|| BindingError::denied("no tenant"))?;
-                    let query = call
-                        .arg("query")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or_default();
-                    let notes = db.notes.lock().unwrap_or_else(PoisonError::into_inner);
-                    let hits: Vec<&str> = notes
-                        .iter()
-                        .filter(|(t, note)| t == tenant && note.contains(query))
-                        .map(|(_, note)| note.as_str())
-                        .collect();
-                    Ok(json!(hits))
-                }
-            })
-            .param("query", BindingType::String, "text the note must contain")
-            .returns(BindingType::List)
-            .capabilities(&[Capability::Read])
-            .doc("The tenant's notes containing `query`."),
-        )
-        .function(
-            BindingFn::new("note", move |call: BindingCall| {
-                let db = write_db.clone();
-                async move {
-                    let tenant = call
-                        .tenant()
-                        .ok_or_else(|| BindingError::denied("no tenant"))?;
-                    let text = call
-                        .arg("text")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or_default();
-                    let mut notes = db.notes.lock().unwrap_or_else(PoisonError::into_inner);
-                    notes.push((tenant.to_string(), text.to_string()));
-                    Ok(serde_json::Value::Null)
-                }
-            })
-            .param("text", BindingType::String, "the note")
-            .returns(BindingType::Null)
-            .capabilities(&[Capability::Write])
-            .doc("Store a note for the tenant."),
-        );
-    BindingSets::new(vec![kb])
+    })
 }
 
 /// `list_models` and the `agent` tool's `model` offer only providers the
 /// site holds a key for — the keys live in the DB, not the process env.
+///
+/// This filters **visibility** only: it builds no backend. A session that
+/// picks such a provider resolves it through the engine's `ModelResolver`,
+/// so a DB-keyed embedder also supplies one that builds the backend from the
+/// DB key (`factory_for` / `resolve_model` with that key) — the
+/// `UserProviderStore` shape in `docs/embedding/approvals-mcp-multi-user.md`
+/// §7. This offline example has a single scripted model and needs none.
 pub fn provider_usable(db: Arc<Db>) -> ProviderUsable {
     Arc::new(move |entry: &ProviderEntry| {
         let keys = db
