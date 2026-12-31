@@ -42,6 +42,7 @@ This module is split into the pages below, one per seam; each stays under the 40
 | [tool-execution](embedding/tool-execution.md) | §4 — Custom tool execution / policy |
 | [script-bindings](embedding/script-bindings.md) | §4a — Script bindings & libraries: the embedder's typed script functions |
 | [script-check](embedding/script-check.md) | §4b — Script check & test run: diagnostics on save, a run's outcome and prints |
+| [provider-catalog](embedding/provider-catalog.md) | §4c — Provider catalog from data, swapped live; per-endpoint limiter status |
 | [approvals-mcp-multi-user](embedding/approvals-mcp-multi-user.md) | §5–§7 — Approvals across restart, MCP & multi-user |
 | [migrations](embedding/migrations.md) | Migration notes (0.6 → 0.7: start with agents, modes & permissions; 0.7 → 0.8: [0.7-to-0.8](embedding/migrations/0.7-to-0.8.md); 0.8 → 0.9: [0.8-to-0.9](embedding/migrations/0.8-to-0.9.md)) |
 | [tls-and-pinning](embedding/tls-and-pinning.md) | TLS & dependency pinning |

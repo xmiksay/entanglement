@@ -250,12 +250,8 @@ impl EngineBuilder {
         self
     }
 
-    /// Each session's own skills (ADR-0249): `list_skills` and `load_skill`
-    /// read the session's snapshot
-    /// of `resolver(session)`, falling back to [`Self::live_skills`]. The
-    /// executor serves that `load_skill` ahead of any registered one and
-    /// `build` advertises it; the registry is never written (#998).
-    /// Default: none.
+    /// Each session's own skills (ADR-0249), falling back to
+    /// [`Self::live_skills`]. Default: none.
     pub fn skill_resolver(mut self, resolver: SkillResolver) -> Self {
         self.executor = self.executor.skill_resolver(resolver);
         self
@@ -311,8 +307,7 @@ impl EngineBuilder {
     /// text names scripts — the default modes preamble included. Combined
     /// with a script-only setting (`binding_sets`, `script_libraries`,
     /// `host_namespace`, `http_gate`, `script_limits`) [`Self::build`] fails
-    /// with
-    /// [`ConfigError::Conflicting`](entanglement_core::ConfigError::Conflicting).
+    /// with [`ConfigError::Conflicting`](entanglement_core::ConfigError::Conflicting).
     /// Default: on.
     pub fn script(mut self, enabled: bool) -> Self {
         self.executor = self.executor.script(enabled);
@@ -355,6 +350,12 @@ impl EngineBuilder {
     /// The provider catalog `list_models` lists. Default: none.
     pub fn catalog(mut self, catalog: Arc<Catalog>) -> Self {
         self.executor = self.executor.catalog(catalog);
+        self
+    }
+
+    /// A live-swappable provider catalog (#1030). Default: none.
+    pub fn live_catalog(mut self, catalog: Arc<RwLock<Catalog>>) -> Self {
+        self.executor = self.executor.live_catalog(catalog);
         self
     }
 

@@ -1,0 +1,124 @@
+# Embedding §4c — Provider catalog from data, swapped live; limiter status
+
+> Part of the [embedding guide](../embedding.md), next to
+> [§4 — Custom tool execution / policy](tool-execution.md). What the catalog
+> is: [catalog](../architecture/provider/catalog.md); the limiter:
+> [timeouts & shared state](../architecture/provider/timeouts-and-shared-state.md).
+
+An embedder that keeps its providers in its own database needs three things
+from `entanglement-provider`: build a catalog from data (no file), replace it
+while the engine runs, and show each endpoint's rate-limit use. All three
+are library API (#1030); the integration tests
+[`entanglement-provider/tests/live_catalog.rs`](../../entanglement-provider/tests/live_catalog.rs)
+and `entanglement-runtime/tests/it/discovery_tools.rs` exercise them.
+
+## A catalog from data
+
+`factory_for(&entry, key, &http)` and `resolve_model(&entry, model, key,
+&http)` take one `ProviderEntry` and the key — never a path, a global
+catalog or an env var. Build the entry however your data comes:
+
+| source | build |
+| --- | --- |
+| a DB row | a literal: `ProviderEntry { name, wire, base_url, default_model, limits, models, ..Default::default() }` (`ModelEntry` is `Default` too) |
+| a JSON/YAML column | `serde_json::from_value::<ProviderEntry>(..)` / `serde_yaml::from_str` — `deny_unknown_fields`, so a typo is an error |
+| a `providers.yml` blob | `Catalog::with_overlay(&yaml)` — deep-merged over the embedded defaults exactly as `Catalog::load_from(path)` merges a file |
+
+The one static is the embedded default catalog, read-only: an entry on an
+endpoint it knows takes the unset limits and model facts from it
+([catalog §embedder entries](../architecture/provider/catalog.md#embedder-entries-endpoint-facts-from-the-crate)).
+
+## Swapping the catalog live
+
+The provider crate holds no catalog: a backend is built per resolution, so
+the catalog is whatever your `ModelResolver` reads at that call. Keep it
+behind a lock and replace the value:
+
+```rust
+let catalog = Arc::new(RwLock::new(load_catalog_from_db()?));
+let http = HttpClient::new()?; // one client for every entry
+let live = catalog.clone();
+let resolver: ModelResolver = Arc::new(move |_user, provider, model| {
+    let catalog = live.read().expect("catalog lock");
+    let entry = catalog.provider(provider).ok_or("unknown provider")?;
+    resolve_model(entry, model, key_for(entry).as_deref(), &http).map_err(|e| e.to_string())
+});
+// later, on an admin edit:
+*catalog.write().expect("catalog lock") = load_catalog_from_db()?;
+```
+
+Multi-user: `build_user_model_resolver` asks your `UserProviderStore` on
+every resolution, so a store that answers from current data swaps the same
+way (`InMemoryUserProviderStore::set` replaces one user's catalog).
+
+What reads the new catalog, and when:
+
+- **Every resolution after the swap** — a `Spawn` carrying `model`, a
+  `SetModel`, an agent's model pin at session start, and a resumed session
+  re-resolving its logged model. Put the model on every `Spawn` you send
+  (#725): a session started without one runs on the engine's default
+  `llm_factory`, built once at `build` and never re-resolved.
+- **`list_models` and the `agent` tool's `model` check** — give the runtime
+  the same lock: `EngineBuilder::live_catalog(Arc<RwLock<Catalog>>)` (or
+  `ToolExecutorBuilder::live_catalog`); each call reads the value current
+  then. `catalog(Arc<Catalog>)` is the fixed form.
+- **Not a bound session.** A session keeps the backend it was resolved
+  with — its entry, base URL, key and limits — until it resolves again.
+  Send it a `SetModel` (its current provider and model) to move it onto the
+  new catalog. A request in flight always finishes on the backend that
+  started it.
+
+## The limiter across a swap
+
+Limits are kept per **endpoint and key** — the normalized base URL plus a
+hash of the API key — on the `HttpClient`, not per provider name or per
+catalog. So, sharing one `HttpClient` across every resolution:
+
+- **Same base URL and key:** the same limiter. Its request window and
+  in-flight count carry over the swap. Each request admits under the limits
+  its backend's entry carries, applied in place: a raised `concurrency`
+  frees slots at once, a lowered one takes effect as in-flight requests
+  finish — nothing in flight is revoked. While backends from before and
+  after the swap both send, the key runs under whichever sent last; rebind
+  the old sessions to settle it.
+- **A new base URL or key:** a new limiter, starting empty. The old one
+  stays in the pool, idle, and `throttle_statuses()` keeps listing it.
+- **Per-model caps:** a model gate is created the first time a model with
+  its own `limits:` sends, and keeps its last limits after a swap drops the
+  model.
+
+## Per-endpoint limiter status
+
+`HttpClient::throttle_statuses() -> Vec<ThrottleStatus>` snapshots every
+endpoint (and key) the client has resolved, throttled or not. It takes a few
+short locks per endpoint and does no I/O unless cross-process sharing is on
+(then one file read), so polling it for an admin page is fine. Per entry:
+
+| field | meaning |
+| --- | --- |
+| `endpoint` | the base URL; two keys on one URL are two entries with the same label |
+| `usage: LimitUsage` | the endpoint's own limits and use, every axis |
+| `model_usage: BTreeMap<String, LimitUsage>` | each model that carried its own `limits:`, by id |
+| `in_flight` / `cap` / `model` | the binding concurrency cap — the endpoint's, or a tighter model's (named) |
+| `backoff_remaining` | a 429 / `Retry-After` cool-down left, this process's or a peer's |
+| `next_request_in` | until the `rpm`/`tpm` window admits the next request |
+| `waiters` / `shared_leases` | callers queued on the endpoint permit / live cross-process leases |
+
+`LimitUsage` puts each limit next to its use:
+
+| used | limit |
+| --- | --- |
+| `requests_in_window` — requests admitted in the last 60 s | `limits.rpm` |
+| `tokens_in_window` — estimated input tokens (body bytes / 4) in the last 60 s | `limits.tpm` |
+| `in_flight` — requests holding a slot, streams included | `limits.concurrency` |
+
+`limits` is what the key admits under now: an endpoint's unset axes are
+filled from the client's defaults (`RateLimits::DEFAULT`, 50 rpm and 3 in
+flight, or `HttpClient::with_default_limits`); `None` is unlimited. The
+window counts only on a key with an `rpm` or a `tpm`, and tokens are
+estimated only for a request whose endpoint or model has a `tpm` — else
+they read `0`. Output tokens are not counted: they are unknown at
+admission. `ThrottleStatus::is_throttled()` classifies an entry;
+`throttle_status()` returns only the most throttled one. On the wire,
+`OutEvent::Throttle` carries only the enter/leave transitions (ADR-0141),
+not this usage.

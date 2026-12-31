@@ -69,6 +69,17 @@ const CATALOG: &str = "providers:\n\
 /// One turn on a fresh session whose model makes every `(name, input)` call
 /// in one round; returns the session's events up to `Done`.
 async fn run_calls(calls: &[(&str, &str)]) -> Vec<OutEvent> {
+    let catalog: Catalog = serde_yaml::from_str(CATALOG).expect("catalog yaml");
+    run_calls_on(calls, Arc::new(RwLock::new(catalog)), None).await
+}
+
+/// [`run_calls`] over a live provider catalog, swapped to `swap_to` after
+/// the executor is built and before the turn starts.
+async fn run_calls_on(
+    calls: &[(&str, &str)],
+    catalog: Arc<RwLock<Catalog>>,
+    swap_to: Option<Catalog>,
+) -> Vec<OutEvent> {
     let batch = LlmResponse {
         text: String::new(),
         tool_calls: calls
@@ -114,7 +125,6 @@ async fn run_calls(calls: &[(&str, &str)]) -> Vec<OutEvent> {
         base.clone(),
         None,
     ));
-    let catalog: Catalog = serde_yaml::from_str(CATALOG).expect("catalog yaml");
     let _executor = ToolExecutor::builder(&holly, tools)
         .agents(profiles)
         .live_skills(Arc::new(RwLock::new(Arc::new(skills))))
@@ -123,8 +133,11 @@ async fn run_calls(calls: &[(&str, &str)]) -> Vec<OutEvent> {
         .resolver(resolver)
         .grants(Arc::new(InMemoryGrantStore::new()) as Arc<dyn GrantStore>)
         .mode_table(table)
-        .catalog(Arc::new(catalog))
+        .live_catalog(catalog.clone())
         .spawn();
+    if let Some(swapped) = swap_to {
+        *catalog.write().unwrap() = swapped;
+    }
     let sid = SessionId::new("s1");
     let mut sub = holly.subscribe();
     holly.send(InMsg::prompt(sid.clone(), "go")).await.unwrap();
@@ -203,4 +216,47 @@ async fn a_graded_call_is_still_denied_under_the_same_mode() {
     let (out, err) = output(&events, "c0");
     assert!(err, "{out}");
     assert!(out.contains("denied by mode `build`"), "{out}");
+}
+
+/// A live catalog swap (#1030) reaches `list_models` and the `agent` tool's
+/// `model` check on their next call — no executor rebuild.
+#[tokio::test]
+async fn a_live_catalog_swap_reaches_list_models_and_the_spawn_model_check() {
+    let before: Catalog = serde_yaml::from_str(CATALOG).expect("catalog yaml");
+    let after = Catalog {
+        providers: vec![entanglement_provider::ProviderEntry {
+            name: "remote".into(),
+            default_model: "huge".into(),
+            models: vec![entanglement_provider::ModelEntry {
+                id: "huge".into(),
+                display_name: Some("Huge Model".into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }],
+    };
+    let events = run_calls_on(
+        &[
+            ("list_models", "{}"),
+            (
+                "agent",
+                r#"{"agent":"general","prompt":"hi","model":"local/tiny"}"#,
+            ),
+        ],
+        Arc::new(RwLock::new(before)),
+        Some(after),
+    )
+    .await;
+    let (models, err) = output(&events, "c0");
+    assert!(
+        !err && models.contains("remote/huge — Huge Model"),
+        "{models}"
+    );
+    assert!(!models.contains("local/tiny"), "{models}");
+    let (spawn, err) = output(&events, "c1");
+    assert!(err, "{spawn}");
+    assert!(
+        spawn.contains("remote/huge"),
+        "the refusal names the live ids: {spawn}"
+    );
 }

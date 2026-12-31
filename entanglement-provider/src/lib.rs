@@ -52,8 +52,8 @@ pub use catalog::{
     ThinkingControl, ThinkingFormat, ThinkingSpec, ThinkingStyle, Wire,
 };
 pub use client::{
-    prune_stale, HttpClient, RateLimits, RequestLimits, RetryConfig, SharedStateLocation,
-    StreamGuard, ThrottleStatus,
+    prune_stale, HttpClient, LimitUsage, RateLimits, RequestLimits, RetryConfig,
+    SharedStateLocation, StreamGuard, ThrottleStatus,
 };
 pub use debug::{DebugFlags, DEBUG_ENV};
 pub use factory::{factory_for, resolve_model};

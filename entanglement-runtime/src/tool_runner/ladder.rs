@@ -174,7 +174,7 @@ pub(super) struct LadderCtx {
     /// `list_models` and by `agent`'s `model` parameter validation. `None` — every lean/test wrapper with no
     /// catalog wired — degrades both to "no catalog configured" rather than
     /// panicking.
-    pub catalog: Option<Arc<Catalog>>,
+    pub catalog: Option<Arc<RwLock<Catalog>>>,
     /// Each session's workdir as its latest `ToolExec` carried it (#764).
     pub workdirs: crate::path_grading::SessionWorkdirs,
     /// The credentialed-`http()` gate (ADR-0227).
@@ -199,6 +199,17 @@ pub(super) struct LadderCtx {
 }
 
 impl LadderCtx {
+    /// The provider catalog as it is at this call (#1030). A poisoned lock
+    /// still holds a whole catalog: the writer swaps it in one assignment.
+    pub(super) fn catalog_snapshot(&self) -> Option<std::sync::RwLockReadGuard<'_, Catalog>> {
+        let catalog = self.catalog.as_ref()?;
+        Some(
+            catalog
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
+    }
+
     /// The module roots the claimed bindings ([`crate::script::Claims`]),
     /// the binding sets and the host namespaces own: a script library of
     /// one of these names is left out (ADR-0271).

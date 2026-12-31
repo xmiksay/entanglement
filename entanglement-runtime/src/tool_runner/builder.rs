@@ -132,7 +132,7 @@ pub struct ToolExecutorBuilder {
     pub(super) mode_table: Option<Arc<ModeTable>>,
     pub(super) plan_files: Arc<PlanFileRegistry>,
     pub(super) mcp_scopes: Option<Arc<McpScopes>>,
-    pub(super) catalog: Option<Arc<entanglement_core::Catalog>>,
+    pub(super) catalog: Option<Arc<RwLock<entanglement_core::Catalog>>>,
     pub(super) discovery: DiscoverySurface,
     pub(super) workdirs: crate::path_grading::SessionWorkdirs,
     pub(super) http_gate: Option<Arc<crate::http_gate::HttpGate>>,
@@ -294,7 +294,13 @@ impl ToolExecutorBuilder {
     /// The provider/model catalog `list_models` lists and `agent`'s `model`
     /// parameter is validated against. Default: none — both report "no
     /// catalog configured".
-    pub fn catalog(mut self, catalog: Arc<entanglement_core::Catalog>) -> Self {
+    pub fn catalog(self, catalog: Arc<entanglement_core::Catalog>) -> Self {
+        self.live_catalog(Arc::new(RwLock::new(Arc::unwrap_or_clone(catalog))))
+    }
+
+    /// A live-swappable provider catalog (#1030): replace the inner value
+    /// and the next `list_models` or `agent` `model` check reads it.
+    pub fn live_catalog(mut self, catalog: Arc<RwLock<entanglement_core::Catalog>>) -> Self {
         self.catalog = Some(catalog);
         self
     }

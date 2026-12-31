@@ -31,7 +31,8 @@ gates TUI image paste, #736),
 (USD/M tokens:
 `input`/`output`/`cached_input`/`cache_write`, all optional). Lookups:
 `Catalog::{builtin,load,load_from}`, `provider(name)`, `model(provider,id)`,
-`model_by_id(id)`.
+`model_by_id(id)`. `Catalog::with_overlay(yaml)` is `load_from` without the
+file — the same merge over an in-memory document (#1030).
 
 **Generation-parameter channel (#191).** Those capability flags used to be
 write-only — the YAML promised temperature/thinking behavior no client sent.
@@ -82,7 +83,11 @@ the same-named accessors, which resolve unset to the default (off,
 filled entry the factory uses. An entry that already went
 through the merge above (skutter's catalog) carries the embedded values, so a
 user override there keeps working. An unknown endpoint (a proxy) gets only
-what its entry says.
+what its entry says. `ProviderEntry` and `ModelEntry` are `Default`, so a
+row maps to a literal over `..Default::default()`. Nothing here holds a
+catalog: the embedder's `ModelResolver` reads its own, so replacing it
+reaches the next resolution, and the runtime's `live_catalog` lock the next
+`list_models` ([embedding §4c](../../embedding/provider-catalog.md)).
 
 ### Advanced catalog (wire facts)
 

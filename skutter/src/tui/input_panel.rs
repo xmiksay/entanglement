@@ -363,6 +363,8 @@ mod tests {
             next_request_in: None,
             waiters: 0,
             shared_leases: None,
+            usage: Default::default(),
+            model_usage: Default::default(),
         };
         assert_eq!(
             throttle_label(&parked),
@@ -413,6 +415,8 @@ mod tests {
             next_request_in: None,
             waiters: 0,
             shared_leases: None,
+            usage: Default::default(),
+            model_usage: Default::default(),
         };
         // A peer holds leases this process's own in-flight count can't see
         // (#552) — shown as a `(shared X/cap)` suffix.

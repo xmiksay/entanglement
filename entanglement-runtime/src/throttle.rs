@@ -139,6 +139,8 @@ mod tests {
             next_request_in: None,
             waiters: 0,
             shared_leases: None,
+            usage: Default::default(),
+            model_usage: Default::default(),
         }
     }
 

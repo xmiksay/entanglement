@@ -79,7 +79,11 @@ behind the permit, not yet admitted. The TUI's `throttle_label` gains a
 `(shared X/cap)` suffix when the shared lease count disagrees with the local
 `in_flight`, and a `· Nq` suffix while callers are queued.
 `HttpClient::throttle_statuses() -> Vec<ThrottleStatus>` is the sibling that
-snapshots **every** resolved endpoint (not just the most-throttled): the
+snapshots **every** resolved endpoint (not just the most-throttled), each
+with `usage: LimitUsage` — its limits next to `requests_in_window` (vs
+`rpm`), `tokens_in_window` (vs `tpm`) and `in_flight` (vs `concurrency`) —
+and `model_usage`, the same per capped model (#1030,
+[embedding §4c](../../embedding/provider-catalog.md#per-endpoint-limiter-status)): the
 runtime's `throttle::spawn_throttle_responder` polls it every 500ms and emits
 a wire-visible `OutEvent::Throttle` on each endpoint's own enter/exit
 transition, so a stdio/WS head sees the same stall the TUI renders directly

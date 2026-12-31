@@ -47,7 +47,7 @@ mod tls;
 pub use backoff::extract_retry_after_from_response;
 pub use limiter::{RateLimits, RequestLimits};
 pub use shared_state::{prune_stale, SharedStateLocation};
-pub use status::ThrottleStatus;
+pub use status::{LimitUsage, ThrottleStatus};
 pub use stream::{log_request_body, spawn_byte_stream};
 pub use tls::{client_builder, install_default_crypto_provider};
 

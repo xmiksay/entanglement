@@ -14,6 +14,7 @@ use tokio::time::sleep;
 
 use super::endpoint::WaiterGuard;
 use super::limiter::RateLimits;
+use super::status::LimitUsage;
 
 /// The sliding window `rpm`/`tpm` count over.
 pub(super) const WINDOW: Duration = Duration::from_secs(60);
@@ -33,12 +34,7 @@ pub(super) fn window_wait(
     now: Instant,
     tokens: u32,
 ) -> Option<Duration> {
-    while sent
-        .front()
-        .is_some_and(|(at, _)| now.duration_since(*at) >= WINDOW)
-    {
-        sent.pop_front();
-    }
+    prune(sent, now);
     let requests_full = limits
         .rpm
         .is_some_and(|rpm| sent.len() >= rpm.max(1) as usize);
@@ -52,6 +48,16 @@ pub(super) fn window_wait(
     // The oldest entry expiring is the earliest the window can change.
     sent.front()
         .map(|(at, _)| (*at + WINDOW).saturating_duration_since(now))
+}
+
+/// Drop the entries of `sent` that have left the window at `now`.
+fn prune(sent: &mut VecDeque<(Instant, u32)>, now: Instant) {
+    while sent
+        .front()
+        .is_some_and(|(at, _)| now.duration_since(*at) >= WINDOW)
+    {
+        sent.pop_front();
+    }
 }
 
 fn permits(limits: &RateLimits) -> usize {
@@ -125,6 +131,21 @@ impl Gate {
     pub(super) fn in_flight(&self) -> usize {
         let config = self.config.lock().expect("gate config poisoned");
         (permits(&config.limits) + config.debt).saturating_sub(self.semaphore.available_permits())
+    }
+
+    /// This key's limits and its live use of each (#1030).
+    pub(super) fn usage(&self) -> LimitUsage {
+        let (requests_in_window, tokens_in_window) = {
+            let mut sent = self.sent.lock().expect("limiter window poisoned");
+            prune(&mut sent, Instant::now());
+            (sent.len(), sent.iter().map(|(_, t)| u64::from(*t)).sum())
+        };
+        LimitUsage {
+            limits: self.limits(),
+            requests_in_window,
+            tokens_in_window,
+            in_flight: self.in_flight(),
+        }
     }
 
     /// Time until the window admits the next request, `None` when it has

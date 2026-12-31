@@ -3,11 +3,32 @@
 //! endpoint is actually backing off). A child module of `client` so it can read
 //! the otherwise-private pool/endpoint state without widening its visibility.
 
+use std::collections::BTreeMap;
 use std::sync::atomic::Ordering as AtomicOrdering;
 use std::time::Duration;
 
-use super::limiter::Limiter;
+use super::limiter::{Limiter, RateLimits};
 use super::HttpClient;
+
+/// One limiter key's limits next to its live use of each (#1030) — the
+/// endpoint's own, or one model's on that endpoint. Used vs limit is
+/// `requests_in_window` vs `limits.rpm`, `tokens_in_window` vs
+/// `limits.tpm`, `in_flight` vs `limits.concurrency`; an unset axis is
+/// unlimited.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LimitUsage {
+    /// The limits the key admits under right now: the last ones a request
+    /// brought, an endpoint's unset axes filled from the client's defaults.
+    pub limits: RateLimits,
+    /// Requests admitted in the last 60 s. The window records only while the
+    /// key has an `rpm` or a `tpm`, so it reads `0` on a key with neither.
+    pub requests_in_window: usize,
+    /// Estimated input tokens (body bytes / 4) admitted in the last 60 s;
+    /// estimated only while the request's endpoint or model has a `tpm`.
+    pub tokens_in_window: u64,
+    /// Requests holding one of the key's in-flight slots (streams included).
+    pub in_flight: usize,
+}
 
 /// A snapshot of one endpoint's throttle posture at a moment in time. Purely
 /// informational — nothing here feeds back into the request path.
@@ -43,6 +64,12 @@ pub struct ThrottleStatus {
     /// this process's own `in_flight` reads low. `None` when cross-process
     /// sharing is disabled or its state file isn't readable.
     pub shared_leases: Option<usize>,
+    /// The endpoint's own limits and use of each axis, binding or not (#1030).
+    pub usage: LimitUsage,
+    /// Each model that carried its own `limits:` on this endpoint, by id —
+    /// empty when none did. A model keeps its entry, with the last limits it
+    /// ran under, after a catalog swap drops it.
+    pub model_usage: BTreeMap<String, LimitUsage>,
 }
 
 impl ThrottleStatus {
@@ -68,9 +95,7 @@ impl Limiter {
     /// endpoint's, its in-flight/cap and id are reported instead — the binding
     /// constraint is whichever is closest to blocking the next request.
     fn status(&self, endpoint: String) -> ThrottleStatus {
-        let gate = self.current_endpoint_gate();
-        let ep_in_flight = gate.in_flight();
-        let ep_cap = gate.cap().unwrap_or(usize::MAX);
+        let usage = self.current_endpoint_gate().usage();
         let waiters = self.waiters.load(AtomicOrdering::Relaxed);
         // A peer's 429 parked only in the shared file (#552) is otherwise
         // invisible until *this* process's own request happens to touch it —
@@ -84,25 +109,29 @@ impl Limiter {
             (a, b) => a.or(b),
         };
         let shared_leases = shared_snapshot.map(|s| s.leases);
-        let next_request_in = gate.window_full_for();
+        let next_request_in = self.current_endpoint_gate().window_full_for();
+        let model_usage: BTreeMap<String, LimitUsage> = self
+            .models
+            .lock()
+            .expect("model gates poisoned")
+            .iter()
+            .map(|(model, gate)| (model.clone(), gate.usage()))
+            .collect();
 
+        let (ep_in_flight, ep_cap) = (usage.in_flight, cap_of(&usage));
         let ep_ratio = occupancy_ratio(ep_in_flight, ep_cap);
-        let tightest_model = {
-            let models = self.models.lock().expect("model gates poisoned");
-            models
-                .iter()
-                .filter_map(|(model, gate)| {
-                    gate.cap().map(|cap| (model.clone(), gate.in_flight(), cap))
-                })
-                .max_by(|a, b| {
-                    occupancy_ratio(a.1, a.2)
-                        .partial_cmp(&occupancy_ratio(b.1, b.2))
-                        .unwrap_or(std::cmp::Ordering::Equal)
-                })
-        };
+        let tightest_model = model_usage
+            .iter()
+            .filter(|(_, u)| u.limits.concurrency.is_some())
+            .map(|(model, u)| (model, u.in_flight, cap_of(u)))
+            .max_by(|a, b| {
+                occupancy_ratio(a.1, a.2)
+                    .partial_cmp(&occupancy_ratio(b.1, b.2))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
         let (in_flight, cap, model) = match tightest_model {
             Some((model, in_flight, cap)) if occupancy_ratio(in_flight, cap) > ep_ratio => {
-                (in_flight, cap, Some(model))
+                (in_flight, cap, Some(model.clone()))
             }
             _ => (ep_in_flight, ep_cap, None),
         };
@@ -116,8 +145,19 @@ impl Limiter {
             next_request_in,
             waiters,
             shared_leases,
+            usage,
+            model_usage,
         }
     }
+}
+
+/// A key's in-flight cap as the binding-cap comparison reads it: floored at
+/// 1 like the gate's own, `usize::MAX` when unset.
+fn cap_of(usage: &LimitUsage) -> usize {
+    usage
+        .limits
+        .concurrency
+        .map_or(usize::MAX, |cap| cap.max(1))
 }
 
 impl HttpClient {
@@ -139,7 +179,10 @@ impl HttpClient {
     }
 
     /// A snapshot of **every** endpoint this pool has ever resolved, throttled
-    /// or not (#517). Unlike [`throttle_status`][Self::throttle_status] — which
+    /// or not (#517), each with its own and its capped models' limits and use
+    /// ([`ThrottleStatus::usage`], [`ThrottleStatus::model_usage`], #1030).
+    /// One entry per endpoint **and API key**: two keys on one base URL are
+    /// two entries with the same `endpoint` label. Unlike [`throttle_status`][Self::throttle_status] — which
     /// narrows to the single most-throttled endpoint for a compact one-line
     /// indicator — this is for a caller (the runtime's wire-facing throttle
     /// responder) that needs to track each endpoint's *own* posture over time,
@@ -171,6 +214,10 @@ fn host_label(key: &str) -> String {
         None => key.to_string(),
     }
 }
+
+#[cfg(test)]
+#[path = "usage_tests.rs"]
+mod usage_tests;
 
 #[cfg(test)]
 mod tests {

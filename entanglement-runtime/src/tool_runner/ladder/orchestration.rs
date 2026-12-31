@@ -73,8 +73,10 @@ pub(super) async fn spawn(
     // like the agent-target check below — an unknown id refuses the whole
     // spawn rather than silently falling back to inherit.
     let model_request = crate::subagent::target_model(&input);
-    let model_result =
-        crate::permission::resolve_model(model_request.as_deref(), ctx.catalog.as_deref());
+    let model_result = crate::permission::resolve_model(
+        model_request.as_deref(),
+        ctx.catalog_snapshot().as_deref(),
+    );
     let refusal = {
         let profiles = ctx
             .agents
@@ -341,7 +343,7 @@ pub(super) async fn discover(
                 .read()
                 .expect("agent-profile registry lock poisoned"),
         )),
-        LIST_MODELS_TOOL => Some(discover::models_list(ctx.catalog.as_deref())),
+        LIST_MODELS_TOOL => Some(discover::models_list(ctx.catalog_snapshot().as_deref())),
         LIST_MCP_TOOL | MCP_TOOLS_TOOL => None,
         _ => {
             let skills = discover::skills_list(&ctx.skills.for_session(&session).disclosures());

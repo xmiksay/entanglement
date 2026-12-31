@@ -61,8 +61,10 @@ pub struct Catalog {
     pub providers: Vec<ProviderEntry>,
 }
 
-/// One provider: how to reach it and which models it serves.
-#[derive(Debug, Clone, Deserialize)]
+/// One provider: how to reach it and which models it serves. Built from
+/// data — YAML/JSON through serde, or a literal over `..Default::default()`
+/// — it needs no file (#1030).
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProviderEntry {
     /// Unique key; the merge identity across defaults + user file.
@@ -126,7 +128,7 @@ pub enum Wire {
 }
 
 /// One model plus its capability + pricing metadata.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModelEntry {
     /// Unique within its provider; the merge identity.
@@ -250,13 +252,21 @@ impl Catalog {
     pub fn load_from(path: &Path) -> Result<Catalog> {
         let user_str = std::fs::read_to_string(path)
             .with_context(|| format!("reading provider catalog {}", path.display()))?;
-        let user_doc: Value = serde_yaml::from_str(&user_str)
-            .with_context(|| format!("parsing provider catalog {}", path.display()))?;
+        Catalog::with_overlay(&user_str)
+            .with_context(|| format!("provider catalog {}", path.display()))
+    }
+
+    /// Deep-merge `overlay` — a `providers.yml` document held in memory (a
+    /// DB column, a settings blob) — over the embedded defaults, exactly as
+    /// [`load_from`](Self::load_from) merges a file (#1030). A catalog with
+    /// no defaults under it deserializes straight from the same YAML/JSON
+    /// (`Catalog` is `Deserialize`), or is a literal `Catalog { providers }`.
+    pub fn with_overlay(overlay: &str) -> Result<Catalog> {
+        let user_doc: Value = serde_yaml::from_str(overlay).context("parsing the overlay")?;
         let base_doc: Value = serde_yaml::from_str(DEFAULTS_YML)
             .expect("embedded defaults.yml is valid — guarded by test");
-        let merged = merge_value(base_doc, user_doc);
-        serde_yaml::from_value(merged)
-            .with_context(|| format!("validating merged provider catalog with {}", path.display()))
+        serde_yaml::from_value(merge_value(base_doc, user_doc))
+            .context("validating the merged provider catalog")
     }
 
     pub fn provider(&self, name: &str) -> Option<&ProviderEntry> {
@@ -526,6 +536,29 @@ mod tests {
             serde_yaml::from_str("providers:\n  - name: zai\n    typo_field: 1\n").unwrap();
         let err = serde_yaml::from_value::<Catalog>(merge_value(base, over)).unwrap_err();
         assert!(err.to_string().contains("typo_field"), "got: {err}");
+    }
+
+    #[test]
+    fn with_overlay_merges_in_memory_yaml_over_the_defaults() {
+        let catalog = Catalog::with_overlay(
+            "providers:\n  - name: site\n    base_url: http://llm.internal/v1\n    \
+             default_model: m\n    limits: {rpm: 7}\n  - name: zai\n    default_model: glm-5.2\n",
+        )
+        .expect("overlay merges");
+        assert_eq!(
+            catalog.providers[0].name, "zai",
+            "defaults keep their order"
+        );
+        assert_eq!(catalog.provider("zai").unwrap().default_model, "glm-5.2");
+        assert!(catalog.provider("anthropic").is_some());
+        let site = catalog
+            .provider("site")
+            .expect("overlay-only entry appends");
+        assert_eq!(site.limits.rpm, Some(7));
+        let err =
+            Catalog::with_overlay("providers:\n  - name: x\n    default_model: m\n    typo: 1\n")
+                .unwrap_err();
+        assert!(format!("{err:#}").contains("typo"), "{err:#}");
     }
 
     #[test]
