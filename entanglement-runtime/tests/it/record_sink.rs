@@ -92,7 +92,7 @@ async fn sink_append_error_records_a_gap_resume_detects() {
         stored[2].payload
     );
     assert!(integrity_gap(&stored).is_some());
-    let prefix = resumable_prefix(stored.into_iter().map(Ok::<_, ()>));
+    let prefix = resumable_prefix(stored.into_iter().map(Ok::<_, std::convert::Infallible>));
     assert_eq!(prefix.records.len(), 2);
     assert_eq!(
         prefix.truncation,

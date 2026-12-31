@@ -62,6 +62,19 @@ fn list_sessions_skips_one_bad_file() {
         )
         .expect("append should succeed");
 
+    // A crash before the start landed leaves a `Prompt`-only file (#1027):
+    // not resumable, so not listed, and it still deletes.
+    let crashed = SessionId::new("crashed");
+    store
+        .append(
+            &crashed,
+            &LogRecord::new(
+                crashed.clone(),
+                LogPayload::In(InMsg::prompt(crashed.clone(), "hi")),
+            ),
+        )
+        .expect("append should succeed");
+
     let sessions = store
         .list_sessions()
         .expect("list_sessions should skip the bad file");
@@ -70,6 +83,7 @@ fn list_sessions_skips_one_bad_file() {
     store
         .delete(&SessionId::new("old"))
         .expect("a pre-0.9 file deletes");
+    store.delete(&crashed).expect("a start-less file deletes");
 }
 
 #[test]

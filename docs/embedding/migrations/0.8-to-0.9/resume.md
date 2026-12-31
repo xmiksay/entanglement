@@ -25,8 +25,10 @@ What it is now: [persistence §3](../../persistence.md),
   `Error` per queued message (on `Holly::resume` too), instead of resuming a
   blank or foreign session under the id. So is one showing the id a
   sub-agent that ended (ids are single-use) or was compacted away (the error
-  names the successor). A log with no `SessionStarted` at all still replays
-  whole. Return `None`, never `Some(vec![])`, for an id you have no rows for.
+  names the successor). A non-empty log with no `SessionStarted` at all is
+  refused too (#1027, below), as is one that names the id but lost its
+  start; an empty one starts a blank session. Return `None`, never
+  `Some(vec![])`, for an id you have no rows for.
 - **A resume's log is fanned out on `subscribe_inbound` once admitted.**
   Loaded or explicit, core sends the records as an `InMsg::Resume` on the
   inbound bus after its refusal checks and the target's replay pass, before
@@ -83,14 +85,21 @@ What it is now: [persistence §3](../../persistence.md),
   `RecordError::Unsupported` for it and `RecordError::Corrupt` for any
   other bad row, and `skutter` refuses such a file with that error in the
   chain. `resumable_prefix` now cuts there as the new
-  `Truncation::Unsupported { index }` — the prefix is the opening `Prompt`
-  (logged ahead of the start), the cut at index 1. Refuse the log on it;
+  `Truncation::Unsupported { index }` — for a prompt-started root the prefix
+  is the opening `Prompt` (logged ahead of the start) and the cut at index
+  1; a `Spawn`-started root logs its prompt after the start, so its cut is
+  at index 0 with an empty prefix. Refuse the log on it;
   never resume or copy that prefix. Keep a 0.8 build around if you must
   read an old conversation, or start fresh sessions.
-- **`resumable_prefix` bounds its row error by `RowError`.** `RecordError`,
-  `anyhow::Error`, `serde_json::Error`, `String`, `&str` and `()` implement
-  it; your own decode error type adds `impl RowError for MyError {}` (it
-  then cuts as `Corrupt` only), or decode with `LogRecord::decode`. A
+- **`resumable_prefix` takes any row error that converts into a
+  `Box<dyn Error + Send + Sync>`**: `anyhow::Error`, `io::Error`,
+  `sqlx::Error` or your own `Error + Send + Sync` type, `String`, `&str`, a
+  box — no impl on your side. An infallible row source passes
+  `Ok::<_, Infallible>` (`()` is no error type and no longer fits). It cuts
+  as `Unsupported` when `session_store::is_unsupported` (new) finds a
+  `RecordError::Unsupported` anywhere in the error's source chain — so
+  decode with `LogRecord::decode` and keep its error as your error's
+  `#[source]`/`#[from]` (or an `anyhow` context) — else as `Corrupt`. A
   `match` over `Truncation` adds the `Unsupported` arm.
 - **A non-empty log that starts nobody is refused (#1027).** A bare log —
   no `SessionStarted` at all, e.g. its start row lost — no longer replays

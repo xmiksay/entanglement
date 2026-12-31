@@ -11,7 +11,7 @@ mod decode;
 mod pairing;
 mod payload;
 mod prefix;
-pub use decode::{RecordError, RowError};
+pub use decode::{is_unsupported, RecordError};
 pub use pairing::pair_records;
 pub use payload::{LogPayload, PRE_0_9_LOG};
 pub use prefix::{resumable_prefix, ResumablePrefix, Truncation};

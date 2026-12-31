@@ -25,7 +25,7 @@ async fn a_truncated_prefix_resumes_into_a_fresh_id() {
         .map(|(_, rec)| rec)
         .collect();
     rows.push(LogRecord::new(root.clone(), LogPayload::Gap { dropped: 3 }));
-    let prefix = resumable_prefix(rows.into_iter().map(Ok::<_, ()>));
+    let prefix = resumable_prefix(rows.into_iter().map(Ok::<_, std::convert::Infallible>));
     assert!(prefix.truncated());
 
     let (requests, gate) = (Requests::default(), Arc::new(Semaphore::new(0)));

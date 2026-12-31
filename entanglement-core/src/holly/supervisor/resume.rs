@@ -64,10 +64,10 @@ impl Supervisor {
             .parent_links
             .get(session_id)
             .is_some_and(Option::is_some);
-        // A non-empty log that starts nobody (#1027): a pre-0.9 log or one
-        // that lost its start row. Folding it whole would resume it under
-        // the default agent and mode (ADR-0275). An empty log is a blank
-        // session, as it always was.
+        // A non-empty log that starts nobody (#1027): it lost its start row,
+        // or the process died before writing it. Folding it whole would
+        // resume it under the default agent and mode (ADR-0275). An empty
+        // log is a blank session, as it always was.
         if !facts.starts_any && !records.is_empty() {
             return Some(crate::session::NO_START.into());
         }
@@ -90,7 +90,15 @@ impl Supervisor {
         // one into this id — under a live id. An empty log is a blank root,
         // unless the id is a sub-agent.
         let its_own = facts.starts_target || (records.is_empty() && !sub_agent);
-        (!its_own).then(|| unknown::NOT_ITS_LOG.into())
+        if its_own {
+            return None;
+        }
+        // The log names the id — its events, or children it started — but
+        // lost its start: the id's own log, missing its `SessionStarted`.
+        Some(match facts.names_target {
+            true => crate::session::NO_START.into(),
+            false => unknown::NOT_ITS_LOG.into(),
+        })
     }
 
     /// Replay an admitted `session_id` and cascade over its sub-tree. Only

@@ -12,8 +12,8 @@ use crate::session_policy::PolicyContext;
 impl SessionPolicies {
     /// Remember what a `Resume`'s replayed records say about `session`: its
     /// last `PolicyChanged` fingerprint and its last model binding. A `copy`
-    /// (`Holly::resume_copy`) replays the log root's — any session's, for a
-    /// bare log — as its own (#1025).
+    /// (`Holly::resume_copy`) replays the log root's as its own (#1025); a
+    /// log with no root never gets here unless empty (#1027).
     pub(crate) fn learn_resume(
         &self,
         session: &SessionId,
@@ -24,7 +24,7 @@ impl SessionPolicies {
             true => log_root(records),
             false => Some(session),
         };
-        let ours = |s: &SessionId| subject.is_none_or(|x| x == s);
+        let ours = |s: &SessionId| subject == Some(s);
         let mut hint = ResumeHint {
             fingerprint: None,
             provider_model: None,

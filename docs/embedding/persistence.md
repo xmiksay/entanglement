@@ -96,11 +96,13 @@ record before the first `Gap` tombstone or undecodable row, plus
 `Unsupported { index }`) saying where and why it cut. Decode each row with
 `LogRecord::decode(&str)` (or `LogRecord::from_value` for a parsed JSON
 column): its `RecordError` is `Unsupported` for a pre-0.9 row and
-`Corrupt(serde_json::Error)` for anything else, and the helper reads that
-through the `RowError` trait its error type must implement (`RecordError`,
-`anyhow::Error`, `serde_json::Error`, `String`, `&str` and `()` do; your own
-type takes an empty `impl RowError for MyError {}` and then always cuts as
-`Corrupt`). A `Retired` record (a frame an older release logged, #720) is
+`Corrupt(serde_json::Error)` for anything else. The row error may be any
+type that converts into a `Box<dyn Error + Send + Sync>` (`anyhow::Error`,
+`io::Error`, a DB driver's error, your own error, `String`, `&str`;
+`Infallible` for rows that never fail): the helper cuts as `Unsupported`
+when `session_store::is_unsupported` finds a `RecordError::Unsupported`
+anywhere in its source chain, so keep the decode error as your error's
+`#[source]` or an `anyhow` context, and as `Corrupt` otherwise. A `Retired` record (a frame an older release logged, #720) is
 not a hole and stays in the prefix. Truncating is *your* policy choice; the
 in-tree heads stay strict and refuse a log with any gap
 (`check_for_resume`, #104).
@@ -128,9 +130,10 @@ folds the `ModeChanged`s after it. A prefix that lost a start-up
 `ModeChanged` therefore still resumes in the right mode, with no repair on
 your side. A row written before 0.9 (a `SessionStarted` without `mode`)
 does not decode: `LogRecord::decode` returns `RecordError::Unsupported`, and
-`resumable_prefix` cuts there as `Truncation::Unsupported`. The opening
-`Prompt` is logged ahead of `SessionStarted`, so such a prefix is that one
-`Prompt` row with the cut at index 1 — **refuse the log on
+`resumable_prefix` cuts there as `Truncation::Unsupported`. A prompt-started
+root logs its opening `Prompt` ahead of `SessionStarted`, so its prefix is
+that one `Prompt` row with the cut at index 1; a `Spawn`-started root logs
+its prompt after the start, so its cut is at index 0 — **refuse the log on
 `Truncation::Unsupported`**; never resume or copy that prefix. A non-empty
 log that starts neither the id nor a root (a lost start row) is refused by
 `Holly::resume`/`resume_copy` with an `Error` (#1027); only an empty one

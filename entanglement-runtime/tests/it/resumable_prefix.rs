@@ -23,7 +23,12 @@ async fn second_resume_keeps_work_done_after_a_truncated_resume() {
     let sid = SessionId::new("twice-root");
     // First run: the sink drops a record, so the log carries a tombstone.
     let first_run = turn_through_flaky_sink(&sid, &[2]).await;
-    let prefix = resumable_prefix(first_run.iter().cloned().map(Ok::<_, ()>));
+    let prefix = resumable_prefix(
+        first_run
+            .iter()
+            .cloned()
+            .map(Ok::<_, std::convert::Infallible>),
+    );
     let cut = prefix
         .truncation
         .expect("the dropped record is a hole")
@@ -46,7 +51,7 @@ async fn second_resume_keeps_work_done_after_a_truncated_resume() {
     let new_rows = &after[cut..];
 
     // Second load: intact, and the post-resume turn survives.
-    let reloaded = resumable_prefix(after.iter().cloned().map(Ok::<_, ()>));
+    let reloaded = resumable_prefix(after.iter().cloned().map(Ok::<_, std::convert::Infallible>));
     assert!(!reloaded.truncated(), "{:?}", reloaded.truncation);
     assert_eq!(reloaded.records.len(), after.len());
     assert_eq!(done_count(&reloaded.records), 1);
@@ -54,7 +59,11 @@ async fn second_resume_keeps_work_done_after_a_truncated_resume() {
     // The trap the deletion avoids: had the old rows (and tombstone) stayed,
     // the second load would cut at the same gap and lose the new turn.
     let kept_tombstone: Vec<LogRecord> = first_run.iter().chain(new_rows).cloned().collect();
-    let lossy = resumable_prefix(kept_tombstone.into_iter().map(Ok::<_, ()>));
+    let lossy = resumable_prefix(
+        kept_tombstone
+            .into_iter()
+            .map(Ok::<_, std::convert::Infallible>),
+    );
     assert_eq!(lossy.truncation.map(|t| t.index()), Some(cut));
     assert_eq!(done_count(&lossy.records), 0);
 }

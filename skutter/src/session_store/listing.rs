@@ -8,7 +8,7 @@ use std::time::SystemTime;
 use anyhow::{Context, Result};
 use entanglement_core::{content_text, InMsg, OutEvent, SessionId};
 
-use super::{read_path, LogPayload, RowError, SessionStore};
+use super::{is_unsupported, read_path, LogPayload, SessionStore};
 
 /// Session metadata derived from the log file.
 #[derive(Debug, Clone)]
@@ -141,7 +141,7 @@ fn list_dir(dir: &Path) -> Result<Vec<SessionMeta>> {
 
         let records = match read_path(&path) {
             Ok(records) => records,
-            Err(e) if e.unsupported() => {
+            Err(e) if is_unsupported(e.as_ref()) => {
                 note_pre_0_9(&path);
                 continue;
             }
@@ -202,18 +202,17 @@ fn list_dir(dir: &Path) -> Result<Vec<SessionMeta>> {
             }
         }
 
-        let mut meta = started.unwrap_or_else(|| SessionMeta {
-            id: session_id.clone(),
-            agent: "unknown".to_string(),
-            model: None,
-            created: last_active,
-            last_active,
-            parent: None,
-            predecessor: None,
-            root: true,
-            first_prompt: None,
-            name: None,
-        });
+        // A file that starts nobody — the opening `Prompt` of a process that
+        // died before its `SessionStarted` landed — cannot be resumed (#1027),
+        // so it is not offered; retention pruning (stat-only) or a delete by
+        // id still removes it.
+        let Some(mut meta) = started else {
+            tracing::debug!(
+                "Skipping unresumable session file {} (no start)",
+                path.display()
+            );
+            continue;
+        };
         meta.first_prompt = first_prompt;
         meta.name = name;
 

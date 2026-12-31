@@ -55,38 +55,30 @@ impl LogRecord {
     }
 }
 
-/// The error of a row an embedder could not decode, as
-/// [`resumable_prefix`][super::resumable_prefix] reads it: only whether the
-/// row is a pre-0.9 one ([`Truncation::Unsupported`][super::Truncation]).
-/// An error type with no such notion keeps the default — every failed row is
-/// [`Truncation::Corrupt`][super::Truncation] — with an empty
-/// `impl RowError for MyError {}`.
-pub trait RowError {
-    /// Whether the row is a pre-0.9 log's `SessionStarted` (ADR-0275).
-    fn unsupported(&self) -> bool {
-        false
-    }
+/// Whether `err`, or any error in its [`source`][std::error::Error::source]
+/// chain, is a [`RecordError::Unsupported`]: the one test for "a pre-0.9 row"
+/// through any wrapping — an `anyhow` context (pass `err.as_ref()`), a
+/// `thiserror` `#[from]`/`#[source]` variant, a `Box<dyn Error>`, an
+/// `io::Error::other(..)`. [`resumable_prefix`][super::resumable_prefix]
+/// reads a row error with it.
+pub fn is_unsupported(err: &(dyn std::error::Error + 'static)) -> bool {
+    std::iter::successors(Some(err), |e| next_in_chain(*e))
+        .any(|e| matches!(e.downcast_ref(), Some(RecordError::Unsupported)))
 }
 
-impl RowError for RecordError {
-    fn unsupported(&self) -> bool {
-        matches!(self, Self::Unsupported)
+/// The error `err` wraps. An `io::Error`'s `source()` skips the error it
+/// wraps (it returns that error's own source), so step into it by hand.
+fn next_in_chain<'a>(
+    err: &'a (dyn std::error::Error + 'static),
+) -> Option<&'a (dyn std::error::Error + 'static)> {
+    match err
+        .downcast_ref::<std::io::Error>()
+        .and_then(std::io::Error::get_ref)
+    {
+        Some(inner) => Some(inner),
+        None => err.source(),
     }
 }
-
-/// An `anyhow` chain is unsupported when it wraps a
-/// [`RecordError::Unsupported`] anywhere.
-impl RowError for anyhow::Error {
-    fn unsupported(&self) -> bool {
-        self.downcast_ref::<RecordError>()
-            .is_some_and(RowError::unsupported)
-    }
-}
-
-impl RowError for () {}
-impl RowError for &str {}
-impl RowError for String {}
-impl RowError for serde_json::Error {}
 
 #[cfg(test)]
 mod tests {
@@ -99,10 +91,36 @@ mod tests {
     fn a_pre_0_9_start_is_unsupported_not_corrupt() {
         let err = LogRecord::decode(OLD_START).expect_err("pre-0.9 start");
         assert!(matches!(err, RecordError::Unsupported), "{err:?}");
-        assert!(err.unsupported());
+        assert!(is_unsupported(&err));
         assert_eq!(err.to_string(), PRE_0_9_LOG);
-        let wrapped = anyhow::Error::new(err).context("loading");
-        assert!(wrapped.unsupported());
+    }
+
+    #[derive(Debug, thiserror::Error)]
+    enum StoreError {
+        #[error("row {0}")]
+        Row(#[from] RecordError),
+    }
+
+    fn old_start() -> RecordError {
+        LogRecord::decode(OLD_START).expect_err("pre-0.9 start")
+    }
+
+    /// Found at any depth of the chain, not only on top (#1110 review).
+    #[test]
+    fn unsupported_is_found_through_any_wrapping() {
+        let typed = StoreError::from(old_start());
+        assert!(is_unsupported(&typed));
+        let chained = anyhow::Error::new(StoreError::from(old_start()))
+            .context("row 7")
+            .context("loading");
+        assert!(is_unsupported(chained.as_ref()));
+        let boxed: Box<dyn std::error::Error + Send + Sync> = chained.into();
+        assert!(is_unsupported(&*boxed));
+        let corrupt = StoreError::from(LogRecord::decode("{").expect_err("torn"));
+        assert!(!is_unsupported(&corrupt));
+        assert!(!is_unsupported(&std::io::Error::other("disk")));
+        let io = std::io::Error::other(StoreError::from(old_start()));
+        assert!(is_unsupported(&io));
     }
 
     #[test]
@@ -118,7 +136,7 @@ mod tests {
         for row in [broken.as_str(), &OLD_START[..40], r#"{"ts":1}"#] {
             let err = LogRecord::decode(row).expect_err("corrupt");
             assert!(matches!(err, RecordError::Corrupt(_)), "{row}: {err:?}");
-            assert!(!err.unsupported());
+            assert!(!is_unsupported(&err));
         }
     }
 }

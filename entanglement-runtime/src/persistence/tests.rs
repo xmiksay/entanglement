@@ -204,7 +204,10 @@ fn failed_tombstone_lands_before_the_next_record() {
         writer.append(&root, &prompt_record(label), "test");
     }
     assert_eq!(labels(&sink.stored()), ["a", "gap:1", "c"]);
-    let rows = sink.stored().into_iter().map(Ok::<_, ()>);
+    let rows = sink
+        .stored()
+        .into_iter()
+        .map(Ok::<_, std::convert::Infallible>);
     let prefix = crate::session_store::resumable_prefix(rows);
     assert_eq!(labels(&prefix.records), ["a"]);
 }

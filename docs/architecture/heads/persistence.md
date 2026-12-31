@@ -279,8 +279,10 @@ assistant/tool messages and the model appears to forget the conversation.
   (`skutter run --resume`, the TUI modal) **refuse** rather than fold an
   incomplete context. An embedder that prefers resuming the intact head uses
   `session_store::resumable_prefix(rows)` instead: it takes one
-  `Result<LogRecord, E: RowError>` per stored row (`Err` = undecodable,
-  `LogRecord::decode` gives the typed `RecordError`) and returns the
+  `Result<LogRecord, E>` per stored row, `E` any error convertible into a
+  `Box<dyn Error + Send + Sync>` (`Err` = undecodable; `LogRecord::decode`
+  gives the typed `RecordError`, found through any wrapping by
+  `is_unsupported`) and returns the
   records before the first gap/corrupt/pre-0.9 row plus an
   `Option<Truncation>` (`Gap`/`Corrupt`/`Unsupported`; `Retired` is not a
   hole); it and `integrity_gap` share

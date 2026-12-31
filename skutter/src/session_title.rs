@@ -197,8 +197,9 @@ pub fn spawn_session_title_generator(
 
 /// The sessions a `Resume` revives already named: each session's last
 /// `SessionMetaChanged` in `records` sets one. A copy (`Holly::resume_copy`)
-/// replays the log root's history — any session's, for a bare log — as its
-/// own, so it is named when that root is (#1025).
+/// replays the log root's history as its own, so it is named when that root
+/// is (#1025); a log with no root is refused before any `Resume` is fanned
+/// out, unless empty (#1027).
 fn named_by_resume(
     session: &SessionId,
     records: &[(Option<InMsg>, OutEvent)],
@@ -218,9 +219,7 @@ fn named_by_resume(
         return named.cloned().collect();
     }
     let source = entanglement_core::session::log_root(records);
-    let copied = named
-        .into_iter()
-        .any(|s| source.is_none_or(|root| root == s));
+    let copied = named.into_iter().any(|s| source == Some(s));
     copied.then(|| session.clone()).into_iter().collect()
 }
 

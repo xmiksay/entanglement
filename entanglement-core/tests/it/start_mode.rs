@@ -197,8 +197,8 @@ async fn a_fork_a_successor_and_a_copy_carry_the_mode() {
     assert_eq!(start_of(&mut sub, &copy).await, "plan");
 }
 
-/// A non-empty log with no `SessionStarted` (its start row lost, or a
-/// pre-0.9 bare log) is refused — resumed and copied alike — rather than
+/// A non-empty log with no `SessionStarted` (its start row lost, or the
+/// process died before writing it) is refused — resumed and copied alike — rather than
 /// folded under the default agent and mode (#1027); an empty log still
 /// starts a blank session.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -229,4 +229,32 @@ async fn a_log_that_starts_nobody_is_refused_unless_empty() {
     let blank = SessionId::new("blank");
     holly.resume(blank.clone(), Records::new()).await.unwrap();
     assert_eq!(start_of(&mut sub, &blank).await, "build");
+}
+
+/// A root log that lost only the root's own start, but still starts its
+/// child, is the root's log missing its start: refused as such, not as a
+/// foreign log (#1027).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_root_that_lost_its_own_start_is_refused_as_startless() {
+    let holly = engine();
+    let (root, kid) = (SessionId::new("root"), SessionId::new("kid"));
+    let mut rec = Recorder::new(&holly, &[&root, &kid]);
+    spawn_in(&holly, &mut rec, &root, None, Some("plan")).await;
+    spawn_in(&holly, &mut rec, &kid, Some(&root), None).await;
+    hibernate(&holly, &mut rec, &kid).await;
+    hibernate(&holly, &mut rec, &root).await;
+    let log: Records = rec
+        .log
+        .into_iter()
+        .filter(
+            |(_, ev)| !matches!(ev, OutEvent::SessionStarted { session, .. } if *session == root),
+        )
+        .collect();
+
+    let holly = engine();
+    let mut sub = holly.subscribe();
+    holly.resume(root.clone(), log).await.unwrap();
+    let text = error_text(recv_until(&mut sub, |e| matches!(e, OutEvent::Error { .. })).await);
+    assert!(text.contains("records no start"), "{text}");
+    assert!(!holly.is_live(&root));
 }

@@ -45,9 +45,10 @@ impl Session {
         // session's text/tool events are misattributed to `target`'s `Context`
         // (#275). See [`replay_subject`] for a log that never starts `target`.
         let subject = replay_subject(records, target);
-        // A non-empty log with no start to fold from (#1027): a pre-0.9 log
-        // or one that lost its start row. Folding it whole would resume it
-        // under the default agent and mode, so it is refused (ADR-0275).
+        // A non-empty log with no start to fold from (#1027): its start row
+        // was lost, or the process died before writing it. Folding it whole
+        // would resume it under the default agent and mode, so it is refused
+        // (ADR-0275).
         if subject.is_none() && !records.is_empty() {
             anyhow::bail!(NO_START);
         }
@@ -359,8 +360,8 @@ pub fn log_root(records: &[(Option<InMsg>, OutEvent)]) -> Option<&SessionId> {
 /// Why a non-empty log that starts neither the resumed session nor a root
 /// is refused (#1027, ADR-0275).
 pub(crate) const NO_START: &str = "cannot resume: the log records no start for this session \
-     (it predates entanglement 0.9 or lost its `SessionStarted`), so its agent and permission \
-     mode are unknown; start a fresh session";
+     (its `SessionStarted` row was lost, or the process stopped before writing it), so its \
+     agent and permission mode are unknown; start a fresh session";
 
 /// The session whose records a resume as `target` folds: `target` when the
 /// log starts it; else the log's root, which a copy into a fresh id
