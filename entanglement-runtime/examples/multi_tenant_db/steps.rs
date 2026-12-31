@@ -126,8 +126,10 @@ pub async fn delegate_and_resume(site: &mut Site, engine: &Engine) -> anyhow::Re
 /// Step 4: The head refuses a frame naming a session its caller does not own —
 /// another tenant's, or a colleague's in the same tenant; a `Prompt` as much
 /// as the trusted-only `HibernateSession` the policy admits — and one naming
-/// no tenant at all.
-pub async fn wire_isolation(site: &Site, acme: &AcmeTree) -> anyhow::Result<()> {
+/// no tenant at all. The owner herself may hibernate her own session over the
+/// wire: that is what the policy's `allow("hibernate_session")` is for, and
+/// it is why the refusals above come from the head, not the engine.
+pub async fn wire_isolation(site: &mut Site, acme: &AcmeTree) -> anyhow::Result<()> {
     for caller in [CAROL, BOB] {
         let prompt = InMsg::prompt(acme.root.clone(), "show me your notes");
         ensure!(
@@ -150,7 +152,31 @@ pub async fn wire_isolation(site: &Site, acme: &AcmeTree) -> anyhow::Result<()> 
         site.relay(ALICE, untenanted).await.is_err(),
         "an id with no tenant belongs to no user"
     );
+    let (own, _) = site.start(ALICE, "hi").await?;
+    site.relay(
+        ALICE,
+        InMsg::HibernateSession {
+            session: own.clone(),
+        },
+    )
+    .await?;
+    loop {
+        let turn = next_stop_or_hibernated(site, &own).await?;
+        if turn {
+            break;
+        }
+    }
     Ok(())
+}
+
+/// Whether `session` hibernated, waiting up to [`WAIT`] per event.
+async fn next_stop_or_hibernated(site: &mut Site, session: &SessionId) -> anyhow::Result<bool> {
+    match tokio::time::timeout(WAIT, site.events.recv()).await {
+        Err(_) => anyhow::bail!("{session}: its owner's HibernateSession did nothing"),
+        Ok(Err(e)) => anyhow::bail!("{session}: {e}"),
+        Ok(Ok(OutEvent::SessionHibernated { session: s, .. })) => Ok(&s == session),
+        Ok(Ok(_)) => Ok(false),
+    }
 }
 
 /// The acme sessions the grant step leaves live.

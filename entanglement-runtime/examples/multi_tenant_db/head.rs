@@ -107,9 +107,12 @@ pub struct Turn {
 
 /// Follow `session`'s own events until its `Done` or its approval card. This
 /// example watches one session at a time; a real head forwards **every**
-/// event to the sockets of the session's owning user — routed by the
-/// owner (or the root) of the session it names, so a sub-agent's text and
-/// cards reach the user who must answer them too.
+/// event to the sockets of the session's owning user, so a sub-agent's text
+/// and cards reach the user who must answer them too. Keep your own
+/// session → user map, filled from each `SessionStarted.user` (a child
+/// without one takes its parent's): `Holly::session_info` is `None` for a
+/// session's trailing events such as `SessionEnded`, and routing by tenant
+/// prefix alone would cross users of one tenant.
 pub async fn next_stop(
     events: &mut Receiver<OutEvent>,
     session: &SessionId,

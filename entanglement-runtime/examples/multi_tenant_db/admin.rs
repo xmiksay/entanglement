@@ -94,6 +94,8 @@ pub async fn logout(
     for session in &hers {
         engine.policies().refresh(session);
     }
+    // Drops her open MCP connections. Offline this example never opens
+    // one, so no step can observe the eviction itself — only the refresh.
     mcp.evict_scope(&ALICE.principal());
 
     ensure!(

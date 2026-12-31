@@ -110,7 +110,9 @@ impl Db {
         let log = self.log.lock().expect("log table lock");
         let user_of = |session: &SessionId| {
             log.iter()
-                .find(|row| &row.session == session)
+                // The start row, not the first: the tap may write records it
+                // held for the session ahead of its `SessionStarted`.
+                .find(|row| row.start.is_some() && &row.session == session)
                 .and_then(|row| row.start.as_ref()?.user.clone())
         };
         user_of(id).or_else(|| user_of(&root))

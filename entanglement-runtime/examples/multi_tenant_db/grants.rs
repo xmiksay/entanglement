@@ -83,6 +83,8 @@ impl Grants {
 
 #[async_trait]
 impl GrantStore for Grants {
+    // `is_granted` is synchronous: a real store answers it from a cache it
+    // preloads (and refreshes) from the DB, never with a query per call.
     fn is_granted(&self, session: &SessionId, tool: &str, arg: Option<&str>, mode: &str) -> bool {
         let wanted = key(tool, arg, mode);
         let in_session = self

@@ -113,7 +113,7 @@ pub async fn run() -> anyhow::Result<()> {
         grants,
     };
     let acme = steps::delegate_and_resume(&mut site, &engine).await?;
-    steps::wire_isolation(&site, &acme).await?;
+    steps::wire_isolation(&mut site, &acme).await?;
     let sessions = steps::grants(&mut site, &acme).await?;
     let globex = steps::denied_tenant(&mut site).await?;
     steps::mcp_scopes(&mut site, &sessions.alice, &globex).await?;
