@@ -30,9 +30,9 @@ pub enum OutEvent {
         /// The session this one succeeds (a `/compact` fork, ADR-0110).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         predecessor: Option<SessionId>,
-        /// Spelled `profile` before ADR-0207; the alias keeps 0.6.0 logs loading (#720).
-        #[serde(alias = "profile")]
         agent: String,
+        /// Starting permission mode; replay's base for the session's (ADR-0275).
+        mode: String,
         model: Option<String>,
         root: bool,
         ts: u64,

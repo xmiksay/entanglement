@@ -17,6 +17,7 @@ fn write_session_file(store: &SessionStore, id: &SessionId) -> PathBuf {
             parent: None,
             predecessor: None,
             agent: "build".to_string(),
+            mode: "build".into(),
             model: None,
             root: true,
             ts: 1000,

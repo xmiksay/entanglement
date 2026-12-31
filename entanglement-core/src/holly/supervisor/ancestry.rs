@@ -10,10 +10,15 @@ use crate::protocol::{InMsg, OutEvent, SessionId};
 
 type Log = [(Option<InMsg>, OutEvent)];
 
-/// `session`'s last mode as the log records it.
+/// `session`'s last mode as the log records it: its last `SessionStarted`'s
+/// (ADR-0275) or a `ModeChanged` after it, whichever is later — the fold
+/// `Session::replay` does.
 fn logged_mode(records: &Log, session: &SessionId) -> Option<String> {
     records.iter().rev().find_map(|(_, ev)| match ev {
-        OutEvent::ModeChanged { session: s, mode } if s == session => Some(mode.clone()),
+        OutEvent::ModeChanged { session: s, mode }
+        | OutEvent::SessionStarted {
+            session: s, mode, ..
+        } if s == session => Some(mode.clone()),
         _ => None,
     })
 }
@@ -127,6 +132,7 @@ mod tests {
             parent: parent.map(SessionId::new),
             predecessor: None,
             agent: "general".into(),
+            mode: "build".into(),
             model: None,
             root: parent.is_none(),
             ts: 0,
@@ -162,5 +168,25 @@ mod tests {
         assert_eq!(logged_parent(&log, &kid), Some(SessionId::new("succ")));
         assert_eq!(logged_parent(&log, &SessionId::new("root")), None);
         assert_eq!(logged_mode(&log, &SessionId::new("nobody")), None);
+    }
+
+    /// The last start's mode stands in for a lost start-up `ModeChanged`,
+    /// and outranks one from an earlier run (ADR-0275).
+    #[test]
+    fn the_last_start_carries_the_mode() {
+        let restarted = |mode: &str| {
+            let (_, mut ev) = started("root", None);
+            if let OutEvent::SessionStarted { mode: m, .. } = &mut ev {
+                *m = mode.into();
+            }
+            (None, ev)
+        };
+        let root = SessionId::new("root");
+        let mut log = vec![restarted("plan")];
+        assert_eq!(logged_mode(&log, &root).as_deref(), Some("plan"));
+        log.extend([mode("root", "auto"), restarted("research")]);
+        assert_eq!(logged_mode(&log, &root).as_deref(), Some("research"));
+        log.push(mode("root", "build"));
+        assert_eq!(logged_mode(&log, &root).as_deref(), Some("build"));
     }
 }

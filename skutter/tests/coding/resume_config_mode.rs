@@ -29,9 +29,9 @@ impl Llm for DoneLlm {
 /// A `general` root with one live child running under `kid_agent`.
 fn log(kid_agent: &str) -> String {
     [
-        r#"{"ts":1,"session":"root","payload":{"direction":"out","kind":"session_started","session":"root","parent":null,"agent":"general","model":null,"root":true,"ts":1}}"#.to_string(),
+        r#"{"ts":1,"session":"root","payload":{"direction":"out","kind":"session_started","session":"root","parent":null,"agent":"general","mode":"build","model":null,"root":true,"ts":1}}"#.to_string(),
         format!(
-            r#"{{"ts":2,"session":"kid","payload":{{"direction":"out","kind":"session_started","session":"kid","parent":"root","agent":"{kid_agent}","model":null,"root":false,"ts":2}}}}"#
+            r#"{{"ts":2,"session":"kid","payload":{{"direction":"out","kind":"session_started","session":"kid","parent":"root","agent":"{kid_agent}","mode":"build","model":null,"root":false,"ts":2}}}}"#
         ),
     ]
     .join("\n")
@@ -108,7 +108,7 @@ async fn without_a_forced_session_the_configured_mode_cascades() {
 #[tokio::test]
 async fn a_resumed_session_keeps_its_replayed_mode_over_the_agents_default() {
     let log = [
-        r#"{"ts":1,"session":"root","payload":{"direction":"out","kind":"session_started","session":"root","parent":null,"agent":"plan","model":null,"root":true,"ts":1}}"#,
+        r#"{"ts":1,"session":"root","payload":{"direction":"out","kind":"session_started","session":"root","parent":null,"agent":"plan","mode":"plan","model":null,"root":true,"ts":1}}"#,
         r#"{"ts":2,"session":"root","payload":{"direction":"out","kind":"mode_changed","session":"root","mode":"plan"}}"#,
         r#"{"ts":3,"session":"root","payload":{"direction":"out","kind":"mode_changed","session":"root","mode":"build"}}"#,
     ]

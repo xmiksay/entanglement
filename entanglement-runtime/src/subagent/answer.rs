@@ -528,6 +528,7 @@ mod tests {
                 parent: Some(parent.clone()),
                 predecessor: Some(child.clone()),
                 agent: "general".into(),
+                mode: "build".into(),
                 model: None,
                 root: false,
                 ts: 0,

@@ -355,6 +355,7 @@ async fn resumed_session_reconstructs_the_same_mode() {
                 parent: None,
                 predecessor: None,
                 agent: "build".into(),
+                mode: "build".into(),
                 model: None,
                 root: true,
                 ts: 0,

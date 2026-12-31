@@ -4,7 +4,6 @@
 //! metadata and starting mode.
 
 use crate::protocol::{InMsg, OutEvent, SessionId};
-use crate::session::ModeFacts;
 
 /// The facts about one target id a replayed log holds.
 #[derive(Debug, Default, PartialEq)]
@@ -20,10 +19,6 @@ pub(super) struct LogFacts {
     ended: bool,
     /// The target's parent as logged last (its start, or a later move).
     parent: Option<SessionId>,
-    /// The log's root ([`crate::session::log_root`]): what a copy rebuilds.
-    pub(super) root: Option<SessionId>,
-    /// Which sessions' mode records the log lost (#1027).
-    pub(super) modes: ModeFacts,
 }
 
 impl LogFacts {
@@ -36,7 +31,6 @@ impl LogFacts {
     ) -> Self {
         let mut facts = Self::default();
         for (msg, ev) in records {
-            facts.modes.observe(ev);
             facts.names_target |= msg.as_ref().and_then(InMsg::session) == Some(target)
                 || ev.session() == Some(target);
             match ev {
@@ -44,13 +38,9 @@ impl LogFacts {
                     session,
                     parent,
                     predecessor,
-                    root,
                     ..
                 } => {
                     facts.starts_any = true;
-                    if facts.root.is_none() && (*root || parent.is_none()) {
-                        facts.root = Some(session.clone());
-                    }
                     if let Some(source) = predecessor {
                         lineage(source, session);
                     }
@@ -94,6 +84,7 @@ mod tests {
             parent: parent.map(SessionId::new),
             predecessor: pred.map(SessionId::new),
             agent: "general".into(),
+            mode: "build".into(),
             model: None,
             root: parent.is_none(),
             ts: 0,
@@ -148,25 +139,5 @@ mod tests {
         assert!(facts.starts_any && !facts.names_target && !facts.starts_target);
         let (bare, _) = scan(&[], "fresh");
         assert_eq!(bare, LogFacts::default());
-    }
-
-    /// The root is the first parentless start; the mode facts are the
-    /// log's (#1027), folded in the same pass.
-    #[test]
-    fn the_scan_folds_the_log_root_and_its_mode_records() {
-        let mode = |s: &str| OutEvent::ModeChanged {
-            session: SessionId::new(s),
-            mode: "plan".into(),
-        };
-        let log = [
-            started("r", None, None),
-            mode("r"),
-            started("k", Some("r"), None),
-            started("r2", None, None),
-        ];
-        let (facts, _) = scan(&log, "k");
-        assert_eq!(facts.root, Some(SessionId::new("r")));
-        assert!(facts.modes.missing(&SessionId::new("k")));
-        assert!(!facts.modes.missing(&SessionId::new("r")));
     }
 }

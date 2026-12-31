@@ -34,6 +34,7 @@ fn started(f: &Fixture, child: &SessionId) {
             parent: Some(f.sid.clone()),
             predecessor: None,
             agent: "general".into(),
+            mode: "build".into(),
             model: None,
             root: false,
             ts: 0,

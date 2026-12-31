@@ -372,36 +372,30 @@ fn agent_changed_roundtrips() {
 }
 
 #[test]
-fn session_started_round_trips_and_stays_backward_compatible() {
+fn session_started_round_trips_with_its_mode() {
     let ev = OutEvent::SessionStarted {
         session: SessionId::new("child"),
         parent: Some(SessionId::new("plan")),
         predecessor: None,
         agent: "build".into(),
+        mode: "plan".into(),
         model: None,
         root: false,
         ts: 0,
         user: None,
     };
     let json = serde_json::to_string(&ev).unwrap();
+    assert!(json.contains(r#""mode":"plan""#), "{json}");
     assert_eq!(serde_json::from_str::<OutEvent>(&json).unwrap(), ev);
+}
 
-    // An older head's persisted frame (no `predecessor`/`user` keys) still
-    // deserializes — both default, so a pre-#626/#522 log still replays.
+/// A pre-0.9 start (no `mode`, ADR-0275) is not supported: it fails to
+/// decode, naming the field, rather than defaulting to `build`.
+#[test]
+fn a_session_started_without_its_mode_does_not_decode() {
     let legacy = r#"{"kind":"session_started","session":"s","parent":null,"agent":"build","model":null,"root":true,"ts":0}"#;
-    assert_eq!(
-        serde_json::from_str::<OutEvent>(legacy).unwrap(),
-        OutEvent::SessionStarted {
-            session: SessionId::new("s"),
-            parent: None,
-            predecessor: None,
-            agent: "build".into(),
-            model: None,
-            root: true,
-            ts: 0,
-            user: None,
-        }
-    );
+    let err = serde_json::from_str::<OutEvent>(legacy).expect_err("pre-0.9 start");
+    assert!(err.to_string().contains("missing field `mode`"), "{err}");
 }
 
 #[test]

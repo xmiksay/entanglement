@@ -33,6 +33,7 @@ fn started(session: &str, parent: Option<&str>) -> OutEvent {
         parent: parent.map(id),
         predecessor: None,
         agent: "general".into(),
+        mode: "build".into(),
         model: None,
         root: parent.is_none(),
         ts: 0,

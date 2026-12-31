@@ -27,6 +27,7 @@ fn list_sessions_takes_the_last_session_meta_name() {
             parent: None,
             predecessor: None,
             agent: "build".to_string(),
+            mode: "build".into(),
             model: None,
             root: true,
             ts: 1000,

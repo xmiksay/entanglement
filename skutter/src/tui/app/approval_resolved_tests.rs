@@ -233,6 +233,7 @@ fn an_end_on_the_successor_drops_the_predecessors_copy() {
         parent: None,
         predecessor: Some(p.clone()),
         agent: "general".into(),
+        mode: "build".into(),
         model: None,
         root: true,
         ts: 0,

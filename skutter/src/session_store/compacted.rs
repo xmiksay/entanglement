@@ -94,6 +94,7 @@ mod tests {
                 parent: None,
                 predecessor: predecessor.cloned(),
                 agent: "general".to_string(),
+                mode: "build".into(),
                 model: None,
                 root: true,
                 ts: 0,

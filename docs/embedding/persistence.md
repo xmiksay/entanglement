@@ -114,26 +114,17 @@ copy later) — else a later resume of the copy replays only what it did
 after the copy. A plain `Holly::resume` refuses a log that never starts the
 id (#1025).
 
-**A prefix that lost a session's mode is refused, not defaulted (#1027).**
-The tombstone lands *after* the hole it marks, so a prefix can still lack a
-record. A session's agent is on its own `SessionStarted`, but its permission
-mode only on the start-up `ModeChanged` that follows it. A session whose
-**last** `SessionStarted` comes after some `ModeChanged` in the log (it
-started in an era that records modes) with no `ModeChanged` of its own after
-that start is refused — `Holly::resume`/`resume_copy` (naming the log's
-root) and a load answer with an `Error` (one per queued message) and start
-nothing, and a sub-agent the cascade would revive stays down with that
-`Error` while its root resumes. A record from an earlier run does not count:
-a resume re-announces the start. `entanglement_core::session::ModeFacts`
-(fed event by event) or `mode_missing(events, id)` is the check, to refuse
-before resuming. A session started before the log's first `ModeChanged`
-reads as pre-modes (0.6) and resumes under the default mode — per session,
-so a 0.6 sub-agent still resumes after a later release resumed its root.
-The blind spot (#1102): a session that lost its start-up `ModeChanged` when
-that was to be the log's first one — a fresh root's, whether the hole is a
-`resumable_prefix` cut right after its start or a record lost before any
-other session's mode record, in a log of any size — reads as pre-modes and
-resumes under the default too.
+**A session's mode comes from its start record; pre-0.9 logs do not load
+(ADR-0275).** `SessionStarted` carries the permission mode the session
+starts in, and replay takes the mode from a session's last start, then
+folds the `ModeChanged`s after it. A prefix that lost a start-up
+`ModeChanged` therefore still resumes in the right mode, with no repair on
+your side. A row written before 0.9 (a `SessionStarted` without `mode`)
+fails to decode with an error containing
+`entanglement_runtime::session_store::PRE_0_9_LOG`. `resumable_prefix` does
+not inspect errors and reports it as `Truncation::Corrupt` at that row, so
+check your decode errors for it and refuse the log. Do not resume the
+(empty) prefix: that starts a blank session under the id.
 
 ```rust
 use entanglement_runtime::session_store::{pair_records, resumable_prefix};

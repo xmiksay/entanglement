@@ -220,6 +220,7 @@ async fn a_resumed_successor_keeps_its_pinned_prompt() {
             parent: None,
             predecessor: Some(s1.clone()),
             agent: "general".into(),
+            mode: "build".into(),
             model: None,
             root: true,
             ts: 0,

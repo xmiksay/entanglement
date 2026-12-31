@@ -313,10 +313,9 @@ impl Holly {
     ///
     /// `records` must be `root_id`'s own log: one that starts it (a
     /// sub-agent's is its root's whole log, #1025), or a bare log that
-    /// starts nobody. A log that starts others but never `root_id`, or
-    /// starts it but lost its `ModeChanged` ([`crate::session::mode_missing`],
-    /// #1027), is refused with an `Error`; to resume a log into a fresh id,
-    /// use [`resume_copy`][Self::resume_copy].
+    /// starts nobody. A log that starts others but never `root_id` is
+    /// refused with an `Error`; to resume a log into a fresh id, use
+    /// [`resume_copy`][Self::resume_copy].
     #[allow(clippy::result_large_err)] // see `send` — the raw SendError is deliberate
     pub async fn resume(
         &self,

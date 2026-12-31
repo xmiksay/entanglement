@@ -373,6 +373,7 @@ mod tests {
             parent: None,
             predecessor: None,
             agent: "build".into(),
+            mode: "build".into(),
             model: None,
             root: true,
             ts: 0,

@@ -277,13 +277,7 @@ assistant/tool messages and the model appears to forget the conversation.
   later rows back until it lands.
   `integrity_gap` detects it and both resume paths
   (`skutter run --resume`, the TUI modal) **refuse** rather than fold an
-  incomplete context; `check_for_resume` likewise refuses a log that lost
-  the resumed root's `ModeChanged` (`session::ModeFacts`, #1027), which core
-  refuses too rather than rebuild it under the default mode — a revived
-  sub-agent that lost its own (a crash between its start and that record)
-  stays down with its sub-tree (`ResumeCheck::down`, a printed note) while
-  the rest resumes, as core's cascade leaves it. An embedder that prefers
-  resuming the intact head uses
+  incomplete context. An embedder that prefers resuming the intact head uses
   `session_store::resumable_prefix(rows)` instead: it takes one
   `Result<LogRecord, _>` per stored row (`Err` = undecodable) and returns the
   records before the first gap/corrupt row plus an `Option<Truncation>`
@@ -297,26 +291,23 @@ assistant/tool messages and the model appears to forget the conversation.
   crash-truncated *tail* line (tolerated with a warning) from *interior*
   corruption (a hole → hard error), and `list_sessions` skips-and-warns per bad
   file instead of aborting the whole enumeration.
-- **Log compatibility — logs from 0.6.0 onward load** (#720). A protocol
-  change never strands a persisted log: a renamed field keeps its old
-  spelling as a `serde(alias)` (`SessionStarted.profile` → `agent`), a removed
+- **Log compatibility — logs from 0.9 onward load**
+  ([ADR-0275](../../adr/0275-session-started-carries-the-mode.md)). A
+  session's permission mode rides its `SessionStarted { mode }`, a required
+  field: a pre-0.9 start does not decode, `LogPayload` naming the reason
+  (`session_store::PRE_0_9_LOG`), and `read_path` refuses such a file with it
+  instead of reading it as corruption — there is no fallback to `build`.
+  Within 0.9 a protocol change still never strands a persisted log: a removed
   field is ignored (no protocol type denies unknown fields), and a removed
   variant's tag is appended to core's `RETIRED_IN_MSG_KINDS`/
-  `RETIRED_OUT_EVENT_KINDS` (`set_agent`, `bash_enable`/`bash_disable`,
-  `bash_changed`, 0.7's `history` reply, #939). `LogPayload` decodes such a frame as `Retired { kind }` —
-  every consumer skips it and `integrity_gap` does not count it, since it is
-  an intentional retirement, not lost data; any *other* undecodable frame
-  still fails as corruption. The live enums carry no catch-all, so the wire
-  stays strict. Because `LogRecord` is the serde type, an embedder decoding
-  its own rows inherits the same tolerance. `tests/fixtures/v0.6.0-session.jsonl`
-  (recorded by the `v0.6.0` tag) pins it: it must load and resume its parked
-  turn with history intact. Two semantic caveats: a retired `set_agent`'s own
-  `AgentChanged` reply still folds last-write-wins, so the session resumes
-  under the last agent it switched to (if still in the catalog); and a 0.6.0
-  `Compacted { auto: true }` rewrote context in place, which replay ignores
-  like every `Compacted`, so such a log resumes with its full pre-compaction
-  history rather than the summary (a manual 0.6.0 compaction never rewrote,
-  so it resumes exactly).
+  `RETIRED_OUT_EVENT_KINDS`. `LogPayload` decodes such a frame as
+  `Retired { kind }` — every consumer skips it and `integrity_gap` does not
+  count it, since it is an intentional retirement, not lost data; any
+  *other* undecodable frame still fails as corruption. The live enums carry
+  no catch-all, so the wire stays strict. Because `LogRecord` is the serde
+  type, an embedder decoding its own rows inherits the same rules. The tags
+  listed today (`set_agent`, the bash toggles, 0.7's `history`, #939) are
+  pre-0.9 and kept only until a cleanup (#1110).
   A log naming a retired built-in *agent* (`build`/`explore`/`research`)
   resumes too ([ADR-0214](../../adr/archive/0214-retired-agent-logs-resume-as-general.md),
   replacing ADR-0207 stage 6a's refusal; refined by
@@ -335,9 +326,7 @@ assistant/tool messages and the model appears to forget the conversation.
   [ADR-0216](../../adr/archive/0216-resume-modes-ride-the-replay.md)). So
   `session_store::resume_with_mode` carries *every* mode in the replay when
   anything is forced — `research` inside a forced sub-tree, the configured
-  mode everywhere else (none with no mode configured: appended after every
-  start, these records never make core read a 0.6 session's silence as a
-  lost one, #1027) — and sends the ordinary cascading `SetMode` only when
+  mode everywhere else — and sends the ordinary cascading `SetMode` only when
   nothing is (an explicit `--mode` disables forcing, so it always cascades).
   On that replay path a non-forced session's model sees `[mode: X]` with no
   "changed from" transition, an accepted trade-off.

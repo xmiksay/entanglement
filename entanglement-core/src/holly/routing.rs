@@ -210,6 +210,7 @@ mod tests {
             parent: parent.map(SessionId::new),
             predecessor: Some(SessionId::new("older")),
             agent: agent.into(),
+            mode: "build".into(),
             model: None,
             root: parent.is_none(),
             ts: 0,

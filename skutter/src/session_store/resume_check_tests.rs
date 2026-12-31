@@ -10,6 +10,7 @@ fn started(sid: &str, parent: Option<&str>, agent: &str) -> LogRecord {
         parent: parent.map(SessionId::new),
         predecessor: None,
         agent: agent.to_string(),
+        mode: "build".into(),
         model: None,
         root: parent.is_none(),
         ts: 0,
@@ -115,92 +116,6 @@ fn a_gap_still_refuses() {
     assert!(err.to_string().contains("missing 2 record"), "{err}");
 }
 
-fn mode(sid: &str) -> LogRecord {
-    let (session, mode) = (SessionId::new(sid), "plan".to_string());
-    out(OutEvent::ModeChanged { session, mode })
-}
-
-fn hibernated(sid: &str) -> LogRecord {
-    out(OutEvent::SessionHibernated {
-        session: SessionId::new(sid),
-        ts: 0,
-    })
-}
-
-/// #1027: the resumed root that lost its mode record refuses the log; a
-/// sub-agent that lost its own — a crash between its start and its mode
-/// record, the torn tail no gap marks — stays down with its sub-tree, and
-/// the rest resumes.
-#[test]
-fn a_lost_mode_record_refuses_the_root_and_leaves_a_sub_agent_down() {
-    let root = || started("root", None, "general");
-    let kid = || started("kid", Some("root"), "general");
-    let grandkid = started("grandkid", Some("kid"), "general");
-    let c = check(&[
-        root(),
-        mode("root"),
-        kid(),
-        grandkid,
-        started("sib", Some("root"), "general"),
-        mode("sib"),
-    ]);
-    let resumed: Vec<&str> = c.resumed.iter().map(|(s, _)| s.0.as_str()).collect();
-    assert_eq!(resumed, ["root", "sib"]);
-    assert_eq!(c.down, [SessionId::new("kid"), SessionId::new("grandkid")]);
-    assert!(ResumeCheck::down_note(&c.down[0]).contains("`kid` stays down"));
-    // The root's resume re-announced its start; its earlier record does
-    // not stand in for the one that start lost.
-    let err = check_for_resume(&[root(), mode("root"), root()], known).unwrap_err();
-    assert!(err.to_string().contains("of its root `root`"), "{err}");
-
-    assert!(check(&[root(), mode("root"), kid(), mode("kid")])
-        .down
-        .is_empty());
-    let ended = out(OutEvent::SessionEnded {
-        session: SessionId::new("kid"),
-        ts: 0,
-    });
-    assert!(check(&[root(), mode("root"), kid(), ended]).down.is_empty());
-}
-
-/// A 0.6.0 log records no mode; its root's 0.9 resume does. A 0.6.0 child
-/// hibernated before that still resumes, under the default, like the rest.
-#[test]
-fn a_pre_modes_child_resumes_after_its_root_recorded_a_mode() {
-    let records = [
-        started("root", None, "general"),
-        started("kid", Some("root"), "general"),
-        hibernated("kid"),
-        started("root", None, "general"),
-        mode("root"),
-        hibernated("root"),
-    ];
-    let c = check(&records);
-    assert!(c.down.is_empty());
-    let resumed: Vec<&str> = c.resumed.iter().map(|(s, _)| s.0.as_str()).collect();
-    // Revived with its root (no hibernate of its own is logged).
-    assert_eq!(resumed, ["root", "kid"]);
-}
-
-/// Only what resume rebuilds is checked: a compacted-away predecessor root
-/// that lost its record does not refuse its successor's log (ADR-0243).
-#[test]
-fn a_predecessor_root_is_not_checked() {
-    let succ = out(OutEvent::SessionStarted {
-        session: SessionId::new("succ"),
-        parent: None,
-        predecessor: Some(SessionId::new("pred")),
-        agent: "general".into(),
-        model: None,
-        root: true,
-        ts: 0,
-        user: None,
-    });
-    let pred = || started("pred", None, "general");
-    let c = check(&[pred(), mode("pred"), pred(), succ, mode("succ")]);
-    assert!(c.down.is_empty());
-}
-
 /// The synthetic `ModeChanged`s `paired_for_resume` appends, as `(session, mode)`.
 fn injected(c: &ResumeCheck, records: &[LogRecord], mode: Option<&str>) -> Vec<(String, String)> {
     let base = super::super::pair_records(records).len();
@@ -236,9 +151,7 @@ fn a_forced_sub_tree_gets_research_and_the_rest_the_configured_mode() {
             pair("sibling", "build"),
         ]
     );
-    // No configured mode: only the forced sub-tree is touched — appended
-    // after every start, its records never make core read the 0.6 root's
-    // silence as a lost one (#1027).
+    // No configured mode: only the forced sub-tree is touched.
     assert_eq!(
         injected(&c, &records, None),
         [pair("kid", "research"), pair("grandkid", "research")]
@@ -330,6 +243,7 @@ fn the_resumed_root_is_the_unsucceeded_one() {
         parent: None,
         predecessor: Some(SessionId::new("pred")),
         agent: "general".into(),
+        mode: "build".into(),
         model: None,
         root: true,
         ts: 0,

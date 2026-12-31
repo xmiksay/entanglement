@@ -14,6 +14,7 @@ fn started() -> (Option<InMsg>, OutEvent) {
             parent: None,
             predecessor: None,
             agent: "general".into(),
+            mode: "build".into(),
             model: None,
             root: true,
             ts: 0,

@@ -47,6 +47,7 @@ fn log(session: &SessionId, predecessor: &SessionId) -> Vec<(Option<InMsg>, OutE
             parent: None,
             predecessor: Some(predecessor.clone()),
             agent: "general".into(),
+            mode: "build".into(),
             model: None,
             root: true,
             ts: 0,

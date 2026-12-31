@@ -65,6 +65,7 @@ pub(super) fn started(
         parent: parent.cloned(),
         predecessor: predecessor.cloned(),
         agent: "general".into(),
+        mode: "build".into(),
         model: None,
         root: parent.is_none(),
         ts: 0,

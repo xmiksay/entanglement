@@ -351,6 +351,7 @@ fn replay_rebinds_and_reconstructs_the_profile() {
                 parent: None,
                 predecessor: None,
                 agent: "plan".into(),
+                mode: "build".into(),
                 model: None,
                 root: true,
                 ts: 0,

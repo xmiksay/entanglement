@@ -608,6 +608,7 @@ fn elapsed_tracks_running_then_freezes_on_end() {
         parent: Some(SessionId::new("root")),
         predecessor: None,
         agent: "explore".into(),
+        mode: "build".into(),
         model: None,
         root: false,
         ts: 1_000,

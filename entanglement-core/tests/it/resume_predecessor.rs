@@ -28,6 +28,7 @@ async fn resumed_successor_reannounces_its_predecessor() {
             parent: None,
             predecessor: Some(source.clone()),
             agent: "build".into(),
+            mode: "build".into(),
             model: None,
             root: true,
             ts: 0,

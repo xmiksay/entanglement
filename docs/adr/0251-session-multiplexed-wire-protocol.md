@@ -1,5 +1,5 @@
 # 0251. Session-multiplexed wire protocol and the trust split
-- Status: Proposed — Amended by ADR-0274
+- Status: Proposed — Amended by ADR-0274, ADR-0275
 - Date: 2026-12-01
 
 ## Context

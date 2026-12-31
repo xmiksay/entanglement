@@ -628,6 +628,7 @@ fn seed_session_log(dir: &std::path::Path, id: &SessionId) {
             parent: None,
             predecessor: None,
             agent: "build".to_string(),
+            mode: "build".into(),
             model: None,
             root: true,
             ts: 1000,

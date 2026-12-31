@@ -115,6 +115,7 @@ mod tests {
                 parent: parent.map(sid),
                 predecessor: None,
                 agent: "general".into(),
+                mode: "build".into(),
                 model: None,
                 root: parent.is_none(),
                 ts: 0,

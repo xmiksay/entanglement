@@ -4,7 +4,6 @@
 
 use anyhow::Result;
 
-use super::mode_record::{missing_mode, mode_missing};
 use super::replay_pending::TurnFold;
 use super::Session;
 use crate::holly::DEFAULT_AGENT;
@@ -46,9 +45,6 @@ impl Session {
         // session's text/tool events are misattributed to `target`'s `Context`
         // (#275). See [`replay_subject`] for a log that never starts `target`.
         let subject = replay_subject(records, target);
-        if let Some(s) = subject.filter(|s| mode_missing(records.iter().map(|(_, ev)| ev), s)) {
-            anyhow::bail!(missing_mode(s));
-        }
         let is_target = |sid: &SessionId| subject.is_none_or(|s| sid == s);
 
         // Reconstruct `target`'s live `children` by inverting the parent edges
@@ -140,11 +136,16 @@ impl Session {
                     predecessor,
                     user,
                     agent,
+                    mode,
                     ..
                 } => {
                     session.parent = parent.clone();
                     session.predecessor = predecessor.clone();
                     session.user = user.clone();
+                    // The start's mode (ADR-0275), so a lost start-up
+                    // `ModeChanged` never leaves the default; later
+                    // `ModeChanged`s fold over it below.
+                    session.mode = mode.clone();
                     // Seed from the session's own authoritative statement of what
                     // it was spawned as (#638), rather than depending solely on the
                     // startup `AgentChanged` record surviving in the log — a hole in
@@ -383,6 +384,7 @@ mod tests {
             parent: parent.map(SessionId::new),
             predecessor: predecessor.map(SessionId::new),
             agent: agent.into(),
+            mode: "build".into(),
             model: None,
             root: parent.is_none(),
             ts: 0,
@@ -658,6 +660,38 @@ mod tests {
         ];
         let s = Session::replay(&records, &cfg, &sid).unwrap();
         assert_eq!(s.agent.name, "page-writer");
+    }
+
+    /// The mode comes from the last `SessionStarted` (ADR-0275), so a lost
+    /// start-up `ModeChanged` never leaves `build`; a later `ModeChanged`
+    /// folds over it, and an earlier run's does not outlive a later start.
+    #[test]
+    fn replay_takes_the_mode_from_the_last_start() {
+        let cfg = EngineConfig::default();
+        let sid = SessionId::new("root");
+        let start = |mode: &str| {
+            let mut ev = started("root", None, None);
+            if let OutEvent::SessionStarted { mode: m, .. } = &mut ev {
+                *m = mode.into();
+            }
+            (None, ev)
+        };
+        let changed = |mode: &str| {
+            let ev = OutEvent::ModeChanged {
+                session: sid.clone(),
+                mode: mode.into(),
+            };
+            (None, ev)
+        };
+        let mut records = vec![start("plan")];
+        assert_eq!(Session::replay(&records, &cfg, &sid).unwrap().mode, "plan");
+        records.extend([changed("auto"), start("research")]);
+        assert_eq!(
+            Session::replay(&records, &cfg, &sid).unwrap().mode,
+            "research"
+        );
+        records.push(changed("build"));
+        assert_eq!(Session::replay(&records, &cfg, &sid).unwrap().mode, "build");
     }
 
     /// An unknown `SessionStarted.agent` (a name the replaying registry

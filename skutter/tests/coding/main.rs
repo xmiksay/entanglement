@@ -28,14 +28,12 @@ mod mode_support;
 
 mod agent_definitions;
 mod compact_fork;
-mod log_compat_v060;
 mod narrate;
 mod parked_prompt_persistence;
 mod record_sink;
 mod reparent_persistence;
 mod replay_from;
 mod resume_config_mode;
-mod resume_lost_mode;
 mod resume_mode_narrowing;
 mod session_fork;
 mod session_title;

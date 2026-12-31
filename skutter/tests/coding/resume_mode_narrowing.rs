@@ -48,12 +48,12 @@ impl Tool for CountingEdit {
     }
 }
 
-/// A 0.6.0-shaped root (`plan`) whose live `explore` child crashed with an
+/// A `plan` root whose live child, under the retired `explore`, crashed with an
 /// `edit` call parked: offered (`tool_exec`) but never answered.
 const LOG: &str = concat!(
-    r#"{"ts":1,"session":"root","payload":{"direction":"out","kind":"session_started","session":"root","parent":null,"profile":"plan","model":null,"root":true,"ts":1}}"#,
+    r#"{"ts":1,"session":"root","payload":{"direction":"out","kind":"session_started","session":"root","parent":null,"agent":"plan","mode":"build","model":null,"root":true,"ts":1}}"#,
     "\n",
-    r#"{"ts":2,"session":"kid","payload":{"direction":"out","kind":"session_started","session":"kid","parent":"root","profile":"explore","model":null,"root":false,"ts":2}}"#,
+    r#"{"ts":2,"session":"kid","payload":{"direction":"out","kind":"session_started","session":"kid","parent":"root","agent":"explore","mode":"build","model":null,"root":false,"ts":2}}"#,
     "\n",
     r#"{"ts":2,"session":"kid","payload":{"direction":"in","kind":"prompt","session":"kid","content":[{"type":"text","text":"Fix x."}]}}"#,
     "\n",

@@ -377,6 +377,7 @@ async fn a_stale_workdir_falls_back_to_the_root_on_resume() {
                 parent: None,
                 predecessor: None,
                 agent: "general".into(),
+                mode: "build".into(),
                 model: None,
                 root: true,
                 ts: 0,

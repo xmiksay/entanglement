@@ -1,4 +1,4 @@
-# Migration notes — 0.8 → 0.9: resuming a log (#1025, #1027)
+# Migration notes — 0.8 → 0.9: resuming a log (#1025, #1027, #1102)
 
 > Part of the [0.8 → 0.9 migration notes](../0.8-to-0.9.md) of the [embedding guide](../../../embedding.md).
 
@@ -57,44 +57,31 @@ What it is now: [persistence §3](../../persistence.md),
   session, logging `SessionEnded`, and an ended sub-agent is not resumable
   by its id; a hibernated one is (#1093).
 
-## A log that lost a session's mode is refused (#1027)
+## A session's mode rides its `SessionStarted`; pre-0.9 logs do not load (#1027, #1102)
 
-What it is now: [persistence §3](../../persistence.md).
+What it is now: [persistence §3](../../persistence.md),
+[ADR-0275](../../../adr/0275-session-started-carries-the-mode.md).
 
-A session's agent comes from its own `SessionStarted` (since 0.7, #638);
-its permission mode only from the start-up `ModeChanged` right after it. A
-log that starts a session but lost that record — a persistence-tap hole
-kept in a `resumable_prefix` cut (the `Gap` tombstone lands after the
-hole), a filtered slice, a crash between the two — used to resume it under
-the default `build` mode. Now it is refused when the session's last
-`SessionStarted` comes after some `ModeChanged` in the log and no
-`ModeChanged` of its own follows that start:
+| 0.8 | 0.9 |
+| --- | --- |
+| `OutEvent::SessionStarted { session, parent, predecessor, agent, model, root, ts, user }` | adds a required `mode: String` — the mode the session starts in |
+| replay took the mode from the start-up `ModeChanged` only; a log that lost it resumed under `build` | replay takes it from the session's last `SessionStarted`, then folds later `ModeChanged`s |
+| 0.6/0.7/0.8 logs loaded | not supported: a `SessionStarted` without `mode` does not decode |
 
-- **`Holly::resume`, `Holly::resume_copy` and a `SessionLoader` load**
-  answer with an `Error` ("…holds no `ModeChanged` for it since its last
-  start…", naming the session — for a copy, the log's root) — one per
-  queued message on the loader path — and start nothing.
-- **A sub-agent its root's cascade would revive** gets that `Error` and
-  stays down; the root (and its other sub-agents) still resume. `skutter`
-  matches it: only the resumed root refuses the log; a sub-agent is listed
-  in `ResumeCheck::down` and left down with a note.
-- **`Session::replay`** returns the same error;
-  `entanglement_core::session::ModeFacts` (fed event by event, to fold into
-  a pass you already make) or `mode_missing(events, id)` is the check, for
-  an embedder that wants to refuse before it resumes (`skutter` does).
-- **Unchanged:** a session started before the log's first `ModeChanged`
-  predates modes (0.6, ADR-0214) and still resumes under the default mode —
-  per session, so a 0.6 sub-agent hibernated before a 0.9 resume of its
-  root still resumes by id; a log that starts nobody (or none, a first
-  message) still starts fresh; an unknown agent name still falls back to
-  `general` (ADR-0214/0215).
-- **Not caught (#1102):** a session whose lost start-up `ModeChanged` was to
-  be the log's first — a fresh root's, cut by a `resumable_prefix` right
-  after its start or lost before any other session's mode record, in a log
-  of any size — cannot be told from a 0.6 one and resumes under the
-  default.
-
-Drop a `repair_profile`-style workaround that re-seeded a lost agent or
-mode: the agent never needs one now, and a refused log is one to resume
-from an intact copy, or not at all.
-
+- **Constructing `SessionStarted`** (a test, a synthetic log): add
+  `mode: "build".into()` or the mode it should start in. A `match` that
+  lists every field adds `mode` or `..`.
+- **Drop a `repair_profile`-style workaround.** It re-seeded a lost agent or
+  mode. The agent has come from `SessionStarted` since 0.7 (#638), and now
+  the mode does too, so a lost start-up `ModeChanged` no longer resumes
+  anything under the default `build`. The ADR-0246 clamp still narrows a
+  resumed sub-agent to its nearest ancestor's mode. That mode is read the
+  same way: the ancestor's last start, or a `ModeChanged` after it.
+- **Old logs are not supported.** No compatibility path: a pre-0.9
+  `SessionStarted` fails to decode. `LogPayload`'s error names the reason
+  (`entanglement_runtime::session_store::PRE_0_9_LOG`), and `skutter`
+  refuses such a file with it. `resumable_prefix` reports the row as
+  `Truncation::Corrupt`, so check your decode errors for `PRE_0_9_LOG` and
+  refuse the log. Do not resume the empty prefix, which would start a blank
+  session under the id. Keep a 0.8 build around if you must read an old
+  conversation, or start fresh sessions.

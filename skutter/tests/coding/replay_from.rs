@@ -36,6 +36,7 @@ async fn replay_from_answers_with_content_after_cursor() {
                 parent: None,
                 predecessor: None,
                 agent: "build".into(),
+                mode: "build".into(),
                 model: None,
                 root: true,
                 ts: 0,

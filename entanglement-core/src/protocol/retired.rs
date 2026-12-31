@@ -55,17 +55,6 @@ mod tests {
         }
     }
 
-    /// A 0.6.0 `SessionStarted` (`profile`, not `agent`) still decodes.
-    #[test]
-    fn session_started_accepts_the_pre_adr_0207_profile_field() {
-        let frame = json!({
-            "kind": "session_started", "session": "s", "parent": null,
-            "profile": "site-editor", "model": null, "root": true, "ts": 1
-        });
-        let ev: OutEvent = serde_json::from_value(frame).expect("0.6.0 SessionStarted");
-        assert!(matches!(ev, OutEvent::SessionStarted { agent, .. } if agent == "site-editor"));
-    }
-
     /// The same rename on the `SessionList` row type.
     #[test]
     fn session_info_accepts_the_pre_adr_0207_profile_field() {

@@ -185,6 +185,7 @@ fn an_old_log_with_a_blank_spawn_prompt_counts_it_on_both_sides() {
             parent: None,
             predecessor: None,
             agent: "general".into(),
+            mode: "build".into(),
             model: None,
             root: true,
             ts: 0,

@@ -300,6 +300,7 @@ mod tests {
             parent: None,
             predecessor: Some(source.clone()),
             agent: "general".into(),
+            mode: "build".into(),
             model: None,
             root: true,
             ts: 0,

@@ -268,6 +268,7 @@ fn a_spawned_childs_edits_revert_with_its_parent() {
             parent: Some(f.sid.clone()),
             predecessor: None,
             agent: "general".into(),
+            mode: "build".into(),
             model: None,
             root: false,
             ts: 0,

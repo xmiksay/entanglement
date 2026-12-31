@@ -90,6 +90,11 @@ pub fn read_path(path: &Path) -> Result<Vec<LogRecord>> {
 
         match serde_json::from_str::<LogRecord>(&line) {
             Ok(record) => records.push(record),
+            // Not corruption: a whole log this release does not resume
+            // (ADR-0275), refused with its own reason, tail or not.
+            Err(e) if e.to_string().contains(PRE_0_9_LOG) => {
+                anyhow::bail!("cannot load {}: {PRE_0_9_LOG}", path.display())
+            }
             Err(_) => pending_corrupt = Some(line),
         }
     }

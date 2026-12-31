@@ -60,6 +60,21 @@ enum Strict {
     Retired { kind: String },
 }
 
+/// The decode error of a pre-0.9 log's `SessionStarted` — one with no
+/// `mode` (ADR-0275). Such a log is not supported: replay takes a session's
+/// mode from its start, so it is refused rather than resumed under the
+/// default mode. A reader can match a decode error's text on it.
+pub const PRE_0_9_LOG: &str = "the session log predates entanglement 0.9: its `SessionStarted` \
+     records no permission `mode` (ADR-0275), and 0.9 does not resume such a log — start a \
+     fresh session";
+
+/// Whether `value` is an outbound `SessionStarted` with no `mode`.
+fn predates_start_mode(value: &serde_json::Value) -> bool {
+    value.get("direction").and_then(|d| d.as_str()) == Some("out")
+        && value.get("kind").and_then(|k| k.as_str()) == Some("session_started")
+        && value.get("mode").is_none()
+}
+
 impl TryFrom<serde_json::Value> for LogPayload {
     type Error = serde_json::Error;
 
@@ -74,6 +89,9 @@ impl TryFrom<serde_json::Value> for LogPayload {
             Ok(Strict::Gap { dropped }) => return Ok(Self::Gap { dropped }),
             Ok(Strict::Adopted { from }) => return Ok(Self::Adopted { from }),
             Ok(Strict::Retired { kind }) => return Ok(Self::Retired { kind }),
+            Err(_) if predates_start_mode(&value) => {
+                return Err(serde::de::Error::custom(PRE_0_9_LOG))
+            }
             Err(err) => err,
         };
         let retired = match value.get("direction").and_then(|d| d.as_str()) {
@@ -117,6 +135,23 @@ mod tests {
         assert!(decode(json!({"direction": "out", "kind": "set_agent"})).is_err());
         assert!(decode(json!({"direction": "in", "kind": "no_such_kind"})).is_err());
         assert!(decode(json!({"direction": "sideways", "kind": "bash_changed"})).is_err());
+    }
+
+    /// A pre-0.9 start (no `mode`) fails with the one clear reason, not a
+    /// bare missing-field error (ADR-0275).
+    #[test]
+    fn a_start_without_its_mode_names_the_old_log() {
+        let old = json!({"direction": "out", "kind": "session_started", "session": "s",
+                         "parent": null, "agent": "general", "model": null, "root": true,
+                         "ts": 1});
+        let err = decode(old.clone()).expect_err("pre-0.9 start");
+        assert!(err.to_string().contains(PRE_0_9_LOG), "{err}");
+        let mut new = old;
+        new["mode"] = json!("plan");
+        assert!(matches!(
+            decode(new).expect("a 0.9 start decodes"),
+            LogPayload::Out(entanglement_core::OutEvent::SessionStarted { mode, .. }) if mode == "plan"
+        ));
     }
 
     #[test]

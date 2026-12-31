@@ -145,6 +145,9 @@ pub(super) fn start_session(
         parent,
         predecessor: effective_predecessor,
         agent: agent_name,
+        // The decided mode, so a replay that lost the `ModeChanged` below
+        // still starts from it (ADR-0275).
+        mode: s.mode.clone(),
         model: effective_model,
         root,
         ts,

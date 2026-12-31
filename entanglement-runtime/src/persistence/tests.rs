@@ -412,6 +412,7 @@ async fn a_move_announced_before_the_successor_starts_is_pointed_at_once_it_does
         parent: parent.map(SessionId::new),
         predecessor: None,
         agent: "general".into(),
+        mode: "build".into(),
         model: None,
         root: parent.is_none(),
         ts: 0,

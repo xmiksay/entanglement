@@ -78,14 +78,20 @@ naming the agent; `skutter inspect agents <name>` shows the list.
   ladder, the child inherits the parent's mode, so neither can widen a
   sub-tree.
 - **Compaction successors** keep their source's mode.
+- **Every start records its mode** on `SessionStarted { mode }`, and
+  replay takes a session's mode from its last start, then folds the
+  `ModeChanged`s after it — so a log that lost the start-up `ModeChanged`
+  still resumes in the right mode, never the default
+  ([ADR-0275](../../adr/0275-session-started-carries-the-mode.md)).
 - **Resumed sessions** keep the mode their log replays; the hint never
   applies. A resumed **sub-agent** takes its nearest ancestor's current mode
   instead whenever that is stricter on the same ladder (an off-ladder pair
   keeps the replayed mode): the ancestor's live mode if it runs, else its
-  logged one, itself clamped by its own ancestors. This holds on every
+  logged one (its last start's, or a `ModeChanged` after it), itself
+  clamped by its own ancestors. This holds on every
   resume path (explicit, cascade, ADR-0210 load, fresh process), and a
-  change is a real switch, logged by the start-up `ModeChanged`
-  ([ADR-0246](../../adr/archive/0246-resume-under-ancestors-and-the-teardown-tail.md)).
+  change is a real switch, logged by the re-announced start and the
+  start-up `ModeChanged` ([ADR-0246](../../adr/archive/0246-resume-under-ancestors-and-the-teardown-tail.md)).
 
 **At a glance (epic [#111](https://github.com/xmiksay/entanglement/issues/111), synthesized in [ADR-0044](../../adr/archive/0044-agents-skills-system-prompt-epic-synthesis.md)).**
 Agents and skills are **data, not code** — discovered from files, disclosed

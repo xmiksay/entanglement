@@ -197,3 +197,22 @@ fn read_rejects_interior_corruption() {
         "unexpected error: {err}"
     );
 }
+
+/// A pre-0.9 log (a `SessionStarted` with no `mode`, ADR-0275) is refused
+/// with its own reason, never read as corruption or resumed under `build`.
+#[test]
+fn read_refuses_a_pre_0_9_log() {
+    let temp_dir = tempfile::tempdir().expect("Failed to create temp dir");
+    let path = temp_dir.path().join("old.jsonl");
+    let old = r#"{"ts":1,"session":"r","payload":{"direction":"out","kind":"session_started","session":"r","parent":null,"agent":"general","model":null,"root":true,"ts":1}}"#;
+    let done = r#"{"ts":2,"session":"r","payload":{"direction":"out","kind":"done","session":"r","seq":1}}"#;
+    // Alone (a would-be tolerated tail) or followed by more records.
+    for text in [format!("{old}\n"), format!("{old}\n{done}\n")] {
+        std::fs::write(&path, text).expect("write");
+        let err = read_path(&path).expect_err("a pre-0.9 log is refused");
+        assert!(
+            err.to_string().contains("predates entanglement 0.9"),
+            "{err}"
+        );
+    }
+}

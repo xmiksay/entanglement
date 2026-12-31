@@ -99,6 +99,7 @@ fn started(
         parent: parent.map(SessionId::new),
         predecessor: predecessor.map(SessionId::new),
         agent: "general".into(),
+        mode: "build".into(),
         model: None,
         root: parent.is_none(),
         ts: 0,

@@ -12,6 +12,7 @@ fn started(s: &str, parent: Option<&str>, predecessor: Option<&str>) -> OutEvent
         parent: parent.map(sid),
         predecessor: predecessor.map(sid),
         agent: "build".into(),
+        mode: "build".into(),
         model: Some("m".into()),
         root: parent.is_none(),
         ts: 1,

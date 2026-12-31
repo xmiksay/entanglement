@@ -182,6 +182,9 @@ doc, never here**:
   is unique per authored event and delivered in seq order; one task per id;
   `List*` are correlation-id queries
   ([protocol](../docs/architecture/protocol.md), [ADR-0068](../docs/adr/archive/0068-shared-per-session-seq-counter.md)/[ADR-0239](../docs/adr/archive/0239-retired-session-keeps-a-seq-high-water.md)/[ADR-0244](../docs/adr/archive/0244-seq-order-leases-and-one-task-per-id.md)).
+- **A session's mode rides its `SessionStarted`** — replay takes it from the
+  last start, then later `ModeChanged`s; pre-0.9 logs do not load
+  ([protocol](../docs/architecture/protocol.md), [ADR-0275](../docs/adr/0275-session-started-carries-the-mode.md)).
 - **Model/generation switching is live; aux models resolve per purpose**
   ([engine](../docs/architecture/engine.md), [heads §6d](../docs/architecture/heads/keys-and-aux-models.md), [ADR-0063](../docs/adr/archive/0063-realtime-model-provider-switch.md)/[ADR-0154](../docs/adr/archive/0154-per-purpose-auxiliary-models.md)).
 - **Compaction always forks a successor session** — no path rewrites a live

@@ -58,16 +58,16 @@ fn ev(json: &str) -> (Option<InMsg>, OutEvent) {
 async fn a_compacted_parent_stands_for_its_successor_in_a_fresh_process() {
     let log: Records = vec![
         ev(
-            r#"{"kind":"session_started","session":"p","parent":null,"agent":"general","model":null,"root":true,"ts":1}"#,
+            r#"{"kind":"session_started","session":"p","parent":null,"agent":"general","mode":"build","model":null,"root":true,"ts":1}"#,
         ),
         ev(r#"{"kind":"mode_changed","session":"p","mode":"build"}"#),
         ev(
-            r#"{"kind":"session_started","session":"kid","parent":"p","agent":"general","model":null,"root":false,"ts":2}"#,
+            r#"{"kind":"session_started","session":"kid","parent":"p","agent":"general","mode":"build","model":null,"root":false,"ts":2}"#,
         ),
         ev(r#"{"kind":"mode_changed","session":"kid","mode":"build"}"#),
         ev(r#"{"kind":"session_hibernated","session":"kid","ts":3}"#),
         ev(
-            r#"{"kind":"session_started","session":"s","parent":null,"predecessor":"p","agent":"general","model":null,"root":true,"ts":4}"#,
+            r#"{"kind":"session_started","session":"s","parent":null,"predecessor":"p","agent":"general","mode":"build","model":null,"root":true,"ts":4}"#,
         ),
         ev(r#"{"kind":"mode_changed","session":"s","mode":"research"}"#),
         ev(r#"{"kind":"session_ended","session":"p","ts":5}"#),

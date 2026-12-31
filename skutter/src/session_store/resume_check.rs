@@ -5,14 +5,10 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use anyhow::{Context, Result};
-use entanglement_core::session::ModeFacts;
+use anyhow::{bail, Context, Result};
 use entanglement_core::{Holly, InMsg, OutEvent, SessionId, DEFAULT_AGENT};
 
 use super::{integrity_gap, LogPayload, LogRecord, SessionStore};
-
-mod launch_mode;
-pub use launch_mode::LaunchMode;
 
 /// Agent names ADR-0207 stage 6a retired from the built-in roster: `build`
 /// was renamed `general`; `explore`/`research` became the `research`
@@ -70,9 +66,6 @@ pub struct ResumeCheck {
     pub fallbacks: Vec<Fallback>,
     /// Every session resume will rebuild, with its parent, in log order.
     resumed: Vec<(SessionId, Option<SessionId>)>,
-    /// Sub-agents left down because the log lost their mode record (#1027),
-    /// with every descendant that went down with them, in log order.
-    pub down: Vec<SessionId>,
 }
 
 impl ResumeCheck {
@@ -137,8 +130,6 @@ impl ResumeCheck {
         if forced.is_empty() {
             return paired;
         }
-        // Appended after every start, these never make core take a 0.6
-        // session's silence for a lost record: that is positional (#1027).
         for (sid, _) in &self.resumed {
             let target = if forced.contains(sid) {
                 Some(READ_ONLY_MODE)
@@ -156,22 +147,6 @@ impl ResumeCheck {
             }
         }
         paired
-    }
-
-    /// The descendants `root`'s hibernate put down that resume revives
-    /// ([`super::revived_with`]), less those left [`down`](Self::down).
-    pub fn revived(&self, records: &[LogRecord], root: &SessionId) -> Vec<SessionId> {
-        let mut revived = super::revived_with(records, root);
-        revived.retain(|sid| !self.down.contains(sid));
-        revived
-    }
-
-    /// The line a resume head prints for a sub-agent left [`down`](Self::down).
-    pub fn down_note(session: &SessionId) -> String {
-        format!(
-            "note: session `{session}` stays down: its log lost its permission-mode record, so \
-             its mode is unknown (#1027)"
-        )
     }
 }
 
@@ -215,9 +190,7 @@ struct Seen {
 }
 
 /// Checks a root log before resume: refuses a log with a gap tombstone
-/// (#104 — replay would fold an incomplete conversation) or one that lost
-/// the resumed root's mode record (#1027) — a sub-agent's lost one leaves it
-/// [`down`](ResumeCheck::down) — and lists every
+/// (#104 — replay would fold an incomplete conversation), and lists every
 /// session resume will rebuild whose effective agent is retired. `known`
 /// says whether the agent catalog carries a name — it mirrors replay, which
 /// folds a `SessionStarted`/`AgentChanged` only for a known agent, so a user
@@ -238,12 +211,10 @@ pub fn check_for_resume(
     }
     let mut order: Vec<SessionId> = Vec::new();
     let mut seen: HashMap<SessionId, Seen> = HashMap::new();
-    let mut modes = ModeFacts::default();
     for record in records {
         let LogPayload::Out(ev) = &record.payload else {
             continue;
         };
-        modes.observe(ev);
         let (sid, name) = match ev {
             OutEvent::SessionStarted { session, agent, .. }
             | OutEvent::AgentChanged { session, agent } => (session, agent),
@@ -273,10 +244,8 @@ pub fn check_for_resume(
     // `resume_with_mode` also revives each child the root's hibernate put
     // down (ADR-0247): it is rebuilt like a live one, so it gets the same
     // fallback note and forced mode.
-    let root = resumed_root(records);
-    let revived = root
-        .as_ref()
-        .map(|root| super::revived_with(records, root))
+    let revived = resumed_root(records)
+        .map(|root| super::revived_with(records, &root))
         .unwrap_or_default();
     let mut check = ResumeCheck::default();
     for sid in order {
@@ -286,25 +255,6 @@ pub fn check_for_resume(
         // Resume rebuilds the root plus every still-live child (ADR-0112).
         if !(s.root || s.live || revived.contains(&sid)) {
             continue;
-        }
-        // Lost mode records matter only for what resume rebuilds: a
-        // compacted-away predecessor root is not (ADR-0243). Core refuses
-        // each such session too; the resumed root refuses the log here,
-        // before anything runs, while a sub-agent — torn off between its
-        // start and its mode record, say — stays down with the sub-tree under
-        // it, as core's cascade leaves it, and the rest resumes.
-        let rebuilt = root.as_ref() == Some(&sid) || !s.root;
-        let parent_down = s.parent.as_ref().is_some_and(|p| check.down.contains(p));
-        if rebuilt && (modes.missing(&sid) || parent_down) {
-            if !s.root {
-                tracing::warn!(session = %sid, "resume leaves a sub-agent down: lost mode record");
-                check.down.push(sid);
-                continue;
-            }
-            anyhow::bail!(
-                "its session log lost the permission-mode record of its root `{sid}`, so \
-                 replay cannot tell which mode it ran in. Start a fresh session instead."
-            );
         }
         check.resumed.push((sid.clone(), s.parent));
         let Some(retired) = s.last_named else {
@@ -348,6 +298,59 @@ impl SessionStore {
     }
 }
 
+/// A head's launch-time mode choice (#752): `--mode`, else config `mode:`.
+/// Every head — `run`, the implicit one-shot, the TUI — resolves it once, the
+/// same way, and applies it to a fresh session and to a resume alike.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LaunchMode {
+    pub mode: Option<String>,
+    /// `--mode` was given, which also disables ADR-0215's read-only forcing.
+    pub explicit: bool,
+}
+
+impl LaunchMode {
+    /// Resolve and validate, before anything reaches the engine: a typo'd
+    /// name must stop the launch, never fall through to the default
+    /// authority (a refused `Spawn` would otherwise leave the first prompt to
+    /// lazily create a `general`/`build` root, ADR-0210 — ADR-0218).
+    ///
+    /// A bad config value is refused even when a valid `--mode` would
+    /// out-rank it: the file is broken either way, and a later run without
+    /// the flag would hit it. `config_source` names the file that set
+    /// `mode:`; it is only called on that error path.
+    pub fn resolve(
+        cli: Option<String>,
+        config: Option<String>,
+        config_source: impl FnOnce() -> String,
+    ) -> Result<Self> {
+        let valid = || crate::mode::BUILTIN_LADDER.join(" | ");
+        if let Some(mode) = cli
+            .as_deref()
+            .filter(|m| crate::mode::ladder_rank(m).is_none())
+        {
+            bail!(
+                "unknown permission mode `{mode}` from --mode (one of: {})",
+                valid()
+            );
+        }
+        if let Some(mode) = config
+            .as_deref()
+            .filter(|m| crate::mode::ladder_rank(m).is_none())
+        {
+            bail!(
+                "unknown permission mode `{mode}` from config.yml `mode:` ({}) — fix or remove \
+                 it (one of: {})",
+                config_source(),
+                valid()
+            );
+        }
+        Ok(Self {
+            explicit: cli.is_some(),
+            mode: cli.or(config),
+        })
+    }
+}
+
 /// Resumes `root` from `records` under `mode` (`--mode` > config `mode:`),
 /// then each descendant its own hibernate put down ([`super::revived_with`],
 /// ADR-0247), parents first, from the same records — core's cascade skips a
@@ -371,7 +374,7 @@ pub async fn resume_with_mode(
         .into();
     holly.resume(root.clone(), replay.clone()).await?;
     // Before the `SetMode` below, so its cascade reaches them too.
-    for child in check.revived(records, root) {
+    for child in super::revived_with(records, root) {
         holly.resume(child, replay.clone()).await?;
     }
     if let Some(mode) = mode.filter(|_| check.forced(explicit_mode).is_empty()) {
