@@ -26,8 +26,9 @@ pub(crate) struct SessionStart {
     /// (ADR-0246). A resume whose decided mode differs from the replayed one
     /// switches here, and the start-up `ModeChanged` records the switch.
     pub(crate) initial_mode: String,
-    /// An explicit `Spawn` model (#725), already resolved by the supervisor —
-    /// or a compaction successor's inherited backend (#768).
+    /// An explicit `Spawn` model (#725) or the engine's default for a session
+    /// with no choice of its own (#1120), already resolved by the supervisor
+    /// — or a compaction successor's inherited backend (#768).
     pub(crate) spawn_model: Option<ResolvedModel>,
     /// What a compaction successor continues from its source (#768/#776);
     /// its `model` has already moved into `spawn_model`.

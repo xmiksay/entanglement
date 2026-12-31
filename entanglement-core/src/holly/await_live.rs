@@ -14,7 +14,8 @@ use crate::protocol::{OutEvent, SessionId};
 pub enum LiveError {
     /// The engine answered the id with an `Error` while nothing was starting
     /// it: a refused or failed load or resume, an unknown id under a loader
-    /// answering `Ok(None)`, a closed id. Carries the `Error`'s message.
+    /// answering `Ok(None)`, a closed id, a lazy root whose engine default
+    /// model no longer resolves (#1120). Carries the `Error`'s message.
     #[error("session refused: {0}")]
     Refused(String),
     /// Neither a start nor a refusal within the timeout.

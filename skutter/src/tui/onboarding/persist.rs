@@ -134,6 +134,12 @@ mod tests {
         let selected = crate::providers::select_provider(&Catalog::builtin(), &http, &cfg);
         assert_eq!(selected.name, "ollama");
         assert_eq!(selected.info.id, "qwen-onboarded");
-        assert_eq!(selected.default_model.as_deref(), Some("qwen-onboarded"));
+        assert_eq!(
+            selected.default_model,
+            Some(entanglement_core::ModelChoice::new(
+                "ollama",
+                "qwen-onboarded"
+            ))
+        );
     }
 }

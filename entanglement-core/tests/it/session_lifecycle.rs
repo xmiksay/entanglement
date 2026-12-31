@@ -210,3 +210,57 @@ async fn resume_of_a_live_id_is_refused() {
     )
     .await;
 }
+
+fn spawn_msg(sid: &SessionId) -> InMsg {
+    InMsg::Spawn {
+        session: sid.clone(),
+        parent: None,
+        predecessor: None,
+        agent: "general".into(),
+        prompt: "hi".into(),
+        user: None,
+        model: None,
+        mode: None,
+        workdir: None,
+    }
+}
+
+/// What the runtime's sub-agent launch relies on when it lost track of a
+/// child's start (#1120): a `CloseSession` for an id whose `Spawn` is still
+/// queued ahead of it ends the child at once, and one for an id never
+/// spawned tombstones it, so a later `Spawn` is refused.
+#[tokio::test]
+async fn a_close_leaves_no_child_whatever_its_spawns_order() {
+    let holly = Holly::spawn(EngineConfig::default());
+    let mut sub = holly.subscribe();
+
+    let queued = SessionId::new("queued");
+    holly.send(spawn_msg(&queued)).await.unwrap();
+    holly
+        .send(InMsg::CloseSession {
+            session: queued.clone(),
+        })
+        .await
+        .unwrap();
+    recv_until(
+        &mut sub,
+        |e| matches!(e, OutEvent::SessionEnded { session, .. } if *session == queued),
+    )
+    .await;
+    assert!(!holly.is_live(&queued));
+
+    let early = SessionId::new("early");
+    holly
+        .send(InMsg::CloseSession {
+            session: early.clone(),
+        })
+        .await
+        .unwrap();
+    holly.send(spawn_msg(&early)).await.unwrap();
+    let ev = recv_until(&mut sub, |e| e.session() == Some(&early)).await;
+    match ev {
+        OutEvent::Error { message, .. } => assert!(message.contains("closed"), "{message}"),
+        other => panic!("expected the spawn's refusal, got {other:?}"),
+    }
+    assert!(holly.session_info(&early).is_none());
+}

@@ -15,7 +15,9 @@ impl App {
         // session restores its accumulated counts — the `Usage` event is folded
         // into the active view by `sessions.handle_out_event` below.
         // A live model switch (#218) updates the head's model display (context
-        // bar) directly — model_info is app-global, not per-session-view state.
+        // bar) directly — model_info is app-global, not per-session-view state,
+        // so only the watched session's binding may set it: every sub-agent
+        // announces its own at start (#1120).
         if let OutEvent::ModelChanged {
             session,
             provider,
@@ -23,12 +25,14 @@ impl App {
             context_window,
         } = &event
         {
-            self.active_provider = provider.clone();
-            self.set_model_info(ModelInfo {
-                id: model.clone(),
-                display_name: model.clone(),
-                context_window: context_window.map(|w| w as u32),
-            });
+            if session == self.sessions.active_id() {
+                self.active_provider = provider.clone();
+                self.set_model_info(ModelInfo {
+                    id: model.clone(),
+                    display_name: model.clone(),
+                    context_window: context_window.map(|w| w as u32),
+                });
+            }
             // Persist-on-confirmation (#323): a `/model` pick recorded a pending
             // persist; its matching `ModelChanged` commits the write. An
             // unrelated `ModelChanged` (e.g. the session-start pin re-announce)
@@ -201,6 +205,27 @@ mod tests {
             request_id: request_id.into(),
         });
         app.set_input_text("half typed".into());
+    }
+
+    fn model_changed(session: &str, model: &str) -> OutEvent {
+        OutEvent::ModelChanged {
+            session: SessionId::new(session),
+            provider: "acme".into(),
+            model: model.into(),
+            context_window: Some(64_000),
+        }
+    }
+
+    /// Only the watched session's binding drives the model bar: a sub-agent
+    /// announcing its own at start (#1120) leaves it alone.
+    #[test]
+    fn only_the_active_sessions_model_change_sets_the_model_bar() {
+        let mut app = App::new_for_test(SessionId::new("s"));
+        app.handle_out_event(model_changed("s", "root-model"));
+        assert_eq!(app.active_provider, "acme");
+        assert_eq!(app.model_info().id, "root-model");
+        app.handle_out_event(model_changed("s-child", "child-model"));
+        assert_eq!(app.model_info().id, "root-model");
     }
 
     /// The dropped turn card's half-typed reason must not pre-fill the

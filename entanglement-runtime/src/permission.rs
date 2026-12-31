@@ -71,10 +71,10 @@ pub fn spawn_refusal(target: &str, registry: &AgentCatalog) -> Option<String> {
 /// [`crate::provider_catalog::ProviderUsable`]): a model
 /// nothing can reach is worse to offer than not listing it at all.
 ///
-/// `Ok(None)` means "omitted, inherit exactly as before"; `Ok(Some((provider,
-/// model)))` is what the caller sends as `InMsg::SetModel` right after
-/// `InMsg::Spawn`. `Err` refuses the whole spawn (mirroring
-/// [`spawn_refusal`]'s "no silent substitution" posture) rather than
+/// `Ok(None)` means "omitted": the child starts on its agent's pin or the
+/// engine default (#1120); `Ok(Some((provider, model)))` is what the caller
+/// sends as the `InMsg::Spawn`'s `model`. `Err` refuses the whole spawn
+/// (mirroring [`spawn_refusal`]'s "no silent substitution" posture) rather than
 /// silently falling back to inherit, naming every valid *usable* id in
 /// `provider/id` form — unambiguous and directly reusable as the qualified
 /// spelling — so the model can retry correctly. No catalog and "a catalog

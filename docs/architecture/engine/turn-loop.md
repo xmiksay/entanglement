@@ -23,7 +23,7 @@ state-changing command handlers are `session/commands.rs`.
 Each session is a tokio task — created by `Spawn`/`Resume`, or on first
 message per the unknown-session policy ([bounds & compaction](bounds-and-compaction.md)) — owning: `Context` (message history +
 token estimate), an LLM backend `llm: Box<dyn Llm>` (from
-`EngineConfig::llm_factory`), the
+`EngineConfig::llm_factory`, rebound at start to a resolved model — below), the
 active `Agent`, a per-session `seq`, and `turn: Option<TurnState>` — the
 in-flight turn as **explicit, serde-serializable state** (#270,
 [ADR-0061](../../adr/archive/0061-parked-turn-state-batch-tool-resolution.md)): `Some`
@@ -209,6 +209,25 @@ unresolvable choice, or an engine with no resolver, refuses the spawn with a
 seq-0 supervisor `Error` (the unknown-`agent` refusal shape, #119) and leaves
 the id free for a corrected retry — running a turn on a model the caller
 didn't ask for would be a silent cost/quality swap no later event can undo.
+
+**The default model** (✅ #1120): `EngineConfig::default_model:
+Option<ModelChoice>`. A fresh session with no choice of its own — no
+`Spawn.model`, an agent with no `model` (a pin resolves itself; a
+model-only profile keeps its request-level model), not a compaction
+successor or fork (those inherit the source's backend) — has the default
+resolved by the supervisor through `model_resolver` under its user, in the
+`Spawn.model` slot: same `rebind`, same `SessionStarted.model` +
+`ModelChanged` announce and log, same refusal on failure. The lazy root an
+unknown-session `Prompt` spawns takes the same path, its prompt dropped on
+refusal. So a model-less session follows a live catalog swap behind the
+resolver ([embedding §4c](../../embedding/provider-catalog.md)). Refusing
+rather than falling back to the build-time `llm_factory` is deliberate: that
+backend was built from the catalog at `build`, and a swap that removed the
+default's provider may have removed it on purpose (a revoked key) — a
+fallback would run there silently. Without a resolver, or without a
+default, nothing resolves: the session runs on `llm_factory`, unbound, and
+the default only prices its turns. A resumed session never resolves the
+default — it rebinds its logged `ModelChanged`, or stays on `llm_factory`.
 
 **Live generation-parameter changes + per-profile persistence** (#374,
 [ADR-0094](../../adr/archive/0094-reasoning-effort-and-per-profile-generation-persistence.md))

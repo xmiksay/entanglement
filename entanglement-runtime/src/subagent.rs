@@ -32,7 +32,9 @@
 //! executor runs it *before* permission resolution — it bypasses the permission
 //! profile exactly like the runtime's `propose_plan` / `update_tasks` state tools.
 
-use entanglement_core::{mint_id, AgentState, Holly, IdKind, InMsg, OutEvent, SessionId};
+use entanglement_core::{
+    mint_id, AgentState, Holly, IdKind, InMsg, ModelChoice, OutEvent, SessionId,
+};
 use tokio::sync::broadcast::Receiver;
 
 use crate::agent_registry::{AgentRegistry, AgentStatus};
@@ -43,6 +45,7 @@ mod answer;
 mod finish;
 mod spawn_guard;
 mod spec;
+mod start;
 pub use answer::{collect_child_answer, collect_child_turn, format_agent_answer, ChildTurn};
 pub use finish::{FinishedSubagent, Finisher};
 pub use spawn_guard::{SpawnGuard, SpawnSlot};
@@ -66,7 +69,8 @@ enum LaunchMode {
 }
 
 /// Orchestrate one `background: true` `agent` call (ADR-0026): start a child
-/// session, reply to `parent` *immediately* with the child handle, then keep
+/// session, reply to `parent` with the child handle as soon as it starts (a
+/// refused spawn answers with the refusal instead, #1120), then keep
 /// watching the child and record its answer + duration into `registry` for a
 /// later `poll` (#605).
 ///
@@ -160,9 +164,9 @@ async fn launch(
     let child = SessionId::new(mint_id(IdKind::Session, Some(&parent)));
     // Register *before* sending Spawn so a poll can never precede the handle
     // (the parent only learns the id from the reply below, which comes after).
-    let (status_tx, started) = registry.register(child.clone(), parent.clone(), agent.clone());
+    let (status_tx, registered) = registry.register(child.clone(), parent.clone(), agent.clone());
 
-    if holly
+    let sent = holly
         .send(InMsg::Spawn {
             session: child.clone(),
             parent: Some(parent.clone()),
@@ -170,40 +174,37 @@ async fn launch(
             agent: agent.clone(),
             prompt,
             user: None,
-            model: None,
+            // The child's model (#560 P12, ADR-0207 §12), already validated
+            // against the catalog by the caller: resolved by the supervisor
+            // at the child's start (#725), so the engine default is never
+            // applied first.
+            model: model_pin.map(|(provider, model)| ModelChoice::new(provider, model)),
             mode: None,
             // Inherited from the parent by the supervisor (#764).
             workdir: None,
         })
-        .await
-        .is_err()
-    {
-        registry.forget(&child);
-        reply(
-            &holly,
-            parent,
-            request_id,
-            "sub-agent spawn failed: engine inbox closed".to_string(),
-            true,
-        )
         .await;
-        return;
-    }
-    // The child's model pin (#560 P12, ADR-0207 §12): sent right after
-    // `Spawn` so it lands before the child's first turn. Already validated
-    // against the catalog by the caller — a `SetModel` failure here (e.g. a
-    // key that vanished between validation and this send) surfaces as the
-    // child's own `OutEvent::Error`, same as any live `SetModel`; it does
-    // not unwind the spawn, since the child session now genuinely exists.
-    if let Some((provider, model)) = model_pin {
-        let _ = holly
-            .send(InMsg::SetModel {
-                session: child.clone(),
-                provider,
-                model,
-            })
+    let start_result = match sent {
+        Err(_) => Err("engine inbox closed".to_string()),
+        Ok(()) => start::await_child_start(&holly, &mut events, &child).await,
+    };
+    // A refused spawn ends the launch here: the parent gets the reason, and
+    // the caller's `max_agents` slot is released with this task.
+    let started = match start_result {
+        Ok(started) => started,
+        Err(why) => {
+            registry.forget(&child);
+            reply(
+                &holly,
+                parent,
+                request_id,
+                format!("sub-agent spawn failed: {why}"),
+                true,
+            )
             .await;
-    }
+            return;
+        }
+    };
 
     // Non-blocking: hand the handle back now — the parent turn continues instead
     // of blocking on the child's `Done` (ADR-0026 supersedes ADR-0022's relay).
@@ -227,9 +228,14 @@ async fn launch(
     }
 
     // Keep accumulating the child's answer; publish it (with timing) for poll.
-    let ChildTurn { answer, settled } =
-        collect_child_turn(&holly, &parent, &mut events, &child).await;
-    let elapsed = started.elapsed();
+    // A watch that lagged past the start may have lost the child's `Done`:
+    // end it the way a collector that lags does, rather than wait forever.
+    let ChildTurn { answer, settled } = if started.lagged {
+        ChildTurn::lost()
+    } else {
+        collect_child_turn(&holly, &parent, &mut events, &child).await
+    };
+    let elapsed = registered.elapsed();
     // The registry keeps a receiver, so the completed value survives this drop —
     // a blocking `agent` whose parent `Stop`ped is still poll-able by handle.
     let _ = status_tx.send(AgentStatus::Complete {

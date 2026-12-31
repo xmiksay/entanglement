@@ -142,8 +142,10 @@
   re-bound from its own `ModelChanged` log skips it. **Precedence:**
   per-session memory (a `/model` choice made while the profile was active,
   `Session.profile_models`) **>** the static frontmatter pin **>** keep the
-  current binding (a pin-less profile with no memory changes nothing — no
-  `ModelChanged`). A resolver failure warns and keeps the startup default; the
+  current binding (a pin-less profile with no memory takes the engine's
+  default model when one is set, #1120, else changes nothing — no
+  `ModelChanged`). A pin's resolver failure warns and keeps the build-time
+  `llm_factory` backend; the
   `AgentChanged`/`SessionStarted` still succeed.
   **Persistence:** picking a model via the TUI `/model` picker while a profile is
   active writes the pin to a **managed** `<state dir>/agent-models.yml`

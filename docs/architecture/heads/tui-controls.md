@@ -138,7 +138,8 @@
   list, then a masked input (`masked()` renders bullets only, the key is never
   shown). On submit it drives the shared `config::env_key::set_key` writer and
   `std::env::set_var`, so the live model resolver (ADR-0063) binds the new key on
-  the next `/model` switch — no restart (startup auto-detect still needs one). A
+  the next `/model` switch or new session (#1120) — no restart (startup
+  auto-detect still needs one). A
   status line (never the key) is recorded into the transcript; `Esc` wipes the
   buffer. The CLI twin is `skutter config set-key <provider> [--key V]`
   (`skutter`'s `config_keys`, a pre-engine fast path like `inspect`): it resolves the catalog

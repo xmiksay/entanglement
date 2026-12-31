@@ -55,7 +55,7 @@ impl Llm for ThinkingLlm {
 fn config() -> EngineConfig {
     EngineConfig {
         llm_factory: Arc::new(|| Box::new(ThinkingLlm) as Box<dyn Llm>),
-        default_model: Some("test-model".to_string()),
+        default_model: Some(entanglement_core::ModelChoice::new("test", "test-model")),
         ..EngineConfig::default()
     }
 }

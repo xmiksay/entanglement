@@ -51,6 +51,8 @@ mod agent_invariant_tools;
 mod agent_model;
 mod agent_narrowing;
 mod agent_send;
+mod agent_spawn_refused;
+mod agent_spawn_turn_error;
 mod approval_resolved;
 mod arg_validate;
 mod ask_user;

@@ -302,9 +302,8 @@ fn wire_engine(inputs: WireInputs<'_>) -> Result<Wired> {
         Arc::new(sink),
     )
     .live_agents(live_profiles.clone())
+    // Resolved at each session's start (#1120): reads the key/base current then.
     .default_model(provider.default_model)
-    // What an unpinned session's policy context names as its provider (#1045).
-    .default_provider(Some(provider.name.clone()))
     .generation(provider.generation)
     .pricing(provider.pricing)
     // The real window (#178), not a fixed ceiling; `None` keeps core's.

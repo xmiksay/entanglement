@@ -32,11 +32,11 @@ session's resolution lock; answer from memory the embedder keeps current.
    resolver call. A re-emitted start keeps it.
 2. **First use.** The session's first round (`Status::Thinking`) or read
    resolves the entry, once. By then the fold has recorded the
-   `ModelChanged` core sends right after a pinned or spawned-with-a-model
-   start, so the context's provider/model are the real binding: the last
-   `ModelChanged` (a resume's replayed log included), else the agent's pin
-   and the start's model, else the engine's `default_provider`/
-   `default_model`.
+   `ModelChanged` core sends right after a pinned, spawned-with-a-model or
+   default-model start (#1120), so the context's provider/model are the
+   real binding: the last `ModelChanged` (a resume's replayed log
+   included), else the agent's pin and the start's model, else the
+   engine's `default_model`.
 3. **Before the start.** A read before that fold (an embedder's
    `McpScopes::prewarm` right after a `Spawn`) creates a provisional entry
    from the engine's directory; the start takes it over and marks it, so it
@@ -120,5 +120,5 @@ engine it is live in, and no MCP server to an id no single engine owns.
 its snapshot's scope until a refresh, so log out with both. Either resolver makes the executor serve
 `load_skill` (ADR-0266). `ScriptLimits::wall_clock` only lowers the
 `script` tool's own `timeout` clamp, never under its 1 s floor. `skutter`
-keeps the default policy over its one scope, sets `default_provider`, and
+keeps the default policy over its one scope, sets `default_model`, and
 calls `refresh_all()` after a live `/mcp add`/`remove`.

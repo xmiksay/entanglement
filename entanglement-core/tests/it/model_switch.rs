@@ -90,7 +90,7 @@ async fn set_model_rebinds_backend_and_retargets_requests() {
 
     let cfg = EngineConfig {
         llm_factory: recording_factory(&start_seen),
-        default_model: Some("glm-start".into()),
+        // No default model (#1120): the first turn runs on `llm_factory`.
         generation: Some(GenerationParams {
             temperature: Some(0.2),
             max_output_tokens: Some(1024),

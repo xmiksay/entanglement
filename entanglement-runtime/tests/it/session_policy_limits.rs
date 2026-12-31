@@ -8,7 +8,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use entanglement_core::SessionId;
+use entanglement_core::{ModelChoice, SessionId};
 use entanglement_runtime::script::ScriptLimits;
 use entanglement_runtime::session_policy::{
     PolicyContext, ScriptLibrary, SessionPolicy, SessionPolicyResolver,
@@ -113,7 +113,7 @@ async fn the_provider_picks_the_limits() {
     for (provider, fails) in [("cheap", true), ("premium", false)] {
         let scripted = Scripted::new(vec![("count", vec![script("c", COUNT, 10)])]);
         let engine = engine_with(scripted, policy.clone(), Recorded::default(), None, |b| {
-            b.default_provider(Some(provider.into()))
+            b.default_model(Some(ModelChoice::new(provider, "m")))
         });
         let (out, is_error) = one(&engine, &SessionId::new("t:1"), "count", "c").await;
         assert_eq!(is_error, fails, "{provider}: {out}");

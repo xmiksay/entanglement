@@ -209,7 +209,7 @@ async fn compact_op(
                 // Pricing mirrors turn.rs: model → profile.model → the
                 // backend's resolved default (the request field itself stops
                 // at the profile, since `None` there means "backend default").
-                let priced_model = model.as_deref().or(cfg.default_model.as_deref());
+                let priced_model = model.as_deref().or(cfg.default_model_id());
                 let cost = priced_model
                     .and_then(|m| cfg.pricing.get(m))
                     .map(|p| p.cost_usd(&usage));

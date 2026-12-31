@@ -112,6 +112,11 @@ Per-provider env still wins: `<PROV>_API_KEY` (name from the entry's `key_env`),
 retired, ADR-0213 — it is simply not read, no warning, #920). Default models come from each
 provider's `default_model` (`glm-5.3` / `gpt-4o` / `llama3.1` /
 `claude-sonnet-5`). The TUI model picker + context bar read the same catalog.
+`skutter` hands the selected `(provider, model)` to the engine as its
+`default_model` (#1120), resolved through its live model resolver at each
+new session's start — so a key set mid-run (below) reaches the next session
+without a `/model` switch, and every session announces its model; the echo
+stub has none and stays unbound.
 
 **Multi-user provider context (#522, [ADR-0147](../../adr/archive/0147-multi-user-mode-embedder-api.md)):**
 everything in [provider](../provider.md) up to here is the **single-user** story — one process-global `Catalog`,

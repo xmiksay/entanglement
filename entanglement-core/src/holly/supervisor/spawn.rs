@@ -8,8 +8,11 @@ use super::starting_mode::{starting_mode, Lineage, Requested};
 use super::Supervisor;
 use crate::holly::routing::emit_supervisor_error;
 use crate::holly::{DEFAULT_AGENT, DEFAULT_MODE, SESSION_CMD_CAPACITY};
-use crate::protocol::{ModelChoice, SessionId, SessionInfo};
+use crate::protocol::{Agent, ModelChoice, SessionId, SessionInfo};
 use crate::session::{session_loop, SessionCmd, SessionStart};
+
+/// A spawn refused with a supervisor `Error` already emitted.
+struct Refused;
 
 impl Supervisor {
     /// `Spawn`: start `child` under `agent`, queueing `prompt` as its first turn.
@@ -105,15 +108,25 @@ impl Supervisor {
         // swap no later `Error` can undo.
         let spawn_model = match model {
             Some(choice) => {
-                match self.resolve_spawn_model(child, choice, effective_user.as_ref()) {
+                match self.resolve_spawn_model(child, choice, effective_user.as_ref(), "model") {
                     Some(resolved) => Some(resolved),
                     None => return,
                 }
             }
-            // A compaction successor (#768) starts on its source's already
-            // bound backend: nothing to resolve, so nothing that can refuse
-            // the spawn of a session whose source is being retired.
-            None => inherited.as_mut().and_then(|i| i.model.take()),
+            // A compaction successor (#768) or a fork starts on its source's
+            // backend, bound or not: nothing to resolve, so nothing that can
+            // refuse the spawn of a session whose source is being retired.
+            // Only a fresh session (no predecessor) takes the default.
+            None => match (inherited.as_mut(), predecessor) {
+                (Some(i), _) => i.model.take(),
+                (None, Some(_)) => None,
+                (None, None) => {
+                    match self.resolve_default(child, &resolved_agent, effective_user.as_ref()) {
+                        Ok(resolved) => resolved,
+                        Err(Refused) => return,
+                    }
+                }
+            },
         };
         // Refused before any state is recorded, like a bad `model` (#763):
         // starting under a misspelled mode would grade every call against a
@@ -248,7 +261,27 @@ impl Supervisor {
         }
     }
 
-    /// Resolve a `Spawn`'s explicit model choice under the session's
+    /// Resolve the engine's default model for a fresh `child` under `agent`
+    /// with no choice of its own (#1120), refusing like a bad `Spawn.model`:
+    /// running it on the build-time backend instead would put it on what a
+    /// catalog swap may have removed on purpose, with nothing on the wire to
+    /// say so. `Ok(None)` when no default applies.
+    fn resolve_default(
+        &self,
+        child: &SessionId,
+        agent: &Agent,
+        user: Option<&UserId>,
+    ) -> Result<Option<ResolvedModel>, Refused> {
+        match self.cfg.default_choice_for(agent) {
+            None => Ok(None),
+            Some(choice) => self
+                .resolve_spawn_model(child, choice, user, "default model")
+                .map(Some)
+                .ok_or(Refused),
+        }
+    }
+
+    /// Resolve a `Spawn`'s explicit (or the default) model choice under the session's
     /// effective user, or emit a supervisor `Error` for `child` and return
     /// `None` — the same refusal shape an unknown spawn `agent` gets.
     fn resolve_spawn_model(
@@ -256,6 +289,7 @@ impl Supervisor {
         child: &SessionId,
         choice: &ModelChoice,
         user: Option<&UserId>,
+        what: &str,
     ) -> Option<ResolvedModel> {
         let ModelChoice { provider, model } = choice;
         let result = match self.cfg.model_resolver.as_ref() {
@@ -268,7 +302,7 @@ impl Supervisor {
                     &self.events,
                     &self.seqs,
                     child,
-                    &format!("cannot spawn on model `{provider}/{model}`: {e}"),
+                    &format!("cannot spawn on {what} `{provider}/{model}`: {e}"),
                 );
             })
             .ok()
@@ -306,6 +340,11 @@ impl Supervisor {
         // keeps the lazy-Prompt path's single-user convenience: an unknown
         // session id auto-creates a blank root under `build`.
         let agent = self.cfg.agents.resolve(DEFAULT_AGENT);
+        // Before any state is recorded, as for an explicit `Spawn`: a refusal
+        // drops the prompt, its `Error` says why (#1120).
+        let Ok(spawn_model) = self.resolve_default(session_id, &agent, None) else {
+            return false;
+        };
         let requested = Requested {
             explicit: None,
             hint: agent.default_mode.as_deref(),
@@ -341,7 +380,7 @@ impl Supervisor {
                     predecessor: None,
                     user: None,
                     initial_mode,
-                    spawn_model: None,
+                    spawn_model,
                     inherited: None,
                     initial_workdir: None,
                     prior,

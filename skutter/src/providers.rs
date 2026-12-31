@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use entanglement_core::{EchoLlm, Llm};
+use entanglement_core::{EchoLlm, Llm, ModelChoice};
 use entanglement_provider::{
     Catalog, GenerationParams, HttpClient, LlmFactory, ModelInfo, ModelPricing, ModelResolver,
     ProviderEntry, ResolvedModel,
@@ -16,8 +16,8 @@ use crate::config;
 /// `Engine::builder` prices and budgets with.
 pub(crate) struct Selected {
     pub(crate) llm_factory: LlmFactory,
-    /// The model id the backend runs; `None` for the echo stub.
-    pub(crate) default_model: Option<String>,
+    /// The provider and model the backend runs; `None` for the echo stub.
+    pub(crate) default_model: Option<ModelChoice>,
     pub(crate) generation: Option<GenerationParams>,
     pub(crate) pricing: HashMap<String, ModelPricing>,
     pub(crate) info: ModelInfo,
@@ -121,7 +121,7 @@ fn wire_selected(
     let info = model_info_for(entry, &model);
     Some(Selected {
         llm_factory: resolved.llm_factory,
-        default_model: Some(model),
+        default_model: Some(ModelChoice::new(&entry.name, model)),
         generation: resolved.generation,
         pricing: pricing_map(catalog),
         info,

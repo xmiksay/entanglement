@@ -153,7 +153,7 @@ pub(super) async fn run_attempt(
             .model
             .as_deref()
             .or(s.agent.model.as_deref())
-            .or(cfg.default_model.as_deref());
+            .or(cfg.default_model_id());
         let cost = model
             .and_then(|m| cfg.pricing.get(m))
             .map(|p| p.cost_usd(&usage));

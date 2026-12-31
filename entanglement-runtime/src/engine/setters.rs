@@ -10,9 +10,9 @@ use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use entanglement_core::{
-    AgentCatalog, AuxLlmResolver, FileReverter, GenerationParams, GenerationResolver, ModelPricing,
-    ModelResolver, SystemPromptResolver, ToolSpecResolver, UnknownSession, WirePolicy,
-    WorkdirResolver,
+    AgentCatalog, AuxLlmResolver, FileReverter, GenerationParams, GenerationResolver, ModelChoice,
+    ModelPricing, ModelResolver, SystemPromptResolver, ToolSpecResolver, UnknownSession,
+    WirePolicy, WorkdirResolver,
 };
 
 use super::EngineBuilder;
@@ -62,17 +62,14 @@ impl EngineBuilder {
         self
     }
 
-    /// The default backend's provider name — only what a session policy's
-    /// `PolicyContext::provider` says for an unpinned session. Default:
-    /// none.
-    pub fn default_provider(mut self, provider: Option<String>) -> Self {
-        self.default_provider = provider;
-        self
-    }
-
-    /// The default backend's model id, for pricing and an unpinned
-    /// session's `PolicyContext::model`. Default: none.
-    pub fn default_model(mut self, model: Option<String>) -> Self {
+    /// The `(provider, model)` a session with no model choice of its own
+    /// starts on (#1120): with a [`Self::model_resolver`] it is resolved at
+    /// each such session's start — following a live catalog swap, announced
+    /// like any binding, refusing the spawn when it no longer resolves —
+    /// else it only names what the `llm` factory runs, for pricing and the
+    /// session policy's context. Default: none — such a session runs on the
+    /// `llm` factory, unbound.
+    pub fn default_model(mut self, model: Option<ModelChoice>) -> Self {
         self.config.default_model = model;
         self
     }

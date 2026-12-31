@@ -114,6 +114,17 @@ fn spawn_executor(
     holly: &Holly,
     agents: entanglement_core::AgentCatalog,
 ) -> tokio::task::JoinHandle<()> {
+    let builtin = entanglement_runtime::mode::ModeTable::builtin()
+        .expect("built-in permission modes must parse");
+    spawn_executor_with(holly, agents, Arc::new(builtin))
+}
+
+/// [`spawn_executor`] grading spawns against `modes` (its `max_agents`).
+pub(crate) fn spawn_executor_with(
+    holly: &Holly,
+    agents: entanglement_core::AgentCatalog,
+    modes: Arc<entanglement_runtime::mode::ModeTable>,
+) -> tokio::task::JoinHandle<()> {
     let catalog: Catalog = serde_yaml::from_str(CATALOG).expect("catalog yaml");
     let tools = ToolRegistry::new().shared();
     let base = PermissionProfile::new(Permission::Allow);
@@ -134,10 +145,7 @@ fn spawn_executor(
         .perm_modes(perm_modes)
         .resolver(resolver)
         .grants(grants)
-        .mode_table(Arc::new(
-            entanglement_runtime::mode::ModeTable::builtin()
-                .expect("built-in permission modes must parse"),
-        ))
+        .mode_table(modes)
         .catalog(Arc::new(catalog))
         .spawn()
 }
@@ -232,7 +240,7 @@ async fn valid_model_rebinds_the_childs_session_before_its_first_turn() {
     assert!(child.is_some(), "a child session must have started");
     assert!(
         saw_model_changed,
-        "a valid model id must rebind the child's session via SetModel"
+        "a valid model id must bind the child's session at its start"
     );
     assert!(parent_answer.contains("child-answer"), "{parent_answer}");
 }

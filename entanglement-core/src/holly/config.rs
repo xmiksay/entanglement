@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::protocol::{Agent, FileRevertReport, SessionId};
+use crate::protocol::{Agent, FileRevertReport, ModelChoice, SessionId};
 use entanglement_provider::{
     AuxLlmResolver, EchoLlm, GenerationParams, GenerationResolver, Llm, LlmFactory, ModelPricing,
     ModelResolver, ToolSpec,
@@ -115,11 +115,19 @@ pub struct EngineConfig {
     /// see `session::mode::mode_notice`), which is what keeps a mode switch
     /// cache-free. `None` (the default) appends nothing.
     pub modes_preamble: Option<String>,
-    /// The backend's resolved default model id — what an agent with
-    /// `model: None` actually runs under (#192). Lets the engine price a turn
-    /// (via [`pricing`][Self::pricing]) even when the agent doesn't pin a
-    /// model. `None` for the `EchoLlm` stub, which has no billable model.
-    pub default_model: Option<String>,
+    /// The engine's default `(provider, model)` (#1120): what a fresh
+    /// session with no model choice of its own — no `Spawn.model`, an agent
+    /// naming no model, not a compaction successor or fork — runs on. With a
+    /// [`model_resolver`][Self::model_resolver] the supervisor resolves it
+    /// **at the session's start**, exactly like a `Spawn.model` (#725): it
+    /// follows a live catalog swap behind the resolver, is announced on
+    /// `SessionStarted.model` plus a `ModelChanged`, and a failure refuses
+    /// the spawn (a lazy root included) rather than run on the build-time
+    /// [`llm_factory`][Self::llm_factory] the caller may have meant to
+    /// retire. Without a resolver it only names what `llm_factory` runs, for
+    /// pricing (#192). `None` (the default, the `EchoLlm` stub) keeps every
+    /// such session on `llm_factory`, unbound.
+    pub default_model: Option<ModelChoice>,
     /// The active model's context window in tokens (#178), from the provider
     /// catalog. Each session derives its history token budget from this (see
     /// [`Context::with_window`][crate::context::Context::with_window]) so the
@@ -293,6 +301,22 @@ impl EngineConfig {
     pub fn validate(&self) -> Result<(), ConfigError> {
         self.agents.validate()
     }
+
+    /// The default model's id, the pricing fallback of an unbound session.
+    pub(crate) fn default_model_id(&self) -> Option<&str> {
+        self.default_model.as_ref().map(|c| c.model.as_str())
+    }
+
+    /// The default a fresh session under `agent` resolves at start (#1120):
+    /// `None` when the agent names a model of its own (a pin, or a
+    /// model-only profile's request-level model) or the engine has no
+    /// default or no resolver to resolve it through.
+    pub(crate) fn default_choice_for(&self, agent: &Agent) -> Option<&ModelChoice> {
+        match (&agent.model, &self.model_resolver) {
+            (None, Some(_)) => self.default_model.as_ref(),
+            _ => None,
+        }
+    }
 }
 
 impl Default for EngineConfig {
@@ -342,4 +366,63 @@ pub enum ConfigError {
     /// configured (#1029). The text names both.
     #[error("conflicting engine configuration: {0}")]
     Conflicting(String),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use entanglement_provider::ResolvedModel;
+
+    fn agent(provider: Option<&str>, model: Option<&str>) -> Agent {
+        let mut a = AgentCatalog::new().resolve(DEFAULT_AGENT);
+        a.provider = provider.map(str::to_string);
+        a.model = model.map(str::to_string);
+        a
+    }
+
+    fn with_default(resolver: bool) -> EngineConfig {
+        let resolver: Option<ModelResolver> = resolver.then(|| {
+            Arc::new(
+                |_: Option<&_>, _: &str, _: &str| -> Result<ResolvedModel, String> {
+                    Err("unused".into())
+                },
+            ) as ModelResolver
+        });
+        EngineConfig {
+            default_model: Some(ModelChoice::new("p", "m")),
+            model_resolver: resolver,
+            ..EngineConfig::default()
+        }
+    }
+
+    #[test]
+    fn an_agent_naming_no_model_takes_the_resolvable_default() {
+        let cfg = with_default(true);
+        assert_eq!(
+            cfg.default_choice_for(&agent(None, None)),
+            Some(&ModelChoice::new("p", "m"))
+        );
+        assert_eq!(cfg.default_model_id(), Some("m"));
+    }
+
+    #[test]
+    fn an_agent_with_its_own_model_keeps_it() {
+        let cfg = with_default(true);
+        // A pin resolves on its own at start; a model-only profile keeps its
+        // request-level model on the default backend.
+        assert_eq!(cfg.default_choice_for(&agent(Some("q"), Some("n"))), None);
+        assert_eq!(cfg.default_choice_for(&agent(None, Some("n"))), None);
+    }
+
+    #[test]
+    fn no_resolver_or_no_default_resolves_nothing() {
+        // Without a resolver the default only names what `llm_factory` runs.
+        assert_eq!(
+            with_default(false).default_choice_for(&agent(None, None)),
+            None
+        );
+        let cfg = EngineConfig::default();
+        assert_eq!(cfg.default_choice_for(&agent(None, None)), None);
+        assert_eq!(cfg.default_model_id(), None);
+    }
 }

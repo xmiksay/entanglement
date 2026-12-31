@@ -40,4 +40,38 @@ What an embedder does:
 - An embedder that rebuilt its engine to apply a catalog edit swaps the
   value behind its `ModelResolver`'s lock instead, and hands the runtime
   the same lock through `live_catalog`. Sessions keep their bound backend
-  until they resolve again; put the model on each `Spawn`.
+  until they resolve again; a session with no model of its own follows
+  the swap through the default model (#1120, below).
+
+## The default model resolves at session start (#1120)
+
+What it is now: [embedding §4c — the default model](../../provider-catalog.md),
+[turn loop](../../../architecture/engine/turn-loop.md).
+
+Breaking: `EngineConfig::default_model` and `EngineBuilder::default_model`
+take an `Option<ModelChoice>` (provider and model) instead of an
+`Option<String>` — the choice carries the provider.
+
+| 0.8 | 0.9 |
+| --- | --- |
+| `.default_model(Some(model))` (a `String`) | `.default_model(Some(ModelChoice::new(provider, model)))` |
+| `EngineConfig { default_model: Some(model), .. }` | `EngineConfig { default_model: Some(ModelChoice::new(provider, model)), .. }` |
+| a session with no `Spawn.model` and no agent model runs on `llm_factory`, built at `build`, with `SessionStarted.model: None` | with a `model_resolver`, it resolves the default at its start: follows a live catalog swap, `SessionStarted.model` names it and a `ModelChanged` follows; a default that does not resolve refuses the spawn (an unknown-session `Prompt`'s lazy root too) with an `Error` |
+| the workaround: a `model` on every `Spawn` | not needed for the default; still the way to pick another model |
+| an `agent {model}` call on an engine with a catalog but no `model_resolver` starts the child on the default, then its `SetModel` logs an `Error` on the child | the `model` rides the child's `Spawn`, so the spawn is refused and the call fails with "sub-agent spawn failed: model switching is not supported by this engine" |
+
+What an embedder does:
+
+- Pass a `ModelChoice` naming the default's provider too. An embedder with a
+  resolver gets the start-time resolution with it; one without a resolver
+  keeps `llm_factory` and the default only prices turns, as before.
+- Make sure the resolver resolves the default — for every user, with
+  `build_user_model_resolver` — or leave `default_model` unset: a pricing-only
+  default it cannot resolve now refuses every model-less spawn.
+- An engine that hands the runtime a catalog (so `agent` accepts a
+  `model`) needs a `model_resolver` too, or a sub-agent model pin now fails
+  the call instead of running the child on the default.
+- Expect one more `ModelChanged` right after `SessionStarted` for such a
+  session, and drop a `model` put on each `Spawn` only to follow a catalog
+  swap. A session logged before this change has no logged model and stays
+  on `llm_factory` when resumed.

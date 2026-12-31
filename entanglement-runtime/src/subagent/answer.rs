@@ -208,9 +208,22 @@ pub async fn collect_child_turn(
     let answer = match (text.is_empty(), last_error) {
         (false, _) => text.to_string(),
         (true, Some(e)) => format!("sub-agent ended with error: {e}"),
-        (true, None) => "sub-agent produced no output".to_string(),
+        (true, None) => NO_OUTPUT.to_string(),
     };
     ChildTurn { answer, settled }
+}
+
+const NO_OUTPUT: &str = "sub-agent produced no output";
+
+impl ChildTurn {
+    /// A wait whose watcher lagged before it saw anything of the turn —
+    /// what [`collect_child_turn`] returns when it lags at once.
+    pub(crate) fn lost() -> Self {
+        Self {
+            answer: NO_OUTPUT.to_string(),
+            settled: None,
+        }
+    }
 }
 
 /// Opens every notice [`wait_notice`] writes — how a watch tells one apart

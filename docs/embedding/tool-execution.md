@@ -162,7 +162,7 @@ use entanglement_runtime::session_policy::{PolicyContext, SessionPolicy};
 let engine = Engine::builder(llm, tools, resolver, sink)
     .mcp_scopes(McpScopes::new(Arc::new(|_| None), http, secret_env)) // connection cache only (optional)
     .script_limits(ScriptLimits::default())                           // the engine default
-    .default_provider(Some("zai".into()))                             // ctx.provider when unpinned
+    .default_model(Some(ModelChoice::new("zai", "glm-5.3")))          // ctx.provider/model when unpinned
     .policy_fingerprint_key(secret_bytes)                             // optional: stable across restarts
     .session_policy(Arc::new(move |ctx: &PolicyContext| {
         let tenant = tenants.of(&ctx.session);                        // the `{tenant}:` prefix

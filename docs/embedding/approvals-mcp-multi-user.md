@@ -114,7 +114,11 @@ seam implementations over it. Per seam:
   `Error` if it can't resolve. Don't send a follow-up `SetModel` for this (it
   queues behind the initiating prompt, so turn one runs on the default) and
   don't pin a sentinel agent model plus a side map keyed by session — both
-  race concurrent creates.
+  race concurrent creates. An engine `default_model` (#1120) resolves under
+  each session's user too, so it must resolve for every user — else leave
+  it unset and spawn with a model. A lazy root (an unknown-session
+  `Prompt`) resolves it with no user, so a per-user resolver refuses it:
+  create each user's root with a `Spawn` carrying its `user` first.
 - **Permission ceiling + grants** — implement the #311
   `PermissionResolver`/`GrantStore` traits directly over your session→user
   map ([`examples/embedded.rs`](../../entanglement-runtime/examples/embedded.rs)

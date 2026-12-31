@@ -71,8 +71,6 @@ pub struct EngineBuilder {
     /// The custom table [`Self::mode_table`] forwarded, kept to check the
     /// engine-side ladder and preamble against it at [`Self::build`].
     mode_table: Option<Arc<ModeTable>>,
-    /// The default backend's provider, for the session policy's context.
-    default_provider: Option<String>,
     /// How long `shutdown` waits for the tap (#1046).
     drain: Duration,
 }
@@ -113,7 +111,6 @@ impl Engine {
             agents: Arc::new(RwLock::new(AgentCatalog::new())),
             advertising: Arc::new(AdvertisingState::new()),
             mode_table: None,
-            default_provider: None,
             drain: PERSISTENCE_DRAIN,
         }
     }
@@ -199,7 +196,6 @@ impl EngineBuilder {
             advertising,
             mut executor,
             mode_table,
-            default_provider,
             drain,
         } = self;
         // A hibernated child is reachable again only through a lazy resume
@@ -260,7 +256,10 @@ impl EngineBuilder {
         // scripts with `script` off (#1029).
         let executor = executor
             .mode_ladder(config.mode_ladder.clone())
-            .default_backend(default_provider, config.default_model.clone());
+            .default_backend(
+                config.default_model.as_ref().map(|c| c.provider.clone()),
+                config.default_model.as_ref().map(|c| c.model.clone()),
+            );
         if config.modes_preamble.as_deref() == Some(mode::describe::modes_preamble().as_str()) {
             config.modes_preamble = Some(mode::describe::modes_preamble_with(
                 request_mode.is_some(),

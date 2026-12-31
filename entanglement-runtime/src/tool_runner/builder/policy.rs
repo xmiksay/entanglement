@@ -132,8 +132,7 @@ impl ToolExecutorBuilder {
     /// The `(provider, model)` an unpinned session runs on — what its
     /// [`PolicyContext`](crate::session_policy::PolicyContext) says when no
     /// agent pin or `ModelChanged` does. [`crate::Engine::builder`] fills
-    /// the model from `default_model` and the provider from
-    /// `default_provider`. Default: neither known.
+    /// both from its `default_model`. Default: neither known.
     pub fn default_backend(mut self, provider: Option<String>, model: Option<String>) -> Self {
         self.default_backend = (provider, model);
         self

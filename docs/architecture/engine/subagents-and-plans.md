@@ -224,7 +224,20 @@ more per-profile `spawnable_agents` to scope it by — so the `agent` spec
 rides the shared, session-stable `tool_specs` directly, with no more
 per-profile `profile_tool_specs` append: nothing about the array varies by
 agent any more. The `agent` tool also gained a `model` parameter, validated
-against the catalog, so a spawn can pin its child's model directly. The
+against the catalog, so a spawn can pin its child's model directly — sent
+as the child's `Spawn.model`, resolved at its start, so the engine default
+never applies first (#1120). The runtime waits for the child's
+`SessionStarted` before it watches the turn: any supervisor refusal of the
+`Spawn` (an `Error` on the child id) answers the parent's `agent` call with
+an error and frees the `max_agents` slot; the child's own turn `Error`
+after the supervisor recorded it is not a refusal, and a model pin on an
+engine with no `model_resolver` is one ("model switching is not
+supported"). A watcher that lags while waiting never reads the lag as a
+refusal: a child already recorded counts as started, with the turn watch
+ended as a lagging collector ends it; otherwise it keeps waiting on the
+engine's state for up to 30 s, then sends a trusted `CloseSession` for the
+id — queued behind the `Spawn`, so a late start is closed at once and a
+never-started id is tombstoned — before failing the call. The
 related supervisor wart is fixed too: an `InMsg::Spawn` naming an unknown
 profile emits a supervisor `Error` instead of silently resolving to a
 default.

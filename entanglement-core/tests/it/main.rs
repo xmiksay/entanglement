@@ -20,6 +20,8 @@ mod compaction_fork;
 mod compaction_shape;
 mod config_validation;
 mod context_limit;
+mod default_model;
+mod default_model_lineage;
 mod generation_params;
 mod hibernate;
 mod history_propagation;

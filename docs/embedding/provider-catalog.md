@@ -54,10 +54,30 @@ way (`InMemoryUserProviderStore::set` replaces one user's catalog).
 What reads the new catalog, and when:
 
 - **Every resolution after the swap** — a `Spawn` carrying `model`, a
-  `SetModel`, an agent's model pin at session start, and a resumed session
-  re-resolving its logged model. Put the model on every `Spawn` you send
-  (#725): a session started without one runs on the engine's default
-  `llm_factory`, built once at `build` and never re-resolved.
+  `SetModel`, an agent's model pin at session start, a resumed session
+  re-resolving its logged model, and the engine's **default model** for a
+  session with no choice of its own.
+- **The default model** (#1120) —
+  `EngineBuilder::default_model(Some(ModelChoice::new(provider, model)))`
+  next to `model_resolver`. A fresh session with no `Spawn.model` whose
+  agent names no model — a sub-agent spawned without one, and the blank
+  root an unknown-session `Prompt` spawns — resolves it through your
+  resolver at its start, under its user: it lands on the catalog current
+  then and is announced like any binding (`SessionStarted.model`, then a
+  `ModelChanged` with the provider). A compaction successor or fork keeps
+  its source's backend instead. If the default no longer resolves (the
+  swap removed its provider, the user has no key for it), the spawn is
+  refused with an `Error`, as a bad `Spawn.model` is, and the id stays
+  free for a retry — it never falls back to the `llm` factory, which was
+  built from the catalog you may have just replaced. So when a swap drops
+  the default's provider, every model-less session is refused until it
+  is back; there is no live setter for the default itself — put a model on
+  the `Spawn` to pick another. Without `default_model` (or without a
+  resolver) such a session runs on the `llm` factory, built once at
+  `build`, unbound and never re-resolved.
+  An agent profile naming a model without a provider keeps that model on
+  the `llm` factory's backend: it does not take the default and does not
+  follow a catalog swap — give the profile a provider too.
 - **`list_models` and the `agent` tool's `model` check** — give the runtime
   the same lock: `EngineBuilder::live_catalog(Arc<RwLock<Catalog>>)` (or
   `ToolExecutorBuilder::live_catalog`); each call reads the value current

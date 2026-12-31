@@ -59,7 +59,8 @@ pub struct PolicyContext {
     /// `AgentChanged` when a stale snapshot re-resolves.
     pub agent: String,
     /// The session's provider: its latest `ModelChanged`, else its agent's
-    /// pin, else the engine's `default_provider` — `None` when none is known.
+    /// pin, else the engine's `default_model` provider — `None` when none is
+    /// known.
     pub provider: Option<String>,
     /// The session's model: its latest `ModelChanged`, else its start's
     /// model (a pin or a resumed binding), else the engine's

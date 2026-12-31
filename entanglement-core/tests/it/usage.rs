@@ -49,7 +49,7 @@ fn config(
     }
     EngineConfig {
         llm_factory: Arc::new(move || Box::new(FinishLlm { stop_reason, usage }) as Box<dyn Llm>),
-        default_model: Some("test-model".to_string()),
+        default_model: Some(entanglement_core::ModelChoice::new("test", "test-model")),
         pricing: prices,
         ..EngineConfig::default()
     }

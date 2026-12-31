@@ -288,7 +288,7 @@ async fn try_summary_fork(
         },
     )?;
     if let Some((_, usage)) = finish {
-        let priced_model = model.as_deref().or(cfg.default_model.as_deref());
+        let priced_model = model.as_deref().or(cfg.default_model_id());
         let cost = priced_model
             .and_then(|m| cfg.pricing.get(m))
             .map(|p| p.cost_usd(&usage));
