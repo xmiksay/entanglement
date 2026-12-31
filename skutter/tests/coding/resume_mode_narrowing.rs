@@ -16,9 +16,10 @@ use entanglement_core::{
     Permission, PermissionProfile, SessionId,
 };
 use entanglement_runtime::capability::Capability;
+use entanglement_runtime::session_store::LogRecord;
 use entanglement_runtime::tool_runner::ToolExecutor;
 use entanglement_runtime::{Tool, ToolRegistry};
-use skutter::session_store::{check_for_resume, read_path};
+use skutter::session_store::check_for_resume;
 
 struct DoneLlm;
 #[async_trait]
@@ -66,10 +67,7 @@ const LOG: &str = concat!(
 /// Resumes [`LOG`] the way the CLI does and returns the child's re-offered
 /// call's `(output, is_error)` and how often `edit` actually ran.
 async fn resume_and_grade(explicit_mode: bool) -> (String, bool, usize) {
-    let tmp = tempfile::tempdir().expect("temp dir");
-    let path = tmp.path().join("log.jsonl");
-    std::fs::write(&path, LOG).unwrap();
-    let records = read_path(&path).expect("load");
+    let records = records(LOG);
 
     let agents = skutter::agents::built_in_registry().expect("built-in agents");
     let check = check_for_resume(&records, |n| agents.get(n).is_some()).expect("no gap");
@@ -133,4 +131,11 @@ async fn with_an_explicit_mode_the_same_call_is_graded_under_the_default() {
     let (output, is_error, runs) = resume_and_grade(true).await;
     assert!(!is_error, "{output}");
     assert_eq!(runs, 1, "{output}");
+}
+
+/// The records of a hand-written log, one JSON record per line.
+fn records(log: &str) -> Vec<LogRecord> {
+    log.lines()
+        .map(|l| LogRecord::decode(l).expect("record"))
+        .collect()
 }

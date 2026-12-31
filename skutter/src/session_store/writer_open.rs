@@ -10,6 +10,7 @@ use entanglement_core::SessionId;
 use super::super::index::Index;
 use super::super::journal::{self, Entry, Journal};
 use super::super::layout::{session_files, Layout};
+use super::super::life::Life;
 use super::super::lock::{take_lock, WriteLock};
 use super::super::repair::contiguity_cut;
 use super::{now_ms, ConvWriter, OPEN_FILES_CAP};
@@ -81,12 +82,10 @@ impl ConvWriter {
             files: VecDeque::new(),
             files_cap: OPEN_FILES_CAP,
             checked: HashSet::new(),
-            touched: HashSet::new(),
+            life: Life::default(),
             stale: false,
             closed_at,
-            live: HashSet::new(),
             gap_end: None,
-            idle: false,
             #[cfg(test)]
             fail_journal: false,
             #[cfg(test)]

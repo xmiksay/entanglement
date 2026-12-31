@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use super::layout::Layout;
+use super::life::Life;
 use super::line::{read_file, Line};
 use super::locate::{find_on_disk, Locator};
 use super::writer::ConvWriter;
@@ -45,6 +46,10 @@ pub struct Conversations {
     pub locator: Locator,
     /// This process's open writer per conversation (each holds its flock).
     pub writers: HashMap<SessionId, ConvWriter>,
+    /// The [`Life`] of each conversation whose writer is closed, handed back
+    /// to the next writer. Kept for the process (a few ids per conversation
+    /// it wrote), dropped only by a delete.
+    lives: HashMap<SessionId, Life>,
 }
 
 impl Conversations {
@@ -60,11 +65,12 @@ impl Conversations {
     ) -> Result<(&mut ConvWriter, bool)> {
         let opened = !self.writers.contains_key(conv);
         if opened {
-            let writer = if create {
+            let mut writer = if create {
                 ConvWriter::open(layout, conv)?
             } else {
                 ConvWriter::reopen(layout, conv)?
             };
+            writer.life = self.lives.remove(conv).unwrap_or_default();
             self.writers.insert(conv.clone(), writer);
         }
         let writer = self
@@ -74,16 +80,32 @@ impl Conversations {
         Ok((writer, opened))
     }
 
-    /// Close `conv`'s writer when its last live session just ended or
-    /// hibernated ([`ConvWriter::idle`]): a long-lived TUI or `serve` then
-    /// keeps no lock, fd or `.dirty` on a conversation nothing writes, so
-    /// another skutter can resume or delete it. `true` when closed.
+    /// Close `conv`'s writer when nothing live writes there
+    /// ([`ConvWriter::idle`]) — called after every append, so a writer a late
+    /// record reopened closes again: a long-lived TUI or `serve` then keeps
+    /// no lock, fd or `.dirty` on a conversation nothing writes, so another
+    /// skutter can resume or delete it. `true` when closed.
     pub fn release_if_idle(&mut self, conv: &SessionId) -> bool {
         if !self.writers.get(conv).is_some_and(ConvWriter::idle) {
             return false;
         }
-        drop(self.writers.remove(conv));
+        drop(self.take_writer(conv));
         true
+    }
+
+    /// Remove `conv`'s writer for closing, keeping its [`Life`] for the next
+    /// one. The caller drops it (a close writes the journal).
+    pub fn take_writer(&mut self, conv: &SessionId) -> Option<ConvWriter> {
+        let mut writer = self.writers.remove(conv)?;
+        self.lives
+            .insert(conv.clone(), std::mem::take(&mut writer.life));
+        Some(writer)
+    }
+
+    /// Drop everything cached about the deleted conversation `conv`.
+    pub fn forget_conversation(&mut self, conv: &SessionId) {
+        self.lives.remove(conv);
+        self.locator.forget_conversation(conv);
     }
 }
 

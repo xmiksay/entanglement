@@ -155,10 +155,22 @@ impl Logs {
     }
 }
 
+/// Whether `change` is `target`'s: a recorded change belongs to the trees it
+/// was made in — a moved sub-agent's write from before the move is not the
+/// successor's; one without (legacy) goes by the tree now (`subtree`).
+fn is_targets(change: &Change, target: &SessionId, subtree: &HashSet<SessionId>) -> bool {
+    if change.ancestry.is_empty() {
+        subtree.contains(&change.session)
+    } else {
+        change.ancestry.contains(target)
+    }
+}
+
 impl FileBackups {
     /// What a revert of `session` reads from the logs — no lock held: the
     /// conversation's index, the target's prompts, and the calls of every
-    /// session the manifest (peeked at unlocked) names as a writer.
+    /// session the manifest (peeked at unlocked) names as the writer of one
+    /// of the target's changes.
     pub(super) fn read_logs(&self, session: &SessionId) -> Result<Logs> {
         let conv = self.conv_of(session)?;
         let layout = self.inner.store.require_layout()?;
@@ -186,9 +198,12 @@ impl FileBackups {
             prompts,
             calls: HashMap::new(),
         };
+        let subtree = current_tree(&logs.index, &logs.target);
         let dir = self.inner.store.backups_dir(&logs.conv)?;
         for change in manifest::read(&dir.join(MANIFEST))?.changes {
-            logs.read_calls(self, &change.session)?;
+            if is_targets(&change, &logs.target, &subtree) {
+                logs.read_calls(self, &change.session)?;
+            }
         }
         Ok(logs)
     }
@@ -206,18 +221,10 @@ impl FileBackups {
             if manifest.reverted.contains(&change.id) {
                 continue;
             }
-            // A recorded change belongs to the trees it was made in — a
-            // moved sub-agent's write from before the move is not the
-            // successor's. One without (legacy) goes by the tree now.
-            let recorded = !change.ancestry.is_empty();
-            let in_tree = if recorded {
-                change.ancestry.contains(&target)
-            } else {
-                subtree.contains(&change.session)
-            };
-            if !in_tree {
+            if !is_targets(&change, &target, &subtree) {
                 continue;
             }
+            let recorded = !change.ancestry.is_empty();
             logs.read_calls(self, &change.session)?;
             let mut turn = logs.turn_of(&change);
             // A change made inside the target's tree is the target's work,

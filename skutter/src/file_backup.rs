@@ -53,7 +53,8 @@ pub const DEFAULT_MAX_CONVERSATION_BYTES: u64 = 256 * 1024 * 1024;
 /// caps in bytes. `skutter` reads it from `config.yml`'s `undo:` block (#787)
 /// and re-applies it on a config reload ([`FileBackups::set_limits`]). The
 /// serde form (every field optional, a size is bytes or e.g. `8MiB`, #787)
-/// lets an embedder read it from its own config; the library reads no file.
+/// is what `config.yml`'s `undo:` block deserializes into; backups are
+/// `skutter`'s alone (#932), so no library type is involved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct BackupLimits {

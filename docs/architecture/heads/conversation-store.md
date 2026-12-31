@@ -26,6 +26,7 @@ session: the root no later root names as `predecessor`.
                 /backups/manifest.jsonl, blobs/   undo backups
                 /.lock                            the writer's flock
                 /.dirty                           a writer has it open
+  trash/<conv_id>-<pid>-<n>/                      a conversation being removed
 ```
 
 `skutter` builds one `SessionStore::for_cwd(..)` at boot
@@ -72,13 +73,18 @@ line it indexes:
 | `closed {c}` | a clean writer close: the high-water mark |
 
 `Index` folds the entries by `c`, so arrival order does not matter. It
-gives each session's latest parent edge, the root lineage and its head,
-the children, the sub-trees, the gaps and the name. `Index::load` is the
-lock-free read path, used by resume, listing, history, inspect and undo.
-It reads the journal and catches up past its last `c` by scanning the
-files' tails, without writing. After a `closed` mark it reads only each
-file's last line. When the journal is stale or unreadable, it folds the
-files in memory instead.
+gives each session's latest parent (and the `c` it got it at: a resume's
+start under the same parent does not move it), the root lineage and its
+head, the children, the sub-trees, the gaps and the name. `Index::load` is
+the lock-free read path, used by resume, listing, history, inspect and
+undo. It reads the journal and catches up past its last `c` without
+writing: each file is read backwards down to that `c`, and only a line
+that can be structural (a start, move, name, fork or gap, found by its
+tag) is decoded — the rest give only their leading `c`. After a `closed`
+mark it reads only each file's last line; while a writer has the
+conversation open (or after a crash) it reads what was written since the
+last structural entry. When the journal is stale or unreadable, it folds
+the files in memory instead.
 
 ### Writing (`sink.rs`, `locate.rs`, `writer.rs`, `lock.rs`)
 
@@ -111,12 +117,18 @@ journal entry. It holds an exclusive advisory `flock` on `.lock`, and a
 registry refuses a second writer in the same process (even over NFS). It
 creates `.dirty` once it is open. It keeps at most 32 session files open,
 closing the least recently written one first. A session's file is also
-closed when the session ends or hibernates. When the last live session
-started through the writer ends or hibernates, the writer closes cleanly:
-it appends `closed`, removes `.dirty` and releases the lock. An idle
-conversation therefore holds nothing. The next record reopens it, and a
-conversation deleted or pruned in between is refused rather than
-re-created. If a journal append fails, the writer rebuilds the journal
+closed when the session ends or hibernates. The writer closes cleanly
+after any append that leaves the conversation with no live session and no
+compaction waiting for its successor (`life.rs`): it appends `closed`,
+removes `.dirty` and releases the lock. An idle conversation therefore
+holds nothing. The next record reopens it, and a late one (a frame for an
+ended session, a retried gap) closes it again. The live set and the files
+this process wrote survive the close in the shared `Conversations` state.
+A root's `Compacted` keeps the writer open until its successor's start
+(the engine ends the source first), so another `skutter` cannot resume or
+delete the lineage mid-fork. A conversation deleted or pruned in between
+is refused rather than re-created. A writer refused the lock retries for
+up to ≈200 ms, inside `block_in_place` on a multi-thread runtime. If a journal append fails, the writer rebuilds the journal
 from the files in place. If that also fails, `.dirty` reads `stale` and
 outlives the writer, readers fold the files, and the next writer
 rebuilds. Nothing is fsynced, matching the old store.
@@ -127,7 +139,8 @@ prefix every write completed; `repair.rs`), logs it loudly and rebuilds
 the journal. A resume read in that state reads the same prefix.
 
 **A lag gap.** The tap's `Gap` for a root is written into every session
-file this process appended to in that conversation. Each copy gets its
+file this process appended to in that conversation, across the writer's
+closes and reopens (before any, into the routed session's). Each copy gets its
 own `c` and names its file's session, and one journal `gap` entry lists
 them all. A `Gap` right after a fan-out, with nothing written in between,
 is folded into that fan-out. A lag therefore makes the whole active
@@ -167,9 +180,9 @@ agent/model, created (the first root's start), last active (the newest
 mtime in the directory), the name (the latest one set on a root), the
 first root's **first-prompt snippet** (#327, about 60 chars cut on a word
 boundary, with `…`), "forked from", and the session and compaction counts.
-The structure comes from the index. Only the head's file (up to its
-`SessionStarted`) and the first root's (up to its first prompt) are
-opened. `skutter sessions` prints `ID AGENT MODEL CREATED ACTIVE SESS COMP
+The structure comes from the index (its catch-up decodes only structural
+lines, above). Only the head's file (up to its `SessionStarted`) and the
+first root's (up to its first prompt) are read from the top. `skutter sessions` prints `ID AGENT MODEL CREATED ACTIVE SESS COMP
 DESCRIPTION`, most recent first, where DESCRIPTION is name — first prompt
 (forked from X). The `/resume` rows show the same. The in-memory
 `ListSessions`/`SessionList` supervisor query is separate from this.
@@ -180,13 +193,16 @@ A conversation is deleted whole, its backups included, with `d`/`Delete`
 on the TUI resume modal (by head id). The sessions modal refuses its live
 rows. A deletion is **refused**, as a status line, while any of the
 conversation's sessions is in the TUI's live set ("open in this skutter")
-or another process holds its lock ("open in another skutter"). The lock
-is held across the removal. There is no CLI delete.
+or another process holds its lock ("open in another skutter"). Holding
+the lock, the directory is renamed into `<store>/trash/` and then removed:
+a writer waiting on the lock finds the conversation gone, never a fresh
+`.lock` beside files not yet removed. A delete also drops the process's
+cached placements into it. There is no CLI delete.
 `SessionStore::prune(retention_days)` runs best-effort at startup
 (`main.rs`, before any head). It removes every conversation of **the
 current project's store** whose newest file is older than the window. It
-only stats files and skips (debug line) a conversation another `skutter`
-holds. The window is `config.yml`'s `session_retention_days`, else the
+only stats files, skips (debug line) a conversation another `skutter`
+holds, and first clears tombstones a cut-short removal left in `trash/`. The window is `config.yml`'s `session_retention_days`, else the
 embedded default `30`
 ([ADR-0213](../../adr/archive/0213-prune-env-vars-and-catalog-knobs.md)).
 An unreadable entry is warned about and skipped, never fatal.

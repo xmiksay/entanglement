@@ -3,9 +3,13 @@
 //! plus the first-prompt snippet both render.
 //!
 //! The structure (head, session and compaction counts, name, fork source)
-//! comes from the journal's index; only the head file is opened (up to its
-//! `SessionStarted`) and the first root's (up to its first prompt), and
-//! `last_active` is stat-only.
+//! comes from the journal's index ([`Index::load`]): the journal, then each
+//! session file read backwards down to its last entry, decoding only the
+//! lines that can be structural — so a closed conversation costs each
+//! file's last line, and an open or crashed one what was written since its
+//! last structural entry. Beyond that only the head file is read from the
+//! top (up to its `SessionStarted`) and the first root's (up to its first
+//! prompt); `last_active` is stat-only.
 
 use std::io::{BufRead, BufReader};
 use std::ops::ControlFlow;

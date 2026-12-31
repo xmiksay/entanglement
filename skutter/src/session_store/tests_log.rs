@@ -201,12 +201,12 @@ fn read_rejects_interior_corruption() {
 fn read_refuses_a_pre_0_9_log() {
     let temp_dir = tempfile::tempdir().expect("Failed to create temp dir");
     let path = temp_dir.path().join("old.jsonl");
-    let old = r#"{"ts":1,"session":"r","payload":{"direction":"out","kind":"session_started","session":"r","parent":null,"agent":"general","model":null,"root":true,"ts":1}}"#;
-    let done = r#"{"ts":2,"session":"r","payload":{"direction":"out","kind":"done","session":"r","seq":1}}"#;
+    let old = r#"{"c":1,"ts":1,"session":"r","payload":{"direction":"out","kind":"session_started","session":"r","parent":null,"agent":"general","model":null,"root":true,"ts":1}}"#;
+    let done = r#"{"c":2,"ts":2,"session":"r","payload":{"direction":"out","kind":"done","session":"r","seq":1}}"#;
     // Alone (a would-be tolerated tail) or followed by more records.
     for text in [format!("{old}\n"), format!("{old}\n{done}\n")] {
         std::fs::write(&path, text).expect("write");
-        let err = read_path(&path).expect_err("a pre-0.9 log is refused");
+        let err = line::read_file(&path).expect_err("a pre-0.9 log is refused");
         assert!(
             matches!(
                 err.downcast_ref::<RecordError>(),
@@ -299,28 +299,4 @@ fn clones_share_the_open_writer() {
     let text = std::fs::read_to_string(&path).expect("read");
     assert!(text.contains("torn"), "a clone re-checked the tail: {text}");
     store.close_writers([&sid]);
-}
-
-/// A final line without its newline does not count even if it parses (the
-/// next append cuts it); a tail torn inside a multibyte character is still
-/// just a torn tail.
-#[test]
-fn read_path_skips_an_unterminated_final_line() {
-    let temp_dir = tempfile::tempdir().expect("temp dir");
-    let path = temp_dir.path().join("s.jsonl");
-    let s = SessionId::new("s");
-    let rec = |text: &str| {
-        let r = LogRecord::new(
-            s.clone(),
-            LogPayload::In(InMsg::prompt(s.clone(), text.to_string())),
-        );
-        serde_json::to_string(&r).expect("encode")
-    };
-    std::fs::write(&path, format!("{}\n{}", rec("kept"), rec("torn"))).expect("write");
-    assert_eq!(read_path(&path).expect("read").len(), 1);
-
-    let mut body = format!("{}\n", rec("kept")).into_bytes();
-    body.extend_from_slice(b"{\"ts\":1,\"x\":\"\xC3");
-    std::fs::write(&path, body).expect("write");
-    assert_eq!(read_path(&path).expect("torn mid-character").len(), 1);
 }

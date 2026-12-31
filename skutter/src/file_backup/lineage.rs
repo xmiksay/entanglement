@@ -3,7 +3,8 @@
 //!
 //! A session's parent is set by its `SessionStarted` and changed by each
 //! `ParentChanged` a compaction logs when it moves the session (ADR-0234);
-//! the index keeps each session's *latest* edge with its `c`. That gives the
+//! the index keeps each session's *latest* parent with the `c` it got it at
+//! (a resume's start under the same parent is no new edge). That gives the
 //! tree now: the sessions a revert waits on (the busy check), the membership
 //! of a change that recorded no `ancestry` (ADR-0236 §8), and when a session
 //! joined the target's tree.

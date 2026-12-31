@@ -6,6 +6,7 @@
 //!                       /backups/             per-conversation file backups
 //!                       /.lock                flock target of the writer
 //!                       /.dirty               present while a writer has it open
+//! <store>/trash/<conv_id>-<pid>-<n>/          a conversation being removed
 //! ```
 //!
 //! `conv_id` is the id of the conversation's first root. Every id is checked
@@ -21,6 +22,7 @@ use entanglement_core::SessionId;
 use super::id::path_component;
 
 pub const CONV_DIR: &str = "conv";
+pub const TRASH_DIR: &str = "trash";
 pub const JOURNAL: &str = "journal.jsonl";
 pub const LOCK: &str = ".lock";
 pub const DIRTY: &str = ".dirty";
@@ -70,6 +72,13 @@ impl Layout {
     /// `<store>/conv`, the parent of every conversation directory.
     pub fn conv_root(&self) -> PathBuf {
         self.store.join(CONV_DIR)
+    }
+
+    /// `<store>/trash`, where a delete or prune moves a conversation before
+    /// removing it — outside `conv/`, so nothing that lists or opens
+    /// conversations sees it.
+    pub fn trash_root(&self) -> PathBuf {
+        self.store.join(TRASH_DIR)
     }
 
     pub fn conv_dir(&self, conv: &SessionId) -> Result<PathBuf> {

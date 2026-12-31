@@ -93,8 +93,9 @@ could append to one file at the same time.
    `ParentChanged` is written into the moved sub-agent's own file and
    journaled as `moved`. The tap's `Adopted` pointer is dropped. The tap's
    `Gap` is written into every session file this process appended to in
-   the conversation (each line has its own `c` and names its file's
-   session), plus one journal `gap` entry. A fork starts a new
+   the conversation — remembered across the writer's close and reopen —
+   (each line has its own `c` and names its file's session), plus one
+   journal `gap` entry. A fork starts a new
    conversation: `SessionForked` lands in the fork's file, and the source's
    inbound `ForkSession` stays in the source's file.
 
@@ -109,10 +110,16 @@ could append to one file at the same time.
    conversation holds an exclusive `flock` on `.lock` (advisory). It
    creates `.dirty` on open. Each conversation keeps at most 32 session
    files open (least recently written closed first). A clean close writes
-   `closed`, removes `.dirty` and releases the lock. The writer closes when
-   its conversation's last live session ends or hibernates, so an idle
-   conversation holds no lock, and the next record reopens it. A
-   conversation deleted or pruned in the meantime is never re-created. If
+   `closed`, removes `.dirty` and releases the lock. The writer closes
+   after any append that leaves its conversation with no live session and
+   no compaction waiting for its successor's start, so an idle conversation
+   holds no lock. The next record reopens it, and a late one (a frame for
+   an ended session, a retried gap) closes it again. A root's compaction
+   keeps it open from its `Compacted` until the successor's start, so no
+   other process can take the lineage between the source's end and the
+   successor's start. A conversation deleted or pruned in the meantime is
+   never re-created. A writer waiting for the lock retries for up to
+   ≈200 ms, stepping aside with `block_in_place` on a multi-thread runtime. If
    `.dirty` is present and no process holds the lock, the writer died
    uncleanly. The next writer cuts every session file at the first missing
    `c` (the prefix every write completed) and logs it loudly. A resume read
@@ -135,12 +142,19 @@ could append to one file at the same time.
    sessions` and the TUI resume modal list one row per conversation
    directory: head id, agent/model, created, last active (newest mtime),
    name, first prompt, fork source and the session and compaction counts.
-   The structure comes from the journal. Only the head's file (up to its
-   start) and the first root's (up to its first prompt) are opened.
-   Deleting removes the whole directory with its backups. Deletion is
-   refused while a session is live in the TUI or another process holds the
-   lock, and the lock is held across the removal. Startup pruning is
-   stat-only per directory and skips locked ones.
+   The structure comes from the journal, caught up past its last entry by
+   reading each file backwards down to it and decoding only the lines that
+   can be structural (a start, move, name, fork or gap; the rest give only
+   their `c`). A closed conversation's catch-up reads each file's last
+   line; an open or crashed one's reads what was written since its last
+   structural entry. Only the head's file (up to its start) and the first
+   root's (up to its first prompt) are opened in full. Deleting removes the
+   whole directory with its backups. Deletion is refused while a session is
+   live in the TUI or another process holds the lock. Holding the lock, the
+   directory is renamed into `<store>/trash/` and only then removed, so a
+   writer waiting on the lock finds the conversation gone. Startup pruning
+   is stat-only per directory, skips locked ones and clears leftover
+   tombstones.
 
 9. **The pre-0.9 layout is detected, never modified.** Any `*.jsonl` or
    `backups/` directly under the store is the old layout. It is not read,
@@ -158,11 +172,14 @@ could append to one file at the same time.
     through its call: `(writer, exec_seq)` names the `ToolExec` in the
     writer's file, else the latest `(writer, request_id)` call no later
     than the change. The turn is the number of `T`'s prompts with a lower
-    `c`, at least 1. The wall clock is used only when no call is found,
-    for an `adopted` change (ADR-0243), and when the call was logged before
-    the writer joined `T`'s tree (the `c` of the newest edge on its chain
-    up to `T`). A revert reads `T`'s file and the writers' files, never the
-    whole conversation.
+    `c`; a change with a recorded ancestry is in turn 1 at least (a legacy
+    change without one may be turn 0). The wall clock is used only when no
+    call is found, for an `adopted` change (ADR-0243), and when the call
+    was logged before the writer joined `T`'s tree (the `c` of the newest
+    edge on its chain up to `T`; an edge is the start or move that gave a
+    session its parent, and a resume's start under the same parent is not
+    a new one). A revert reads `T`'s file and the files of the writers of
+    `T`'s changes, never the whole conversation.
 
 ## Consequences
 

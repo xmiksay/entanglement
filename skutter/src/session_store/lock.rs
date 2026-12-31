@@ -128,10 +128,26 @@ pub(crate) fn take_lock(path: &Path, conv: &SessionId) -> Result<WriteLock> {
                     with_refused(|r| r.insert(key, Instant::now()));
                     return Err(e);
                 };
-                std::thread::sleep(Duration::from_millis(*ms));
+                wait(Duration::from_millis(*ms));
             }
             Err(e) => return Err(e),
         }
+    }
+}
+
+/// Sleep `d` on the calling thread. The sink appends on a tokio worker:
+/// on the multi-thread runtime the wait is announced with `block_in_place`
+/// so the worker's other tasks move elsewhere meanwhile. A current-thread
+/// runtime cannot do that (it would panic) and simply blocks for the
+/// ≤ 200 ms of [`RETRY_WAITS_MS`].
+fn wait(d: Duration) {
+    use tokio::runtime::{Handle, RuntimeFlavor};
+    let multi =
+        Handle::try_current().is_ok_and(|h| h.runtime_flavor() == RuntimeFlavor::MultiThread);
+    if multi {
+        tokio::task::block_in_place(|| std::thread::sleep(d));
+    } else {
+        std::thread::sleep(d);
     }
 }
 
@@ -299,6 +315,36 @@ mod tests {
         rx.recv().unwrap();
         drop(take_lock(&path, &sid("c")).expect("taken after the wait"));
         holder.join().unwrap();
+    }
+
+    /// The retry wait runs on a multi-thread runtime's worker (where it
+    /// steps aside with `block_in_place`) and on a current-thread runtime
+    /// (where that would panic) alike.
+    #[test]
+    fn a_writer_waits_on_either_runtime_flavor() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join(".lock");
+        std::fs::write(&path, "").unwrap();
+        let mut other = fd_lock::RwLock::new(File::open(&path).unwrap());
+        let guard = other.try_write().unwrap();
+        for multi in [true, false] {
+            let rt = if multi {
+                tokio::runtime::Builder::new_multi_thread().build()
+            } else {
+                tokio::runtime::Builder::new_current_thread().build()
+            }
+            .unwrap();
+            let p = path.clone();
+            let refused = rt.block_on(async move {
+                tokio::spawn(async move { take_lock(&p, &sid("c")).is_err() })
+                    .await
+                    .unwrap()
+            });
+            assert!(refused, "still held elsewhere (multi: {multi})");
+            // Waited again on the next flavor, not skipped as just refused.
+            with_refused(|r| r.remove(&path));
+        }
+        drop(guard);
     }
 
     /// A pruner holds the lock across the removal: a writer that opened the

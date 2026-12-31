@@ -9,19 +9,21 @@
 //! are dropped — a moved sub-agent's history and its move both live in its
 //! own file, in the one conversation.
 //!
-//! A writer lives while its conversation has a live session: the append
-//! that ends or hibernates the last one closes it (`closed` mark, `.dirty`
-//! removed, lock released), and the next record reopens it — refused if the
-//! conversation was deleted or pruned meanwhile, never re-created.
-//!
-//! [`ConvWriter`]: super::writer::ConvWriter
+//! A writer lives while its conversation has a live session or a compaction
+//! waiting for its successor's start ([`super::life`]): any append that
+//! leaves it with neither closes it (`closed` mark, `.dirty` removed, lock
+//! released) — the one ending the last session, and a late record (a frame
+//! for an ended session, a retried gap) that reopened it. The next record
+//! reopens it — refused if the conversation was deleted or pruned
+//! meanwhile, never re-created.
 
 use anyhow::Result;
 use entanglement_core::{OutEvent, SessionId};
 
 use super::layout::Layout;
-use super::locate::Start;
+use super::locate::{Held, Start};
 use super::store::Conversations;
+use super::writer::ConvWriter;
 use super::{LogPayload, LogRecord, SessionStore};
 
 /// What one [`SessionStore::sink_append`] did.
@@ -84,7 +86,7 @@ impl SessionStore {
             let mut state = self.conversations();
             convs
                 .into_iter()
-                .filter_map(|c| state.writers.remove(c))
+                .filter_map(|c| state.take_writer(c))
                 .collect()
         };
         // Dropped outside the guard: a close writes the journal.
@@ -130,7 +132,11 @@ fn gap(
         },
     };
     let (writer, opened) = convs.writer(layout, &conv, false)?;
-    writer.append_gap(&record.session, dropped)?;
+    let written = writer.append_gap(&record.session, dropped);
+    // Also after a failure: a tap retrying the gap after the last end must
+    // not keep the conversation locked.
+    convs.release_if_idle(&conv);
+    written?;
     Ok(SinkWrite {
         conv: Some(conv),
         opened,
@@ -161,6 +167,23 @@ fn started(
         .writers
         .get_mut(&conv)
         .expect("invariant: opened above");
+    let written = write_started(writer, session, &held, record);
+    convs.release_if_idle(&conv);
+    written?;
+    Ok(SinkWrite {
+        conv: Some(conv),
+        opened,
+    })
+}
+
+/// The rows held for `session` (after a `Gap` for those dropped past the
+/// cap — they were the oldest), then its start.
+fn write_started(
+    writer: &mut ConvWriter,
+    session: &SessionId,
+    held: &Held,
+    record: &LogRecord,
+) -> Result<()> {
     if held.dropped > 0 {
         let gap = LogRecord::new(
             session.clone(),
@@ -174,11 +197,7 @@ fn started(
         writer.append(session, held)?;
     }
     writer.append(session, record)?;
-    convs.release_if_idle(&conv);
-    Ok(SinkWrite {
-        conv: Some(conv),
-        opened,
-    })
+    Ok(())
 }
 
 /// Any other row: written into its session's conversation when known —
@@ -204,8 +223,9 @@ fn row(
         // only the first.
         if let Some(conv) = conv {
             let (writer, opened) = convs.writer(layout, &conv, false)?;
-            writer.append(session, record)?;
+            let written = writer.append(session, record);
             convs.release_if_idle(&conv);
+            written?;
             return Ok(SinkWrite {
                 conv: Some(conv),
                 opened,

@@ -10,7 +10,7 @@
 //! inspect): it reads the journal and catches up past it without writing,
 //! safe while this or another process writes the conversation.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 use anyhow::{bail, Result};
@@ -18,7 +18,7 @@ use entanglement_core::SessionId;
 
 use super::journal::{self, Entry, NewerJournal, VERSION};
 use super::layout::{session_files, Layout};
-use super::line::{scan_tail, Line};
+use super::line::{maybe_structural, scan_tail, Tail};
 use super::writer::dirty_is_stale;
 
 #[derive(Debug, Clone, Default)]
@@ -27,8 +27,10 @@ struct Node {
     /// start time and its predecessor. `None` while only a `moved` is folded.
     first: Option<FirstStart>,
     root: bool,
-    /// The latest of `started.parent` / `moved.parent`, with its `c`.
-    parent: Option<(u64, Option<SessionId>)>,
+    /// Every `started.parent` / `moved.parent`, by `c`: the last is the
+    /// session's parent now. Kept whole so the fold stays order-free and a
+    /// re-announced start (a resume) under the same parent is not a join.
+    edges: BTreeMap<u64, Option<SessionId>>,
 }
 
 #[derive(Debug, Clone)]
@@ -45,6 +47,22 @@ impl Node {
 
     fn predecessor(&self) -> Option<&SessionId> {
         self.first.as_ref()?.predecessor.as_ref()
+    }
+
+    fn parent(&self) -> Option<&SessionId> {
+        self.edges.values().next_back()?.as_ref()
+    }
+
+    /// The `c` from which the session has had its parent now: the first
+    /// edge of the trailing run naming it.
+    fn joined_c(&self) -> Option<u64> {
+        let (_, now) = self.edges.iter().next_back()?;
+        self.edges
+            .iter()
+            .rev()
+            .take_while(|(_, p)| *p == now)
+            .map(|(c, _)| *c)
+            .last()
     }
 }
 
@@ -115,11 +133,11 @@ impl Index {
                     });
                 }
                 node.root |= *root;
-                set_edge(node, *c, parent.clone());
+                node.edges.insert(*c, parent.clone());
             }
             Entry::Moved { c, session, parent } => {
                 let node = self.nodes.entry(session.clone()).or_default();
-                set_edge(node, *c, Some(parent.clone()));
+                node.edges.insert(*c, Some(parent.clone()));
             }
             Entry::Gap { sessions, .. } => self.gaps.extend(sessions.iter().cloned()),
             Entry::Named { c, session, name } => {
@@ -155,13 +173,14 @@ impl Index {
 
     /// The session's latest parent.
     pub fn parent(&self, session: &SessionId) -> Option<&SessionId> {
-        self.nodes.get(session)?.parent.as_ref()?.1.as_ref()
+        self.nodes.get(session)?.parent()
     }
 
-    /// The `c` of the session's latest parent edge (its start, or the last
-    /// move): when it joined the tree it is in now.
+    /// When the session got its parent now (its start, or the move to it):
+    /// when it joined the tree it is in now. A later start under the same
+    /// parent (a resume) does not move it.
     pub fn parent_c(&self, session: &SessionId) -> Option<u64> {
-        Some(self.nodes.get(session)?.parent.as_ref()?.0)
+        self.nodes.get(session)?.joined_c()
     }
 
     /// The sessions whose latest parent is `session`, in start order.
@@ -277,41 +296,44 @@ impl Index {
         Ok(index)
     }
 
-    /// Fold the lines `dir`'s session files hold past [`last_c`](Self::last_c)
-    /// and raise it to the highest `c` on disk; returns the entries those
-    /// lines call for (the ones the journal is missing). A journal ending in
-    /// [`Entry::Closed`] puts `last_c` at every file's end, so this reads only
-    /// each file's last line.
+    /// Fold the structural lines `dir`'s session files hold past
+    /// [`last_c`](Self::last_c) and raise it to the highest `c` on disk;
+    /// returns the entries those lines call for (the ones the journal is
+    /// missing). Each file is read backwards only down to `last_c`, and only
+    /// a line that may be structural is decoded ([`lines_after`]). A journal
+    /// ending in [`Entry::Closed`] puts `last_c` at every file's end, so
+    /// this reads only each file's last line.
     pub fn catch_up(&mut self, dir: &Path) -> Result<Vec<Entry>> {
+        let tail = lines_after(dir, self.last_c)?;
         let mut missing = Vec::new();
-        for line in lines_after(dir, self.last_c)? {
-            self.last_c = self.last_c.max(line.c);
-            if let Some(entry) = Entry::for_line(&line) {
+        for line in &tail.lines {
+            if let Some(entry) = Entry::for_line(line) {
                 self.fold(&entry)?;
                 missing.push(entry);
             }
         }
+        self.last_c = self.last_c.max(tail.top);
         Ok(missing)
     }
 }
 
-fn set_edge(node: &mut Node, c: u64, parent: Option<SessionId>) {
-    if node.parent.as_ref().is_none_or(|(at, _)| *at < c) {
-        node.parent = Some((c, parent));
-    }
-}
-
 /// The lines conversation dir `dir`'s session files hold past `after` (the
-/// journal's last `c`), in `c` order: what a crash between a session-file
-/// write and its journal entry left unindexed. Only each file's tail is
-/// read. [`Entry::for_line`] turns them into the missing entries.
-pub fn lines_after(dir: &Path, after: u64) -> Result<Vec<Line>> {
-    let mut lines = Vec::new();
+/// journal's last `c`) that may call for a journal entry
+/// ([`maybe_structural`]), in `c` order, with the highest `c` past it: what
+/// a crash between a session-file write and its journal entry left
+/// unindexed — or, while a writer has the conversation open, everything it
+/// wrote since its last structural entry. Only each file's tail is read,
+/// and only the structural lines in it are decoded. [`Entry::for_line`]
+/// turns them into the missing entries.
+pub fn lines_after(dir: &Path, after: u64) -> Result<Tail> {
+    let mut out = Tail::default();
     for (_, path) in session_files(dir)? {
-        lines.extend(scan_tail(&path, after)?);
+        let tail = scan_tail(&path, after, maybe_structural)?;
+        out.top = out.top.max(tail.top);
+        out.lines.extend(tail.lines);
     }
-    lines.sort_by_key(|l| l.c);
-    Ok(lines)
+    out.lines.sort_by_key(|l| l.c);
+    Ok(out)
 }
 
 #[cfg(test)]

@@ -111,6 +111,14 @@ impl Locator {
         self.missing.remove(session);
     }
 
+    /// Drop every cached placement into the deleted conversation `conv`, so
+    /// none of its sessions is written into it again by id. (A miss cached
+    /// for some other session, and rows held for one, are left: a few ids,
+    /// gone with the process.)
+    pub fn forget_conversation(&mut self, conv: &SessionId) {
+        self.conv_of.retain(|_, c| c != conv);
+    }
+
     /// Place a started session (rules 1–5) and remember it. `tap_root` is the
     /// tap's spawn-time root, only a fallback for a sub-agent whose parent
     /// nothing knows.

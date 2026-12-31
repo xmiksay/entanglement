@@ -126,10 +126,12 @@ split, pluggable persistence/policy, approval-across-restart) is covered in
   transport, description and OAuth posture, then any a tool-name clash
   knocks out (registered = available, nothing connects at startup,
   [ADR-0226](../../adr/archive/0226-one-advertised-surface-mcp-envelope-registered-is-available.md));
-  `inspect session <id>` folds one **root** session's persisted log into its
-  resolved agent/model/name — session state with no managed file of its
-  own, so it is read straight from the `.jsonl` log rather than re-run
-  load-time discovery.
+  `inspect session <id>` takes any session id — a root or a sub-agent —
+  folds that session's own persisted log into its resolved
+  agent/model/name, then prints its conversation (id, head and every
+  session it holds) — session state with no managed file of its own, so
+  it is read straight from the conversation store rather than re-run
+  load-time discovery ([conversation store](conversation-store.md)).
 - **WebSocket** (`skutter serve`, ✅ #153, `skutter::serve`, no cargo
   feature — axum is a plain `skutter` dependency): an axum HTTP server exposing `GET /ws` (plus a `GET /healthz`
   liveness probe), one `subscribe()` fan-out per socket relayed out as JSON text

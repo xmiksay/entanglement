@@ -158,7 +158,7 @@ recorded; a bare `run` is not.
   restore … no backup (…)"). A backup failure is logged, never a tool error —
   the edit already happened.
 - **Configuration** (#787): `config.yml` `undo: {enabled, max_file_bytes,
-  max_conversation_bytes}` deserializes straight into the library's
+  max_conversation_bytes}` deserializes straight into `skutter`'s own
   `file_backup::BackupLimits`, whose serde form owns the size grammar
   (`file_backup/size.rs`: bytes or `B`/`KB`/`MB`/`GB`/`KiB`/`MiB`/`GiB`,
   1 byte – 64 GiB, `0` rejected in favor of `enabled: false`); `skutter`'s

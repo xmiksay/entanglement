@@ -23,6 +23,7 @@ use entanglement_runtime::session_store::{LogPayload, LogRecord};
 use super::index::Index;
 use super::journal::{self, Entry, Journal};
 use super::layout::{session_file_name, sessions_dir};
+use super::life::Life;
 use super::line::encode;
 use super::lock::WriteLock;
 use super::tail::{append_line, repair_torn_tail};
@@ -52,8 +53,9 @@ pub struct ConvWriter {
     files_cap: usize,
     /// Files whose tail this writer has checked once.
     checked: HashSet<SessionId>,
-    /// Sessions this process appended to — where a `Gap` fans out.
-    touched: HashSet<SessionId>,
+    /// The conversation's live sessions and touched files, lent by the
+    /// shared state while this writer is open ([`Life`]).
+    pub(super) life: Life,
     /// A journal append failed and the rebuild did not fix it yet: the
     /// journal misses an entry, so `.dirty` stays (marked `stale`) and the
     /// next open rebuilds.
@@ -61,13 +63,8 @@ pub struct ConvWriter {
     /// The journal already ends in `Closed` at this `c`: a writer that wrote
     /// nothing does not repeat it.
     closed_at: Option<u64>,
-    /// Sessions started and not yet ended or hibernated through this writer.
-    live: HashSet<SessionId>,
     /// The `c` the last `Gap` fan-out ended on.
     gap_end: Option<u64>,
-    /// The last append ended the last live session: the sink closes the
-    /// writer, so an idle conversation keeps no lock, fds or `.dirty`.
-    idle: bool,
     #[cfg(test)]
     fail_journal: bool,
     #[cfg(test)]
@@ -107,32 +104,27 @@ impl ConvWriter {
         if let Some(entry) = Entry::for_record(c, record) {
             self.index_entry(&entry);
         }
-        match &record.payload {
-            LogPayload::Out(OutEvent::SessionStarted { session: s, .. }) => {
-                self.live.insert(s.clone());
-            }
-            LogPayload::Out(
-                OutEvent::SessionEnded { session: s, .. }
-                | OutEvent::SessionHibernated { session: s, .. },
-            ) => {
-                self.close(s);
-                self.live.remove(s);
-                self.idle = self.live.is_empty();
-            }
-            _ => {}
+        if let LogPayload::Out(
+            OutEvent::SessionEnded { session: s, .. }
+            | OutEvent::SessionHibernated { session: s, .. },
+        ) = &record.payload
+        {
+            self.close(s);
         }
+        self.life.observe(record);
         Ok(c)
     }
 
-    /// The last append ended or hibernated the last session started through
-    /// this writer: nothing live writes here any more, so the caller closes
-    /// it (a later record reopens the conversation).
+    /// Nothing live writes here any more ([`Life::idle`]): the caller closes
+    /// the writer after its append, so an idle conversation keeps no lock,
+    /// fds or `.dirty` (a later record reopens it).
     pub fn idle(&self) -> bool {
-        self.idle
+        self.life.idle()
     }
 
     /// A `Gap` of `dropped` records written into every session file this
-    /// process appended to — or, before any, into `routed`'s (the session
+    /// process appended to in the conversation, across reopens ([`Life`]) —
+    /// or, before any, into `routed`'s (the session
     /// the tap routed the gap to) — each line under its own `c` and naming
     /// its file's session, plus one journal entry for all of them. Every
     /// file is tried; the first failure is returned after the rest.
@@ -154,7 +146,7 @@ impl ConvWriter {
         let mut last_c = None;
         let mut written = Vec::new();
         let mut failure = None;
-        let mut targets: Vec<_> = self.touched.iter().cloned().collect();
+        let mut targets: Vec<_> = self.life.touched.iter().cloned().collect();
         if targets.is_empty() {
             targets.push(routed.clone());
         }
@@ -225,7 +217,7 @@ impl ConvWriter {
                 .with_context(|| format!("Failed to write to session file: {}", path.display()));
         }
         self.next_c += 1;
-        self.touched.insert(session.clone());
+        self.life.touched.insert(session.clone());
         Ok(c)
     }
 

@@ -107,22 +107,40 @@ pub fn read_file(path: &Path) -> Result<Vec<Line>> {
     Ok(lines)
 }
 
-/// The lines of `path` with `c > after`, oldest first, read backwards from the
-/// end so only the tail past `after` is decoded — what a reader does to catch
-/// up a journal whose last entry is `after`. A final line without its `\n` is
-/// torn and skipped even if it decodes — the writer's first append cuts it
-/// ([`super::tail::repair_torn_tail`]), so it must not count; any other
-/// undecodable line (invalid UTF-8 included) is an error.
-pub fn scan_tail(path: &Path, after: u64) -> Result<Vec<Line>> {
+/// What [`scan_tail`] found past its mark: the highest `c` there (0 when
+/// none) and the lines it kept, oldest first.
+#[derive(Debug, Default)]
+pub struct Tail {
+    pub top: u64,
+    pub lines: Vec<Line>,
+}
+
+/// The lines of `path` with `c > after` that `keep` accepts, read backwards
+/// from the end and stopping at the first line at or below `after` — what a
+/// reader does to catch up a journal whose last entry is `after`. A line
+/// `keep` refuses is not decoded, only its leading `c` read; a line whose
+/// `c` does not read that way is decoded in full. A final line without its
+/// `\n` is torn and skipped even if it decodes — the writer's first append
+/// cuts it ([`super::tail::repair_torn_tail`]), so it must not count; any
+/// other undecodable line that is decoded (invalid UTF-8 included) is an
+/// error.
+pub fn scan_tail(path: &Path, after: u64, keep: impl Fn(&[u8]) -> bool) -> Result<Tail> {
     let mut file = File::open(path)
         .with_context(|| format!("Failed to open session file: {}", path.display()))?;
-    let mut out = Vec::new();
+    let mut tail = Tail::default();
     let mut first = true;
     for raw in ReverseLines::new(&mut file)? {
         let raw =
             raw.with_context(|| format!("Failed to read session file: {}", path.display()))?;
         let torn_tail = std::mem::take(&mut first) && !raw.ends_with(b"\n");
         if torn_tail {
+            continue;
+        }
+        if let Some(c) = peek_c(&raw).filter(|_| !keep(&raw)) {
+            if c <= after {
+                break;
+            }
+            tail.top = tail.top.max(c);
             continue;
         }
         let corrupt = || format!("Interior corruption in session file {}", path.display());
@@ -132,12 +150,43 @@ pub fn scan_tail(path: &Path, after: u64) -> Result<Vec<Line>> {
         }
         match decode(text) {
             Ok(line) if line.c <= after => break,
-            Ok(line) => out.push(line),
+            Ok(line) => {
+                tail.top = tail.top.max(line.c);
+                tail.lines.push(line);
+            }
             Err(e) => return Err(anyhow::Error::new(e)).with_context(corrupt),
         }
     }
-    out.reverse();
-    Ok(out)
+    tail.lines.reverse();
+    Ok(tail)
+}
+
+/// The `c` a line this layout wrote leads with (`{"c":42,…`, see
+/// [`encode`]), read without decoding the rest.
+fn peek_c(raw: &[u8]) -> Option<u64> {
+    let rest = raw.strip_prefix(b"{\"c\":")?;
+    let digits = rest.iter().take_while(|b| b.is_ascii_digit()).count();
+    if digits == 0 || rest.get(digits) != Some(&b',') {
+        return None;
+    }
+    std::str::from_utf8(&rest[..digits]).ok()?.parse().ok()
+}
+
+/// Whether `raw` may be a line the journal indexes ([`super::journal::Entry::for_record`]):
+/// a gap, or a start, move, meta change or fork. A cheap test on the
+/// compact JSON's tags — a payload that only quotes one inside a string
+/// has its quotes escaped, so it never matches; a false match is merely
+/// decoded and dropped by the caller.
+pub fn maybe_structural(raw: &[u8]) -> bool {
+    const TAGS: &[&[u8]] = &[
+        b"\"direction\":\"gap\"",
+        b"\"kind\":\"session_started\"",
+        b"\"kind\":\"parent_changed\"",
+        b"\"kind\":\"session_meta_changed\"",
+        b"\"kind\":\"session_forked\"",
+    ];
+    TAGS.iter()
+        .any(|tag| raw.windows(tag.len()).any(|w| w == *tag))
 }
 
 /// A file's lines from last to first, each with its `\n` if it had one,

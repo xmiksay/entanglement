@@ -12,7 +12,8 @@ use entanglement_core::{
     stream_from_response, EngineConfig, Holly, InMsg, Llm, LlmRequest, LlmResponse, LlmStream,
     OutEvent, SessionId,
 };
-use skutter::session_store::{check_for_resume, read_path, resume_with_mode};
+use entanglement_runtime::session_store::LogRecord;
+use skutter::session_store::{check_for_resume, resume_with_mode};
 
 struct DoneLlm;
 #[async_trait]
@@ -43,10 +44,7 @@ fn log(kid_agent: &str) -> String {
 /// `kid` announced. A prompt to `kid` is the barrier: its inbox is FIFO, so
 /// any cascaded switch was announced before that turn's `Done`.
 async fn resume_modes(kid_agent: &str) -> (Vec<String>, Vec<String>) {
-    let tmp = tempfile::tempdir().expect("temp dir");
-    let path = tmp.path().join("log.jsonl");
-    std::fs::write(&path, log(kid_agent)).unwrap();
-    let records = read_path(&path).expect("load");
+    let records = records(&log(kid_agent));
 
     let agents = skutter::agents::built_in_registry().expect("built-in agents");
     let check = check_for_resume(&records, |n| agents.get(n).is_some()).expect("no gap");
@@ -115,10 +113,7 @@ async fn a_resumed_session_keeps_its_replayed_mode_over_the_agents_default() {
     ]
     .map(|line| format!("{line}\n"))
     .concat();
-    let tmp = tempfile::tempdir().expect("temp dir");
-    let path = tmp.path().join("log.jsonl");
-    std::fs::write(&path, log).unwrap();
-    let records = read_path(&path).expect("load");
+    let records = records(&log);
 
     let agents = skutter::agents::built_in_registry().expect("built-in agents");
     assert_eq!(
@@ -160,4 +155,11 @@ async fn a_resumed_session_keeps_its_replayed_mode_over_the_agents_default() {
         "the resumed root never announced its mode"
     );
     assert!(modes.iter().all(|m| m == "build"), "{modes:?}");
+}
+
+/// The records of a hand-written log, one JSON record per line.
+fn records(log: &str) -> Vec<LogRecord> {
+    log.lines()
+        .map(|l| LogRecord::decode(l).expect("record"))
+        .collect()
 }

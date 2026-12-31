@@ -113,6 +113,24 @@ fn a_repeated_start_is_idempotent() {
     assert!(ix.is_compacted_away(&sid("r1")), "predecessor kept");
 }
 
+/// A resume re-announces a sub-agent under the parent it already had: not
+/// a join — `parent_c` stays at the move that brought it there, whatever
+/// the fold order. A start under another parent is one.
+#[test]
+fn a_restart_under_the_same_parent_keeps_the_join() {
+    let mut entries = compacted();
+    entries.push(started(12, "k", Some("r2"), None, false));
+    let mut reversed = entries.clone();
+    reversed.reverse();
+    for ix in [index(&entries), index(&reversed)] {
+        assert_eq!(ix.parent(&sid("k")), Some(&sid("r2")));
+        assert_eq!(ix.parent_c(&sid("k")), Some(9), "joined at the move");
+    }
+    entries.push(moved(14, "k", "r1"));
+    entries.push(started(16, "k", Some("r2"), None, false));
+    assert_eq!(index(&entries).parent_c(&sid("k")), Some(16), "rejoined");
+}
+
 #[test]
 fn subtree_follows_latest_edges() {
     let ix = index(&compacted());
@@ -220,9 +238,11 @@ fn lines_after_finds_unindexed_tails_across_files() {
     write("r", &[1, 2, 5, 7]);
     write("k", &[3, 4, 6]);
     std::fs::write(dir.join("journal.jsonl"), "not read\n").unwrap();
-    let cs: Vec<_> = lines_after(dir, 4).unwrap().iter().map(|l| l.c).collect();
-    assert_eq!(cs, [5, 6, 7]);
-    assert!(lines_after(dir, 7).unwrap().is_empty());
+    // Prompts are not structural: none is decoded, the top `c` still read.
+    let tail = lines_after(dir, 4).unwrap();
+    assert!(tail.lines.is_empty());
+    assert_eq!(tail.top, 7);
+    assert_eq!(lines_after(dir, 7).unwrap().top, 0);
 
     // A `started` past the mark is an entry the journal is missing.
     let start = LogRecord::new(
@@ -242,6 +262,7 @@ fn lines_after_finds_unindexed_tails_across_files() {
     std::fs::write(sessions.join("n.jsonl"), encode(8, &start).unwrap()).unwrap();
     let missing: Vec<_> = lines_after(dir, 7)
         .unwrap()
+        .lines
         .iter()
         .filter_map(Entry::for_line)
         .collect();

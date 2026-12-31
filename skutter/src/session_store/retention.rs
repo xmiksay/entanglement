@@ -1,7 +1,11 @@
 //! Deleting a conversation and pruning old ones (#1108): both remove whole
 //! conversation directories (backups included) and refuse one a writer has
-//! open, holding its lock across the removal. Pre-0.9 files directly under
-//! the store are never touched ([`super::legacy`]).
+//! open. Holding its lock, the directory is first renamed into the store's
+//! `trash/` ([`remove_locked`]) and only then removed: a writer waiting on
+//! the lock finds the conversation already gone, rather than its `.lock`
+//! unlinked mid-removal and re-created beside files not yet removed.
+//! Pre-0.9 files directly under the store are never touched
+//! ([`super::legacy`]).
 
 use std::path::Path;
 use std::time::SystemTime;
@@ -9,6 +13,7 @@ use std::time::SystemTime;
 use anyhow::{bail, Context, Result};
 use entanglement_core::SessionId;
 
+use super::id::path_component;
 use super::index::Index;
 use super::layout::{Layout, LOCK};
 use super::lock::{try_lock, Locked};
@@ -69,10 +74,10 @@ impl SessionStore {
                 None => return Err(e),
             },
         };
-        let dir = layout.conv_dir(&conv)?;
-        std::fs::remove_dir_all(&dir)
-            .with_context(|| format!("Failed to delete conversation: {}", dir.display()))?;
-        self.conversations().locator.forget(&conv);
+        remove_locked(&layout, &conv).context("Failed to delete conversation")?;
+        // The file-backup tracker may still name it for a session id; such a
+        // session writes nothing again, so that entry is left to the process.
+        self.conversations().forget_conversation(&conv);
         Ok(())
     }
 
@@ -88,6 +93,7 @@ impl SessionStore {
         let cutoff = SystemTime::now()
             .checked_sub(std::time::Duration::from_secs(retention_days * 86_400))
             .unwrap_or(SystemTime::UNIX_EPOCH);
+        clear_trash(&layout);
         let mut removed = 0usize;
         for conv in layout.conversations()? {
             match prune_one(&layout, &conv, cutoff) {
@@ -124,9 +130,46 @@ fn prune_one(layout: &Layout, conv: &SessionId, cutoff: SystemTime) -> Result<bo
     if newest_mtime(&dir)? > cutoff {
         return Ok(false);
     }
-    std::fs::remove_dir_all(&dir).with_context(|| format!("removing {}", dir.display()))?;
+    remove_locked(layout, conv)?;
     tracing::info!("session prune: removed stale {}", dir.display());
     Ok(true)
+}
+
+/// Remove conversation `conv`, whose lock the caller holds: renamed into
+/// `trash/` first (one atomic step, the `.lock` with it), then removed. A
+/// failed removal leaves a tombstone the next [`clear_trash`] finishes.
+fn remove_locked(layout: &Layout, conv: &SessionId) -> Result<()> {
+    let dir = layout.conv_dir(conv)?;
+    let trash = layout.trash_root();
+    std::fs::create_dir_all(&trash).with_context(|| format!("creating {}", trash.display()))?;
+    let tomb = trash.join(format!(
+        "{}-{}-{}",
+        path_component(conv)?,
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    ));
+    std::fs::rename(&dir, &tomb)
+        .with_context(|| format!("moving {} to {}", dir.display(), tomb.display()))?;
+    std::fs::remove_dir_all(&tomb).with_context(|| format!("removing {}", tomb.display()))
+}
+
+/// Finish removals a crash or an I/O error left in `trash/`. Nothing opens
+/// a tombstone, so removing one another skutter is removing too is safe;
+/// a failure is only logged.
+fn clear_trash(layout: &Layout) {
+    let Ok(entries) = std::fs::read_dir(layout.trash_root()) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if let Err(e) = std::fs::remove_dir_all(entry.path()) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                tracing::warn!("session prune: {}: {e}", entry.path().display());
+            }
+        }
+    }
 }
 
 /// The newest mtime of the entries of `dir` and of those one level below

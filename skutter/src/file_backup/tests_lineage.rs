@@ -8,6 +8,7 @@ use entanglement_core::{AgentState, OutEvent, SessionId};
 use super::tests::Fixture;
 use super::tests_moved::{exec, log, moved, prompt, sid, started, LiveTree};
 use entanglement_runtime::session_store::LogPayload;
+use entanglement_runtime::session_store::LogRecord;
 
 fn pc(child: &SessionId, parent: &SessionId) -> LogPayload {
     LogPayload::Out(OutEvent::ParentChanged {
@@ -188,11 +189,12 @@ fn a_resumed_childs_latest_edge_is_taken_by_c() {
     );
 }
 
-/// The same file changed by the moved child first and the successor after:
-/// the manifest keeps the child's change first, so the child's `before` is
-/// restored and the successor's `after` is what the conflict check expects.
+/// The same file changed by the moved child first and the successor after,
+/// in the conversation's one manifest: record order puts the child's change
+/// first, so its `before` is restored and the successor's `after` is what
+/// the conflict check expects.
 #[test]
-fn a_rewind_merges_the_child_manifest_first_when_it_wrote_first() {
+fn a_file_the_moved_child_changed_before_the_successor_restores_the_childs_before() {
     let m = moved();
     let f = &m.f;
     std::fs::write(f.path("a.txt"), "v0").unwrap();
@@ -255,4 +257,66 @@ fn an_unplaced_lineage_gets_no_guessed_backups_dir() {
     let next = sid("next");
     fold(started(&next, None, Some(&f.sid)));
     assert_eq!(f.backups.conv_of(&next).unwrap(), f.sid);
+}
+
+/// A background call launched before the move writes after the successor's
+/// second prompt: the call (logged before the child joined the successor's
+/// tree) cannot date the write — `c` would put it before the seed, in turn
+/// 1 — so the wall clock places it in turn 2.
+#[test]
+fn a_call_from_before_the_move_dates_its_later_write_by_the_clock() {
+    let m = moved();
+    let f = &m.f;
+    log(f, &m.succ, prompt(&m.succ, "two"));
+    // Placed by the child's `exec(1)` from before the move (request `req`).
+    f.change(&m.child, "late.txt", Some(b"x"));
+    let turns: Vec<(u32, usize)> = f
+        .backups
+        .turns(&m.succ)
+        .unwrap()
+        .iter()
+        .map(|t| (t.turn, t.files))
+        .collect();
+    assert_eq!(turns, vec![(2, 1)]);
+}
+
+/// A sub-agent re-announced (resumed) under the parent it already had did not
+/// join anew: its pre-restart call, after the successor's skewed-clock
+/// second prompt, is still placed by `c` (turn 2), not by the clock (turn 1).
+#[test]
+fn a_resumed_childs_pre_restart_call_is_still_placed_by_c() {
+    let m = moved();
+    let f = &m.f;
+    let mut ahead = LogRecord::new(m.succ.clone(), prompt(&m.succ, "two"));
+    ahead.ts = u64::MAX / 2;
+    f.store.append(&m.succ, &ahead).unwrap();
+    log(f, &m.child, exec(&m.child, 2));
+    f.change(&m.child, "a.txt", Some(b"x"));
+    log(f, &m.child, started(&m.child, Some(&m.succ), None));
+    let turns: Vec<u32> = f
+        .backups
+        .turns(&m.succ)
+        .unwrap()
+        .iter()
+        .map(|t| t.turn)
+        .collect();
+    assert_eq!(turns, vec![2]);
+}
+
+/// A revert reads only the files of the sessions that wrote the target's
+/// changes: the predecessor's file, broken inside, does not fail the
+/// successor's revert.
+#[test]
+fn a_revert_reads_only_its_own_writers_files() {
+    let m = moved();
+    let f = &m.f;
+    log(f, &m.child, exec(&m.child, 2));
+    f.change(&m.child, "a.txt", Some(b"x"));
+    let path = f.store.session_file(&m.pred).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    let (head, tail) = text.split_once('\n').unwrap();
+    std::fs::write(&path, format!("{head}\nnot json\n{tail}")).unwrap();
+    assert!(f.store.read(&m.pred).is_err(), "pred's file is broken");
+    let report = f.backups.revert(&m.succ, Some(0)).unwrap();
+    assert_eq!(report.restored, vec!["a.txt"]);
 }

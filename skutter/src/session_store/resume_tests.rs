@@ -73,7 +73,10 @@ fn a_sub_agent_is_refused_naming_its_conversation() {
 fn a_gap_in_any_file_of_the_set_refuses_naming_it() {
     let (_t, store) = store();
     compacted_conversation(&store);
-    store.append(&sid("p"), &gap("a", 3)).unwrap();
+    // Another process (no file written there yet): the gap lands in the
+    // routed file only, not fanned out over this process's.
+    let other = SessionStore::at(store.dir().unwrap());
+    other.append(&sid("p"), &gap("a", 3)).unwrap();
     let err = store.load_for_resume(&sid("p"), |_| true).unwrap_err();
     let msg = format!("{err:#}");
     assert!(

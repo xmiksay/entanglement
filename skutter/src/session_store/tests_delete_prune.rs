@@ -301,3 +301,57 @@ fn prune_skips_a_conversation_this_process_writes() {
     assert_eq!(store.prune(30).unwrap(), 1);
     assert!(!dir.exists());
 }
+
+/// Removal renames the conversation into `trash/` under its lock before
+/// removing it: a writer that opened the old `.lock` before finds no
+/// conversation (never a fresh `.lock` beside half-removed files), and every
+/// placement into it is forgotten.
+#[test]
+fn delete_tombstones_the_conversation_and_forgets_its_sessions() {
+    use crate::session_store::lock::try_lock;
+    use crate::session_store::test_support::{ended, started};
+    use crate::session_store::writer::ConvWriter;
+    let temp = tempfile::tempdir().expect("temp dir");
+    let store = SessionStore::at(temp.path());
+    let (p, k) = (SessionId::new("p"), SessionId::new("k"));
+    for r in [
+        started("p", None, None),
+        started("k", Some("p"), None),
+        ended("k"),
+        ended("p"),
+    ] {
+        store.sink_append(&p, &r).unwrap();
+    }
+    let layout = store.layout().unwrap();
+    let lock = layout.lock_file(&p).unwrap();
+    let early = File::open(&lock).unwrap();
+    store.delete(&p).expect("delete");
+    drop(early);
+    assert!(!layout.conv_dir(&p).unwrap().exists());
+    let trash: Vec<_> = std::fs::read_dir(layout.trash_root()).unwrap().collect();
+    assert!(trash.is_empty(), "the tombstone is removed too");
+    assert!(
+        try_lock(&lock, &p).is_err(),
+        "no lock on a removed conversation"
+    );
+    assert!(ConvWriter::reopen(&layout, &p).is_err());
+    assert!(!layout.conv_dir(&p).unwrap().exists(), "not re-created");
+    assert!(store.conversations().locator.known(&k).is_none());
+}
+
+/// A removal a crash cut short leaves a tombstone; the next prune clears it.
+#[test]
+fn prune_clears_stale_tombstones() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let store = SessionStore::at(temp.path());
+    let layout = store.layout().unwrap();
+    let tomb = layout.trash_root().join("x-1-2");
+    std::fs::create_dir_all(tomb.join("sessions")).unwrap();
+    std::fs::write(tomb.join("sessions/x.jsonl"), "{}\n").unwrap();
+    assert_eq!(
+        store.prune(30).unwrap(),
+        0,
+        "a tombstone is no conversation"
+    );
+    assert!(!tomb.exists());
+}

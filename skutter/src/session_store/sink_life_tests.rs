@@ -1,10 +1,11 @@
 //! The sink's writer lifetime (B1/B2 of the #1106 review): a conversation's
 //! writer closes once its last live session ends and reopens on the next
-//! record; a conversation removed meanwhile is never re-created.
+//! record — and closes again after it when nothing is live; a conversation
+//! removed meanwhile is never re-created.
 
 use super::*;
 use crate::session_store::lock::{lock_holder, Holder};
-use crate::session_store::test_support::{ended, gap, prompt, sid, started};
+use crate::session_store::test_support::{ended, gap, out, prompt, sid, started};
 
 fn store() -> (tempfile::TempDir, SessionStore) {
     let temp = tempfile::tempdir().unwrap();
@@ -50,7 +51,87 @@ fn a_record_after_the_close_reopens_and_continues_the_count() {
         .map(|l| l.c)
         .collect();
     assert_eq!(cs, [1, 2, 3]);
-    store.close_writers([&p]);
+    assert!(
+        !open(&store, "p"),
+        "nothing live: the late frame closed it again"
+    );
+    assert_eq!(holder(&store, &p), Holder::Nobody);
+    // And again: every late frame reopens and closes.
+    let write = store.sink_append(&p, &prompt("p", "later")).unwrap();
+    assert!(write.opened);
+    assert!(!open(&store, "p"));
+}
+
+fn holder(store: &SessionStore, conv: &SessionId) -> Holder {
+    lock_holder(&store.layout().unwrap().lock_file(conv).unwrap()).unwrap()
+}
+
+/// The tap retrying a gap tombstone (`flush_others`) after the last end:
+/// the gap lands in every file this process wrote — the reopened writer
+/// learns them from the shared state — and the writer closes again.
+#[test]
+fn a_gap_retry_after_the_last_end_fans_out_and_closes_again() {
+    let (_t, store) = store();
+    let p = sid("p");
+    for r in [
+        started("p", None, None),
+        started("k", Some("p"), None),
+        ended("k"),
+        ended("p"),
+    ] {
+        store.sink_append(&p, &r).unwrap();
+    }
+    assert!(!open(&store, "p"));
+    let write = store.sink_append(&p, &gap("p", 2)).unwrap();
+    assert!(write.opened, "reopened for the gap");
+    assert!(!open(&store, "p"), "closed again after it");
+    assert_eq!(holder(&store, &p), Holder::Nobody);
+    for s in ["p", "k"] {
+        let last = store.read(&sid(s)).unwrap().pop().unwrap();
+        assert!(
+            matches!(last.payload, LogPayload::Gap { dropped: 2 }),
+            "{s}"
+        );
+    }
+}
+
+/// A root compaction ends the source before its successor starts: the
+/// writer stays open (the lock held) across the two, so no other skutter
+/// resumes or deletes the lineage mid-fork; it closes once the successor
+/// ends.
+#[test]
+fn a_root_compaction_keeps_the_lock_until_the_successor_starts() {
+    let (_t, store) = store();
+    let r = sid("r");
+    let compacted = out(
+        "r",
+        OutEvent::Compacted {
+            session: r.clone(),
+            seq: 1,
+            summary: "s".into(),
+            kept: 0,
+            auto: false,
+            mode: Default::default(),
+        },
+    );
+    for rec in [
+        started("r", None, None),
+        prompt("r", "hi"),
+        compacted,
+        ended("r"),
+    ] {
+        store.sink_append(&r, &rec).unwrap();
+        assert!(open(&store, "r"), "held through {rec:?}");
+        assert_eq!(holder(&store, &r), Holder::ThisProcess);
+    }
+    let r2 = sid("r2");
+    store
+        .sink_append(&r2, &started("r2", None, Some("r")))
+        .unwrap();
+    assert!(open(&store, "r"), "the successor is live");
+    store.sink_append(&r2, &ended("r2")).unwrap();
+    assert!(!open(&store, "r"), "nothing live, no fork pending");
+    assert_eq!(holder(&store, &r), Holder::Nobody);
 }
 
 #[test]
