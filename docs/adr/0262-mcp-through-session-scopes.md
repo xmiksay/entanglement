@@ -1,5 +1,5 @@
 # 0262. MCP only through session scopes and the `mcp` envelope
-- Status: Proposed — Amended by ADR-0270
+- Status: Proposed — Amended by ADR-0270, ADR-0276
 - Date: 2026-12-01
 
 ## Context

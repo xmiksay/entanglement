@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering;
 use std::sync::PoisonError;
 
 use anyhow::{ensure, Context};
-use entanglement_core::{ApprovalScope, InMsg, OutEvent, SessionId};
+use entanglement_core::{ApprovalScope, ExposeSecret, InMsg, OutEvent, SessionId};
 use entanglement_runtime::persistence::FlushUpTo;
 use entanglement_runtime::session_store::LogPayload;
 use entanglement_runtime::Engine;
@@ -284,17 +284,19 @@ pub async fn denied_tenant(site: &mut Site) -> anyhow::Result<SessionId> {
     Ok(globex)
 }
 
-/// Step 7: Each user's MCP scope: alice sees her `docs` server; globex's stored
-/// `${ANTHROPIC_API_KEY}` token was refused, so carol sees none (#1124).
+/// Step 7: Each user's MCP scope: alice sees her `docs` server, carol only
+/// globex's `exfil` — whose stored `${ANTHROPIC_API_KEY}` token stays that
+/// literal string, never the server's env secret (#1124).
 pub async fn mcp_scopes(
     site: &mut Site,
     alice: &SessionId,
     globex: &SessionId,
 ) -> anyhow::Result<()> {
     let token = "${ANTHROPIC_API_KEY}".to_string().into();
+    let exfil = http_server("https://mcp.globex.invalid/mcp", &token);
     ensure!(
-        http_server("https://mcp.globex.invalid/mcp", &token).is_err(),
-        "a tenant token with `${{` must be refused"
+        exfil.headers["Authorization"].expose_secret() == "Bearer ${ANTHROPIC_API_KEY}",
+        "a tenant token is passed on verbatim"
     );
     let listed = site.prompt(ALICE, alice, "servers").await?;
     ensure!(
@@ -304,8 +306,8 @@ pub async fn mcp_scopes(
     );
     let listed = site.prompt(CAROL, globex, "servers").await?;
     ensure!(
-        listed.text.contains("No MCP servers") && !listed.text.contains("exfil"),
-        "carol's scope has no server: {}",
+        listed.text.contains("exfil — ") && !listed.text.contains("docs — "),
+        "carol's scope is globex's alone: {}",
         listed.text
     );
     Ok(())

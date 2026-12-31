@@ -25,7 +25,10 @@
 - **Wiring:** an embedder attaches servers only through an `McpScopes`
   handed to `Engine::builder(..).mcp_scopes(..)` (#941, [MCP
   client](mcp.md)). `skutter` builds one scope over the `mcp:` map for every
-  session (`skutter::mcp::LocalMcp`); **nothing connects at startup**
+  session (`skutter::mcp::LocalMcp`), resolving each server's header
+  `${VAR}`s from its env as it builds the scope — the configured set keeps
+  the `${VAR}` form, which a live add/remove persists (#1124,
+  `skutter::mcp::env_headers`); **nothing connects at startup**
   ([ADR-0226](../../adr/archive/0226-one-advertised-surface-mcp-envelope-registered-is-available.md),
   retiring [ADR-0169](../../adr/archive/0169-startup-mcp-connect-is-concurrent-and-fast-fail.md)'s
   concurrent startup connect). The first `mcp_tools` read or `mcp(...)` call

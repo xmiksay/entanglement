@@ -31,8 +31,7 @@ pub struct TenantRow {
     /// Its own script libraries: `(name, Rune source)`.
     pub libraries: Vec<(String, String)>,
     /// Its MCP servers: `(name, url, bearer token)` — HTTP only. Tenant
-    /// data: the session policy refuses a value it cannot pass on verbatim
-    /// (`policy::http_server`, #1124).
+    /// data, passed on verbatim (`policy::http_server`, #1124).
     pub mcp: Vec<(String, String, SecretString)>,
 }
 

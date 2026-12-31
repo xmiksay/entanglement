@@ -72,10 +72,12 @@ let scopes = McpScopes::new(Arc::new(move |_session| {
 Per-tenant headers or tokens go in the scope's server entries (or its
 `token_store`), looked up by the resolver from your own in-memory state —
 §7 shows the per-user shape.
-**Warning:** every MCP header value is `${VAR}`-expanded from the process
-env, so a tenant-supplied token `${ANTHROPIC_API_KEY}` sends that server
-secret to the tenant's URL — refuse tenant values containing `${` until
-[#1124](https://github.com/xmiksay/entanglement/issues/1124) is fixed.
+Header values are sent **verbatim**: the library never expands a `${VAR}`
+from the process env (#1124,
+[ADR-0276](../adr/0276-mcp-header-values-are-literal.md)), so a tenant's
+stored token `${ANTHROPIC_API_KEY}` is just that string on the wire, never
+your server's secret. A secret of your own goes into the header value
+already resolved.
 [`examples/mcp_scopes.rs`](../../entanglement-runtime/examples/mcp_scopes.rs)
 compiles this path in both feature sets on every `make verify` run; set
 `MCP_HTTP_URL` to actually connect it to a server.

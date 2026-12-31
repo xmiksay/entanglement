@@ -85,7 +85,8 @@ pub struct McpServerConfig {
     #[serde(default)]
     pub url: Option<String>,
     /// Static request headers for the HTTP transport (e.g. `Authorization`).
-    /// Values may reference `${VAR}` from the environment.
+    /// Sent verbatim: nothing in the library expands a `${VAR}` here (#1124,
+    /// ADR-0276) — a head that offers env references resolves them first.
     #[serde(default, serialize_with = "secret::serialize_exposed")]
     pub headers: HashMap<String, SecretString>,
     /// OAuth for the HTTP transport (ADR-0153). Present (even empty) ⇒ this

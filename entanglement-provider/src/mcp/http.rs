@@ -8,7 +8,7 @@
 //! back on `initialize` is echoed on every later request.
 //!
 //! Two ways to authenticate: static headers (`Authorization: Bearer …`,
-//! `${VAR}`-expanded from the environment, see [`headers`][super::headers]),
+//! sent verbatim, never env-expanded, see [`headers`][super::headers]),
 //! or OAuth (ADR-0153) via an [`AccessTokenSource`][crate::oauth::AccessTokenSource]
 //! consulted per request and force-refreshed once on a `401` — a second `401`
 //! surfaces as [`AuthRequired`] so the runtime reports "needs auth".
@@ -67,7 +67,7 @@ pub struct McpHttpClient {
     /// connection pool, rate limits, and 429/`Retry-After` handling
     /// as LLM traffic, instead of an unmetered bare `reqwest::Client`.
     http: HttpClient,
-    /// Static per-server headers (auth etc.), already `${VAR}`-expanded.
+    /// Static per-server headers (auth etc.), verbatim from the config.
     headers: HeaderMap,
     /// OAuth bearer-token source (ADR-0153). `None` for a server authenticated
     /// by static headers alone, or by nothing at all.

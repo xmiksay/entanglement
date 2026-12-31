@@ -19,7 +19,7 @@ decision is verified in practice (adoption or live runs), then `Accepted`.
 ## Format
 
 File `NNNN-kebab-case-title.md`, numbered after the archive (the next is
-`0276`), so `ADR-NNNN` stays unambiguous:
+`0277`), so `ADR-NNNN` stays unambiguous:
 
 ```
 # NNNN. Title
@@ -50,7 +50,7 @@ One line per ADR.
 | [0259](0259-sub-agents-and-background-work.md) | Sub-agents and background work: one launcher flag, one join | Proposed |
 | [0260](0260-native-sandboxed-rhai-scripting.md) | Native, sandboxed `rhai` scripting through the dispatch seam | Proposed — Amended by ADR-0268, ADR-0269, ADR-0273 |
 | [0261](0261-skills-agents-and-prompts-are-data.md) | Skills, agents and prompts are data the embedder hands in | Proposed — Amended by ADR-0266, ADR-0270, ADR-0271 |
-| [0262](0262-mcp-through-session-scopes.md) | MCP only through session scopes and the `mcp` envelope | Proposed — Amended by ADR-0270 |
+| [0262](0262-mcp-through-session-scopes.md) | MCP only through session scopes and the `mcp` envelope | Proposed — Amended by ADR-0270, ADR-0276 |
 | [0263](0263-skutter-host-tools-containment-hooks-undo.md) | Host tools, filesystem containment, hooks and undo are `skutter`'s | Proposed — Amended by ADR-0268 |
 | [0264](0264-skutter-heads-config-and-local-trust.md) | `skutter`'s heads, layered config and local trust | Proposed |
 | [0265](0265-embedding-api-and-multi-user.md) | One engine builder; multi-user is an embedder API | Proposed |
@@ -64,6 +64,7 @@ One line per ADR.
 | [0273](0273-read-graded-script-launch-and-model-only-repeat.md) | Read-graded script launches in read-only modes; only the model's repeat escalates | Proposed |
 | [0274](0274-host-compaction-with-a-successor-prompt.md) | A host compaction can start its successor on a new system prompt | Proposed |
 | [0275](0275-session-started-carries-the-mode.md) | `SessionStarted` carries the session's mode; pre-0.9 logs are not resumed | Proposed |
+| [0276](0276-mcp-header-values-are-literal.md) | MCP header values are literal; `${VAR}` expansion is `skutter`'s | Proposed |
 
 ## Archive
 

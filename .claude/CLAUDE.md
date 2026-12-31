@@ -245,7 +245,9 @@ doc, never here**:
   ([gates §script surface](../docs/architecture/gates/script-surface.md), [ADR-0260](../docs/adr/0260-native-sandboxed-rhai-scripting.md)/[ADR-0269](../docs/adr/0269-rune-script-engine.md)/[ADR-0271](../docs/adr/0271-named-script-libraries.md)/[ADR-0272](../docs/adr/0272-embedder-script-bindings.md)/[ADR-0273](../docs/adr/0273-read-graded-script-launch-and-model-only-repeat.md)/[ADR-0046](../docs/adr/archive/0046-rhai-sandboxed-script-tool.md)/[ADR-0185](../docs/adr/archive/0185-rhai-joins-background-and-poll.md)/[ADR-0227](../docs/adr/archive/0227-one-binding-path-namespaces-http-skill-libraries.md)/[ADR-0228](../docs/adr/archive/0228-rhai-path-and-args-skill-tools-frontmatter-removed.md)).
 - **MCP** — called only through `mcp(server, tool, args)` (core unwraps to
   `mcp__<server>__<tool>`), schemas never advertised; registered = available
-  (`disabled: true` the one opt-out), lazy connect; attached only through a
+  (`disabled: true` the one opt-out), lazy connect; header values go out
+  literally — only `skutter` expands its own config's `${VAR}`s
+  ([ADR-0276](../docs/adr/0276-mcp-header-values-are-literal.md)); attached only through a
   session's scope (`mcp::McpScopes` + a server's transport config, #941) —
   no global roster, no public client; `skutter`'s one scope is the user
   `mcp:` map, its live add/remove and the OAuth flows are `skutter`'s (#932)

@@ -12,6 +12,7 @@ use entanglement_runtime::mcp::*;
 use entanglement_runtime::session_policy::SessionPolicies;
 
 pub mod browser;
+pub mod env_headers;
 pub mod live;
 pub mod oauth_ops;
 pub mod responder;
@@ -75,9 +76,18 @@ impl LocalMcp {
         }
     }
 
-    /// The scope as it stands now.
+    /// The scope as it stands now, header `${VAR}`s resolved.
     pub fn scope(&self) -> McpScope {
         scope_of(&self.configs, &self.tokens)
+    }
+
+    /// The configured servers as written — `${VAR}`s unresolved, the form a
+    /// live change carries forward and persists.
+    pub(crate) fn configured(&self) -> std::collections::HashMap<String, McpServerConfig> {
+        self.configs
+            .lock()
+            .expect("MCP server-config mutex poisoned")
+            .clone()
     }
 
     /// One row per usable server; listing never connects anything.
@@ -99,13 +109,16 @@ impl LocalMcp {
     }
 }
 
+/// The scope over `configs`, header `${VAR}`s resolved from the process env
+/// here — the library sends header values verbatim (#1124).
 fn scope_of(configs: &ServerConfigs, tokens: &Arc<dyn TokenStore>) -> McpScope {
+    let servers = configs
+        .lock()
+        .expect("MCP server-config mutex poisoned")
+        .clone();
     McpScope {
         key: SCOPE_KEY.to_string(),
-        servers: configs
-            .lock()
-            .expect("MCP server-config mutex poisoned")
-            .clone(),
+        servers: env_headers::expand_servers(servers, &env_headers::process_env),
         token_store: Some(tokens.clone()),
     }
 }

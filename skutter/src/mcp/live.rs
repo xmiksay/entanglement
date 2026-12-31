@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::{bail, Result};
 
+use super::env_headers::{expand_servers, process_env};
 use super::{names_clash, LocalMcp, McpScope, McpServerConfig};
 
 /// The live mirror of every *configured* server, seeded at startup from the
@@ -46,7 +47,9 @@ pub async fn mcp_add(
     if cfg.disabled {
         bail!("cannot live-add a disabled MCP server `{name}` — omit `disabled` or set it false");
     }
-    let mut servers = mcp.scope().servers;
+    // The written form: `existing` carries forward unexpanded, so the
+    // persisted entry keeps its `${VAR}`; only the candidate resolves them.
+    let mut servers = mcp.configured();
     if let Some((other, _)) = servers
         .iter()
         .find(|(other, cfg)| !cfg.disabled && **other != name && names_clash(other, &name))
@@ -59,7 +62,7 @@ pub async fn mcp_add(
     servers.insert(name.clone(), cfg.clone());
     mcp.evict(&name);
     let candidate = McpScope {
-        servers,
+        servers: expand_servers(servers, &process_env),
         ..mcp.scope()
     };
     let tools = mcp.scopes.connect(&candidate, &name).await?;
@@ -209,6 +212,28 @@ mod tests {
         ));
         let tokens: Arc<dyn TokenStore> = Arc::new(crate::mcp::InMemoryTokenStore::default());
         LocalMcp::new(configs, tokens, crate::test_http_client(), Vec::new())
+    }
+
+    /// #1124: the scope a session reads resolves header `${VAR}`s (here an
+    /// unset one, to empty — no env mutation), while the configured set a
+    /// live change persists keeps the reference.
+    #[test]
+    fn scope_resolves_header_vars_the_configured_set_keeps_them() {
+        let raw = "Bearer ${ENTANGLEMENT_TEST_UNSET_1124}";
+        let mcp = local(&[(
+            "docs",
+            http_cfg(
+                "https://example.com/mcp",
+                HashMap::from([("Authorization".to_string(), raw.into())]),
+            ),
+        )]);
+        let header = |servers: &HashMap<String, McpServerConfig>| {
+            servers["docs"].headers["Authorization"]
+                .expose_secret()
+                .to_string()
+        };
+        assert_eq!(header(&mcp.scope().servers), "Bearer ");
+        assert_eq!(header(&mcp.configured()), raw);
     }
 
     #[tokio::test]

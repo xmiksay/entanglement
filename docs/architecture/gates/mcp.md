@@ -56,14 +56,17 @@ graded by the same permission modes as `read`/`bash`. Their schemas are **never 
     deliberately bypasses the endpoint pool — the drain still holds the
     endpoint's concurrency permit, so a pooled reply could deadlock under a cap
     of 1 — best-effort, 10 s bound, failures only logged). Static per-server
-    `headers` (e.g. `Authorization: Bearer …`) authenticate every request, with
-    `${VAR}` expanded from the environment so a token stays out of the config file;
-    the flip side of that expansion is a documented, accepted leak surface
-    (§ADR-0080/[ADR-0128](../../adr/archive/0128-mcp-http-var-header-expansion-leak-surface.md)):
-    `expand_env` resolves `${VAR}` against the engine's whole process
-    environment with no allowlist, so a header naming a provider secret sends
-    that secret's live value to the configured server — consent, not a bug,
-    since the config file is trusted and enabling a server is consent
+    `headers` (e.g. `Authorization: Bearer …`) authenticate every request,
+    each value sent **verbatim** — the library never expands a `${VAR}`
+    from the process env (#1124,
+    [ADR-0276](../../adr/0276-mcp-header-values-are-literal.md)), so an
+    embedder's tenant-built value cannot pull a server secret onto the wire.
+    `skutter` resolves `${VAR}` in its own `mcp:` servers' header values
+    (user and project `config.yml` layers, a TUI `/mcp add`) from its env
+    when it builds the scope, so a token stays out of the config file;
+    naming a provider secret there sends its live value to the configured
+    server — the user's consent, since the config file is trusted and
+    enabling a server is consent
     ([ADR-0047](../../adr/archive/0047-local-trust-boundary.md)), same as the stdio
     transport's `env:` block. Header and `env:` *values* are
     `secrecy::SecretString`s (`McpServerConfig`, `Transport`, skutter's

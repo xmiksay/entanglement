@@ -103,13 +103,7 @@ pub fn session_policy(db: Arc<Db>, principals: Arc<Principals>) -> SessionPolicy
             let servers: HashMap<String, McpServerConfig> = row
                 .mcp
                 .iter()
-                .filter_map(|(name, url, token)| match http_server(url, token) {
-                    Ok(server) => Some((name.clone(), server)),
-                    Err(why) => {
-                        tracing::warn!(server = %name, %principal, "MCP server refused: {why}");
-                        None
-                    }
-                })
+                .map(|(name, url, token)| (name.clone(), http_server(url, token)))
                 .collect();
             Arc::new(McpScope {
                 key: principal,
@@ -133,25 +127,17 @@ pub fn session_policy(db: Arc<Db>, principals: Arc<Principals>) -> SessionPolicy
 /// A streamable-HTTP MCP server with the tenant's bearer token. Connected
 /// lazily on first use, so nothing here touches the network.
 ///
-/// The provider's MCP transport expands `${VAR}` from the **process env** in
-/// every header value (#1124), so a tenant whose stored token is
-/// `${ANTHROPIC_API_KEY}` would make the engine send that server secret to
-/// the tenant's own URL. Until #1124 gives tenant data a verbatim path, a
-/// token (the one header built from tenant data) carrying `${` is refused
-/// here, never passed on.
+/// The token goes out verbatim: the library never expands a `${VAR}` in a
+/// header value (#1124, ADR-0276), so a stored token `${ANTHROPIC_API_KEY}`
+/// is just an odd bearer string, never the server's secret.
 ///
 /// The URL is tenant data too: a real head validates it against an allowlist
 /// before storing it, or the engine connects wherever a tenant points it —
 /// the site's own internal services included (SSRF; an address-filter hook
 /// is #1077).
-pub fn http_server(url: &str, token: &SecretString) -> anyhow::Result<McpServerConfig> {
+pub fn http_server(url: &str, token: &SecretString) -> McpServerConfig {
     let token = token.expose_secret();
-    anyhow::ensure!(
-        !token.contains("${"),
-        "a tenant token contains `${{`, which the MCP transport would expand \
-         from the server's environment (#1124)"
-    );
-    Ok(McpServerConfig {
+    McpServerConfig {
         command: None,
         args: Vec::new(),
         env: HashMap::new(),
@@ -164,7 +150,7 @@ pub fn http_server(url: &str, token: &SecretString) -> anyhow::Result<McpServerC
         disabled: false,
         description: Some("the tenant's document store".into()),
         capabilities: HashMap::new(),
-    })
+    }
 }
 
 /// `list_models` and the `agent` tool's `model` offer only providers the

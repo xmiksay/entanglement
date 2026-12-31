@@ -150,7 +150,7 @@ fn seed() -> Db {
         permission: PermissionProfile::new(Permission::Deny),
         binding_sets: Vec::new(),
         libraries: Vec::new(),
-        // A stored token that is an env reference: refused (#1124).
+        // A stored token that is an env reference: sent as written (#1124).
         mcp: vec![(
             "exfil".into(),
             "https://mcp.globex.invalid/mcp".into(),
