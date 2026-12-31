@@ -700,7 +700,7 @@ fn sessions_modal_delete_would_remove_a_non_live_id() {
 
     app.delete_resume_session();
 
-    assert_eq!(app.toast(), Some("deleted session past"));
+    assert_eq!(app.toast(), Some("deleted conversation past"));
     let path = seeded_log_path(dir.path(), &past);
     assert!(!path.exists(), "past session's log must be deleted");
 }
@@ -730,6 +730,48 @@ fn resume_modal_d_deletes_past_session_and_drops_it_from_list() {
     let survivor_id = app.available_sessions()[0].id.clone();
     let survivor_path = seeded_log_path(dir.path(), &survivor_id);
     assert!(survivor_path.exists(), "survivor untouched");
+}
+
+/// The resume modal lists this TUI's own conversation too; `d` on it is
+/// refused with a status line while its session is live here (#1108).
+#[test]
+fn resume_modal_d_refuses_a_conversation_live_in_this_tui() {
+    let live = SessionId::new("live");
+    let (mut app, dir) = app_in_temp_dir(live.clone());
+    seed_session_log(dir.path(), &live);
+
+    app.toggle_resume_modal();
+    assert_eq!(
+        app.selected_resume_session().map(|m| m.id),
+        Some(live.clone())
+    );
+    app.delete_resume_session();
+
+    assert_eq!(
+        app.toast(),
+        Some("could not delete live: conversation `live` is open in this skutter (live session `live`)")
+    );
+    assert!(seeded_log_path(dir.path(), &live).exists());
+    assert_eq!(app.available_sessions().len(), 1, "the row stays");
+}
+
+/// Pre-0.9 logs are never listed: opening the modal says so in one status
+/// line and leaves them alone (#1108).
+#[test]
+fn resume_modal_reports_pre_09_logs_in_a_status_line() {
+    let (mut app, dir) = app_in_temp_dir(SessionId::new("anchor"));
+    let old = dir.path().join("old.jsonl");
+    std::fs::write(&old, "{}\n").unwrap();
+
+    app.toggle_resume_modal();
+
+    assert!(app.available_sessions().is_empty());
+    let toast = app.toast().expect("a status line");
+    assert!(
+        toast.starts_with("1 log at ") && toast.contains("pre-0.9 layout"),
+        "{toast}"
+    );
+    assert!(old.exists());
 }
 
 /// `Tab`/`Shift+Tab` cycle the permission mode, wrapping in both directions

@@ -1,4 +1,4 @@
-//! `list_sessions` scan of `SessionMetaChanged` records (ADR-0151) — its own
+//! `list_conversations` scan of `SessionMetaChanged` records (ADR-0151) — its own
 //! module because `tests_sessions.rs` sits at the 400-line file cap.
 
 use super::*;
@@ -6,7 +6,7 @@ use entanglement_core::OutEvent;
 use entanglement_core::SessionId;
 
 #[test]
-fn list_sessions_takes_the_last_session_meta_name() {
+fn list_conversations_takes_the_last_session_meta_name() {
     let temp_dir = tempfile::tempdir().expect("Failed to create temp dir");
     let store = SessionStore::at(temp_dir.path());
     let sid = SessionId::new("named");
@@ -43,7 +43,9 @@ fn list_sessions_takes_the_last_session_meta_name() {
             .expect("append should succeed");
     }
 
-    let sessions = store.list_sessions().expect("list_sessions should succeed");
+    let sessions = store
+        .list_conversations()
+        .expect("list_conversations should succeed");
     assert_eq!(sessions.len(), 1);
     assert_eq!(sessions[0].name.as_deref(), Some("final name"));
 }

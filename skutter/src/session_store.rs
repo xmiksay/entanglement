@@ -13,6 +13,7 @@ mod id;
 pub mod index;
 pub mod journal;
 pub mod layout;
+mod legacy;
 pub mod line;
 mod listing;
 pub mod locate;
@@ -28,7 +29,7 @@ mod succession;
 mod tail;
 pub mod writer;
 pub use id::path_component;
-pub use listing::{children_of, first_prompt_snippet, root_of, SessionMeta};
+pub use listing::{first_prompt_snippet, ConversationMeta};
 pub use resume::Loaded;
 pub use resume_check::{check_for_resume, resume_with_mode, Fallback, LaunchMode, ResumeCheck};
 pub use revive::revived_with;
@@ -139,6 +140,8 @@ pub fn read_path(path: &Path) -> Result<Vec<LogRecord>> {
 pub(crate) mod test_support;
 #[cfg(test)]
 mod tests_delete_prune;
+#[cfg(test)]
+mod tests_listing;
 #[cfg(test)]
 mod tests_log;
 #[cfg(test)]

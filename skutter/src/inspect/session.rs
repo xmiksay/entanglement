@@ -22,9 +22,13 @@ use crate::session_store::SessionStore;
 /// (folded from the log's events, last write wins).
 pub fn inspect_session(sessions: &SessionStore, id: &str) -> Result<()> {
     let session_id = SessionId::new(id);
-    let records = sessions.read(&session_id).with_context(|| {
-        format!("no session log for `{id}` in this directory — run `skutter sessions`")
-    })?;
+    if sessions.conversation_of(&session_id)?.is_none() {
+        // A pre-0.9 root log gets its own message (#1108).
+        return Err(sessions.missing_session(&session_id));
+    }
+    let records = sessions
+        .read(&session_id)
+        .with_context(|| format!("reading the session log of `{id}`"))?;
     print!("{}", render_session(&session_id, &records));
     if let Some(conv) = sessions.conversation_of(&session_id)? {
         let layout = sessions
@@ -64,7 +68,7 @@ fn render_conversation(conv: &SessionId, index: &Index) -> String {
 }
 
 /// State folded from `target`'s own records in a (possibly multi-session) log —
-/// mirrors the "last write wins" scan [`session_store::SessionStore::list_sessions`] runs for
+/// mirrors the "last write wins" scan [`SessionStore::list_conversations`] runs for
 /// `name`, extended to agent/model.
 #[derive(Default)]
 struct FoldedState {
@@ -276,5 +280,22 @@ mod tests {
         assert!(out.contains("  p  (compacted)"), "{out}");
         assert!(out.contains("  k  (sub-agent)"), "{out}");
         assert!(out.contains("  s  (head)"), "{out}");
+    }
+
+    /// `inspect session` of an id only the pre-0.9 layout has gets the same
+    /// error as `run --resume`, and the file is left as it was (#1108).
+    #[test]
+    fn a_pre_09_log_gets_the_old_layout_error() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = SessionStore::at(temp.path());
+        std::fs::write(temp.path().join("old.jsonl"), "x\n").unwrap();
+        let err = inspect_session(&store, "old").unwrap_err().to_string();
+        assert!(err.contains("is a pre-0.9 log at"), "{err}");
+        assert_eq!(
+            std::fs::read(temp.path().join("old.jsonl")).unwrap(),
+            b"x\n"
+        );
+        let err = inspect_session(&store, "nope").unwrap_err().to_string();
+        assert!(err.starts_with("no session log for `nope`"), "{err}");
     }
 }

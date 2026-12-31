@@ -6,7 +6,7 @@ use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::time::Instant;
 
-use crate::session_store::SessionMeta;
+use crate::session_store::ConversationMeta;
 use crate::tui::commands::CommandPalette;
 use crate::tui::input::SimpleInput;
 use crate::tui::keybindings::LeaderKeyHandler;
@@ -179,7 +179,7 @@ pub struct App {
     // Resume session modal state
     showing_resume_modal: bool,
     resume_state: ListState,
-    available_sessions: Vec<SessionMeta>,
+    available_sessions: Vec<ConversationMeta>,
 
     // Chat click hit-testing: geometry + per-rendered-line block provenance
     // captured at draw time so a later mouse click maps back to a transcript

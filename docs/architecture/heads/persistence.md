@@ -99,8 +99,8 @@ assistant/tool messages and the model appears to forget the conversation.
   per call; ADR-0234),
   `pair_records` builds the `(Option<InMsg>, OutEvent)`
   stream, and `Holly::resume` seeds a session from `Session::replay`. The CLI
-  exposes `skutter run --resume <id>` and `skutter sessions` (lists past root
-  sessions for the cwd); the TUI `/resume` modal restores the full visible
+  exposes `skutter run --resume <id>` and `skutter sessions` (lists the cwd's
+  past conversations by head id, #1108); the TUI `/resume` modal restores the full visible
   transcript (`restore_from_records`) *and* reseeds engine context. **Resume
   cascades over the spawn sub-tree** (#415,
   [ADR-0112](../../adr/archive/0112-resume-cascades-over-the-spawn-subtree.md)): since a
@@ -126,12 +126,18 @@ assistant/tool messages and the model appears to forget the conversation.
   and takes the changes whose recorded `ancestry` names its target,
   [ADR-0236](../../adr/archive/0236-rewind-follows-adopted-sub-agents.md));
   `skutter sessions` and `ReplayFrom` stay per file.
-  Both listings carry a **first-prompt snippet** (#327): `list_sessions` captures the
-  first `InMsg::Prompt` in the same pass that finds `SessionStarted` (no extra
-  I/O), truncates it to ~60 chars on a word boundary with `…`
-  (`SessionMeta::first_prompt`), and both `skutter sessions` (DESCRIPTION column)
-  and the `/resume` rows render it beside the full session id. The in-memory
-  `ListSessions`/`SessionList` supervisor query is unaffected (no capture-at-spawn).
+  **Listing** (#1108): `SessionStore::list_conversations` gives one
+  `ConversationMeta` row per `conv/<C>/` — the head id (the resume key), the
+  head's agent/model, created (first root's start), last active (newest
+  session-file mtime), the name (latest set on a root), the first root's
+  **first-prompt snippet** (#327, ~60 chars on a word boundary with `…`),
+  "forked from" and the session and compaction counts. The structure comes
+  from the journal's index; only the head file (to its `SessionStarted`) and
+  the first root's (to its first prompt) are read. `skutter sessions`
+  prints `ID AGENT MODEL CREATED ACTIVE SESS COMP DESCRIPTION`, most recent
+  first (DESCRIPTION = name — first prompt (forked from X)); the `/resume`
+  rows show the same. The in-memory `ListSessions`/`SessionList` supervisor
+  query is unaffected.
 - **Mid-turn tails are resumable** (#271/#272,
   [ADR-0061](../../adr/archive/0061-parked-turn-state-batch-tool-resolution.md)). A log
   ending after `ToolCall`/`ToolExec` with no matching `ToolOutput` replays into
@@ -354,31 +360,32 @@ assistant/tool messages and the model appears to forget the conversation.
   the root's own hibernate put down (`session_store::revived_with`,
   [ADR-0247](../../adr/archive/0247-attended-sessions-wait-for-their-approver.md)),
   which core's cascade skips, so their parked cards come back on every
-  resume path — the TUI, `run --resume`, the `serve` wake. The TUI resume modal and `skutter sessions` list only resumable
-  roots (`session_store::resumable_roots`, from `SessionMeta::predecessor`),
-  which also keeps `d` off a predecessor file the successor's resume still
-  reads for moved sub-agents (ADR-0234); a refusal that still happens is a
-  TUI status line
+  resume path — the TUI, `run --resume`, the `serve` wake. The TUI resume
+  modal and `skutter sessions` list conversations by head, never a
+  compacted-away root or a sub-agent; a refusal that still happens is a TUI
+  status line
   ([ADR-0243](../../adr/archive/0243-running-script-reads-mode-and-overlay-epochs.md)).
-- **Deletion + startup auto-prune** (Issue 4, 15175e0). Session logs can be
-  deleted explicitly — `d`/`Delete` on the TUI sessions modal removes the
-  highlighted session's `.jsonl` (a **live** session is refused with a status
-  line: the modal lists the live set, and deleting under one would orphan its
-  view) — and age out automatically: `SessionStore::prune(retention_days)`
-  runs **best-effort at startup** (`main.rs`, before any head
-  spawns, so the resume modal and `skutter sessions` both reflect the pruned
-  set), removing root files older by mtime than the retention window from
-  **the current project's session dir only**. The window resolves
-  `config.yml`'s `session_retention_days` > the embedded default `30` (the
-  env override is retired, [ADR-0213](../../adr/archive/0213-prune-env-vars-and-catalog-knobs.md)); an
-  unreadable dir/entry is a warn-and-skip, never fatal. A root's per-write
-  file backups (`backups/<root_id>/`, [ADR-0212](../../adr/archive/0212-undo-rewind-via-per-write-file-backups.md))
-  share its fate: `delete` removes them with the `.jsonl`, and `prune`
-  removes every backup directory whose `.jsonl` is gone. `prune` is
-  stat-only; a file moved sub-agents were adopted from stays fresh because
-  the tap touches it when it writes the pointer and a live moved child keeps
-  appending to it (ADR-0234). Once it does age out, resuming the adopter
-  omits that sub-tree.
+- **Deletion + startup auto-prune** (Issue 4, #1108). A conversation is
+  deleted whole — `conv/<C>/` with its backups — by `d`/`Delete` on the TUI
+  resume modal (by head id; the sessions modal refuses its live rows). It
+  is **refused**, as a status line, while any of its sessions is in the
+  TUI's live set or a writer holds its lock: "conversation `C` is open in
+  this skutter" / "… open in another skutter". There is no CLI delete.
+  Conversations also age out: `SessionStore::prune(retention_days)` runs
+  **best-effort at startup** (`main.rs`, before any head, so the resume
+  modal and `skutter sessions` reflect it), removing every conversation
+  whose newest file is older than the window from **the current project's
+  store only** — stat-only, skipping (debug line) one another skutter holds
+  locked. The window resolves `config.yml`'s `session_retention_days` > the
+  embedded default `30` ([ADR-0213](../../adr/archive/0213-prune-env-vars-and-catalog-knobs.md));
+  an unreadable entry is a warn-and-skip, never fatal.
+- **Pre-0.9 layout** (#1108). Root logs (`<store>/*.jsonl`) and the old
+  `backups/` directly under the store are never read, modified, pruned or
+  deleted: `skutter sessions` prints one stderr notice ("N logs at <dir> use
+  the pre-0.9 layout this release cannot read; left untouched, delete them
+  by hand"), the TUI resume modal shows it as a status line, the startup
+  prune logs it at debug, and `run --resume <id>` / `inspect session <id>`
+  of such an id fail with "session `<id>` is a pre-0.9 log at <path> …".
 
 ---
 

@@ -24,6 +24,7 @@ mod provider_setup;
 mod providers;
 mod run;
 mod services;
+mod sessions_cmd;
 mod tui;
 mod user_dirs;
 
@@ -127,7 +128,7 @@ async fn main() -> Result<()> {
     // `sessions` only reads the log store — handle it before spinning up a
     // provider/engine so it stays cheap and prints nothing about providers.
     if matches!(cli.cmd, Some(Cmd::Sessions)) {
-        return heads::print_sessions(&sessions);
+        return sessions_cmd::print_sessions(&sessions);
     }
 
     // `inspect` re-runs prompt/registry discovery only — no provider or engine —

@@ -47,7 +47,7 @@ lineage facts only. The TUI's `/name <text>` sets `name` for the active
 session (the sidebar title updating is the confirmation) and prefers `name`
 over the short id and `action` over the first-prompt snippet in the sidebar
 and sessions modal; `skutter sessions` and the resume modal recover the name
-from the log's last `SessionMetaChanged` record. `action` has no in-tree
+from the conversation journal's latest `named` entry for a root (#1108). `action` has no in-tree
 producer yet — the intended consumer is an external namer/status writer
 sending the wire message. `if_unset` (#553) is the auto session-title
 generator's guard: it always sets it `true`, so the fold applies `name` only

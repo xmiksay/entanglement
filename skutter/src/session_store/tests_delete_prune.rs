@@ -91,7 +91,7 @@ fn delete_only_removes_the_named_session() {
     assert!(keep_path.exists(), "sibling file untouched");
 
     // Listing reflects the survivor only.
-    let sessions = store.list_sessions().expect("list should succeed");
+    let sessions = store.list_conversations().expect("list should succeed");
     assert_eq!(sessions.len(), 1);
     assert_eq!(sessions[0].id, keep);
 }
@@ -257,7 +257,7 @@ fn delete_takes_the_head_or_the_conversation_id_only() {
         .delete(&SessionId::new("s"))
         .expect("the head deletes");
     assert!(!store.layout().unwrap().conv_dir(&p).unwrap().exists());
-    assert!(store.list_sessions().unwrap().is_empty());
+    assert!(store.list_conversations().unwrap().is_empty());
 }
 
 #[test]

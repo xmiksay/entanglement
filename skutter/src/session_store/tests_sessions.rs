@@ -5,7 +5,7 @@ use entanglement_core::{InMsg, OutEvent};
 use std::{fs::OpenOptions, io::Write};
 
 #[test]
-fn list_sessions_skips_one_bad_file() {
+fn list_conversations_skips_one_bad_file() {
     let temp_dir = tempfile::tempdir().expect("Failed to create temp dir");
     let store = SessionStore::at(temp_dir.path());
 
@@ -75,8 +75,8 @@ fn list_sessions_skips_one_bad_file() {
         .expect("append should succeed");
 
     let sessions = store
-        .list_sessions()
-        .expect("list_sessions should skip the bad file");
+        .list_conversations()
+        .expect("list_conversations should skip the bad file");
     assert_eq!(sessions.len(), 1);
     assert_eq!(sessions[0].id, good);
     assert!(store.delete(&SessionId::new("old")).is_err());
@@ -123,72 +123,6 @@ fn multi_session_interleaving() {
     assert_eq!(store.conversation_of(&sub_id).unwrap(), Some(root_id));
 }
 
-/// A listed session with no log details: a root unless it has a parent.
-fn meta(id: &SessionId, parent: Option<&SessionId>) -> SessionMeta {
-    SessionMeta {
-        id: id.clone(),
-        agent: "build".to_string(),
-        model: None,
-        created: 0,
-        last_active: 0,
-        parent: parent.cloned(),
-        predecessor: None,
-        root: parent.is_none(),
-        first_prompt: None,
-        name: None,
-    }
-}
-
-#[test]
-fn children_of_finds_direct_children() {
-    let root_id = SessionId::new("root");
-    let child1_id = SessionId::new("child1");
-    let child2_id = SessionId::new("child2");
-    let grandchild_id = SessionId::new("grandchild");
-
-    let sessions = vec![
-        meta(&root_id, None),
-        meta(&child1_id, Some(&root_id)),
-        meta(&child2_id, Some(&root_id)),
-        meta(&grandchild_id, Some(&child1_id)),
-    ];
-
-    let children = children_of(&sessions, &root_id);
-    assert_eq!(children.len(), 2);
-    assert!(children.iter().any(|s| s.id == child1_id));
-    assert!(children.iter().any(|s| s.id == child2_id));
-
-    let grandchildren = children_of(&sessions, &child1_id);
-    assert_eq!(grandchildren.len(), 1);
-    assert_eq!(grandchildren[0].id, grandchild_id);
-}
-
-#[test]
-fn root_of_walks_up_parent_chain() {
-    let root_id = SessionId::new("root");
-    let child1_id = SessionId::new("child1");
-    let child2_id = SessionId::new("child2");
-
-    let sessions = vec![
-        meta(&root_id, None),
-        meta(&child1_id, Some(&root_id)),
-        meta(&child2_id, Some(&child1_id)),
-    ];
-
-    assert_eq!(root_of(&sessions, &root_id), root_id);
-    assert_eq!(root_of(&sessions, &child1_id), root_id);
-    assert_eq!(root_of(&sessions, &child2_id), root_id);
-}
-
-#[test]
-fn root_of_returns_self_for_orphan_session() {
-    let orphan_id = SessionId::new("orphan");
-
-    let sessions = vec![meta(&orphan_id, None)];
-
-    assert_eq!(root_of(&sessions, &orphan_id), orphan_id);
-}
-
 #[test]
 fn first_prompt_snippet_truncates_on_word_boundary() {
     // Short single line: verbatim, no ellipsis.
@@ -221,7 +155,7 @@ fn first_prompt_snippet_truncates_on_word_boundary() {
 }
 
 #[test]
-fn list_sessions_captures_first_prompt_content_and_legacy_text() {
+fn list_conversations_captures_first_prompt_content_and_legacy_text() {
     use entanglement_core::ContentPart;
 
     let temp_dir = tempfile::tempdir().expect("Failed to create temp dir");
@@ -274,7 +208,9 @@ fn list_sessions_captures_first_prompt_content_and_legacy_text() {
     writeln!(f, "{legacy_line}").expect("write should succeed");
     drop(f);
 
-    let sessions = store.list_sessions().expect("list_sessions should succeed");
+    let sessions = store
+        .list_conversations()
+        .expect("list_conversations should succeed");
 
     let a_meta = sessions.iter().find(|s| s.id == a).expect("A present");
     assert_eq!(
@@ -354,21 +290,23 @@ fn forward_compatible_multi_session_log_rebuilds_tree() {
     let all = store.read_conversation(&root_id).expect("conversation");
     assert_eq!(all.len(), 3);
 
-    let sessions = store.list_sessions().expect("list_sessions should succeed");
+    let sessions = store
+        .list_conversations()
+        .expect("list_conversations should succeed");
     assert_eq!(sessions.len(), 1, "one conversation");
 
     let root_meta = sessions
         .iter()
         .find(|s| s.id == root_id)
         .expect("root should exist");
-    assert_eq!(root_meta.parent, None);
-    assert!(root_meta.root);
+    assert_eq!(root_meta.sessions, 3, "the root and its two children");
+    assert_eq!(root_meta.compactions, 0);
 }
 
 /// The listing has one row per conversation, keyed by its head: no
 /// sub-agent and no root a successor compacted away (ADR-0243) gets a row.
 #[test]
-fn list_sessions_lists_conversations_by_head() {
+fn list_conversations_lists_conversations_by_head() {
     use test_support::started;
     let temp_dir = tempfile::tempdir().expect("temp dir");
     let store = SessionStore::at(temp_dir.path());
@@ -381,7 +319,7 @@ fn list_sessions_lists_conversations_by_head() {
         store.append(&SessionId::new(tap), &r).expect("append");
     }
     let mut ids: Vec<_> = store
-        .list_sessions()
+        .list_conversations()
         .expect("list")
         .into_iter()
         .map(|m| m.id)

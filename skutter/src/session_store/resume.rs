@@ -138,15 +138,7 @@ impl SessionStore {
         if let Some(conv) = self.conversation_of(id)? {
             return Ok(conv);
         }
-        let legacy = self.dir()?.join(format!("{}.jsonl", id.0));
-        if legacy.is_file() {
-            bail!(
-                "session `{id}` is a pre-0.9 log ({}) this release cannot read; it is left \
-                 untouched — delete it by hand",
-                legacy.display()
-            );
-        }
-        bail!("no session log for `{id}` in this directory — run `skutter sessions`")
+        Err(self.missing_session(id))
     }
 }
 

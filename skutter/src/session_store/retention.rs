@@ -1,6 +1,7 @@
 //! Deleting a conversation and pruning old ones (#1108): both remove whole
 //! conversation directories (backups included) and refuse one a writer has
-//! open, holding its lock across the removal. Pre-0.9 files directly under the store are never touched.
+//! open, holding its lock across the removal. Pre-0.9 files directly under
+//! the store are never touched ([`super::legacy`]).
 
 use std::path::Path;
 use std::time::SystemTime;
@@ -15,28 +16,44 @@ use super::SessionStore;
 
 impl SessionStore {
     /// Delete the conversation `id` names — its own id or its head's — with
-    /// its backups. **The caller must not pass a live session id**: the store
-    /// has no notion of the TUI's live set; the modal that does guards it.
+    /// its backups, when no other check applies: for a caller with no live
+    /// sessions of its own (tests, a fresh CLI process).
+    pub fn delete(&self, id: &SessionId) -> Result<()> {
+        self.delete_unless_live(id, |_| false)
+    }
+
+    /// Delete the conversation `id` names — its own id or its head's — with
+    /// its backups (#1108). Refused while any of its sessions is `live` in
+    /// the caller (the TUI's live set: a view a deletion would orphan), while
+    /// this process's writer holds it, and while another skutter does.
     ///
     /// # Errors
     ///
     /// When no conversation is found (a stale UI row is surfaced, not
-    /// ignored), when `id` is any other session of one, when a writer has it
-    /// open, or when the removal fails.
-    pub fn delete(&self, id: &SessionId) -> Result<()> {
+    /// ignored), when `id` is any other session of one, when it is live or
+    /// open as above, or when the removal fails.
+    pub fn delete_unless_live(
+        &self,
+        id: &SessionId,
+        live: impl Fn(&SessionId) -> bool,
+    ) -> Result<()> {
         let layout = self.require_layout()?;
         let conv = if layout.conv_dir(id)?.is_dir() {
             id.clone()
         } else {
             let conv = self
                 .conversation_of(id)?
-                .with_context(|| format!("no session log for `{id}`"))?;
+                .ok_or_else(|| self.missing_session(id))?;
             let head = Index::load(&layout, &conv)?.head();
             if head.as_ref() != Some(id) {
                 bail!("session `{id}` is part of conversation `{conv}`; delete that instead");
             }
             conv
         };
+        let index = Index::load(&layout, &conv)?;
+        if let Some(s) = index.sessions().into_iter().find(|s| live(s)) {
+            bail!("conversation `{conv}` is open in this skutter (live session `{s}`)");
+        }
         // Held across the removal: a writer (here or in another skutter)
         // cannot open the conversation under it, and one that opened its
         // `.lock` before finds it gone once it gets the lock.
@@ -79,6 +96,10 @@ impl SessionStore {
                 Err(e) => tracing::warn!("session prune: skipping {conv}: {e:#}"),
             }
         }
+        // Old-layout files are never pruned (#1108): only noted.
+        if let Ok(Some(notice)) = layout.legacy().map(|l| l.notice(layout.store())) {
+            tracing::debug!("session prune: {notice}");
+        }
         Ok(removed)
     }
 }
@@ -93,7 +114,10 @@ fn prune_one(layout: &Layout, conv: &SessionId, cutoff: SystemTime) -> Result<bo
     // Held across the removal, like `delete`; a writer anywhere skips it.
     let _lock = match try_lock(&layout.lock_file(conv)?, conv) {
         Ok(lock) => lock,
-        Err(e) if e.downcast_ref::<Locked>().is_some() => return Ok(false),
+        Err(e) if e.downcast_ref::<Locked>().is_some() => {
+            tracing::debug!("session prune: skipping {conv}: open in a skutter");
+            return Ok(false);
+        }
         Err(e) => return Err(e),
     };
     // Again under the lock: a writer may have appended since the first look.

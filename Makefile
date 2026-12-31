@@ -55,7 +55,7 @@ pipe: build ## stdio pipe head — InMsg + skutter frames NDJSON on stdin, OutEv
 serve: build ## WebSocket serve head — local loopback HTTP+WS on 127.0.0.1 (ARGS='--port 4517')
 	$(CARGO) run -p skutter -- serve $(ARGS)
 
-sessions: build ## list past (resumable) sessions
+sessions: build ## list past conversations (resume by the ID column)
 	$(CARGO) run -p skutter -- sessions
 
 inspect: build ## inspect resolved prompt/agents/skills/config/aux-models/mcp-tokens/mcp/session, no engine (ARGS='prompt --agent general' | agents | 'skills --disclosures' | config | aux-models | mcp-tokens | mcp | 'session <id>')

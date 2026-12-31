@@ -56,6 +56,17 @@ impl Layout {
         }
     }
 
+    /// The store directory itself.
+    pub fn store(&self) -> &Path {
+        &self.store
+    }
+
+    /// Where the pre-0.9 layout kept root `session`'s log:
+    /// `<store>/<session>.jsonl`. Only ever checked for, never opened.
+    pub fn legacy_log(&self, session: &SessionId) -> Result<PathBuf> {
+        Ok(self.store.join(session_file_name(session)?))
+    }
+
     /// `<store>/conv`, the parent of every conversation directory.
     pub fn conv_root(&self) -> PathBuf {
         self.store.join(CONV_DIR)

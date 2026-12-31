@@ -203,11 +203,17 @@ async fn compact_forks_a_successor_listed_as_the_conversations_head() {
         store.conversation_of(&successor).unwrap(),
         Some(source.clone())
     );
-    let sessions = store.list_sessions().expect("listing the session store");
+    let sessions = store
+        .list_conversations()
+        .expect("listing the session store");
     let ids: Vec<&SessionId> = sessions.iter().map(|m| &m.id).collect();
     assert_eq!(ids, [&successor], "one row, by the head: {ids:?}");
     let successor_meta = &sessions[0];
-    assert!(successor_meta.root, "the successor is a root, not a child");
+    assert_eq!(
+        successor_meta.conv, source,
+        "the conversation keeps its first id"
+    );
+    assert_eq!(successor_meta.compactions, 1, "{successor_meta:?}");
     assert_eq!(
         successor_meta.first_prompt.as_deref(),
         Some("hello"),

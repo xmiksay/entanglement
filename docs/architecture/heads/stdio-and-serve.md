@@ -28,8 +28,8 @@ split, pluggable persistence/policy, approval-across-restart) is covered in
 - **stdio** (`skutter run` / `skutter pipe`): one-shot `run [--format text|json]
   [--agent <name>] [--session <id> | --resume <id>] [--mode <mode>]`; bidirectional
   `pipe` NDJSON (`InMsg` in, `OutEvent` out — plus `skutter`'s coding
-  extension, below). `skutter sessions` lists past root
-  sessions for the cwd (see §6b). `run` has no interactive user to answer a
+  extension, below). `skutter sessions` lists the cwd's past
+  conversations by head id (see §6b). `run` has no interactive user to answer a
   `ToolRequest` (most commonly the escape-root gate forcing a prompt for an
   out-of-root path even under a profile's `Allow`, ADR-0109) or a `propose_plan`
   approval, so both are settled immediately instead of parking until the relay

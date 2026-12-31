@@ -29,6 +29,7 @@ mod provider_selection;
 mod serve;
 // `skutter`'s coding protocol over the `serve` socket (#939).
 mod serve_coding;
+mod sessions_cmd;
 mod slash_commands;
 mod startup_warnings;
 // `skutter`'s managed-state files follow `ENTANGLEMENT_STATE_DIR` (#966).

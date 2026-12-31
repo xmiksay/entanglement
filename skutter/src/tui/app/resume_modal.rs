@@ -1,9 +1,10 @@
-//! The resume modal: listing, navigating, restoring and deleting past sessions.
+//! The resume modal: listing, navigating, restoring and deleting past
+//! conversations (#1108), one row each by head id.
 
 use entanglement_core::SessionId;
 use ratatui::widgets::ListState;
 
-use crate::session_store::{SessionMeta, SessionStore};
+use crate::session_store::{ConversationMeta, SessionStore};
 use entanglement_runtime::session_store::LogRecord;
 
 use super::App;
@@ -27,10 +28,15 @@ impl App {
         if self.showing_resume_modal {
             // The same store `d` deletes from (and the startup prune sweeps),
             // so the modal lists exactly the logs a `d` press can reach.
-            if let Ok(mut sessions) = self.session_store.list_sessions() {
+            if let Ok(mut sessions) = self.session_store.list_conversations() {
                 // One row per conversation, by head id, most-recent first.
                 sessions.sort_by_key(|s| std::cmp::Reverse(s.last_active));
                 self.available_sessions = sessions;
+            }
+            // Pre-0.9 logs are never listed or touched: one status line says
+            // they are there (#1108).
+            if let Ok(Some(notice)) = self.session_store.legacy_notice() {
+                self.set_toast(notice);
             }
             self.resume_state
                 .select(if self.available_sessions.is_empty() {
@@ -101,16 +107,16 @@ impl App {
         }
     }
 
-    pub fn available_sessions(&self) -> &[SessionMeta] {
+    pub fn available_sessions(&self) -> &[ConversationMeta] {
         &self.available_sessions
     }
 
     #[cfg(test)]
-    pub(crate) fn set_available_sessions_for_test(&mut self, sessions: Vec<SessionMeta>) {
+    pub(crate) fn set_available_sessions_for_test(&mut self, sessions: Vec<ConversationMeta>) {
         self.available_sessions = sessions;
     }
 
-    pub fn selected_resume_session(&self) -> Option<SessionMeta> {
+    pub fn selected_resume_session(&self) -> Option<ConversationMeta> {
         self.resume_state
             .selected()
             .and_then(|i| self.available_sessions.get(i).cloned())
@@ -135,23 +141,33 @@ impl App {
             self.set_toast("cannot delete a live session".to_string());
             return;
         }
-        match self.session_store.delete(&id) {
-            Ok(()) => self.set_toast(format!("deleted session {}", id.0)),
-            Err(e) => self.set_toast(format!("could not delete session {}: {e:#}", id.0)),
+        match self.delete_conversation(&id) {
+            Ok(()) => self.set_toast(format!("deleted conversation {}", id.0)),
+            Err(e) => self.set_toast(format!("could not delete {}: {e:#}", id.0)),
         }
     }
 
-    /// Delete the session highlighted in the **resume modal** (Issue 4, Phase
-    /// 4.1). The resume modal only lists past (persisted, non-live) sessions, so
-    /// `d` here always deletes — no live-set guard needed. The deleted entry is
-    /// dropped from the modal's list and the selection clamped; the modal stays
-    /// open so several can be deleted in a row.
+    /// Delete the conversation `id` heads, refused while any of its sessions
+    /// is in this TUI's live set (its view would be orphaned) or a writer —
+    /// here or in another skutter — holds it (#1108).
+    fn delete_conversation(&self, id: &SessionId) -> anyhow::Result<()> {
+        let live = self.sessions();
+        self.session_store
+            .delete_unless_live(id, |s| live.iter().any(|(sid, _)| *sid == s))
+    }
+
+    /// Delete the conversation highlighted in the **resume modal** (Issue 4,
+    /// Phase 4.1). The modal lists every conversation on disk, this TUI's own
+    /// included, so the delete is refused — with a status line — for one with
+    /// a live session here or one another skutter has open (#1108). A deleted
+    /// entry is dropped from the modal's list and the selection clamped; the
+    /// modal stays open so several can be deleted in a row.
     pub fn delete_resume_session(&mut self) {
         let Some(meta) = self.selected_resume_session() else {
             return;
         };
         let id = meta.id.clone();
-        match self.session_store.delete(&id) {
+        match self.delete_conversation(&id) {
             Ok(()) => {
                 // Drop the deleted entry from the modal list and clamp the
                 // selection so the highlight stays in range.
@@ -166,9 +182,9 @@ impl App {
                         self.resume_state.select(None);
                     }
                 }
-                self.set_toast(format!("deleted session {}", id.0));
+                self.set_toast(format!("deleted conversation {}", id.0));
             }
-            Err(e) => self.set_toast(format!("could not delete session {}: {e:#}", id.0)),
+            Err(e) => self.set_toast(format!("could not delete {}: {e:#}", id.0)),
         }
     }
 }

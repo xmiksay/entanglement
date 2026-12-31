@@ -1,3 +1,5 @@
+use std::fmt::Write as _;
+
 use ratatui::{
     layout::{Alignment, Rect},
     style::Style,
@@ -254,12 +256,21 @@ pub fn draw_resume_modal(f: &mut Frame, app: &mut App) {
                 Span::styled("]", Style::default().dim()),
                 Span::raw(format!(" {}", model_string)),
             ];
-            // Description after id/agent/model, dimmed (#327): a set display
-            // name (from the log's `SessionMetaChanged` records) beats the
-            // derived first-prompt snippet.
-            if let Some(snippet) = meta.name.as_deref().or(meta.first_prompt.as_deref()) {
+            // A conversation's size (#1108): its sessions beyond the head
+            // (sub-agents, compacted-away roots) and its compactions.
+            if meta.sessions > 1 || meta.compactions > 0 {
+                let mut size = format!(" · {} sessions", meta.sessions);
+                if meta.compactions > 0 {
+                    let _ = write!(size, ", {} compacted", meta.compactions);
+                }
+                spans.push(Span::styled(size, theme.fg(Slot::Muted)));
+            }
+            // Description after id/agent/model, dimmed (#327): the set name,
+            // the first prompt and the fork source, as `skutter sessions`.
+            let description = crate::sessions_cmd::description(meta);
+            if !description.is_empty() {
                 spans.push(Span::styled(
-                    format!("  {}", snippet),
+                    format!("  {description}"),
                     Style::default().dim(),
                 ));
             }
@@ -271,7 +282,7 @@ pub fn draw_resume_modal(f: &mut Frame, app: &mut App) {
         .block(
             Block::default()
                 .borders(Borders::ALL)
-                .title("Resume Session (Enter: select, Esc: close)"),
+                .title("Resume Conversation (Enter: select, d: delete, Esc: close)"),
         )
         .highlight_style(theme.selection());
 
@@ -284,7 +295,7 @@ pub fn draw_resume_modal(f: &mut Frame, app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session_store::SessionMeta;
+    use crate::session_store::ConversationMeta;
     use entanglement_core::SessionId;
     use ratatui::{backend::TestBackend, Terminal};
 
@@ -292,24 +303,29 @@ mod tests {
     fn resume_modal_shows_first_prompt_snippet() {
         let sid = SessionId::new("abc123");
         let mut app = App::new_for_test(sid.clone());
-        app.set_available_sessions_for_test(vec![SessionMeta {
-            id: sid,
+        app.set_available_sessions_for_test(vec![ConversationMeta {
+            id: sid.clone(),
+            conv: sid,
             agent: "build".to_string(),
             model: Some("glm-5.2".to_string()),
             created: 0,
             last_active: 0,
-            parent: None,
-            predecessor: None,
-            root: true,
             first_prompt: Some("fix the login bug".to_string()),
             name: None,
+            forked_from: Some(SessionId::new("src")),
+            sessions: 3,
+            compactions: 1,
         }]);
 
-        let mut terminal = Terminal::new(TestBackend::new(80, 10)).unwrap();
+        let mut terminal = Terminal::new(TestBackend::new(200, 10)).unwrap();
         terminal.draw(|f| draw_resume_modal(f, &mut app)).unwrap();
         let buffer = terminal.backend().buffer().clone();
         let rendered: String = (0..10)
-            .map(|y| (0..80).map(|x| buffer[(x, y)].symbol()).collect::<String>())
+            .map(|y| {
+                (0..200)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+            })
             .collect::<Vec<_>>()
             .join("\n");
 
@@ -319,5 +335,7 @@ mod tests {
         );
         assert!(rendered.contains("abc123"), "id should still render");
         assert!(rendered.contains("build"), "agent should still render");
+        assert!(rendered.contains("3 sessions, 1 compacted"), "{rendered}");
+        assert!(rendered.contains("(forked from src)"), "{rendered}");
     }
 }

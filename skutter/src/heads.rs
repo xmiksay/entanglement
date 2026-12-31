@@ -1,6 +1,5 @@
 //! Dispatch of an engine-backed invocation to its head — `run` (explicit or
-//! the implicit one-shot), `pipe`, `serve`, or the TUI — plus the engine-free
-//! `sessions` listing.
+//! the implicit one-shot), `pipe`, `serve`, or the TUI.
 
 use std::path::Path;
 use std::time::Duration;
@@ -316,59 +315,6 @@ async fn launch_tui(
         .await
     };
     attendance.watching_all(run).await
-}
-
-/// Prints the past conversations for `cwd` by head id (the id `--resume`
-/// takes), most-recently-active first.
-pub(crate) fn print_sessions(store: &session_store::SessionStore) -> Result<()> {
-    let mut sessions = store.list_sessions()?;
-    sessions.sort_by_key(|s| std::cmp::Reverse(s.last_active));
-
-    if sessions.is_empty() {
-        println!("No sessions found for this directory.");
-        println!("Start one with:  skutter run --session <id> \"<prompt>\"");
-        println!("Then resume it:  skutter run --resume <id> \"<prompt>\"");
-        return Ok(());
-    }
-
-    println!(
-        "{:<28}  {:<10}  {:<16}  {:<14}  DESCRIPTION",
-        "ID", "AGENT", "MODEL", "LAST ACTIVE"
-    );
-    for s in &sessions {
-        let model = s.model.as_deref().unwrap_or("default");
-        // A set display name beats the derived first-prompt snippet.
-        let description = s
-            .name
-            .as_deref()
-            .or(s.first_prompt.as_deref())
-            .unwrap_or("");
-        println!(
-            "{:<28}  {:<10}  {:<16}  {:<14}  {}",
-            s.id.0,
-            s.agent,
-            model,
-            format_relative(s.last_active),
-            description
-        );
-    }
-    Ok(())
-}
-
-/// Formats a Unix-ms timestamp as a compact "time ago" relative to now
-/// (clamped to `0s ago` if the record's timestamp is ahead of the clock).
-fn format_relative(ts_ms: u64) -> String {
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
-    let secs = now_ms.saturating_sub(ts_ms) / 1000;
-    match secs {
-        0..=59 => format!("{secs}s ago"),
-        60..=3599 => format!("{}m ago", secs / 60),
-        3600..=86399 => format!("{}h ago", secs / 3600),
-        _ => format!("{}d ago", secs / 86400),
-    }
 }
 
 #[cfg(test)]
