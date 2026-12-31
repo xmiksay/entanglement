@@ -124,7 +124,7 @@ removes `.dirty` and releases the lock. An idle conversation therefore
 holds nothing. The next record reopens it, and a late one (a frame for an
 ended session, a retried gap) closes it again. The live set and the files
 this process wrote survive the close in the shared `Conversations` state.
-A root's `Compacted` keeps the writer open until its successor's start
+A `Compacted` (a root's or a sub-agent's) keeps the writer open until its successor's start
 (the engine ends the source first), so another `skutter` cannot resume or
 delete the lineage mid-fork. A conversation deleted or pruned in between
 is refused rather than re-created. A writer refused the lock retries for

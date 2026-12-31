@@ -114,8 +114,9 @@ could append to one file at the same time.
    after any append that leaves its conversation with no live session and
    no compaction waiting for its successor's start, so an idle conversation
    holds no lock. The next record reopens it, and a late one (a frame for
-   an ended session, a retried gap) closes it again. A root's compaction
-   keeps it open from its `Compacted` until the successor's start, so no
+   an ended session, a retried gap) closes it again. A compaction (a root's
+   or a sub-agent's) keeps it open from its `Compacted` until the
+   successor's start, so no
    other process can take the lineage between the source's end and the
    successor's start. A conversation deleted or pruned in the meantime is
    never re-created. A writer waiting for the lock retries for up to

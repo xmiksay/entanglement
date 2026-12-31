@@ -224,12 +224,23 @@ fn every_journaled_kind_is_structural_and_others_are_not() {
             action: None,
         },
     );
+    let forked = out(
+        "s",
+        OutEvent::SessionForked {
+            session: SessionId::new("s"),
+            seq: 1,
+            forked_from: SessionId::new("p"),
+            at_turn: None,
+            context: Vec::new(),
+        },
+    );
     let quoted = prompt("s", r#""kind":"session_started""#);
     for (record, structural) in [
         (started("s", None, None), true),
         (moved("s", "p"), true),
         (gap("s", 1), true),
         (meta, true),
+        (forked, true),
         (quoted, false),
         (rec(1), false),
     ] {
