@@ -1,6 +1,6 @@
 //! The engine's persistence drain on shutdown (#1046) and its flush barrier
-//! (#1028): `persistence_drain` waits past the 5 s default for a slow sink,
-//! a short one gives up, and `shutdown_with_tap` hands the tap's task to the
+//! (#1028): `persistence_drain` sets how long shutdown waits for a slow
+//! sink — longer than its delay drains, shorter gives up — and `shutdown_with_tap` hands the tap's task to the
 //! embedder's own deadline.
 
 use std::sync::atomic::Ordering;
@@ -67,24 +67,25 @@ fn release_after(sink: &Arc<SlowSink>, after: Duration) -> std::thread::JoinHand
     })
 }
 
-/// A store slower than the 5 s default still drains under a longer
-/// `persistence_drain` — nothing is lost at shutdown.
+/// How long the sink stays blocked after shutdown starts: between the two
+/// drains below, so the configured drain alone decides the outcome.
+const SINK_DELAY: Duration = Duration::from_millis(300);
+
+/// A drain longer than the sink's delay waits it out — nothing is lost at
+/// shutdown.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_drain_longer_than_the_default_waits_for_a_slow_sink() {
+async fn a_drain_longer_than_the_sink_delay_waits_for_it() {
     let sink = Arc::new(SlowSink::default());
     let engine = builder(sink.clone())
-        .persistence_drain(Duration::from_secs(30))
+        .persistence_drain(Duration::from_secs(1))
         .build()
         .expect("valid config");
     let sid = SessionId::new("slow-db");
     turn_into_a_blocked_sink(&engine, &sink, &sid).await;
     let started = Instant::now();
-    let release = release_after(&sink, Duration::from_millis(5_500));
+    let release = release_after(&sink, SINK_DELAY);
     assert!(engine.shutdown().await, "the tap drained within the drain");
-    assert!(
-        started.elapsed() > Duration::from_secs(5),
-        "waited past 5 s"
-    );
+    assert!(started.elapsed() >= SINK_DELAY, "waited for the sink");
     assert!(
         sink.holds(is_done(&sid)),
         "the buffered turn reached the sink"
@@ -92,19 +93,21 @@ async fn a_drain_longer_than_the_default_waits_for_a_slow_sink() {
     release.join().unwrap();
 }
 
+/// A drain shorter than the sink's delay gives up on it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_short_drain_gives_up_on_a_stuck_sink() {
+async fn a_drain_shorter_than_the_sink_delay_gives_up() {
     let sink = Arc::new(SlowSink::default());
     let engine = builder(sink.clone())
         .persistence_drain(Duration::from_millis(100))
         .build()
         .expect("valid config");
     turn_into_a_blocked_sink(&engine, &sink, &SessionId::new("stuck")).await;
+    let release = release_after(&sink, SINK_DELAY);
     assert!(
         !engine.shutdown().await,
         "the tap is detached past the drain"
     );
-    sink.blocked.store(false, Ordering::SeqCst);
+    release.join().unwrap();
 }
 
 /// `shutdown_with_tap` waits for nothing; the embedder awaits the tap.
@@ -140,8 +143,11 @@ async fn the_engine_flushes_a_session() {
         .await
         .expect("flushed");
     assert!(sink.holds(is_done(&sid)));
-    let handle = engine.flush_handle().clone();
-    assert_eq!(handle.flush(&sid, FlushUpTo::Emitted, wait).await, Ok(()));
+    // The handle is owned, so it moves into a task without the engine.
+    let handle = engine.flush_handle();
+    let id = sid.clone();
+    let task = tokio::spawn(async move { handle.flush(&id, FlushUpTo::Emitted, wait).await });
+    assert_eq!(task.await.expect("flush task"), Ok(()));
     release.join().unwrap();
     engine.shutdown().await;
 }

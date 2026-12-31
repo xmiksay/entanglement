@@ -242,10 +242,14 @@ assistant/tool messages and the model appears to forget the conversation.
 - **Flush barrier** (#1028, `persistence/barrier.rs`). `Engine::flush(id,
   FlushUpTo::{Seq(n), Emitted}, timeout)` asks the tap over its own channel,
   taken ahead of inbound and outbound, so `Emitted` snapshots what the
-  receivers still queue. It answers once the tap consumed what it waits for
-  and the session has nothing held for an unknown root: `Ok`, or
-  `Degraded`/`Lost` when the root is in an outage or ever lost a record
-  (its `Gap`), `Closed` at tap end, `Timeout` behind a stalled sink
+  receivers still queue (at most one request per record while records are
+  queued, so requests never starve them). It answers once the tap consumed
+  what it waits for and the session has no write deferred until a root
+  starts (held records, a spawn prompt, an adoption pointer): `Ok`, or
+  `Degraded`/`Lost` when the root is in an outage or lost a record since
+  this engine started (its `Gap`) — those at once, reached or not —
+  `Closed` at tap end, `Timeout` behind a stalled sink or for a seq that
+  never comes
   ([embedding §3a](../../embedding/barriers.md)).
 - **Log integrity — never resume a hole** (#104). The persistence tap reads
   Holly's *lossy* broadcast, so a fast turn that outruns disk appends can drop a

@@ -205,3 +205,64 @@ fn closing_refuses_what_never_came_and_drops_a_caller_that_left() {
     rig.barriers.close(&rig.progress, &rig.tap, &rig.writer);
     assert_eq!(unreached.try_recv(), Ok(Err(FlushError::Closed)));
 }
+
+/// A lag that swallowed the awaited seq tombstones the root: the barrier
+/// answers `Lost` at once instead of waiting out its timeout.
+#[test]
+fn a_lag_that_swallows_the_seq_answers_lost() {
+    let mut rig = Rig::new();
+    rig.out(started("a"));
+    let mut answer = rig.ask("a", FlushUpTo::Seq(2), (0, 0));
+    rig.out(text("a", 1));
+    assert!(pending(&mut answer));
+    rig.progress.outbound(3);
+    crate::persistence::record_gap(&mut rig.writer, &rig.tap.roots, 3, "outbound");
+    rig.settle();
+    assert_eq!(
+        answer.try_recv(),
+        Ok(Err(FlushError::Lost { root: id("a") }))
+    );
+}
+
+/// A child's spawn prompt is written only after its start; its barrier waits.
+#[test]
+fn a_cached_spawn_prompt_holds_the_barrier_until_the_child_starts() {
+    let mut rig = Rig::new();
+    rig.inbound(InMsg::Spawn {
+        session: id("kid"),
+        parent: None,
+        predecessor: None,
+        agent: "general".into(),
+        prompt: "go".into(),
+        user: None,
+        model: None,
+        mode: None,
+        workdir: None,
+    });
+    let mut answer = rig.ask("kid", FlushUpTo::Emitted, (0, 0));
+    assert!(pending(&mut answer), "the spawn prompt waits for the start");
+    rig.out(started("kid"));
+    assert_eq!(answer.try_recv(), Ok(Ok(())));
+}
+
+/// An adoption pointer waits for its adopting parent's start; so do the
+/// barriers of the parent and of the moved session.
+#[test]
+fn a_pending_adoption_holds_the_barrier_until_the_parent_starts() {
+    let mut rig = Rig::new();
+    rig.out(started("a"));
+    rig.out(OutEvent::ParentChanged {
+        session: id("a"),
+        parent: id("succ"),
+    });
+    let mut moved = rig.ask("a", FlushUpTo::Emitted, (0, 0));
+    let mut parent = rig.ask("succ", FlushUpTo::Emitted, (0, 0));
+    assert!(
+        pending(&mut moved),
+        "the pointer to a's history is not written"
+    );
+    assert!(pending(&mut parent));
+    rig.out(started("succ"));
+    assert_eq!(moved.try_recv(), Ok(Ok(())));
+    assert_eq!(parent.try_recv(), Ok(Ok(())));
+}

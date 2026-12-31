@@ -21,10 +21,10 @@ impl Engine {
         self.flush.flush(session, upto, timeout).await
     }
 
-    /// The tap's flush barrier as a cloneable handle, for a task that does
-    /// not hold the engine.
-    pub fn flush_handle(&self) -> &FlushHandle {
-        &self.flush
+    /// A clone of the tap's flush barrier handle, to move into a task that
+    /// does not hold the engine.
+    pub fn flush_handle(&self) -> FlushHandle {
+        self.flush.clone()
     }
 
     /// Stop the executor, shut the engine down and let the persistence tap

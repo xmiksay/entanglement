@@ -25,7 +25,12 @@ pub enum FlushUpTo {
     /// (the tap drains inbound first). Seq-less events after it
     /// (`SessionEnded`, `ModeChanged`, …) are not covered: use
     /// [`Emitted`][Self::Emitted] once they were broadcast. Waits for a seq
-    /// not yet emitted.
+    /// not yet emitted — and for one that never comes: the session ended
+    /// first, or the seq was emitted before this engine started (the tap
+    /// counts only the seqs it consumed itself), so such a barrier answers
+    /// [`FlushError::Timeout`]. A root already [`Lost`][FlushError::Lost]
+    /// or [`Degraded`][FlushError::Degraded] answers that at once, reached
+    /// or not: a lag may have swallowed the awaited seq.
     Seq(u64),
     /// Until the tap has consumed every event and inbound message broadcast
     /// before the tap took the request — an `InMsg` counts once the
@@ -41,10 +46,12 @@ pub enum FlushError {
     /// `Gap`, not written.
     #[error("persistence of root {root} is degraded: the sink is failing")]
     Degraded { root: SessionId },
-    /// The session's root log has a hole — a failed append, a broadcast lag
-    /// or a held record dropped past the cap, tombstoned as a `Gap` — so it
-    /// resumes only up to there (`resumable_prefix`). Every later barrier on
-    /// that root says so.
+    /// The session's root log got a hole since this engine started — a
+    /// failed append, a broadcast lag or a held record dropped past the cap,
+    /// tombstoned as a `Gap` — so it resumes only up to there
+    /// (`resumable_prefix`). Every later barrier on that root says so. A
+    /// hole an earlier process left is not reported: the tap knows only the
+    /// losses it made itself.
     #[error("root {root} lost records: its log has a gap")]
     Lost { root: SessionId },
     /// Not confirmed within the timeout: the tap is behind (a slow sink), the
@@ -78,9 +85,11 @@ impl FlushHandle {
     }
 
     /// Wait until `session`'s records up to `upto` were appended to the
-    /// sink, at most `timeout`. `Ok` also for a session the tap never saw
-    /// (nothing of it is due). A sink `append` that never returns stalls
-    /// the tap, so this answers [`FlushError::Timeout`] rather than hang.
+    /// sink, at most `timeout`. With [`FlushUpTo::Emitted`], `Ok` also for
+    /// a session the tap never saw (nothing of it is due); a
+    /// [`FlushUpTo::Seq`] the tap never consumes waits out `timeout`. A
+    /// sink `append` that never returns stalls the tap, so this answers
+    /// [`FlushError::Timeout`] rather than hang.
     pub async fn flush(
         &self,
         session: &SessionId,
@@ -179,10 +188,15 @@ impl Barriers {
             if barrier.reply.is_closed() {
                 continue;
             }
-            match reached(&barrier, progress)
-                .then(|| verdict(&barrier.session, tap, writer))
-                .flatten()
-            {
+            // A failing or holed root can only stay failed (an outage
+            // ends in a `Gap`), so its verdict needs no waiting — and a
+            // `Seq` swallowed by a lag would never be reached.
+            let answer = match verdict(&barrier.session, tap, writer) {
+                Some(Err(e)) => Some(Err(e)),
+                ok if reached(&barrier, progress) => ok,
+                _ => None,
+            };
+            match answer {
                 Some(answer) => {
                     let _ = barrier.reply.send(answer);
                 }
@@ -213,11 +227,11 @@ fn reached(barrier: &Pending, progress: &Progress) -> bool {
     }
 }
 
-/// `None` while the session has records held for a root not yet known;
-/// else whether its root's log is whole (`Ok` too for a session the tap
-/// never saw: nothing of it is due).
+/// `None` while the tap defers a write of the session's until a root
+/// starts; else whether its root's log is whole (`Ok` too for a session the
+/// tap never saw: nothing of it is due).
 fn verdict(session: &SessionId, tap: &Tap, writer: &GapWriter) -> Option<Result<(), FlushError>> {
-    if tap.holds(session) {
+    if tap.defers(session) {
         return None;
     }
     // A session whose start the tap never saw logs under its own id.

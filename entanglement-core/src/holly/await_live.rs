@@ -39,6 +39,11 @@ impl Holly {
     /// resume that would have started it. An `Error` of a session already
     /// being started (a resumed workdir that fell back to the project root,
     /// a refused `SetWorkdir` ahead of a lazy root's start) keeps waiting.
+    /// `Refused` is best-effort under races: a late `Error` of an earlier
+    /// incarnation of the id (its teardown, broadcast after this call
+    /// subscribed) reads as a refusal too — nothing on the event tells
+    /// it from one. Re-check [`is_live`][Self::is_live] or call again when
+    /// that matters.
     /// [`LiveError::Timeout`] when neither comes within `timeout`;
     /// [`LiveError::Closed`] when the engine shuts down.
     ///

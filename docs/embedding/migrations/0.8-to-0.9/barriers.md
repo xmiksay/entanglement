@@ -13,7 +13,7 @@ All additive except `Engine::shutdown`'s return value and a
 | 0.8 | 0.9 |
 | --- | --- |
 | — (poll `Holly::is_live` in a retry loop) | core `Holly::await_live(&id, timeout) -> Result<(), LiveError>`: `Ok` once the id is live (at once, or on its `SessionStarted`), `LiveError::Refused(message)` for a refused start, `Timeout`, `Closed` |
-| — (poll your store until the rows appear) | runtime `Engine::flush(&id, FlushUpTo, timeout) -> Result<(), FlushError>` and `Engine::flush_handle() -> &FlushHandle` (`persistence::{FlushUpTo, FlushError, FlushHandle}`); `FlushUpTo::Seq(n)` / `Emitted`; `FlushError::{Degraded, Lost, Timeout, Closed}` |
+| — (poll your store until the rows appear) | runtime `Engine::flush(&id, FlushUpTo, timeout) -> Result<(), FlushError>` and `Engine::flush_handle() -> FlushHandle` (`persistence::{FlushUpTo, FlushError, FlushHandle}`); `FlushUpTo::Seq(n)` / `Emitted`; `FlushError::{Degraded, Lost, Timeout, Closed}` |
 | `persistence::spawn_persistence_subscriber_with_sink(holly, sink) -> JoinHandle<()>` | unchanged; new `persistence::spawn_persistence_tap(holly, sink) -> PersistenceTap { task, flush }` keeps the barrier |
 | `Engine::shutdown(self)` waits a fixed 5 s for the tap, returns `()` | waits `EngineBuilder::persistence_drain(Duration)` (default 5 s) and returns `bool`: whether the tap finished in time |
 | — | `Engine::shutdown_with_tap(self) -> JoinHandle<()>`: shut down, then await the tap under your own deadline |

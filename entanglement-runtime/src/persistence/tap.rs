@@ -74,9 +74,15 @@ impl Tap {
         }
     }
 
-    /// Whether `session` has records held for a root not known yet.
-    pub(super) fn holds(&self, session: &SessionId) -> bool {
+    /// Whether a write of `session`'s waits for a root to start: records
+    /// held for its own root, its spawn prompt (until its start), or an
+    /// adoption pointer into it or for it (until the adopting parent's).
+    pub(super) fn defers(&self, session: &SessionId) -> bool {
         self.held.holds(session)
+            || self.pending_spawn_prompts.contains_key(session)
+            || self.pending_adoptions.iter().any(|(parent, moves)| {
+                parent == session || moves.iter().any(|(moved, _)| moved == session)
+            })
     }
 
     /// Write the held records of every session whose root is now known,

@@ -203,10 +203,17 @@ pub fn spawn_persistence_tap(holly: &Holly, sink: Arc<dyn RecordSink>) -> Persis
         let mut in_open = true;
         let mut out_open = true;
         let mut requests_open = true;
+        // A barrier was just taken: the next turn consumes a record first if
+        // one is queued, so a stream of requests never starves the records.
+        let mut took_request = false;
 
         while in_open || out_open {
-            // A barrier is taken first, so what it snapshots as queued is
-            // exactly what was broadcast before it. Then inbound: a `Prompt`
+            let records_queued =
+                (in_open && !inbound.is_empty()) || (out_open && !events.is_empty());
+            let yield_to_records = std::mem::take(&mut took_request) && records_queued;
+            // A barrier is taken first (at most one per record while any is
+            // queued), so what it snapshots as queued is exactly what was
+            // broadcast before it. Then inbound: a `Prompt`
             // is causally before the outbound events it produces, so
             // draining inbound first keeps `In` records ahead of their
             // paired `Out` records on disk (record pairing on replay assumes
@@ -214,12 +221,15 @@ pub fn spawn_persistence_tap(holly: &Holly, sink: Arc<dyn RecordSink>) -> Persis
             tokio::select! {
                 biased;
 
-                request = requests.recv(), if requests_open => match request {
-                    Some(request) => {
-                        let queued = (inbound.len() as u64, events.len() as u64);
-                        barriers.register(request, &progress, queued);
+                request = requests.recv(), if requests_open && !yield_to_records => {
+                    took_request = true;
+                    match request {
+                        Some(request) => {
+                            let queued = (inbound.len() as u64, events.len() as u64);
+                            barriers.register(request, &progress, queued);
+                        }
+                        None => requests_open = false,
                     }
-                    None => requests_open = false,
                 },
 
                 in_msg = inbound.recv(), if in_open => match in_msg {
